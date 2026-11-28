@@ -109,6 +109,7 @@ async function routeCases() {
     const response = await app.inject({ method: 'POST', url: '/api/indexer/v1/readFresh', payload: body });
     assert.equal(response.statusCode, 200, response.body);
     assert.equal(response.headers['cache-control'], 'no-store');
+    assert.match(String(response.headers['server-timing']), /^read;dur=\d+\.\d, app;dur=\d+\.\d$/, 'the read phase and the whole in-process time are reported');
     assert.deepEqual(response.json().release, { releaseId: runtime.releaseId, manifestHash: runtime.manifestHash });
     assert.equal(response.json().results[0].address, address);
     assert.equal(response.json().results[0].balance_raw, '101');
@@ -116,7 +117,8 @@ async function routeCases() {
     for (const payload of [{ calls: [] }, { calls: Array(33).fill(body.calls[0]) }, { ...body, fresh: false },
       { calls: [{ kind: 'getter', address, method: 'open_order_preflight', stack: [] }] },
       { calls: [{ kind: 'getter', address, method: 'valid', stack: [['unsupported', null]] }] }]) {
-      assert.equal((await app.inject({ method: 'POST', url: '/api/indexer/v1/readFresh', payload })).statusCode, 400);
+      const refused = await app.inject({ method: 'POST', url: '/api/indexer/v1/readFresh', payload });
+      assert.equal(refused.statusCode, 400); assert.match(String(refused.headers['server-timing']), /^app;dur=\d+\.\d$/);
     }
   } finally { await app.close(); }
   const wrong = Fastify({ logger: false });

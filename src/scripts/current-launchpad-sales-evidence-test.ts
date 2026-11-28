@@ -31,6 +31,7 @@ async function main() {
     const query = '?factory=' + factory + '&limit=50';
     for (let i = 0; i < 2; i++) { const r = await app.inject(url + query); assert.equal(r.statusCode, 200, r.body);
       assert.equal(r.headers['cache-control'], 'no-store'); assert.equal(r.headers['x-tonswap-release'], manifest.manifestHash);
+      assert.match(String(r.headers['server-timing']), /^evidence;dur=\d+\.\d, app;dur=\d+\.\d$/);
       assert(r.json().nextCursor, 'an unavailable page cannot claim history end'); }
     for (const suffix of ['&extra=1', '&cursorLt=1', '&limit=2']) assert.equal((await app.inject(url + query + suffix)).statusCode, 400);
     assert.equal((await app.inject({ url: url + query, headers: { 'x-tonswap-release': 'f'.repeat(64) } })).statusCode, 409);
