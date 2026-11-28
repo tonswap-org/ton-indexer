@@ -219,6 +219,18 @@ export class LiteClientDataSource implements ChainSource {
     );
   }
 
+  /** One original `liteServer.getAccountState` answer, unparsed. Every caller authenticates these bytes itself
+   * (`provenShardAccount`, `readAccountAnchor`); the SDK's `getAccountStateRaw` additionally parsed the whole
+   * account and shard state for summary fields nothing here reads, about as much CPU as the proof checks. */
+  private async accountStateAnswer(account: Address, block: LiteBlockId) {
+    const res = await this.queryLite(() => this.client.engine.query(Functions.liteServer_getAccountState, {
+      kind: 'liteServer.getAccountState',
+      id: { kind: 'tonNode.blockIdExt', seqno: block.seqno, shard: block.shard, workchain: block.workchain, rootHash: block.rootHash, fileHash: block.fileHash },
+      account: { kind: 'liteServer.accountId', workchain: account.workChain, id: account.hash },
+    }));
+    return { block: res.id, shardBlock: res.shardblk, shardProof: res.shardProof, proof: res.proof, raw: res.state };
+  }
+
   private async getMasterchainConfigProof(block: {
     seqno: number;
     workchain: number;
@@ -290,7 +302,7 @@ export class LiteClientDataSource implements ChainSource {
       return this.ensure().withOptions({ signal, awaitSeqno: head.seqno }, async () => {
         const selected = await this.lookupMasterchainBlock(head.seqno);
         assertBlockId(selected.id, liteBlock(head), 'Recovery selected masterchain block');
-        const state = await this.call(client => client.getAccountStateRaw(parsed, liteBlock(head)));
+        const state = await this.accountStateAnswer(parsed, liteBlock(head));
         const exact = provenShardAccount(state, head, parsed);
         if (!exact) throw new Error('Recovery account is absent.');
         const id = state.shardBlock;
@@ -377,7 +389,7 @@ export class LiteClientDataSource implements ChainSource {
     const beforeBlock = beforeHeader.id;
     const [beforeHeaderRoot] = proofRoots(beforeHeader.headerProof, 1);
     const beforeHead = { ...freshMasterchainBlock(beforeBlock), utime: blockHeaderTime(beforeHeaderRoot, beforeBlock) };
-    const before = await this.call((client) => client.getAccountStateRaw(parsed, beforeBlock));
+    const before = await this.accountStateAnswer(parsed, beforeBlock);
     const original = provenShardAccount(before, beforeHead, parsed);
     // An absent dictionary entry has no serialized ShardAccount to preserve.
     // Only authenticated absence permits the canonical empty genesis boundary.
@@ -389,7 +401,7 @@ export class LiteClientDataSource implements ChainSource {
     const containingHeader = await this.lookupMasterchainBlock(containingSeqno);
     const [containingRoot] = proofRoots(containingHeader.headerProof, 1);
     const containingHead = { ...freshMasterchainBlock(containingHeader.id), utime: blockHeaderTime(containingRoot, containingHeader.id) };
-    const containing = await this.call(client => client.getAccountStateRaw(parsed, containingHeader.id));
+    const containing = await this.accountStateAnswer(parsed, containingHeader.id);
     provenShardAccount(containing, containingHead, parsed);
     const hash = /^[0-9a-f]{64}$/i.test(cursor.hash)
       ? Buffer.from(cursor.hash, 'hex') : Buffer.from(cursor.hash, 'base64');
@@ -440,7 +452,7 @@ export class LiteClientDataSource implements ChainSource {
 
   private async readAccountStateAtBlock(address: string, block: LiteBlockId, head: ChainHead): Promise<AccountStateResponse> {
     const parsed = Address.parse(address);
-    const state = await this.call(client => client.getAccountStateRaw(parsed, block));
+    const state = await this.accountStateAnswer(parsed, block);
     assertBlockId(state.block, block, 'Account masterchain block');
     const anchor = await readAccountAnchor(state, head, shard => this.client.getBlockHeader(shard), address);
     const exact = provenShardAccount(state, head, parsed);
