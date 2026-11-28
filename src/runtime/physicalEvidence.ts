@@ -2,12 +2,15 @@ import { Address, Cell, beginCell, loadCommonMessageInfo, loadStateInit, loadTra
 import { ChainReadError, type AccountStateResponse, type ChainHead, type ChainSource } from '../data/dataSource';
 import { decodeOriginalTransaction } from '../data/transactionEvidence';
 import { findTransactionState, type LedgerStateSnapshot } from '../ledger/archive';
-import { orderCell, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
+import { adoptVerifiedOrderTransaction, orderCell, orderShard, verifiedOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import type { PostgresOrderStore } from './orderStore';
 
 export type PhysicalGap = { code: string; account: string; lt?: string };
 export type PhysicalBoundary = { evidence: OrderTransactionEvidence; seqno: number };
-export type PhysicalEvidenceStore = Pick<PostgresOrderStore, 'evidenceBoundary' | 'retain'>;
+/** `evidenceChain` is optional: a store without it is read one boundary at a time. */
+export type PhysicalEvidenceStore = Pick<PostgresOrderStore, 'evidenceBoundary' | 'retain'> & Partial<Pick<PostgresOrderStore, 'evidenceChain'>>;
+/** Retained rows read ahead per range query during a history walk. */
+const HISTORY_PREFETCH = 16;
 function transactionEvidence(account: string, proof: Omit<OrderTransactionEvidence, 'account'>): OrderTransactionEvidence {
   return { account, transactionBoc: proof.transactionBoc, beforeShardAccountBoc: proof.beforeShardAccountBoc,
     afterShardAccountBoc: proof.afterShardAccountBoc };
@@ -43,11 +46,24 @@ export function canonicalPhysicalMessage(value: Cell): Cell {
 export function createPhysicalEvidenceReader(source: ChainSource, store: PhysicalEvidenceStore, head: ChainHead,
   options: { signal?: AbortSignal; newTransactions: number }) {
   let remaining = options.newTransactions;
-  const retained = async (account: string, lt: string, hash: string) => {
-    const row = await store.evidenceBoundary(account, lt, hash);
+  // Rows read ahead by this reader's range queries, by exact account, lt and hash. Rows are immutable;
+  // a walk uses one only where its exact cursor names it, exactly as a single lookup would return it.
+  const ahead = new Map<string, { evidence: OrderTransactionEvidence; seqno: number }>();
+  const retained = async (account: string, lt: string, hash: string, readAhead = 1) => {
+    const key = `${account}|${lt}|${hash}`;
+    if (!ahead.has(key) && readAhead > 1 && store.evidenceChain) {
+      for (const row of await store.evidenceChain(account, lt, Math.min(readAhead, HISTORY_PREFETCH)))
+        ahead.set(`${account}|${row.lt}|${row.hash}`, row);
+      options.signal?.throwIfAborted();
+    }
+    const row = ahead.get(key) ?? await store.evidenceBoundary(account, lt, hash);
+    ahead.delete(key);
     options.signal?.throwIfAborted();
+    if (!row) return null;
     // Older exact reads also stored the archive's replay block and config.
-    return row && { seqno: row.seqno, evidence: transactionEvidence(row.evidence.account, row.evidence) };
+    const evidence = transactionEvidence(row.evidence.account, row.evidence);
+    adoptVerifiedOrderTransaction(row.evidence, evidence);
+    return { seqno: row.seqno, evidence };
   };
   const original = async (account: string, cursor: { lt: string; hash: string }) => {
     const page = await source.getTransactions(account, 1, cursor.lt, cursor.hash, { signal: options.signal });
@@ -69,7 +85,7 @@ export function createPhysicalEvidenceReader(source: ChainSource, store: Physica
     return { evidence: transactionEvidence(account, proof), seqno: located.seqno };
   };
   const verify = (boundary: PhysicalBoundary, account: string, lt: string, hash: string, latestSeqno: number) => {
-    const checked = verifyOrderTransaction(boundary.evidence);
+    const checked = verifiedOrderTransaction(boundary.evidence);
     if (boundary.evidence.account !== account || checked.tx.lt.toString() !== lt || checked.hash !== hash ||
         checked.tx.now > head.utime || !Number.isSafeInteger(boundary.seqno) || boundary.seqno < 0 || boundary.seqno > latestSeqno)
       throw new ChainReadError('upstream_unavailable');
@@ -97,7 +113,7 @@ export function createPhysicalEvidenceReader(source: ChainSource, store: Physica
       options.signal?.throwIfAborted();
       if (rows.length % 16 === 0) { await new Promise<void>(resolve => setImmediate(resolve)); options.signal?.throwIfAborted(); }
       try {
-        const cached = await retained(account, lt.toString(), hash);
+        const cached = await retained(account, lt.toString(), hash, limit - rows.length);
         let boundary = cached;
         if (!boundary) {
           if (remaining <= 0) { gaps.push({ code: 'archive_work_limit', account, lt: lt.toString() }); break; }

@@ -1,8 +1,16 @@
 import type { LedgerSqlPool } from '../ledger/store';
 import { orderHash, orderJson, type OrderRelease } from '../orders/discovery';
-import { verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
+import { verifiedOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { pageOpenOrders, type OpenOrderSnapshot } from '../orders/openOrders';
 import { ARCHIVE_CHECKPOINT_BYTES, validateArchiveCheckpoint, type ArchiveBoundaryCheckpoint, type ArchiveCheckpointStore } from './archiveCheckpoint';
+
+function storedBoundary(row: { evidence: unknown; containing_seqno: unknown }, account: string, lt: string, hash: string) {
+  const evidence = row.evidence as OrderTransactionEvidence, checked = verifiedOrderTransaction(evidence);
+  if (evidence.account !== account || checked.tx.lt.toString() !== lt || checked.hash !== hash) throw Error('Stored order evidence identity mismatch');
+  const seqno = Number(row.containing_seqno);
+  if (!Number.isSafeInteger(seqno) || seqno < 0) throw Error('Stored evidence masterchain boundary is invalid');
+  return { evidence, seqno };
+}
 
 export interface OrderStore {
   evidence(account: string, lt: string, hash: string): Promise<OrderTransactionEvidence | null>;
@@ -48,15 +56,23 @@ export class PostgresOrderStore implements OrderStore, ArchiveCheckpointStore {
     const result = await this.pool.query('SELECT evidence, containing_seqno FROM current_transaction_evidence WHERE manifest_hash=$1 AND account=$2 AND lt=$3 AND hash=$4',
       [this.release.manifestHash, account, lt, hash]);
     if (!result.rows.length) return null;
-    const evidence = result.rows[0].evidence as OrderTransactionEvidence, checked = verifyOrderTransaction(evidence);
-    if (evidence.account !== account || checked.tx.lt.toString() !== lt || checked.hash !== hash) throw Error('Stored order evidence identity mismatch');
-    const seqno = Number(result.rows[0].containing_seqno);
-    if (!Number.isSafeInteger(seqno) || seqno < 0) throw Error('Stored evidence masterchain boundary is invalid');
-    return { evidence, seqno };
+    return storedBoundary(result.rows[0], account, lt, hash);
+  }
+  /** Retained rows of one account at or below `lt`, newest first: one indexed range read (the primary key
+   * leads with manifest, account, lt) instead of one lookup per step of a history walk. Each returned row
+   * passed the same identity checks as `evidenceBoundary`; one that fails them is left out, so a single
+   * lookup still reports it when a walk reaches it. Callers link every row to the next themselves. */
+  async evidenceChain(account: string, lt: string, limit: number): Promise<{ lt: string; hash: string; evidence: OrderTransactionEvidence; seqno: number }[]> {
+    if (!/^[1-9][0-9]*$/.test(lt) || !Number.isSafeInteger(limit) || limit < 1 || limit > 64) throw Error('Invalid evidence chain request');
+    const result = await this.pool.query(`SELECT lt::text AS lt, hash, evidence, containing_seqno FROM current_transaction_evidence
+      WHERE manifest_hash=$1 AND account=$2 AND lt<=$3 ORDER BY lt DESC, hash DESC LIMIT $4`, [this.release.manifestHash, account, lt, limit]);
+    return result.rows.flatMap((row: { lt: string; hash: string; evidence: unknown; containing_seqno: unknown }) => {
+      try { return [{ lt: row.lt, hash: row.hash, ...storedBoundary(row, account, row.lt, row.hash) }]; } catch { return []; }
+    });
   }
   async retain(evidence: OrderTransactionEvidence, seqno: number): Promise<void> {
     if (!Number.isSafeInteger(seqno) || seqno < 0) throw Error('Invalid evidence masterchain boundary');
-    const checked = verifyOrderTransaction(evidence), lt = checked.tx.lt.toString();
+    const checked = verifiedOrderTransaction(evidence), lt = checked.tx.lt.toString();
     await this.pool.query(`INSERT INTO current_transaction_evidence(manifest_hash,account,lt,hash,evidence,containing_seqno)
       VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(manifest_hash,account,lt,hash) DO NOTHING`,
       [this.release.manifestHash, evidence.account, lt, checked.hash, evidence, seqno]);
