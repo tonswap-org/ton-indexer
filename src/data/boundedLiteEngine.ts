@@ -172,7 +172,14 @@ export class AbortableLitePeer extends EventEmitter implements LiteEngine {
   isReady() { return this.ready && !this.closed; }
 }
 
-type PeerState = { failures: number; latencyMs: number | null; until: number; probing: boolean; archiveMissUntil: number };
+type PeerState = { failures: number; latencyMs: number | null; until: number; probing: boolean; archiveMissUntil: number; heavy: number };
+/** Answers that carry account state, blocks, proofs or history: tens of kilobytes where a head or getter
+ * answer is a few hundred bytes. Their transfer takes several round trips, and every answer queued behind
+ * one on the same connection waits for it, so the peer's latency (sampled mostly from small answers) is
+ * not their budget. */
+const HEAVY_ANSWERS = new Set(['liteServer.getAccountState', 'liteServer.getBlock', 'liteServer.getConfigAll', 'liteServer.getConfigParams',
+  'liteServer.getTransactions', 'liteServer.getOneTransaction', 'liteServer.getBlockProof', 'liteServer.getShardBlockProof',
+  'liteServer.getState', 'liteServer.listBlockTransactions', 'liteServer.getLibraries']);
 type Limits = { timeoutMs: number; attemptTimeoutMs: number; maxAttempts: number };
 
 /** One deadline and bounded hedging budget for each complete wire query. */
@@ -187,7 +194,7 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
     super();
     if (!engines.length) throw new Error('No liteserver endpoints configured');
     if (Object.values(options).some(value => !Number.isSafeInteger(value) || value <= 0)) throw new Error('Liteserver retry limits must be positive integers');
-    this.peers = engines.map(() => ({ failures: 0, latencyMs: null, until: 0, probing: false, archiveMissUntil: 0 }));
+    this.peers = engines.map(() => ({ failures: 0, latencyMs: null, until: 0, probing: false, archiveMissUntil: 0, heavy: 0 }));
     for (const engine of engines) {
       engine.on('connect', () => this.emit('connect'));
       engine.on('ready', () => this.emit('ready'));
@@ -232,14 +239,19 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
     const send = (req as { kind?: string }).kind === 'liteServer.sendMessage';
     const maxAttempts = send ? 1 : this.options.maxAttempts;
     const archive = !send && args.archive === true;
+    const heavy = HEAVY_ANSWERS.has((req as { kind?: string }).kind ?? '');
     const controllers = new Set<AbortController>();
     const attempt = async (index: number): Promise<RES> => {
       attempts++; used.add(index);
       const state = this.peers[index];
       if (state.failures >= 2) state.probing = true;
       const start = performance.now();
-      const timeout = Math.max(1, Math.min(Math.floor(deadline - start), this.options.attemptTimeoutMs,
-        Math.max(400, Math.min(1_500, Math.round(3 * (state.latencyMs ?? 500))))));
+      // A large answer, or any answer queued behind one on this connection, gets the whole attempt budget:
+      // timing it out at three small-answer round trips blamed a healthy peer and resent the same bytes.
+      const sized = heavy || state.heavy > 0;
+      const adaptive = sized ? this.options.attemptTimeoutMs : Math.max(400, Math.min(1_500, Math.round(3 * (state.latencyMs ?? 500))));
+      const timeout = Math.max(1, Math.min(Math.floor(deadline - start), this.options.attemptTimeoutMs, adaptive));
+      if (heavy) state.heavy++;
       const controller = new AbortController(); controllers.add(controller);
       const cancelAttempt = afterIo(timeout, () => controller.abort(cancelled()));
       const attemptSignal = AbortSignal.any([signal, controller.signal]);
@@ -250,8 +262,9 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
         try { args.validate?.(value, index); }
         catch (cause) { if (!(cause instanceof UnusableLiteAnswer)) throw cause; unusable = cause; }
         ok = true;
+        // Latency stays a small-answer round trip: it orders peers and sets small-answer budgets and hedges.
         const latency = performance.now() - start;
-        state.latencyMs = state.latencyMs === null ? latency : state.latencyMs * 0.75 + latency * 0.25;
+        if (!sized) state.latencyMs = state.latencyMs === null ? latency : state.latencyMs * 0.75 + latency * 0.25;
         state.failures = 0; state.until = 0;
         if (unusable) throw unusable;
         return value;
@@ -275,6 +288,7 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
         if (cause instanceof ChainReadError && cause.code === 'upstream_timeout') timedOut = true;
         throw cause;
       } finally {
+        if (heavy) state.heavy--;
         cancelAttempt(); controllers.delete(controller); state.probing = false;
         try { this.observer?.(index, ok, performance.now() - start); } catch { /* Telemetry cannot fail a read. */ }
       }
