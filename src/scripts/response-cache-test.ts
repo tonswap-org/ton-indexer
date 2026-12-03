@@ -6,6 +6,7 @@ import { IndexerService } from '../indexerService';
 import { loadOpcodes } from '../utils/opcodes';
 import { AccountState } from '../models';
 import { ChainReadError } from '../data/dataSource';
+import { classifyTransaction } from '../utils/txClassifier';
 
 const config = {
   ...loadConfig(),
@@ -45,7 +46,37 @@ const dummySource: FixtureChainSource = fixtureChainSource({
 
 const service = new IndexerService(config, store, dummySource, opcodes, []);
 
+const testRetainedHistoryInvalidatesCachedPages = async () => {
+  const cappedConfig = { ...config, pageSize: 2, maxPagesPerAddress: 1 };
+  const store = new MemoryStore(cappedConfig);
+  const service = new IndexerService(cappedConfig, store, dummySource, opcodes, []);
+  const address = `0:${'2'.repeat(64)}`;
+  const transaction = (lt: number) => classifyTransaction(address, {
+    lt: String(lt), hash: txHash(lt), prevTransactionLt: String(lt - 1), prevTransactionHash: txHash(lt - 1),
+    utime: lt, success: true, outMessages: [],
+  }, opcodes);
+  const atCursor = (lt: number) => service.getTransactionsByCursor(address, String(lt), txHash(lt));
+
+  store.addTransactions(address, [transaction(3), transaction(2)]);
+  assert.deepEqual((await atCursor(3)).txs.map((tx: { lt: string }) => tx.lt), ['3', '2']);
+  assert.equal((await atCursor(2)).txs.length, 1);
+  store.addTransactions(address, [transaction(4)]);
+  assert.deepEqual((await atCursor(3)).txs.map((tx: { lt: string }) => tx.lt), ['3']);
+  const pastTail = await atCursor(2);
+  assert.deepEqual(pastTail.txs, []);
+  assert.equal(pastTail.total_txs, 2);
+  assert.equal(pastTail.total_pages_min, 1);
+
+  const beforeRestore = await service.getTransactions(address, 1);
+  assert.equal(beforeRestore.txs[0].totalFeesRaw, undefined);
+  const snapshot = structuredClone(store.exportSnapshot());
+  snapshot.entries[0].txs[0].totalFeesRaw = '17';
+  store.importSnapshot(snapshot);
+  assert.equal((await service.getTransactions(address, 1)).txs[0].totalFeesRaw, '17');
+};
+
 const run = async () => {
+  await testRetainedHistoryInvalidatesCachedPages();
   const addr = `0:${'1'.repeat(64)}`;
   let stateHeads = 0;
   let stateReads = 0;

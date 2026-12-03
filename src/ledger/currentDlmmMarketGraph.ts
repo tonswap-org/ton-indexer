@@ -1,13 +1,14 @@
-import type { ChainSource } from '../data/dataSource';
+import type { ChainSource, RawTransaction } from '../data/dataSource';
 import { createJettonWalletReader } from '../data/jettonWallet';
 import type { LedgerService } from './service';
 import type { CurrentDlmmMarketBinding, CurrentDlmmExecutionAnchor } from './currentDlmmMarketTypes';
 import type { CurrentDlmmWallet, CurrentT3TransactionEvidence } from './currentDlmmPhysical';
 import { currentT3ActiveState, verifyCurrentT3Transaction, verifySpotPoolData } from './currentDlmmPhysical';
 import { currentMarketNotice, validateCurrentDlmmMarketBinding, currentMarketEvidenceBytes, CURRENT_MARKET_GRAPH_BYTES } from './currentDlmmMarketProjection';
-import { findTransactionState, type LedgerStateSnapshot } from './archive';
+import { readLedgerTransactionState, type LedgerStateSnapshot } from './archive';
 import { currentT3OriginalBoundary } from './currentT3Proof';
 import { canonicalLedgerHash } from './normalize';
+import { archiveBindingKey } from './publication';
 import { orderShard } from '../orders/evidence';
 import { assertPoolIdentity } from '../runtime/spotOperationEvidence';
 import type { HistoricalRootArchive } from './jettonPrecision';
@@ -21,14 +22,24 @@ export class CurrentDlmmMarketGraphBuilder{
   const cycle={boundary:await this.source.head()},options={at:cycle.boundary},issues=new Set<string>(),dependencies:MarketDependency[]=[],evidence:CurrentT3TransactionEvidence[]=[],wallets:CurrentDlmmWallet[]=[],executionSeqnos=new Map<string,number>(),archives=new Map<string,HistoricalRootArchive>(),anchors=new Map<string,CurrentDlmmExecutionAnchor>(),loaded=new Map<string,MarketNode[]>(),snapshots=new Map<string,Promise<LedgerStateSnapshot|null>>();
   let rowsSeen=0,bytesSeen=0,identityReads=0,discoveryLimited=false;const reserved=new Set<string>();
   const reserve=(account:string)=>{if(reserved.has(account))return true;if(reserved.size>=this.maxAccounts){issues.add('market_related_account_limit');discoveryLimited=true;return false;}reserved.add(account);return true;};
-  const stateAt=(account:string,lt:string,hash:string)=>{const normalized=canonicalLedgerHash(hash),key=`${account}:${lt}:${normalized}`;let result=snapshots.get(key);if(!result){result=(async()=>{const cache=(await this.ledger.store.pool.query('SELECT snapshot FROM ledger_account_states WHERE network=$1 AND account=$2 AND lt=$3 AND hash=$4',[binding.network,account,lt,normalized])).rows[0];if(cache?.snapshot?.seqno>cycle.boundary.seqno&&account===binding.pool)issues.add('market_execution_block_unavailable');if(cache?.snapshot?.state?.sourceMasterchain)return cache.snapshot as LedgerStateSnapshot;const state=await findTransactionState(this.source,account,{lt,hash:normalized},cycle.boundary.seqno);if(state)await this.ledger.store.pool.query('INSERT INTO ledger_account_states(network,account,lt,hash,snapshot) VALUES($1,$2,$3,$4,$5::jsonb) ON CONFLICT DO NOTHING',[binding.network,account,lt,normalized,JSON.stringify(state)]);return state;})();snapshots.set(key,result);}return result;};
+  const stateAt = (account: string, lt: string, hash: string, successor?: RawTransaction) => {
+   const normalized = canonicalLedgerHash(hash), next = lt === '0' ? successor : undefined;
+   const key = archiveBindingKey(account, lt, normalized, next);
+   let result = snapshots.get(key);
+   if (!result) {
+    result = readLedgerTransactionState(this.ledger.store.pool, this.source, binding.network, account,
+      { lt, hash: normalized }, cycle.boundary, { refreshMissingContext: true, successor: next });
+    snapshots.set(key, result);
+   }
+   return result;
+  };
   const load=async(account:string)=>{
    const existing=loaded.get(account);if(existing)return existing;if(!reserve(account))return[];loaded.set(account,[]);
    const refreshed=await this.ledger.refreshDependency(account,cycle);if(!refreshed.atBoundary)issues.add('market_current_boundary_unavailable');if(!refreshed.generation){issues.add('market_related_history_unavailable');return[];}
    const run=(await this.ledger.store.pool.query('SELECT generation,network,account,head_lt::text,head_hash,complete,source_complete,head_observed_at,verified_through FROM ledger_runs WHERE generation=$1',[refreshed.generation])).rows[0];if(!run||run.network!==binding.network||run.account!==account||!run.head_lt||!run.head_hash||!run.head_observed_at){issues.add('market_related_history_unavailable');return[];}
    dependencies.push({account,generation:refreshed.generation,historyComplete:!!(run.complete&&run.source_complete&&refreshed.atBoundary),headLt:run.head_lt,headHash:Buffer.from(canonicalLedgerHash(run.head_hash),'base64').toString('hex'),checkedThrough:new Date(refreshed.atBoundary?cycle.boundary.utime*1000:run.verified_through??run.head_observed_at).toISOString()});
    const rows:MarketNode[]=await this.ledger.store.rawHistory(refreshed.generation);if(rowsSeen+rows.length>this.maxTransactions){issues.add('market_original_history_limit');return[];}rowsSeen+=rows.length;loaded.set(account,rows);
-   for(const node of rows){try{if(node.account!==account||!node.raw.rawBoc||!node.raw.prevTransactionLt||!node.raw.prevTransactionHash)throw Error('original node');node.before=await stateAt(account,node.raw.prevTransactionLt,node.raw.prevTransactionHash);node.after=await stateAt(account,node.raw.lt,node.raw.hash);if(!node.before||!node.after)throw Error('original boundary');const row={account,transactionBoc:node.raw.rawBoc,beforeShardAccountBoc:node.before.state.shardAccountBoc!,afterShardAccountBoc:node.after.state.shardAccountBoc!};const size=currentMarketEvidenceBytes([row],CURRENT_MARKET_GRAPH_BYTES-bytesSeen);bytesSeen+=size;const t=currentT3OriginalBoundary(node as Parameters<typeof currentT3OriginalBoundary>[0],node.before,node.after);evidence.push(row);if(account===binding.pool){executionSeqnos.set(t.hash,node.after.seqno);const state=node.after.state;if(state.sourceMasterchain&&state.anchor&&state.sourceMasterchain.seqno===node.after.seqno&&node.after.seqno<=cycle.boundary.seqno&&state.sourceMasterchain.utime<=cycle.boundary.utime)anchors.set(t.hash,{kind:'configured-source-execution',masterchain:state.sourceMasterchain,shard:state.anchor,afterShardAccountBoc:row.afterShardAccountBoc});}}catch(error){issues.add(error instanceof Error&&error.message.includes('byte bound')?'market_original_byte_limit':'market_original_boundary_unavailable');if(bytesSeen>=CURRENT_MARKET_GRAPH_BYTES||error instanceof Error&&error.message.includes('byte bound'))break;}}
+   for(const node of rows){try{if(node.account!==account||!node.raw.rawBoc||!node.raw.prevTransactionLt||!node.raw.prevTransactionHash)throw Error('original node');node.before=await stateAt(account,node.raw.prevTransactionLt,node.raw.prevTransactionHash,node.raw);node.after=await stateAt(account,node.raw.lt,node.raw.hash);if(account===binding.pool&&!node.after)issues.add('market_execution_block_unavailable');if(!node.before||!node.after)throw Error('original boundary');const row={account,transactionBoc:node.raw.rawBoc,beforeShardAccountBoc:node.before.state.shardAccountBoc!,afterShardAccountBoc:node.after.state.shardAccountBoc!};const size=currentMarketEvidenceBytes([row],CURRENT_MARKET_GRAPH_BYTES-bytesSeen);bytesSeen+=size;const t=currentT3OriginalBoundary(node as Parameters<typeof currentT3OriginalBoundary>[0],node.before,node.after);evidence.push(row);if(account===binding.pool){executionSeqnos.set(t.hash,node.after.seqno);const state=node.after.state;if(state.sourceMasterchain&&state.anchor&&state.sourceMasterchain.seqno===node.after.seqno&&node.after.seqno<=cycle.boundary.seqno&&state.sourceMasterchain.utime<=cycle.boundary.utime)anchors.set(t.hash,{kind:'configured-source-execution',masterchain:state.sourceMasterchain,shard:state.anchor,afterShardAccountBoc:row.afterShardAccountBoc});}}catch(error){issues.add(error instanceof Error&&error.message.includes('byte bound')?'market_original_byte_limit':'market_original_boundary_unavailable');if(bytesSeen>=CURRENT_MARKET_GRAPH_BYTES||error instanceof Error&&error.message.includes('byte bound'))break;}}
    return rows;
   };
   const reader=createJettonWalletReader({source:this.source,tokens:[binding.t3,binding.x].map(t=>({master:t.root,masterCodeHash:t.masterCodeHash,walletCodeHash:t.walletCodeHash}))});

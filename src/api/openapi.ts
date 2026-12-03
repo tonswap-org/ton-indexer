@@ -260,6 +260,8 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
             actions: { type: 'array', items: { type: 'object' } },
             lt: { type: 'string' },
             hash: { type: 'string' },
+            prevTransactionLt: { type: 'string', description: 'Logical time of the previous account transaction, or zero at the start of history.' },
+            prevTransactionHash: { type: 'string', description: 'Base64 hash paired with prevTransactionLt when the transaction carries its predecessor.' },
             inMessage: {
               type: 'object',
               properties: {
@@ -615,6 +617,7 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
       '/api/indexer/v1/accounts/{addr}/txs': {
         get: {
           summary: 'Account transactions',
+          description: 'An inclusive cursor matches a retained transaction by logical time and hash. A missing cursor row returns an empty page with the account history counts.',
           parameters: [
             { $ref: '#/components/parameters/addr' },
             {

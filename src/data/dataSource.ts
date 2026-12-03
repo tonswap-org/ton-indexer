@@ -40,6 +40,7 @@ export type TransactionCursor = {
 };
 
 const MAX_UINT64 = 0xffffffffffffffffn;
+const zeroHash = Buffer.alloc(32);
 
 const parseCanonicalLt = (value: unknown): bigint | null => {
   if (typeof value !== 'string' || !/^(0|[1-9][0-9]*)$/.test(value)) return null;
@@ -67,6 +68,15 @@ const parseHash32 = (value: unknown): Buffer | null => {
 
 const sameHash32 = (left: Buffer, right: Buffer) => left.equals(right);
 
+/** Cursor for the next older page after a linked transaction. Genesis has no predecessor to fetch. */
+export function transactionPredecessorCursor(transaction: RawTransaction): TransactionCursor | null {
+  const lt = parseCanonicalLt(transaction.lt);
+  const previous = parseCanonicalLt(transaction.prevTransactionLt);
+  const hash = parseHash32(transaction.prevTransactionHash);
+  if (lt === null || previous === null || previous === 0n || previous >= lt || !hash || hash.equals(zeroHash)) return null;
+  return { lt: previous.toString(), hash: hash.toString('base64') };
+}
+
 type ParsedLinkedTransaction = {
   lt: bigint;
   hash: Buffer;
@@ -91,7 +101,9 @@ const parseLinkedTransactionPage = (
         transaction.lt <= 0n ||
         transaction.hash === null ||
         transaction.prevLt === null ||
-        transaction.prevHash === null
+        transaction.prevHash === null ||
+        transaction.prevLt >= transaction.lt ||
+        (transaction.prevLt === 0n) !== transaction.prevHash.equals(zeroHash)
     )
   ) {
     return null;
@@ -168,7 +180,7 @@ export const transactionPageReachesHistoryStart = (
   );
   if (!parsed) return false;
   const oldest = parsed[parsed.length - 1];
-  return Boolean(oldest && oldest.prevLt === 0n && oldest.prevHash.equals(Buffer.alloc(32)));
+  return Boolean(oldest && oldest.prevLt === 0n && oldest.prevHash.equals(zeroHash));
 };
 
 export type AccountStateResponse = {
@@ -226,7 +238,7 @@ export class ChainReadError extends Error {
 }
 export interface ChainSource {
   readonly network: Network;
-  head(options?: { signal?: AbortSignal }): Promise<ChainHead>;
+  head(options?: { signal?: AbortSignal; current?: boolean }): Promise<ChainHead>;
   read(calls: import('./freshRead').FreshReadCall[], options?: ReadOptions): Promise<{ head: ChainHead; results: import('./freshRead').FreshReadResult[] }>;
   getConfig(options?: ReadOptions): Promise<{ head: ChainHead; configBoc: string }>;
   getAccountState(address: string, options?: ReadOptions): Promise<AccountStateResponse>;

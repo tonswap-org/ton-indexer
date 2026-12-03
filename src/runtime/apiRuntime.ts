@@ -33,7 +33,12 @@ export function createApiRuntime(deps: RuntimeDeps & { ledger: LedgerRuntime; or
   }
   const metricsCollector = new MetricsCollector();
   const service = new IndexerService(config, store, source, opcodes, bindings.jettonRoots, metricsCollector, poolTracker, { ledgerStatus: () => ledger.status(), diskState: () => disk.state() });
-  const balances = new BalanceService({ reader: createJettonWalletReader({ source, tokens: bindings.jettonRoots }), roots: bindings.jettonRoots, network: config.network });
+  const balances = new BalanceService({
+    head: options => source.head(options),
+    reader: createJettonWalletReader({ source, tokens: bindings.jettonRoots }),
+    roots: bindings.jettonRoots,
+    network: config.network,
+  });
   const streams = new BalanceStreamHub({ service: balances, heads: deps.heads });
   const backfillWorker = new BackfillWorker(config, store, source, opcodes, logger, metricsCollector, poolTracker);
   const blockFollower = new BlockFollower(config, store, source, opcodes, logger, service, poolTracker, deps.heads);

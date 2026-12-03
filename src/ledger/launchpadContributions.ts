@@ -58,7 +58,7 @@ type Identity = {
 };
 async function archiveBoundary(input: ProjectionInput, node: Node, codeHash: string) {
   requireEvidence(ok(node) && node.raw.prevTransactionLt && node.raw.prevTransactionHash && node.raw.prevTransactionLt !== '0', 'launchpad_state_unavailable');
-  const before = await input.stateAt(node.account, node.raw.prevTransactionLt, node.raw.prevTransactionHash), after = await input.stateAt(node.account, node.raw.lt, node.raw.hash);
+  const before = await input.stateAt(node.account, node.raw.prevTransactionLt, node.raw.prevTransactionHash, node.raw), after = await input.stateAt(node.account, node.raw.lt, node.raw.hash);
   for (const [snapshot, lt, hash] of [[before, node.raw.prevTransactionLt, node.raw.prevTransactionHash], [after, node.raw.lt, node.raw.hash]] as const)
     requireEvidence(snapshot?.state.dataBoc && snapshot.state.codeBoc && snapshot.state.accountState === 'active' && snapshot.state.lastTxLt === lt &&
       snapshot.state.lastTxHash && canonicalLedgerHash(snapshot.state.lastTxHash) === canonicalLedgerHash(hash) &&

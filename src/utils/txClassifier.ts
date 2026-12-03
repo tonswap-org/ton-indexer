@@ -29,11 +29,6 @@ const pickPool = (message?: MessageSummary): string | undefined => {
   return message?.destination ?? message?.source;
 };
 
-const parseAmount = (value?: string): string | undefined => {
-  if (!value) return undefined;
-  return value;
-};
-
 const toFriendlyAddress = (addr?: unknown): string | undefined => {
   if (!addr || !Address.isAddress(addr)) return undefined;
   return addr.toString({ urlSafe: true, bounceable: true });
@@ -47,6 +42,21 @@ const addressesEqual = (left?: string, right?: string): boolean => {
     return left === right;
   }
 };
+
+const V5_AUTH_SIGNED_EXTERNAL = 0x7369676e;
+
+function isV5ExternalRequest(address: string, input?: MessageSummary): boolean {
+  return input?.op === V5_AUTH_SIGNED_EXTERNAL &&
+    input.source === undefined && input.value === undefined && addressesEqual(input.destination, address);
+}
+
+function isNativePaymentOutput(address: string, msg: MessageSummary): boolean {
+  return !msg.op && !msg.bounced && msg.value !== undefined && !!msg.destination && addressesEqual(msg.source, address);
+}
+
+function isV5NativePayment(address: string, input: MessageSummary | undefined, outputs: MessageSummary[]): boolean {
+  return isV5ExternalRequest(address, input) && outputs.length > 0 && outputs.every(msg => isNativePaymentOutput(address, msg));
+}
 
 type DecodedJettonTransfer = {
   queryId: bigint;
@@ -457,12 +467,13 @@ export const classifyTransaction = (
   const outMsgs = tx.outMessages ?? [];
 
   const allMsgs = [inMsg, ...outMsgs].filter((m): m is MessageSummary => Boolean(m));
-  const jettonTransfers = allMsgs
-    .map((msg) => ({ msg, decoded: decodeJettonTransfer(msg.body) }))
-    .filter((t): t is { msg: MessageSummary; decoded: DecodedJettonTransfer } => Boolean(t.decoded));
-  const jettonNotifies = allMsgs
-    .map((msg) => ({ msg, decoded: decodeJettonNotification(msg.body) }))
-    .filter((t): t is { msg: MessageSummary; decoded: DecodedJettonNotification } => Boolean(t.decoded));
+  const decodedMessages = allMsgs.map(msg => ({
+    msg, transfer: decodeJettonTransfer(msg.body), notice: decodeJettonNotification(msg.body),
+    isJetton: opMatches(msg, opcodes.jettonTransfer) || opMatches(msg, opcodes.jettonNotify),
+  }));
+  const jettonTransfers = decodedMessages.flatMap(({ msg, transfer }) => transfer ? [{ msg, decoded: transfer }] : []);
+  const jettonNotifies = decodedMessages.flatMap(({ msg, notice }) => notice ? [{ msg, decoded: notice }] : []);
+  const hasJetton = decodedMessages.some(row => row.isJetton);
 
   const swapViaTransfer = jettonTransfers.find(
     (t) => t.decoded.forwardOp !== undefined && opcodes.swap.has(t.decoded.forwardOp)
@@ -489,11 +500,9 @@ export const classifyTransaction = (
     kind = 'lp_deposit';
   } else if (opMatches(inMsg, opcodes.lpWithdraw) || outMsgs.some((m) => opMatches(m, opcodes.lpWithdraw))) {
     kind = 'lp_withdraw';
-  } else if (
-    opMatches(inMsg, opcodes.jettonTransfer) ||
-    opMatches(inMsg, opcodes.jettonNotify) ||
-    outMsgs.some((m) => opMatches(m, opcodes.jettonTransfer) || opMatches(m, opcodes.jettonNotify))
-  ) {
+  } else if (hasJetton) {
+    kind = 'transfer';
+  } else if (isV5NativePayment(address, inMsg, outMsgs)) {
     kind = 'transfer';
   } else if (inMsg?.op || outMsgs.some((m) => m.op)) {
     kind = 'contract_call';
@@ -665,35 +674,32 @@ export const classifyTransaction = (
     });
     detail = { kind: 'lp', amountA: lp?.amountA, amountB: lp?.amountB };
   } else if (kind === 'transfer') {
-    const jettonMsg = [inMsg, ...outMsgs].find(
-      (msg) =>
-        msg &&
-        (opMatches(msg, opcodes.jettonTransfer) || opMatches(msg, opcodes.jettonNotify))
-    );
-    const jettonTransfer = decodeJettonTransfer(jettonMsg?.body);
-    const jettonNotify = decodeJettonNotification(jettonMsg?.body);
-    const amount =
-      jettonTransfer?.amount ??
-      jettonNotify?.amount ??
-      parseAmount(inMsg?.value ?? outMsgs[0]?.value);
-    const isJetton =
-      opMatches(inMsg, opcodes.jettonTransfer) ||
-      opMatches(inMsg, opcodes.jettonNotify) ||
-      outMsgs.some((m) => opMatches(m, opcodes.jettonTransfer) || opMatches(m, opcodes.jettonNotify));
-    const asset = isJetton
-      ? ({ kind: 'jetton', master: 'unknown' } as const)
-      : ({ kind: 'ton' } as const);
-    const toAddress = jettonTransfer?.destination ?? inMsg?.destination ?? outMsgs[0]?.destination;
-    const fromAddress = jettonNotify?.sender ?? inMsg?.source ?? outMsgs[0]?.source;
-    actions.push({
-      kind: 'transfer',
-      asset,
-      amount: amount ?? '0',
-      from: fromAddress,
-      to: toAddress,
-      source: addressesEqual(toAddress, address) ? 'in' : 'out',
-    });
-    detail = { kind: 'transfer', asset: isJetton ? 'jetton' : 'ton', amount };
+    const walletRequest = isV5ExternalRequest(address, inMsg);
+    let tokenLegs = 0;
+    let nativeLegs = 0;
+    for (const { msg, transfer, notice, isJetton } of decodedMessages) {
+      if (isJetton) {
+        tokenLegs++;
+        const amount = transfer?.amount ?? notice?.amount;
+        if (amount === undefined) continue;
+        const to = transfer?.destination ?? msg.destination;
+        actions.push({
+          kind: 'transfer',
+          asset: { kind: 'jetton', master: 'unknown' },
+          amount, from: notice?.sender ?? msg.source, to,
+          source: msg === inMsg && addressesEqual(to, address) ? 'in' : 'out',
+        });
+      } else if (msg.value !== undefined && (!hasJetton || (walletRequest && isNativePaymentOutput(address, msg)))) {
+        nativeLegs++;
+        actions.push({
+          kind: 'transfer', asset: { kind: 'ton' }, amount: msg.value,
+          from: msg.source, to: msg.destination, source: msg === inMsg ? 'in' : 'out',
+        });
+      }
+    }
+    const only = tokenLegs + nativeLegs === 1 ? actions[0] : undefined;
+    const asset = tokenLegs === 0 ? 'ton' : nativeLegs === 0 ? 'jetton' : undefined;
+    detail = { kind: 'transfer', asset, amount: only?.kind === 'transfer' ? only.amount : undefined };
   } else if (kind === 'contract_call') {
     const message = inMsg?.source && inMsg.op ? inMsg : outMsgs.find((entry) => entry.op) ?? inMsg;
     detail = { kind: 'contract_call', contract: message?.destination, op: message?.op };
@@ -733,3 +739,28 @@ export const classifyTransaction = (
     ui,
   };
 };
+
+/** Refresh built-in transfer summaries when a snapshot still carries their original messages. */
+export function refreshStoredTransfer(tx: IndexedTx, opcodes: OpcodeSets): void {
+  const detail = tx.ui.detail;
+  if (tx.actions.length > 1) return;
+  const first = tx.actions[0];
+  if (tx.kind === 'contract_call') {
+    if (detail?.kind !== 'contract_call' || first?.kind !== 'contract_call' ||
+      !isV5NativePayment(tx.address, tx.inMessage, tx.outMessages)) return;
+  } else {
+    if (tx.kind !== 'transfer' || detail?.kind !== 'transfer') return;
+    const asset = first?.kind === 'transfer' ? first.asset : undefined;
+    const native = detail.asset === 'ton' && asset?.kind === 'ton';
+    const genericJetton = detail.asset === 'jetton' && ((!first && detail.amount === undefined) ||
+      (asset?.kind === 'jetton' && asset.master === 'unknown' && asset.symbol === undefined &&
+       asset.decimals === undefined && asset.wallet === undefined));
+    if (!native && !genericJetton) return;
+  }
+  const current = classifyTransaction(tx.address, tx, opcodes);
+  if (current.ui.detail.kind !== 'transfer') return;
+  if (detail?.kind === 'transfer' && current.ui.detail.asset !== undefined && current.ui.detail.asset !== detail.asset) return;
+  tx.kind = current.kind;
+  tx.actions = current.actions;
+  tx.ui = { ...tx.ui, kind: current.kind, actions: current.actions, txType: current.ui.txType, detail: current.ui.detail };
+}

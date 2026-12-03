@@ -166,7 +166,7 @@ export async function projectCurrentProtocolObservations(
         if (++boundaries > 64 || !n.raw.rawBoc || !n.raw.prevTransactionLt || !n.raw.prevTransactionHash
           || !chainCoversTransaction(input.chains.get(n.account), n.raw)) return null;
         try {
-          const before = await input.stateAt(n.account, n.raw.prevTransactionLt, n.raw.prevTransactionHash),
+          const before = await input.stateAt(n.account, n.raw.prevTransactionLt, n.raw.prevTransactionHash, n.raw),
             after = await input.stateAt(n.account, n.raw.lt, n.raw.hash);
           if (!before || !after) return null;
           return { account: n.account, ...currentT3OriginalBoundary(n, before, after) };

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { mock } from 'node:test';
 import { Address, beginCell, type Cell, type TupleItem } from '@ton/core';
 import { BalanceService } from '../balances/balanceService';
 import { createJettonWalletReader } from '../data/jettonWallet';
@@ -11,7 +12,8 @@ const roots = ['T3','USDC','USDT'].map((symbol,index)=>({master:`0:${String(inde
 const walletCode = beginCell().storeUint(0xaabb,16).endCell(), rootCode=beginCell().storeUint(0xccdd,16).endCell();
 const boc = (cell:Cell)=>cell.toBoc().toString('base64');
 const addresses = roots.map((_, index)=>`0:${String(index+5).repeat(64)}`);
-const head = fixtureHead(100,1_700_000_100), next = fixtureHead(101,1_700_000_101);
+const blockTime = Math.floor(Date.now() / 1000);
+const head = fixtureHead(100, blockTime), next = fixtureHead(101, blockTime + 1);
 let unavailable=true, nativeFailure=false, batches=0, getters=0;
 const pinned=(options?:ReadOptions)=>{assert(options?.at);assert(options.signal);return options.at;};
 const state=async(address:string,options?:ReadOptions):Promise<AccountStateResponse>=>{
@@ -37,7 +39,7 @@ const source=fakeChainSource({head:async()=>head,getAccountState:state,
   }))};}});
 async function main(){
   const reader=createJettonWalletReader({source,tokens:roots.map(root=>({...root,masterCodeHash:rootCode.hash().toString('hex'),walletCodeHash:walletCode.hash().toString('hex')}))});
-  const service=new BalanceService({reader,roots,network:'testnet'});
+  const service=new BalanceService({head: async () => head, reader,roots,network:'testnet'});
   const first=await service.read(owner.toString(),{at:head});
   assert.deepEqual(first,{address:owner.toRawString(),network:'testnet',head_seqno:100,head_utime:head.utime,complete:false,assets:[
     {kind:'native',symbol:'GRAM',status:'ok',balance_raw:'5011771086',decimals:9},
@@ -54,7 +56,7 @@ async function main(){
   const cancelled=new AbortController();cancelled.abort(new DOMException('timeout','TimeoutError'));
   await assert.rejects(service.read(owner.toRawString(),{at:head,signal:cancelled.signal}),error=>error instanceof ChainReadError&&error.code==='upstream_timeout');
   let release!:()=>void, calls=0, signal:AbortSignal|undefined;
-  const sharing=new BalanceService({roots,network:'testnet',reader:{wallets:async(...args)=>{calls++;signal=args[2]?.signal;
+  const sharing=new BalanceService({head: async () => head, roots,network:'testnet',reader:{wallets:async(...args)=>{calls++;signal=args[2]?.signal;
     await new Promise<void>(resolve=>{release=resolve;});return reader.wallets(...args);}}});
   const one=new AbortController(),two=new AbortController();
   const rejected=sharing.read(owner.toRawString(),{at:head,signal:one.signal});const held=sharing.read(owner.toRawString(),{at:head,signal:two.signal});
@@ -64,8 +66,65 @@ async function main(){
   const last=new AbortController();const abandoned=sharing.read(owner.toRawString(),{at:head,signal:last.signal});await Promise.resolve();
   last.abort();await assert.rejects(abandoned);assert(signal!.aborted);
   const retry=sharing.read(owner.toRawString(),{at:head});await Promise.resolve();release();assert((await retry).complete);assert.equal(calls,3,'last abort removes a stalled flight');
+  let currentHead = head;
+  const scanned: number[] = [];
+  let scanStarted!: () => void;
+  let releaseFirst!: () => void;
+  const started = new Promise<void>(resolve => { scanStarted = resolve; });
+  const gate = new Promise<void>(resolve => { releaseFirst = resolve; });
+  const changing = new BalanceService({
+    roots: [], network: 'testnet', head: async options => { assert.equal(options?.current, true); return currentHead; },
+    reader: { async wallets(_roots, _owner, options) {
+      const observed = options?.at ?? currentHead;
+      scanned.push(observed.seqno);
+      if (observed === head) { scanStarted(); await gate; }
+      return { head: observed, owner: { balance: String(observed.seqno) }, rows: [] };
+    } },
+  });
+  const earlier = changing.read(owner.toRawString());
+  await started;
+  currentHead = next;
+  const later = changing.read(owner.toString());
+  releaseFirst();
+  assert.equal((await earlier).head_seqno, head.seqno);
+  assert.equal((await later).head_seqno, next.seqno);
+  assert.deepEqual(scanned, [head.seqno, next.seqno]);
+  currentHead = fixtureHead(101, blockTime - 60);
+  await assert.rejects(changing.read(owner.toString()), /Fresh chain read unavailable/);
+  assert.deepEqual(scanned, [head.seqno, next.seqno]);
+  assert.equal((await changing.read(owner.toString(), { at: currentHead })).head_utime, blockTime - 60);
+
+
+  const clock = mock.method(Date, 'now', () => blockTime * 1000);
+  try {
+    const aging = new BalanceService({
+      roots: [], network: 'testnet', head: async () => head,
+      reader: { async wallets() {
+        clock.mock.mockImplementation(() => (blockTime + 31) * 1000);
+        return { head, owner: { balance: '1' }, rows: [] };
+      } },
+    });
+    await assert.rejects(aging.read(owner.toRawString()), /Fresh chain read unavailable/);
+    assert.equal((await aging.read(owner.toRawString(), { at: head })).head_seqno, head.seqno);
+  } finally {
+    clock.mock.restore();
+  }
+
+  const stop = new AbortController();
+  let finishHead!: (at: typeof head) => void;
+  let scansAfterCancellation = 0;
+  const delayed = new BalanceService({
+    roots: [], network: 'testnet', head: () => new Promise(resolve => { finishHead = resolve; }),
+    reader: { async wallets() { scansAfterCancellation++; return { head, owner: { balance: '1' }, rows: [] }; } },
+  });
+  const stopped = delayed.read(owner.toRawString(), { signal: stop.signal });
+  stop.abort(new DOMException('cancelled', 'AbortError'));
+  await assert.rejects(stopped, (error: unknown) => error instanceof ChainReadError && error.code === 'upstream_unavailable');
+  finishHead(head);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(scansAfterCancellation, 0);
   let wrong=false;
-  const strict=new BalanceService({roots,network:'testnet',reader:{wallets:async()=>({head:wrong?next:head,owner:{balance:'1'},rows:[]})}});
+  const strict=new BalanceService({head: async () => head, roots,network:'testnet',reader:{wallets:async()=>({head:wrong?next:head,owner:{balance:'1'},rows:[]})}});
   const missing=await strict.read(owner.toRawString(),{at:head});assert.equal(missing.assets.length,4);assert.equal(missing.complete,false);
   assert(missing.assets.slice(1).every(row=>row.status==='unavailable'&&row.balance_raw===null));
   wrong=true;await assert.rejects(strict.read(owner.toRawString(),{at:head}),ChainReadError);

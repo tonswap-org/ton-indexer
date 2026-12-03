@@ -9,7 +9,7 @@ import { resolve } from 'node:path';
 import { Address, beginCell, Cell } from '@ton/core';
 import type { Network } from '../models';
 import type { LedgerEvidenceRef } from './types';
-import type { LedgerSqlPool } from './store';
+import { releaseLedgerLock, type LedgerSqlPool } from './store';
 import type { DlmmMarketBinding, MarketBoundaryEvidence, MarketDependency, MarketObservation, MarketCandidate, MarketProjection, MarketSettlementEvidence } from './marketTypes';
 
 export class MarketCursorError extends Error {}
@@ -266,7 +266,7 @@ export class PostgresMarketStore<P extends StoredMarketProjection = MarketProjec
   async initialize() {
     const client=await this.pool.connect();
     try { await client.query("SELECT pg_advisory_lock(hashtextextended('tonswap:ledger:schema',0))"); await client.query(readFileSync(resolve(__dirname,'../../sql/ledger.sql'),'utf8')); }
-    finally { try { await client.query("SELECT pg_advisory_unlock(hashtextextended('tonswap:ledger:schema',0))"); } finally { client.release?.(); } }
+    finally { await releaseLedgerLock(client, 'tonswap:ledger:schema'); }
   }
   async current(network: Network,pool: string): Promise<MarketGeneration|null> {
     queryContext(network,pool,{});

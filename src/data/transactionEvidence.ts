@@ -1,3 +1,4 @@
+import { hasEmptyAccountHistory } from './accountState';
 import { Address, Cell, Message, beginCell, loadTransaction, storeStateInit } from '@ton/core';
 import {
   RawMessage, RawTransaction, RawTransactionStatus, ChainSource, TransactionCursor,
@@ -215,12 +216,10 @@ export const readOriginalTransactionEvidence = async (
     cursor = canonicalCursor(requestedCursor.lt, requestedCursor.hash);
   } else {
     const state = await source.getAccountState(rawAddress, options);
-    if (state.lastTxLt === undefined && state.lastTxHash === undefined) {
-      if (state.accountState !== 'uninitialized') throw new Error('Existing account transaction evidence anchor is missing.');
-      return [];
+    if (hasEmptyAccountHistory(state)) return [];
+    if (!state.lastTxLt || state.lastTxLt === '0' || !state.lastTxHash) {
+      throw new Error('Account transaction evidence anchor is missing or inconsistent.');
     }
-    if (state.lastTxLt === '0' && state.lastTxHash && Buffer.from(state.lastTxHash, 'base64').equals(Buffer.alloc(32))) return [];
-    if (!state.lastTxLt || !state.lastTxHash) throw new Error('Account transaction evidence anchor is incomplete.');
     cursor = canonicalCursor(state.lastTxLt, state.lastTxHash);
   }
   const result: RawTransaction[] = [];

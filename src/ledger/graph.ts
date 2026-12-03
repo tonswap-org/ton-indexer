@@ -58,7 +58,7 @@ import {
   unresolvedLaunchpadForward,
   tokenWire,
 } from "./wire";
-import { findTransactionState, type LedgerStateSnapshot } from "./archive";
+import { readLedgerTransactionState } from "./archive";
 const addr = (value?: string) => {
   try {
     return value ? canonicalLedgerAddress(value) : null;
@@ -588,20 +588,14 @@ export class LedgerGraphBuilder {
       }catch{issues.add('t3_hub_identity_or_reserve_unresolved');}
     }
     const archiveFailures = new Set<string>();
-    const stateAt: ProjectionInput["stateAt"] = async (account, lt, hash) => {
+    const stateAt: ProjectionInput["stateAt"] = async (account, lt, hash, successor) => {
       const canonicalHash = canonicalLedgerHash(hash);
-      const key = archiveBindingKey(account, lt, canonicalHash);
+      const next = lt === '0' ? successor : undefined;
+      const key = archiveBindingKey(account, lt, canonicalHash, next);
       bindings[key] = false;
       try {
-        const existing = (await this.store.pool.query(
-          "SELECT snapshot FROM ledger_account_states WHERE network=$1 AND account=$2 AND lt=$3 AND hash=$4",
-          [this.network, account, lt, canonicalHash])).rows[0];
-        const snapshot = existing && existing.snapshot.seqno <= cycle.boundary.seqno
-          ? existing.snapshot as LedgerStateSnapshot
-          : await findTransactionState(this.source, account, { lt, hash: canonicalHash }, cycle.boundary.seqno, { signal: cycle.signal });
-        if (snapshot && !existing) await this.store.pool.query(
-          `INSERT INTO ledger_account_states(network,account,lt,hash,snapshot) VALUES($1,$2,$3,$4,$5::jsonb) ON CONFLICT DO NOTHING`,
-          [this.network, account, lt, canonicalHash, JSON.stringify(snapshot)]);
+        const snapshot = await readLedgerTransactionState(this.store.pool, this.source, this.network, account,
+          { lt, hash: canonicalHash }, cycle.boundary, { signal: cycle.signal, successor: next });
         if (!snapshot) archiveFailures.add(key);
         // A decoder may already have caught one failed lookup. A later success
         // in this cycle cannot erase that lost input and permit degradation.
@@ -624,7 +618,7 @@ export class LedgerGraphBuilder {
           const chain=chains.get(account);if(!chain?.historyComplete||!chain.atBoundary)throw Error('Complete frozen history unavailable');
           return Promise.all(chain.transactions.map(async raw=>{
             if(!raw.rawBoc||!raw.prevTransactionLt||!raw.prevTransactionHash)throw Error('Frozen original unavailable');
-            const before=await stateAt(account,raw.prevTransactionLt,raw.prevTransactionHash),after=await stateAt(account,raw.lt,raw.hash);
+            const before=await stateAt(account,raw.prevTransactionLt,raw.prevTransactionHash,raw),after=await stateAt(account,raw.lt,raw.hash);
             if(!before?.state.shardAccountBoc||!after?.state.shardAccountBoc)throw Error('Frozen boundary unavailable');
             return {evidence:{account,transactionBoc:raw.rawBoc,beforeShardAccountBoc:before.state.shardAccountBoc,afterShardAccountBoc:after.state.shardAccountBoc}};
           }));
@@ -748,7 +742,7 @@ export class LedgerGraphBuilder {
               if(account===owner&&!raw.outMessages.some(m=>!m.bounced&&addr(m.destination)===orderFactory.address&&opcode(m)===0x4f435254))continue;
               if(originals.length>=10000)throw Error('Order original history bound');
               if(!raw.rawBoc||!raw.prevTransactionLt||!raw.prevTransactionHash)throw Error('Original order transaction unavailable');
-              const before=await stateAt(account,raw.prevTransactionLt,raw.prevTransactionHash),after=await stateAt(account,raw.lt,raw.hash);
+              const before=await stateAt(account,raw.prevTransactionLt,raw.prevTransactionHash,raw),after=await stateAt(account,raw.lt,raw.hash);
               if(!before?.state.shardAccountBoc||!after?.state.shardAccountBoc)throw Error('Original order boundary unavailable');
               originals.push({account,transactionBoc:raw.rawBoc,beforeShardAccountBoc:before.state.shardAccountBoc,afterShardAccountBoc:after.state.shardAccountBoc});
             }

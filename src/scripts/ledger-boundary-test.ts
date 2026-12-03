@@ -31,6 +31,20 @@ async function main() {
     assert(h.controls.graphBuilds > counters.builds, 'under-lock revalidation preserves pending retry work');
     const pinned = await h.store.page('localnet', h.owner, { generation: first.coverage.generation! });
     assert.equal(pinned.coverage.checkedAt, first.coverage.checkedAt); assert.equal(pinned.coverage.boundary?.seqno, 100);
+    const lastCheck = (await h.store.ownerCheck('localnet', h.owner))!;
+    for (const seqno of [97, 98]) {
+      h.controls.seqno = seqno;
+      h.controls.utime -= 10;
+      assert.equal((await h.service.runOwnerCycle(h.owner)).errorCode, 'boundary_behind');
+      const stale = await h.page();
+      assert.equal(stale.coverage.generation, first.coverage.generation);
+      assert.deepEqual(stale.coverage.boundary, lastCheck.boundary, 'a failed check cannot rewind the published coverage boundary');
+    }
+    h.controls.seqno = 102;
+    h.controls.utime = lastCheck.boundary.utime + 1;
+    const fresh = await h.service.runOwnerCycle(h.owner);
+    assert.equal(fresh.retry, false);
+    assert.equal((await h.page()).coverage.boundary?.seqno, 102);
   } finally { await h.close(); }
   console.log('one pinned boundary, one-batch quiet check, zero projection/generation writes and under-lock retry revalidation passed');
 }

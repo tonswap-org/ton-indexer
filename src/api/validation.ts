@@ -32,5 +32,6 @@ export const isValidHashBase64 = (value: string): boolean => {
 };
 
 export const isValidLt = (value: string): boolean => {
-  return /^\d+$/.test(value);
+  const digits = value.replace(/^0+(?=\d)/, '');
+  return /^\d{1,20}$/.test(digits) && BigInt(digits) <= 0xffffffffffffffffn;
 };

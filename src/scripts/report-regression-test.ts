@@ -11,12 +11,13 @@ import { IndexerService } from '../indexerService';
 import { MemoryStore } from '../store/memoryStore';
 
 import { loadOpcodes } from '../utils/opcodes';
+import { classifyTransaction } from '../utils/txClassifier';
 import { BalanceService } from '../balances/balanceService';
 import { fixtureHead } from './support/chainFixture';
 import { ChainReadError } from '../data/dataSource';
 
 const owner = `0:${'1'.repeat(64)}`, root = `0:${'2'.repeat(64)}`, wallet = `0:${'3'.repeat(64)}`;
-const config = { ...loadConfig(), network: 'testnet' as const, adminToken: 'report-test-token' };
+const config = { ...loadConfig(), network: 'testnet' as const, pageSize: 1, adminToken: 'report-test-token' };
 const source: FixtureChainSource = fixtureChainSource({
   network: 'testnet', async head() { return { seqno: 1 }; },
   async getAccountState() { return { balance: '2000000000', accountState: 'uninitialized' as const }; },
@@ -26,16 +27,17 @@ const source: FixtureChainSource = fixtureChainSource({
 });
 
 async function main() {
+  const balanceHead = fixtureHead(1, Math.floor(Date.now() / 1000));
   let walletReads = 0;
   const reader = { async wallets(roots: readonly string[], requestedOwner: string) {
     walletReads++;
     assert.deepEqual(roots, [root]); assert.equal(requestedOwner, owner);
-    return { head: fixtureHead(), owner: { balance: '2000000000' },
+    return { head: balanceHead, owner: { balance: '2000000000' },
       rows: [{root, wallet, status: 'ok' as const, lastTxLt: '1', lastTxHash: '1'.repeat(64), balanceRaw: '1000000000000'}] };
   } };
   const roots = [{ master: root, symbol: 'USDT', decimals: 9 }];
-  const balances = new BalanceService({ reader, roots, network: 'testnet' });
-  assert.throws(() => new BalanceService({ reader, roots: [...roots, {...roots[0]!, master: Address.parse(root).toString()}], network: 'testnet' }), /Invalid release balance roots/);
+  const balances = new BalanceService({ head: async () => balanceHead, reader, roots, network: 'testnet' });
+  assert.throws(() => new BalanceService({ head: async () => balanceHead, reader, roots: [...roots, {...roots[0]!, master: Address.parse(root).toString()}], network: 'testnet' }), /Invalid release balance roots/);
   const reads = await Promise.all(Array.from({ length: 20 }, (_, index) => balances.read(index % 2 ? owner : Address.parse(owner).toString())));
   assert.equal(walletReads, 1);
   for (const read of reads) {
@@ -48,7 +50,9 @@ async function main() {
     assert.equal(read.assets[1]!.decimals, 9, 'USDT symbol must not override release precision');
     assert.equal('balance' in read.assets[1]!, false, 'Only atomic amounts are exposed');
   }
-  const service = new IndexerService(config, new MemoryStore(config), source, loadOpcodes(), []);
+  const store = new MemoryStore(config);
+  const opcodes = loadOpcodes();
+  const service = new IndexerService(config, store, source, opcodes, []);
   const app = fastify();
   registerRoutes(app, config, service, { getMetrics: () => ({ secret: 'operational' }), getPrometheus: () => 'metric 1\n' } as any, undefined, undefined, undefined, undefined, runtimeMetadataFixture(config.network), { balances });
   await app.ready();
@@ -65,6 +69,40 @@ async function main() {
     for (const query of ['limit=0', 'limit=-1', 'limit=100000', 'limit=10', 'cursor=AAAA', 'page=0', 'cursor_hash=', 'cursor_lt=1&cursor_hash=', 'page=2&cursor_lt=1&cursor_hash=AAAA']) {
       assert.equal((await app.inject({ url: `/api/indexer/v1/accounts/${owner}/txs?${query}` })).statusCode, 400, query);
     }
+    const hashes = [0, 1, 251].map(byte => Buffer.alloc(32, byte));
+    store.addTransactions(owner, [2, 1].map(lt => classifyTransaction(owner, {
+      lt: String(lt), hash: hashes[lt].toString('base64'), utime: lt, success: true, outMessages: [],
+      prevTransactionLt: String(lt - 1), prevTransactionHash: hashes[lt - 1].toString('base64'),
+    }, opcodes)));
+    const historyPath = `/api/indexer/v1/accounts/${owner}/txs`;
+    const firstPage = (await app.inject({ url: historyPath })).json();
+    assert.equal(firstPage.txs.length, 1);
+    const [first] = firstPage.txs;
+    assert.equal(first.prevTransactionLt, '1');
+    assert.equal(first.prevTransactionHash, hashes[1].toString('base64'));
+    const next = new URLSearchParams({ cursor_lt: first.prevTransactionLt, cursor_hash: first.prevTransactionHash });
+    const olderPage = (await app.inject({ url: `${historyPath}?${next}` })).json();
+    assert.equal(olderPage.txs.length, 1);
+    assert.equal(olderPage.txs[0].lt, '1');
+    assert.equal(olderPage.txs[0].prevTransactionLt, '0');
+    assert.equal(olderPage.txs[0].prevTransactionHash, hashes[0].toString('base64'));
+    for (const lt of [1, 2]) {
+      for (const encoding of ['base64', 'base64url'] as const) {
+        const query = new URLSearchParams({ cursor_lt: String(lt), cursor_hash: hashes[lt].toString(encoding) });
+        const page = await app.inject({ url: `/api/indexer/v1/accounts/${owner}/txs?${query}` });
+        assert.equal(page.statusCode, 200);
+        assert.equal(page.json().txs[0]?.lt, String(lt), `the ${encoding} cursor includes its transaction`);
+      }
+    }
+    for (const [lt, hash] of [['2', hashes[1]], ['3', hashes[2]]] as const) {
+      const query = new URLSearchParams({ cursor_lt: lt, cursor_hash: hash.toString('base64') });
+      const missing = await app.inject({ url: `${historyPath}?${query}` });
+      assert.equal(missing.statusCode, 200);
+      assert.deepEqual(missing.json().txs, [], 'a missing transaction cannot select another row');
+      assert.equal(missing.json().total_txs, 2);
+    }
+    const overflow = new URLSearchParams({ cursor_lt: (1n << 64n).toString(), cursor_hash: hashes[2].toString('base64') });
+    assert.equal((await app.inject({ url: `${historyPath}?${overflow}` })).statusCode, 400);
     assert.equal((await app.inject({ url: `/api/indexer/v1/accounts/${owner}/balances` })).statusCode, 200);
   } finally { await app.close(); }
 

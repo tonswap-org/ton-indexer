@@ -952,6 +952,14 @@ delivery, writer backing or an economically funded Cover product.
 
 The sole source is the configured `ton-lite-client` pool. Current reads and durable historical proofs share its network authentication but have separate evidence requirements. Activity classification extracts intent from message opcodes and optional query metadata; classifier hints do not prove settlement. Candles include only confirmed DLMM swaps with decoded actual outputs, exact canonical market metadata and source transaction IDs. Minimum output never substitutes for received output.
 
+Native payment activity records the amount, endpoints and direction of each internal
+message. A V5 signed external request that sends only plain native payments appears
+as a transfer. A batch exposes each payment in `actions` and omits the single
+summary amount. Batched jetton requests retain each decoded amount and recipient
+in message order. An unreadable request leaves later decoded requests visible.
+V5 batches can also include a separate GRAM payment alongside their jetton requests.
+Run `npm run test:report` to check transfer classification.
+
 ### Swap `queryId` Metadata (Optional)
 - Backward compatible formats:
   - `0xd1` (v1): mode + twap slice/total + timestamp/nonce.
@@ -1484,6 +1492,9 @@ table are independent of unfinished all-history runs. The owner, owner T3 wallet
 qualified engine and engine T3 wallet share one masterchain boundary at or after
 `to_utime`. Each linked chain is verified to its lower-bound witness. Raw
 head-to-boundary evidence and the perps projection are immutable after completion.
+Fresh range requests use the decoder that checks archived transaction states against
+the captured masterchain head. An existing pagination cursor continues to read
+the generation that issued it, including generations published before this check.
 Existing exact historical state, economic conservation and payout checks apply.
 
 Wallet identity uses these same captured accounts: the qualified engine's wallet
@@ -1562,7 +1573,26 @@ source failure returns HTTP 503 with `balance_unavailable`, and the next request
 
 `/txs` accepts only `page` or the paired `cursor_lt`/`cursor_hash`; unknown parameters
 (including `limit` and opaque `cursor`) and mixed pagination modes return 400. The
-page size is configured by the service. `/swaps` exposes `minimumReceiveAmount`
+page size is configured by the service. Trimming or replacing an account's retained
+history invalidates cached responses for both page and cursor requests. Run
+`npx tsx src/scripts/response-cache-test.ts` for eviction and snapshot restoration. Run
+`npx tsx src/scripts/history-integrity-test.ts` to check backfill and watchlist updates
+with one-transaction source pages and empty accounts. An uninitialized account with a
+zero logical time and zero transaction hash has complete, empty history. Cursors
+are inclusive and match both logical time and hash. A cursor that is missing
+from retained history returns an empty page with the account's counts and
+history completeness. A row with a known predecessor
+exposes `prevTransactionLt` and `prevTransactionHash` for fetching the next
+transaction even with a page size of one. A zero pair marks the history start.
+Background polling preserves the order in which wallets were last requested and
+skips accounts evicted during a poll. Snapshot restoration checks account
+history against the same predecessor rules used for live pages. Run
+`npx tsx src/scripts/memory-store-integrity-test.ts` to check both cache order
+and restored history.
+Cursor hashes accept padded or unpadded standard and URL-safe Base64. Run `npm run test:report` for
+the HTTP pagination checks.
+
+`/swaps` exposes `minimumReceiveAmount`
 separately and never fills `receiveAmount` from a slippage bound or outgoing transfer request.
 When durable storage is configured, `/swaps` enriches exact received amounts from
 confirmed canonical owner-ledger DLMM credits, with `receipt.ledgerEventId`,

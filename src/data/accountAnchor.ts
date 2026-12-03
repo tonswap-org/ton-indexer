@@ -12,6 +12,14 @@ const asId = (block: Block): TonBlockIdExt => {
 };
 const equal = (left: TonBlockIdExt, right: TonBlockIdExt) => left.workchain === right.workchain && left.shard === right.shard
   && left.seqno === right.seqno && left.rootHashHex === right.rootHashHex && left.fileHashHex === right.fileHashHex;
+export function shardContainsAccount(block: Pick<TonBlockIdExt, 'workchain' | 'shard'>, account: Address): boolean {
+  if (block.workchain !== account.workChain || !/^-?[0-9]{1,19}$/.test(block.shard)) return false;
+  const tagged = BigInt.asUintN(64, BigInt(block.shard));
+  if (!tagged || BigInt.asIntN(64, tagged).toString() !== block.shard) return false;
+  const bit = tagged & -tagged;
+  const mask = BigInt.asUintN(64, -(bit << 1n));
+  return bit >= 8n && (account.hash.readBigUInt64BE() & mask) === (tagged & mask);
+}
 function merkleRoot(cell: Cell): Cell {
   if (cell.type !== CellType.MerkleProof || cell.refs.length !== 1) throw new Error('Malformed anchor Merkle proof');
   return cell.refs[0];
@@ -42,15 +50,7 @@ export async function readAccountAnchor(response: AccountProof, at: ChainHead,
   try {
     if (!equal(asId(response.block), at)) throw new Error('Anchor masterchain context mismatch');
     const shardBlock = asId(response.shardBlock);
-    if (address) {
-      const account = Address.parse(address);
-      if (account.workChain !== shardBlock.workchain) throw new Error('Anchor account workchain mismatch');
-      const tagged = BigInt.asUintN(64, BigInt(shardBlock.shard));
-      if (!tagged) throw new Error('Invalid tagged shard');
-      const bit = tagged & -tagged;
-      const mask = BigInt.asUintN(64, -(bit << 1n));
-      if ((account.hash.readBigUInt64BE() & mask) !== (tagged & mask)) throw new Error('Anchor account is outside the shard');
-    }
+    if (address && !shardContainsAccount(shardBlock, Address.parse(address))) throw new Error('Anchor account is outside the shard');
     if (shardBlock.workchain === -1 && !equal(shardBlock, at)) throw new Error('Masterchain account has another block');
     let genUtime: number | undefined;
     if (response.proof.length) {

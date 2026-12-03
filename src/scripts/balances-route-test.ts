@@ -9,9 +9,9 @@ import { fixtureHead } from './support/chainFixture';
 import type { HeadFeed } from '../runtime/headFeed';
 async function main(){
   const owners=[1,2,3].map(n=>`0:${String(n).repeat(64)}`),root=`0:${'4'.repeat(64)}`,wallet=`0:${'5'.repeat(64)}`;
-  let head=fixtureHead(),listener:((head:ChainHead)=>void)|undefined,unavailable=false,nativeFailure=false,amount='10',calls=0;
+  let head=fixtureHead(1, Math.floor(Date.now() / 1000)),listener:((head:ChainHead)=>void)|undefined,unavailable=false,nativeFailure=false,amount='10',calls=0;
   const heads:HeadFeed={current:()=>head,subscribe(fn){listener=fn;return()=>{listener=undefined;};}};
-  const balances=new BalanceService({network:'testnet',roots:[{master:root,symbol:'TEST',decimals:6}],reader:{async wallets(_roots,_owner,options){calls++;assert(options?.signal);if(nativeFailure)throw new ChainReadError('upstream_unavailable');return{head:options?.at??head,owner:{balance:'123'},rows:[unavailable?{status:'unavailable' as const,root,wallet,reason:'upstream' as const}:{status:'ok' as const,root,wallet,balanceRaw:amount,lastTxLt:'1',lastTxHash:'a'.repeat(64)}]};}}});
+  const balances=new BalanceService({head: async () => head, network:'testnet',roots:[{master:root,symbol:'TEST',decimals:6}],reader:{async wallets(_roots,_owner,options){calls++;assert(options?.signal);if(nativeFailure)throw new ChainReadError('upstream_unavailable');return{head:options?.at??head,owner:{balance:'123'},rows:[unavailable?{status:'unavailable' as const,root,wallet,reason:'upstream' as const}:{status:'ok' as const,root,wallet,balanceRaw:amount,lastTxLt:'1',lastTxHash:'a'.repeat(64)}]};}}});
   const streams=new BalanceStreamHub({service:balances,heads}),app=Fastify();registerRoutes(app,{network:'testnet'},{} as any,undefined,undefined,undefined,undefined,undefined,undefined,{balances,streams});
   await app.listen({host:'127.0.0.1',port:0});const address=app.server.address();assert(address&&typeof address!=='string');const events:any[]=[];let buffer='';const abort=new AbortController();let pump:Promise<void>|undefined;
   const until=async(predicate:()=>boolean)=>{for(let i=0;i<100;i++){if(predicate())return;await delay(10);}throw Error('Balance stream did not settle');};

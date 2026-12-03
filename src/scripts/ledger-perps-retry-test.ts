@@ -1,6 +1,6 @@
-import { fixtureChainSource } from './support/chainFixture';
+import { fixtureChainSource, fixtureHead } from './support/chainFixture';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { Pool } from 'pg';
 import { PostgresLedgerStore, type LedgerSqlPool } from '../ledger/store';
@@ -45,6 +45,23 @@ async function main() {
     await store.initialize();
     const first = await service();
     const binding = (first as any).binding as string;
+    const savedNow = Date.now;
+    let lateHeadSignal: AbortSignal | undefined;
+    const delayedSource = { ...source, head: async (readOptions?: { signal?: AbortSignal }) => {
+      lateHeadSignal = readOptions?.signal;
+      Date.now = () => savedNow() + 121_000;
+      return fixtureHead(10, 199);
+    } };
+    const delayed = new PerpsRangeService('localnet', store, delayedSource, loadOpcodes(), options);
+    await delayed.stop();
+    const delayedPage = await delayed.page('slow-head', bounds);
+    const delayedId = delayedPage.coverage.generation!;
+    try { await assert.rejects(delayed.collect(delayedId), /perps_range_capacity_exceeded/); }
+    finally { Date.now = savedNow; }
+    assert(lateHeadSignal, 'the range deadline must reach the source');
+    const delayedRow = (await sql.query('SELECT status,error_code,snapshot,retry_after FROM ledger_perps_ranges WHERE generation=$1', [delayedId])).rows[0];
+    assert.equal(delayedRow.status, 'failed'); assert.equal(delayedRow.error_code, 'perps_range_capacity_exceeded');
+    assert.equal(delayedRow.snapshot, null); assert(delayedRow.retry_after);
     let page = await first.page(owner, bounds);
     const delays: number[] = [];
     for (let attempt = 0; attempt < 9; attempt++) {
@@ -88,6 +105,21 @@ async function main() {
       })) },
       chains: accounts.map((account, index) => ({ account, generation: published, role: index ? 'counterparty' : 'owner', historyComplete: false,
         verifiedRange: { fromUtime: 100, toUtime: 200 }, transactions: [], headTransactions: [], boundary: null, headLt: null, headHash: null })) };
+    const legacyBinding = createHash('sha256').update(JSON.stringify({ network: 'localnet', engine: options.perpsEngine,
+      root: options.t3Root, code: options.perpsEngineCodeHash, decoder: 'current-perps-range-v1' })).digest('hex');
+    const legacyGeneration = randomUUID();
+    await sql.query(`INSERT INTO ledger_perps_ranges(generation,network,account,from_utime,to_utime,binding,status,snapshot,published_at)
+      VALUES($1,'localnet',$2,100,200,$3,'complete',$4::jsonb,now())`, [legacyGeneration, cursorOwner, legacyBinding, JSON.stringify(snapshot)]);
+    const cursorFor = (version: string) => Buffer.from(JSON.stringify({ generation: legacyGeneration, offset: 0, binding: version, account: cursorOwner, from: 100, to: 200 })).toString('base64url');
+    const oldCursor = cursorFor(legacyBinding);
+    const oldPage = await first.page(cursorOwner, { ...bounds, cursor: oldCursor, limit: 1 });
+    assert.equal((await first.page(cursorOwner, { ...bounds, cursor: oldPage.nextCursor! })).events[0].id, '2');
+    await assert.rejects(first.page(cursorOwner, { ...bounds, cursor: cursorFor(binding) }), /cursor snapshot not found/);
+    await assert.rejects(first.page(cursorOwner, { ...bounds, cursor: cursorFor('different-release') }), /Invalid perps range cursor/);
+    const recaptured = await first.page(cursorOwner, bounds);
+    assert.equal(recaptured.coverage.range?.status, 'pending', 'a fresh request rechecks results produced before archive pinning');
+    assert.notEqual(recaptured.coverage.generation, legacyGeneration);
+    await assert.rejects(first.collect(recaptured.coverage.generation!), /temporary provider outage/);
     await sql.query(`INSERT INTO ledger_perps_ranges(generation,network,account,from_utime,to_utime,binding,status,snapshot,published_at,retry_after)
       VALUES($1,'localnet',$2,100,200,$3,'complete',$4::jsonb,now(),now()-interval '1 second')`, [published, cursorOwner, binding, JSON.stringify(snapshot)]);
     const pinnedCursor = Buffer.from(JSON.stringify({ generation: published, offset: 0, binding, account: cursorOwner, from: 100, to: 200 })).toString('base64url');

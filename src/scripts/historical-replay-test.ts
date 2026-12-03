@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { Address, Cell, beginCell, loadShardAccount, loadTransaction, storeShardAccount } from '@ton/core';
 import { Executor, type IExecutor } from '@ton/sandbox';
 import { replayHistoricalAccount, type HistoricalReplayStep } from '../data/historicalReplay';
+import { decodeOriginalTransaction } from '../data/transactionEvidence';
 import { findTransactionState } from '../ledger/archive';
 import { createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore } from '../runtime/physicalEvidence';
 import { decodeNativePerpsState } from '../ledger/currentPerpsState';
@@ -113,6 +114,42 @@ async function main() {
     accountState: 'active', lastTxLt: before.lastTransactionLt.toString(),
     lastTxHash: before.lastTransactionHash.toString(16).padStart(64, '0') };
   snapshots.set(before.lastTransactionLt.toString(), beforeState);
+  await check('cancelled physical reads discard late answers from the source and evidence store', async () => {
+    const account = address.toRawString(), state = snapshots.get(cursor.lt)!, raw = steps[0].transaction;
+    const head = fixtureHead(8102, loadTransaction(raw.beginParse()).now);
+    for (const operation of ['exact', 'history', 'current'] as const) {
+      const controller = new AbortController(), reason = new Error('caller cancelled');
+      const source = fixtureChainSource();
+      source.getAccountState = async () => {
+        controller.abort(reason);
+        return { ...state, anchor: { shardBlock: { ...head, workchain: 0 }, genUtime: head.utime } };
+      };
+      const reader = createPhysicalEvidenceReader(source, {
+        async evidenceBoundary() {
+          controller.abort(reason);
+          return { evidence: { account, ...state.replayBoundary! }, seqno: head.seqno };
+        },
+        async retain() { assert.fail('unexpected write'); },
+      }, head, { signal: controller.signal, newTransactions: 0 });
+      const result = operation === 'exact' ? reader.exact(account, cursor.lt, cursor.hash) :
+        operation === 'history' ? reader.history(account, state, 1, () => true) : reader.current(account);
+      await assert.rejects(result, error => error === reason, operation);
+    }
+  });
+  await check('history cannot retain a transaction later than its pinned chain time', async () => {
+    const account = address.toRawString(), state = snapshots.get(cursor.lt)!, raw = decodeOriginalTransaction(steps[0].transaction, address);
+    const head = fixtureHead(8102, raw.utime - 1);
+    const source = fixtureChainSource({ getTransactions: async () => [raw],
+      getAccountStateAtSeqno: async (_account, seqno) => seqno < head.seqno ? beforeState : state });
+    let writes = 0;
+    const reader = createPhysicalEvidenceReader(source, { evidenceBoundary: async () => null, retain: async () => { writes++; } },
+      head, { newTransactions: 1 });
+    const result = await reader.history(account, state, 1, () => true);
+    assert.equal(result.complete, false);
+    assert.equal(result.rows.length, 0);
+    assert.equal(result.gaps[0]?.code, 'archive_evidence_unavailable');
+    assert.equal(writes, 0);
+  });
   await check('masterchain search uses exact replay only for a skipped intermediate cursor', async () => {
     let replayCalls = 0;
     const source = fixtureChainSource({ head: async () => ({ seqno: 8103 }),

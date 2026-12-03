@@ -131,6 +131,7 @@ export type ProjectionInput = {
     account: string,
     lt: string,
     hash: string,
+    successor?: RawTransaction,
   ) => Promise<LedgerStateSnapshot | null>;
 };
 export type Node = {
@@ -551,8 +552,8 @@ export async function projectOwnerLedger(
     const swapGraph = async () => {
       if (swapProof) return swapProof;
       const proofNodes: MarketNode[] = await Promise.all(nodes.map(async node => {
-        const get = async (lt?: string, hash?: string) => { try { return lt && hash ? await input.stateAt(node.account, lt, hash) : null; } catch { return null; } };
-        const [before, after] = await Promise.all([get(node.raw.prevTransactionLt, node.raw.prevTransactionHash), get(node.raw.lt, node.raw.hash)]);
+        const get = async (lt?: string, hash?: string, successor?: RawTransaction) => { try { return lt && hash ? await input.stateAt(node.account, lt, hash, successor) : null; } catch { return null; } };
+        const [before, after] = await Promise.all([get(node.raw.prevTransactionLt, node.raw.prevTransactionHash, node.raw), get(node.raw.lt, node.raw.hash)]);
         return {account: node.account, raw: node.raw, before, after};
       }));
       const poolState = proofNodes.find(node => node.account === pool.address && node.before?.state.dataBoc);
@@ -661,11 +662,11 @@ export async function projectOwnerLedger(
     const depositProofNodes: MarketNode[] = depositContributions.length ? await Promise.all(nodes.map(async node => {
       const value: MarketNode = {account: node.account, raw: node.raw};
       if (selectedDeposits.has(node.id)) {
-        const get = async (lt?: string, hash?: string) => {
-          try { return lt && hash ? await input.stateAt(node.account, lt, hash) : null; } catch { return null; }
+        const get = async (lt?: string, hash?: string, successor?: RawTransaction) => {
+          try { return lt && hash ? await input.stateAt(node.account, lt, hash, successor) : null; } catch { return null; }
         };
         [value.before, value.after] = await Promise.all([
-          get(node.raw.prevTransactionLt, node.raw.prevTransactionHash), get(node.raw.lt, node.raw.hash)]);
+          get(node.raw.prevTransactionLt, node.raw.prevTransactionHash, node.raw), get(node.raw.lt, node.raw.hash)]);
       }
       return value;
     })) : [];
@@ -769,10 +770,10 @@ export async function projectOwnerLedger(
       const proofNodes: MarketNode[] = await Promise.all(nodes.map(async node => {
         const value: MarketNode = {account: node.account, raw: node.raw};
         if (BigInt(node.raw.lt) >= earliest && (node.account === pool.address || wallets.has(node.account))) {
-          const get = async (lt?: string, hash?: string) => {
-            try { return lt && hash ? await input.stateAt(node.account, lt, hash) : null; } catch { return null; }
+          const get = async (lt?: string, hash?: string, successor?: RawTransaction) => {
+            try { return lt && hash ? await input.stateAt(node.account, lt, hash, successor) : null; } catch { return null; }
           };
-          [value.before, value.after] = await Promise.all([get(node.raw.prevTransactionLt, node.raw.prevTransactionHash), get(node.raw.lt, node.raw.hash)]);
+          [value.before, value.after] = await Promise.all([get(node.raw.prevTransactionLt, node.raw.prevTransactionHash, node.raw), get(node.raw.lt, node.raw.hash)]);
         }
         return value;
       }));

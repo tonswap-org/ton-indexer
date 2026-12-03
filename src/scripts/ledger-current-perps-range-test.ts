@@ -4,7 +4,10 @@ import { perpsCaptureBinding } from './ledger-current-perps-test';
 import { currentPerpsProjectionFixture } from './support/currentPerpsFixture';
 import { perpsOriginalAdapter } from './current-perps-native-evidence-test';
 import { collectCurrentPerpsRange } from '../ledger/currentPerpsRange';
-import { capturePerpsRangeChain } from '../ledger/perpsRange';
+import { capturePerpsRangeChain, PerpsRangeService } from '../ledger/perpsRange';
+import { PGlite } from '@electric-sql/pglite';
+import { PostgresLedgerStore, type LedgerSqlPool } from '../ledger/store';
+import { boundaryState } from '../runtime/physicalEvidence';
 import { canonicalLedgerHash } from '../ledger/normalize';
 import type { ChainSource } from '../data/dataSource';
 async function main(){
@@ -22,6 +25,38 @@ async function main(){
   const collect=()=>{const budget={pages:128,deadline:Date.now()+120000};return collectCurrentPerpsRange({network:'localnet',owner:c.request.owner,generation:'native-test',source,head:adapter.head,binding,bounds,opcodes:input.opcodes,stateAt:input.stateAt,capture:(a,s,b)=>capturePerpsRangeChain(source,a,s,b,budget)});};
   const result=await collect(),event=result.projection.events.find(e=>e.settlement?.currentPerps?.dispatch.hash===c.request.dispatch.hash);
   assert(event,`${file}: bounded current Perps request`);assert.equal(event.settlement!.status,file.includes('settleRetry-close')?'incomplete':'confirmed');assert(result.chains.every(c=>!c.historyComplete&&c.verifiedRange?.fromUtime===bounds.fromUtime));assert.deepEqual(result.oraclePools,[...binding.perps.markets.values()].map(a=>a.toRawString()));assert(result.protocolPeers.includes(c.request.riskVault));checks++;
+  if(file==='open-default.json'){
+   const db = new PGlite();
+   const pool: LedgerSqlPool = { query: async (sql, params) => !params && sql.includes(';')
+     ? { rows: (await db.exec(sql)).at(-1)?.rows ?? [] } : db.query(sql, params), connect: async () => pool, end: () => db.close() };
+   let archiveReads = 0;
+   const pinnedSource = { ...source, getAccountStateAtSeqno: async (_account: string, seqno: number) => {
+     archiveReads++; assert(seqno <= adapter.head.seqno); throw Error('old archive unavailable');
+   } };
+   const store = new PostgresLedgerStore(pool), service = new PerpsRangeService('localnet', store, pinnedSource,
+     input.opcodes, { currentPerpsBinding: binding });
+   try {
+    await service.stop(); await store.initialize();
+    for(const tx of c.transactions) for(const boc of [tx.beforeShardAccountBoc, tx.afterShardAccountBoc]){
+     const snapshot = boundaryState(tx.account, boc, 1);
+     await pool.query('INSERT INTO ledger_account_states(network,account,lt,hash,snapshot) VALUES($1,$2,$3,$4,$5::jsonb) ON CONFLICT DO NOTHING',
+       ['localnet',tx.account,snapshot.state.lastTxLt,snapshot.state.lastTxHash,JSON.stringify(snapshot)]);
+    }
+    const readRange = async (fromUtime: number) => {
+     const query = { ...bounds, fromUtime, scope: 'perps' as const };
+     const requested = await service.page(c.request.owner, query);
+     await service.collect(requested.coverage.generation!);
+     return service.page(c.request.owner, query);
+    };
+    const inRange = await readRange(bounds.fromUtime);
+    assert(inRange.events.some(e => e.settlement?.status === 'confirmed'));
+    assert.equal(archiveReads, 0, 'valid cached boundaries avoid replay');
+    await pool.query("UPDATE ledger_account_states SET snapshot=jsonb_set(snapshot,'{seqno}',to_jsonb($1::int))", [adapter.head.seqno+1]);
+    const earlier = await readRange(bounds.fromUtime-1);
+    assert(!earlier.events.some(e => e.settlement?.status === 'confirmed'), 'a range cannot confirm using future archive snapshots');
+    assert(archiveReads > 0, 'the range retries the configured archive within its pinned head');
+   } finally { await service.stop(); await pool.end(); }
+  }
   adapter.control.missingAccount=c.request.riskVault;await assert.rejects(collect());checks++;
   console.log('Current Perps range',file,event.settlement!.status);
  }

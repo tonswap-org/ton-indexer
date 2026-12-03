@@ -5,7 +5,6 @@ import {
   Cell,
   CellType,
   TupleItem,
-  beginCell,
   loadShardAccount,
   loadTransaction,
   parseTuple,
@@ -18,6 +17,7 @@ import type { LiteserverPeer } from './liteserverPool';
 import { HeadTracker } from './headTracker';
 import { createLiteClientCache } from './liteAccountCache';
 import { readAccountAnchor, blockHeaderTime } from './accountAnchor';
+import { emptyHistoricalShardAccount } from './accountState';
 import { executeFreshCalls, freshMasterchainBlock,
   FreshReadUnavailableError, type FreshReadCall } from './freshRead';
 import { errorDiagnostic, type Logger } from '../utils/logger';
@@ -381,8 +381,7 @@ export class LiteClientDataSource implements ChainSource {
     const original = provenShardAccount(before, beforeHead, parsed);
     // An absent dictionary entry has no serialized ShardAccount to preserve.
     // Only authenticated absence permits the canonical empty genesis boundary.
-    const predecessor = original ?? beginCell().storeRef(beginCell().storeBit(false).endCell())
-      .storeUint(0, 256).storeUint(0, 64).endCell();
+    const predecessor = original ?? emptyHistoricalShardAccount;
     const beforePointer = loadShardAccount(predecessor.beginParse());
     if (beforePointer.lastTransactionLt >= BigInt(cursor.lt)) {
       throw new Error('Historical predecessor is not before the requested cursor.');

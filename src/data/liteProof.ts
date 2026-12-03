@@ -1,5 +1,5 @@
 import { Address, Cell, CellType, type Slice, loadAccount, loadDepthBalanceInfo, loadShardIdent } from '@ton/core';
-import { blockHeaderTime } from './accountAnchor';
+import { blockHeaderTime, shardContainsAccount } from './accountAnchor';
 import type { ChainHead } from './dataSource';
 
 export type ProofBlockId = { workchain: number; shard: string; seqno: number; rootHash: Buffer; fileHash: Buffer };
@@ -131,11 +131,7 @@ function bindShardToMasterchain(shard: ProofBlockId, proof: Buffer, head: ChainH
 export function provenShardAccount(response: { block: ProofBlockId; shardBlock: ProofBlockId; proof: Buffer; shardProof: Buffer; raw: Buffer },
   head: ChainHead, address: Address): Cell | null {
   if (!sameProofBlock(response.block, headProofBlock(head))) throw new Error('Account masterchain head mismatch.');
-  if (response.shardBlock.workchain !== address.workChain) throw new Error('Account proof workchain mismatch.');
-  const tagged = BigInt.asUintN(64, BigInt(response.shardBlock.shard));
-  if (!tagged) throw new Error('Invalid shard identifier.');
-  const mask = BigInt.asUintN(64, -((tagged & -tagged) << 1n));
-  if ((address.hash.readBigUInt64BE() & mask) !== (tagged & mask)) throw new Error('Account is outside the proven shard.');
+  if (!shardContainsAccount(response.shardBlock, address)) throw new Error('Account is outside the proven shard.');
   bindShardToMasterchain(response.shardBlock, response.shardProof, head);
   const [block, root] = proofRoots(response.proof, 2);
   const { accounts, utime } = boundState(block, root, response.shardBlock);

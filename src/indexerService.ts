@@ -1,9 +1,11 @@
+import { withReadDeadline } from './api/deadline';
 import { MAX_FUTURE_HEAD_SECONDS } from './data/freshHead';
+import { hasEmptyAccountHistory } from './data/accountState';
 import { readOriginalTransactionEvidence, originalTransactionToToncenter } from './data/transactionEvidence';
 import { isRetiredPerpsGetter } from './data/currentGetters';
 import { Address, Cell, TupleItem, beginCell, parseTuple, serializeTuple } from '@ton/core';
 import { Config } from './config';
-import { MemoryStore } from './store/memoryStore';
+import { MemoryStore, type AddressEntry } from './store/memoryStore';
 import {
   RawTransaction,
   ChainSource, ChainHead, ChainReadError,
@@ -13,6 +15,7 @@ import {
 import { OpcodeSets } from './utils/opcodes';
 import {
   AccountState,
+  PageCursor,
   HealthStatus,
   IndexedTx,
   Network,
@@ -30,30 +33,6 @@ import { assertFreshReadBatch, FreshReadUnavailableError, type FreshReadCall } f
 import { createSnapshotReader, type SnapshotReader, type SnapshotReadOptions } from './api/snapshotReader';
 
 type ServiceReadOptions = { signal?: AbortSignal };
-
-// Bound work even if a faulty source ignores its signal. The source still receives
-// the real cancellation signal, and an abandoned operation cannot publish state.
-async function withReadDeadline<T>(options: ServiceReadOptions, ms: number, load: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const controller = new AbortController();
-  const reason = () => options.signal?.reason instanceof ChainReadError ? options.signal.reason
-    : new ChainReadError(options.signal?.reason?.name === 'TimeoutError' ? 'upstream_timeout' : 'upstream_unavailable');
-  const cancel = () => controller.abort(reason());
-  options.signal?.addEventListener('abort', cancel, { once: true });
-  const timer = setTimeout(() => controller.abort(new ChainReadError('upstream_timeout')), Math.max(1, ms));
-  if (options.signal?.aborted) cancel();
-  let onAbort!: () => void;
-  try {
-    controller.signal.throwIfAborted();
-    return await Promise.race([load(controller.signal), new Promise<never>((_, reject) => {
-      onAbort = () => reject(controller.signal.reason);
-      controller.signal.addEventListener('abort', onAbort, { once: true });
-      if (controller.signal.aborted) onAbort();
-    })]);
-  } finally {
-    clearTimeout(timer); options.signal?.removeEventListener('abort', cancel);
-    if (onAbort) controller.signal.removeEventListener('abort', onAbort);
-  }
-}
 
 type ToncenterStackEntry = [string, unknown];
 type ToncenterRunResult = {
@@ -406,29 +385,8 @@ export class IndexerService {
     return response;
   }
 
-  private getTxPageSignature(
-    entry: { stats: { txCount: number; historyComplete: boolean; totalPagesMin: number }; pageIndex: { lt: string; hash: string }[] } | undefined,
-    page: number
-  ) {
-    if (!entry) return null;
-    const cursor = entry.pageIndex[page - 1];
-    return [
-      entry.stats.txCount,
-      entry.stats.historyComplete ? '1' : '0',
-      entry.stats.totalPagesMin,
-      cursor?.lt ?? '',
-      cursor?.hash ?? '',
-      page,
-    ].join(':');
-  }
-
-  private getTxCursorSignature(
-    entry: { stats: { txCount: number; historyComplete: boolean } } | undefined,
-    lt: string,
-    hash: string
-  ) {
-    if (!entry) return null;
-    return [entry.stats.txCount, entry.stats.historyComplete ? '1' : '0', lt, hash].join(':');
+  private getTxHistorySignature(entry: AddressEntry | undefined) {
+    return entry ? `${entry.historyRevision}:${entry.stats.historyComplete}` : null;
   }
 
   private getCached<T>(
@@ -699,19 +657,22 @@ export class IndexerService {
   }
 
   async getTransactions(address: string, page: number, options: ServiceReadOptions = {}) {
-    address = normalizeAddress(address);
-    this.store.touch(address);
-    await this.ensureInitialTransactions(address, options);
+    return this.readAccountHistory(address, options, account => this.getHistoryPage(account, page));
+  }
 
-    const entry = this.store.get(address);
-    const signature = this.getTxPageSignature(entry, page);
-    const cacheKey = `${address}:page:${page}`;
+  async getTransactionsByCursor(address: string, lt: string, hash: string, options: ServiceReadOptions = {}) {
+    return this.readAccountHistory(address, options, account => this.getHistoryPage(account, 1, { lt, hash }));
+  }
+
+  private getHistoryPage(address: string, page: number, cursor?: PageCursor) {
+    const signature = this.getTxHistorySignature(this.store.get(address));
+    const cacheKey = cursor ? `${address}:cursor:${cursor.lt}:${cursor.hash}` : `${address}:page:${page}`;
     if (this.config.responseCacheEnabled && signature) {
       const cachedValue = this.getCached(this.txCache, cacheKey, signature);
       if (cachedValue) return cachedValue;
     }
 
-    const result = this.store.getPage(address, page);
+    const result = cursor ? this.store.getPageByCursor(address, cursor) : this.store.getPage(address, page);
     this.metrics?.recordTxCache(Boolean(result));
     if (!result) {
       return {
@@ -726,10 +687,10 @@ export class IndexerService {
       };
     }
 
-    if (!result.historyComplete && this.enqueueBackfill) {
+    if (!cursor && !result.historyComplete && this.enqueueBackfill) {
       const maxPages = Math.min(
         this.config.backfillMaxPagesPerAddress,
-        this.config.maxPagesPerAddress
+        this.store.maxPagesPerAddress
       );
       const backfillCapped = result.totalTxs >= this.config.pageSize * maxPages;
       if (!backfillCapped && page >= result.totalPagesMin) {
@@ -739,49 +700,6 @@ export class IndexerService {
 
     const txs = result.txs.map(this.toApiTx);
 
-    const response = {
-      page: result.page,
-      page_size: result.pageSize,
-      total_txs: result.totalTxs,
-      total_pages: result.totalPages,
-      total_pages_min: result.totalPagesMin,
-      history_complete: result.historyComplete,
-      txs,
-      network: this.network,
-    };
-    this.setCached(this.txCache, cacheKey, response, signature, this.config.txCacheTtlMs);
-    return response;
-  }
-
-  async getTransactionsByCursor(address: string, lt: string, hash: string, options: ServiceReadOptions = {}) {
-    address = normalizeAddress(address);
-    this.store.touch(address);
-    await this.ensureInitialTransactions(address, options);
-
-    const entry = this.store.get(address);
-    const signature = this.getTxCursorSignature(entry, lt, hash);
-    const cacheKey = `${address}:cursor:${lt}:${hash}`;
-    if (this.config.responseCacheEnabled && signature) {
-      const cachedValue = this.getCached(this.txCache, cacheKey, signature);
-      if (cachedValue) return cachedValue;
-    }
-
-    const result = this.store.getPageByCursor(address, { lt, hash });
-    this.metrics?.recordTxCache(Boolean(result));
-    if (!result) {
-      return {
-        page: 1,
-        page_size: this.config.pageSize,
-        total_txs: 0,
-        total_pages: null,
-        total_pages_min: 0,
-        history_complete: false,
-        txs: [],
-        network: this.network,
-      };
-    }
-
-    const txs = result.txs.map(this.toApiTx);
     const response = {
       page: result.page,
       page_size: result.pageSize,
@@ -846,10 +764,7 @@ export class IndexerService {
         ? Math.max(0, Math.min(30, Math.trunc(options.quoteDecimals)))
         : 9;
 
-    this.store.touch(marketAddress);
-    await this.ensureInitialTransactions(marketAddress, readOptions);
-
-    const entry = this.store.get(marketAddress);
+    const entry = await this.readAccountHistory(marketAddress, readOptions, account => this.store.get(account));
     if (!entry) {
       return {
         market_key: marketKey,
@@ -975,7 +890,7 @@ export class IndexerService {
     expectedWorkflowGeneration?: number
   ) {
     address = normalizeAddress(address);
-    return this.store.withAddressLock(
+    await this.store.withAddressLock(
       address,
       () => this.refreshAccountStateUnlocked(address, options),
       expectedWorkflowGeneration
@@ -988,7 +903,7 @@ export class IndexerService {
     options: ServiceReadOptions = {}
   ) {
     address = normalizeAddress(address);
-    return this.refreshAccountStateUnlocked(address, options);
+    await this.refreshAccountStateUnlocked(address, options);
   }
 
   private async refreshAccountStateUnlocked(address: string, options: ServiceReadOptions = {}) {
@@ -1005,32 +920,36 @@ export class IndexerService {
       updatedAt: Date.now(),
     };
     this.storeAccountState(address, accountState);
+    return accountState;
   }
 
   /** Caller must hold MemoryStore's lock for this normalized address. */
   private storeAccountState(address: string, accountState: AccountState) {
     this.store.setBalance(address, accountState);
     const retainedHead = this.store.get(address)?.txs[0];
-    const hasHeadLt = typeof accountState.lastTxLt === 'string' && accountState.lastTxLt.length > 0;
-    const hasHeadHash = typeof accountState.lastTxHash === 'string' && accountState.lastTxHash.length > 0;
-    const retainedHeadMatches =
-      hasHeadLt &&
-      hasHeadHash &&
-      retainedHead?.lt === accountState.lastTxLt &&
-      retainedHead?.hash === accountState.lastTxHash;
-    if (
-      hasHeadLt !== hasHeadHash ||
-      (hasHeadLt && hasHeadHash && !retainedHeadMatches) ||
-      (!hasHeadLt && !hasHeadHash && retainedHead)
-    ) {
+    if (!retainedHead && hasEmptyAccountHistory(accountState)) {
+      this.store.markHistoryComplete(address);
+      return;
+    }
+    if (!retainedHead || retainedHead.lt !== accountState.lastTxLt || retainedHead.hash !== accountState.lastTxHash) {
       this.store.markHistoryIncomplete(address);
     }
   }
 
   async ensureInitialTransactions(address: string, options: ServiceReadOptions = {}) {
+    await this.readAccountHistory(address, options, () => undefined);
+  }
+
+  private readAccountHistory<T>(address: string, options: ServiceReadOptions, read: (account: string) => T) {
     address = normalizeAddress(address);
     return withReadDeadline(options, this.config.initialHistoryTimeoutMs, signal =>
-      this.store.withAddressLock(address, () => this.ensureInitialTransactionsUnlocked(address, {signal}))
+      this.store.withAddressLock(address, async () => {
+        signal.throwIfAborted();
+        this.store.touch(address);
+        await this.ensureInitialTransactionsUnlocked(address, { signal });
+        // Releasing the lock may immediately evict this account under capacity pressure.
+        return read(address);
+      })
     );
   }
 
@@ -1040,7 +959,7 @@ export class IndexerService {
     let replaceRetainedHistory = false;
     const maxPages = Math.min(
       this.config.backfillMaxPagesPerAddress,
-      this.config.maxPagesPerAddress
+      this.store.maxPagesPerAddress
     );
     const maxTransactions = this.config.pageSize * maxPages;
     if (entry && entry.txs.length > 0) {
@@ -1098,62 +1017,46 @@ export class IndexerService {
       this.config.pageSize * this.config.backfillPageBatch,
       maxTransactions
     );
-    const head = await withReadDeadline(options, this.config.initialHistoryTimeoutMs, signal => this.source.getAccountState(address, {signal}));
-    options.signal?.throwIfAborted();
-    const receivedRaw = ((!head.lastTxLt && !head.lastTxHash && head.accountState === 'uninitialized') || head.lastTxLt === '0') ? [] :
-      head.lastTxLt && head.lastTxHash ? await withReadDeadline(options, this.config.initialHistoryTimeoutMs, signal => this.source.getTransactions(address, limit, head.lastTxLt!, head.lastTxHash!, {signal})) :
-      (() => { throw new ChainReadError('upstream_unavailable'); })();
-    options.signal?.throwIfAborted();
-    const initialResponseTruncated = receivedRaw.length > limit;
-    const raw = receivedRaw.slice(0, limit);
-    if (raw.length === 0) {
-      await this.refreshAccountStateUnlocked(address, options);
-      const balance = this.store.get(address)?.balance;
-      const hasHeadLt = typeof balance?.lastTxLt === 'string' && balance.lastTxLt.length > 0;
-      const hasHeadHash = typeof balance?.lastTxHash === 'string' && balance.lastTxHash.length > 0;
-      this.store.setLastBackfillLt(address, undefined);
-      if (!hasHeadLt && !hasHeadHash) {
+    let head = await withReadDeadline(options, this.config.initialHistoryTimeoutMs, signal =>
+      this.source.getAccountState(address, { signal }));
+    let raw: RawTransaction[] = [];
+    let initialResponseTruncated = false;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      options.signal?.throwIfAborted();
+      const { lastTxLt, lastTxHash } = head;
+      let received: RawTransaction[] = [];
+      if (!hasEmptyAccountHistory(head)) {
+        if (!lastTxLt || lastTxLt === '0' || !lastTxHash) throw new ChainReadError('upstream_unavailable');
+        received = await withReadDeadline(options, this.config.initialHistoryTimeoutMs, signal =>
+          this.source.getTransactions(address, limit, lastTxLt, lastTxHash, { signal }));
+      }
+      options.signal?.throwIfAborted();
+      const observed = await this.refreshAccountStateUnlocked(address, options);
+      if (hasEmptyAccountHistory(observed)) {
         if (replaceRetainedHistory) this.store.replaceTransactions(address, []);
+        this.store.setLastBackfillLt(address, undefined);
         this.store.markHistoryComplete(address);
         return;
       }
-      this.store.markHistoryIncomplete(address);
-      if (this.enqueueBackfill) this.enqueueBackfill(address);
-      return;
-    }
+      // Retry from the newly observed cursor once, within the original request deadline.
+      const changed = lastTxLt !== observed.lastTxLt || lastTxHash !== observed.lastTxHash;
+      const hasObservedCursor = Boolean(observed.lastTxLt && observed.lastTxLt !== '0' && observed.lastTxHash);
+      if (changed && attempt === 0 && hasObservedCursor) {
+        head = observed;
+        continue;
+      }
 
-    this.store.markHistoryIncomplete(address);
-    const firstRaw = raw[0];
-    const lastRaw = raw[raw.length - 1];
-    if (
-      !firstRaw ||
-      !lastRaw ||
-      !transactionPageIsLinkedInclusiveSegment(
-        raw,
-        { lt: firstRaw.lt, hash: firstRaw.hash },
-        { lt: lastRaw.lt, hash: lastRaw.hash }
-      )
-    ) {
-      this.store.setLastBackfillLt(address, undefined);
-      await this.refreshAccountStateUnlocked(address, options);
-      const current = this.store.get(address)?.balance;
-      if (current?.lastTxLt && current.lastTxHash && this.enqueueBackfill) {
-        this.enqueueBackfill(address);
+      raw = received.slice(0, limit);
+      initialResponseTruncated = received.length > limit;
+      const oldest = raw[raw.length - 1];
+      if (changed || !lastTxLt || !lastTxHash || !oldest ||
+          !transactionPageIsLinkedInclusiveSegment(raw, { lt: lastTxLt, hash: lastTxHash }, oldest)) {
+        this.store.setLastBackfillLt(address, undefined);
+        this.store.markHistoryIncomplete(address);
+        if (hasObservedCursor) this.enqueueBackfill?.(address);
+        return;
       }
-      return;
-    }
-    await this.refreshAccountStateUnlocked(address, options);
-    const observedHead = this.store.get(address)?.balance;
-    if (
-      observedHead?.lastTxLt !== firstRaw.lt ||
-      observedHead?.lastTxHash !== firstRaw.hash
-    ) {
-      this.store.setLastBackfillLt(address, undefined);
-      this.store.markHistoryIncomplete(address);
-      if (observedHead?.lastTxLt && observedHead.lastTxHash && this.enqueueBackfill) {
-        this.enqueueBackfill(address);
-      }
-      return;
+      break;
     }
     const reachesHistoryStart = transactionPageReachesHistoryStart(raw);
 
@@ -1265,6 +1168,8 @@ export class IndexerService {
     actions: any[];
     lt: string;
     hash: string;
+    prevTransactionLt?: string;
+    prevTransactionHash?: string;
     totalFeesRaw?: string;
     inMessage?: IndexedTx['inMessage'];
     outMessages?: IndexedTx['outMessages'];
@@ -1275,6 +1180,8 @@ export class IndexerService {
       actions: tx.actions,
       lt: tx.lt,
       hash: tx.hash,
+      prevTransactionLt: tx.prevTransactionLt,
+      prevTransactionHash: tx.prevTransactionHash,
       totalFeesRaw: tx.totalFeesRaw,
       inMessage: tx.inMessage,
       outMessages: tx.outMessages,

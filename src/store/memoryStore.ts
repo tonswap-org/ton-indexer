@@ -1,11 +1,16 @@
 import { LRUCache } from 'lru-cache';
 import { Buffer } from 'node:buffer';
 import { Address } from '@ton/core';
+import { hasEmptyAccountHistory } from '../data/accountState';
+import { transactionPageReachesHistoryStart } from '../data/dataSource';
+import { loadOpcodes } from '../utils/opcodes';
+import { refreshStoredTransfer } from '../utils/txClassifier';
 import { AccountState, AccountStats, IndexedTx, PageCursor } from '../models';
 import { Config } from '../config';
 
 export type AddressEntry = {
   address: string;
+  historyRevision: number;
   txs: IndexedTx[];
   txIndex: Set<string>;
   pageIndex: PageCursor[];
@@ -59,7 +64,7 @@ const isCanonicalLt = (value: unknown): value is string => {
   }
 };
 
-const compareTxDesc = (a: IndexedTx, b: IndexedTx) => {
+const compareTxDesc = (a: PageCursor, b: PageCursor) => {
   const ltA = BigInt(a.lt);
   const ltB = BigInt(b.lt);
   if (ltA === ltB) {
@@ -83,15 +88,7 @@ const parseHash32 = (value: unknown): Buffer | null => {
   return decoded;
 };
 
-const sameHash32 = (left: unknown, right: unknown) => {
-  const parsedLeft = parseHash32(left);
-  const parsedRight = parseHash32(right);
-  return Boolean(parsedLeft && parsedRight && parsedLeft.equals(parsedRight));
-};
-
 const canonicalHash32 = (value: unknown) => parseHash32(value)?.toString('base64') ?? null;
-
-const ZERO_HASH = Buffer.alloc(32);
 
 const rebuildPageIndex = (txs: IndexedTx[], pageSize: number): PageCursor[] => {
   const result: PageCursor[] = [];
@@ -111,6 +108,8 @@ export class MemoryStore {
   private totalTxs = 0;
   private addressLocks = new Map<string, Promise<void>>();
   private workflowGeneration = 0;
+  // Unique across entry eviction, recreation, and snapshot restoration.
+  private nextHistoryRevision = 0;
 
   constructor(config: Config) {
     this.config = config;
@@ -134,6 +133,10 @@ export class MemoryStore {
     });
   }
 
+  get maxPagesPerAddress() {
+    return Math.min(this.config.maxPagesPerAddress, this.config.globalMaxPages);
+  }
+
   getTotalTxs() {
     return this.totalTxs;
   }
@@ -151,14 +154,16 @@ export class MemoryStore {
   }
 
   get(address: string) {
-    return this.cache.get(address);
+    return this.cache.peek(address);
   }
 
   getOrCreate(address: string): AddressEntry {
-    const existing = this.cache.get(address);
+    // Background refreshes use these accessors. Only a foreground request promotes an existing account.
+    const existing = this.cache.peek(address);
     if (existing) return existing;
     const entry: AddressEntry = {
       address,
+      historyRevision: ++this.nextHistoryRevision,
       txs: [],
       txIndex: new Set(),
       pageIndex: [],
@@ -252,9 +257,10 @@ export class MemoryStore {
     }
     if (added === 0) return;
 
+    entry.historyRevision = ++this.nextHistoryRevision;
     entry.txs.sort(compareTxDesc);
 
-    const maxTxs = this.config.pageSize * this.config.maxPagesPerAddress;
+    const maxTxs = this.config.pageSize * this.maxPagesPerAddress;
     if (entry.txs.length > maxTxs) {
       const overflow = entry.txs.splice(maxTxs);
       for (const tx of overflow) {
@@ -279,11 +285,12 @@ export class MemoryStore {
       if (!uniqueTransactions.has(key)) uniqueTransactions.set(key, tx);
     }
     const replacement = [...uniqueTransactions.values()].sort(compareTxDesc);
-    const maxTxs = this.config.pageSize * this.config.maxPagesPerAddress;
+    const maxTxs = this.config.pageSize * this.maxPagesPerAddress;
     if (replacement.length > maxTxs) replacement.splice(maxTxs);
 
     const entry = this.getOrCreate(address);
     const previousCount = entry.txs.length;
+    entry.historyRevision = ++this.nextHistoryRevision;
     entry.txs = replacement;
     entry.txIndex = new Set(replacement.map(txKey));
     entry.pageIndex = rebuildPageIndex(replacement, this.config.pageSize);
@@ -328,8 +335,7 @@ export class MemoryStore {
     const entry = this.cache.get(address);
     if (!entry) return undefined;
     const pageSize = this.config.pageSize;
-    const start = this.findIndexByCursor(entry.txs, cursor);
-    if (start === null) return undefined;
+    const start = this.findIndexByCursor(entry.txs, cursor) ?? entry.txs.length;
     const txs = entry.txs.slice(start, start + pageSize);
     return {
       page: 1,
@@ -419,7 +425,8 @@ export class MemoryStore {
     }
 
     const addresses = new Set<string>();
-    const maxTxs = this.config.pageSize * this.config.maxPagesPerAddress;
+    const opcodes = loadOpcodes();
+    const maxTxs = this.config.pageSize * this.maxPagesPerAddress;
     return snapshot.entries.map((rawItem, entryIndex) => {
       if (!isRecord(rawItem)) {
         throw new Error(`Invalid store snapshot entry at index ${entryIndex}.`);
@@ -497,6 +504,7 @@ export class MemoryStore {
         transaction.address = address;
         transaction.hash = canonicalHash;
         transaction.ui.txId = `${transaction.lt}:${canonicalHash}`;
+        refreshStoredTransfer(transaction, opcodes);
         if (hasPredecessorLt && canonicalPredecessorHash) {
           transaction.prevTransactionLt = rawTx.prevTransactionLt as string;
           transaction.prevTransactionHash = canonicalPredecessorHash;
@@ -564,6 +572,7 @@ export class MemoryStore {
 
       return {
         address,
+        historyRevision: ++this.nextHistoryRevision,
         txs,
         txIndex,
         pageIndex: rebuildPageIndex(txs, this.config.pageSize),
@@ -575,49 +584,14 @@ export class MemoryStore {
 
   private certifiesCompleteHistory(txs: IndexedTx[], balance: AccountState | undefined) {
     if (!balance) return false;
-    const hasBalanceHeadLt = balance.lastTxLt !== undefined;
-    const hasBalanceHeadHash = balance.lastTxHash !== undefined;
-    if (hasBalanceHeadLt !== hasBalanceHeadHash) return false;
+    const { lastTxLt: lt, lastTxHash: hash } = balance;
 
     if (txs.length === 0) {
-      return !hasBalanceHeadLt && !hasBalanceHeadHash;
+      return hasEmptyAccountHistory(balance) ||
+        (balance.accountState == null && lt === undefined && hash === undefined);
     }
 
-    const newest = txs[0];
-    if (
-      !hasBalanceHeadLt ||
-      !hasBalanceHeadHash ||
-      balance.lastTxLt !== newest.lt ||
-      !sameHash32(balance.lastTxHash, newest.hash)
-    ) {
-      return false;
-    }
-
-    for (let index = 0; index < txs.length; index += 1) {
-      const transaction = txs[index];
-      if (!isCanonicalLt(transaction.prevTransactionLt)) return false;
-      const predecessorHash = parseHash32(transaction.prevTransactionHash);
-      if (!predecessorHash) return false;
-
-      const predecessor = txs[index + 1];
-      if (predecessor) {
-        const predecessorTransactionHash = parseHash32(predecessor.hash);
-        if (
-          transaction.prevTransactionLt !== predecessor.lt ||
-          !predecessorTransactionHash ||
-          !predecessorHash.equals(predecessorTransactionHash)
-        ) {
-          return false;
-        }
-      } else if (
-        transaction.prevTransactionLt !== '0' ||
-        !predecessorHash.equals(ZERO_HASH)
-      ) {
-        return false;
-      }
-    }
-
-    return true;
+    return lt !== undefined && hash !== undefined && transactionPageReachesHistoryStart(txs, { lt, hash });
   }
 
   private enforceGlobalLimit() {
@@ -641,36 +615,15 @@ export class MemoryStore {
   }
 
   private findIndexByCursor(txs: IndexedTx[], cursor: PageCursor): number | null {
-    if (txs.length === 0) return null;
-    const cursorLt = BigInt(cursor.lt);
-    const cursorHash = cursor.hash;
     let lo = 0;
     let hi = txs.length - 1;
-    let result: number | null = null;
-
     while (lo <= hi) {
       const mid = Math.floor((lo + hi) / 2);
-      const tx = txs[mid];
-      const txLt = BigInt(tx.lt);
-      let cmp: number;
-      if (txLt === cursorLt) {
-        if (tx.hash === cursorHash) {
-          cmp = 0;
-        } else {
-          cmp = tx.hash > cursorHash ? -1 : 1;
-        }
-      } else {
-        cmp = txLt > cursorLt ? -1 : 1;
-      }
-
-      if (cmp >= 0) {
-        result = mid;
-        hi = mid - 1;
-      } else {
-        lo = mid + 1;
-      }
+      const order = compareTxDesc(txs[mid], cursor);
+      if (order === 0) return mid;
+      if (order < 0) lo = mid + 1;
+      else hi = mid - 1;
     }
-
-    return result;
+    return null;
   }
 }

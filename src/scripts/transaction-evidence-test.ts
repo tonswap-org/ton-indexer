@@ -93,6 +93,17 @@ export async function runTransactionEvidenceTests() {
     const source = { ...makeSource(async () => { throw Error('must not scan'); }), async getAccountState() { return { balance: '0', accountState: 'uninitialized' as const }; } };
     assert.deepEqual(await readOriginalTransactionEvidence(source, recipient.address.toRawString(), 50), []);
   });
+  await test('zero history pointers require an uninitialized account', async () => {
+    for (const lastTxHash of [Buffer.alloc(32).toString('base64'), '0'.repeat(64)]) {
+      for (const accountState of ['active', 'frozen', 'uninitialized'] as const) {
+        const source = { ...makeSource(async () => { throw Error('unexpected transaction scan'); }),
+          async getAccountState() { return { balance: '0', accountState, lastTxLt: '0', lastTxHash }; } };
+        const read = readOriginalTransactionEvidence(source, recipient.address.toRawString(), 1);
+        if (accountState === 'uninitialized') assert.deepEqual(await read, []);
+        else await assert.rejects(read, /anchor/);
+      }
+    }
+  });
   await test('actual phase outcomes replace false source status; atomic fields retain exact precision', () => {
     const actual = assertOriginalTransactionPage([{ ...head, status: 'failed', success: false, utime: 0 }], owner.address, cursor)[0];
     assert.equal(actual.status, 'success'); assert.equal(actual.utime, emitted[0].now);
@@ -146,6 +157,17 @@ export async function runTransactionEvidenceTests() {
           assert.ok(cell.equals(emitted[index].raw)); assert.equal(tx.lt.toString(), row.transaction_id.lt); assert.equal(tx.hash().toString('base64'), row.transaction_id.hash);
         });
       }
+      const queriesBeforeInvalid = calls.length;
+      const headsBeforeInvalid = accountReads;
+      for (const badCursor of [{ lt: '', hash: '' }, { lt: 12 }, { lt: '0', hash: head.hash },
+        { lt: (1n << 64n).toString(), hash: head.hash }]) {
+        const response = await app.inject({ method: 'POST', url: '/jsonRPC',
+          payload: { method: 'getTransactions', params: { address: owner.address.toRawString(), ...badCursor } } });
+        assert.equal(response.statusCode, 400);
+        assert.equal(response.json().ok, false);
+      }
+      assert.equal(accountReads, headsBeforeInvalid);
+      assert.equal(calls.length, queriesBeforeInvalid);
       const url = `/api/indexer/v1/accounts/${owner.address.toRawString()}/original-transactions`;
       const headers = { 'x-tonswap-release': metadata.manifestHash! };
       const start = page[15];

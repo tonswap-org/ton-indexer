@@ -120,6 +120,7 @@ export async function optionBoundary<T>(
         n.account,
         n.raw.prevTransactionLt,
         n.raw.prevTransactionHash,
+        n.raw,
       ),
       a = await input.stateAt(n.account, n.raw.lt, n.raw.hash);
     if (

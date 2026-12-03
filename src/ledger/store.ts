@@ -19,7 +19,7 @@ import type {
 
 export interface LedgerSqlClient {
   query(sql: string, params?: any[]): Promise<{ rows: any[] }>;
-  release?(): void;
+  release?(destroy?: boolean): void;
 }
 export interface LedgerSqlPool extends LedgerSqlClient {
   connect(): Promise<LedgerSqlClient>;
@@ -36,9 +36,22 @@ function timedPool(pool: LedgerSqlPool): LedgerSqlPool {
     finally { if (context) context.databaseMs += performance.now() - started; }
   };
   const result: LedgerSqlPool = { query: query(pool), end: () => pool.end(), connect: async () => {
-    const client = await pool.connect(); return { query: query(client), release: () => client.release?.() };
+    const client = await pool.connect(); return { query: query(client), release: destroy => client.release?.(destroy) };
   } };
   timedPools.set(pool, result); timedPools.set(result, result); return result;
+}
+
+/** A session-level lock can outlive failed work. Drop the connection if its unlock is unconfirmed. */
+export async function releaseLedgerLock(client: LedgerSqlClient, key?: string): Promise<void> {
+  let destroy = false;
+  try {
+    if (key !== undefined) await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [key]);
+  } catch (error) {
+    destroy = true;
+    throw error;
+  } finally {
+    client.release?.(destroy);
+  }
 }
 
 type Cursor = {
@@ -186,10 +199,7 @@ export class PostgresLedgerStore {
       await client.query("SELECT discovery_revision FROM ledger_runs LIMIT 0");
       await client.query("SELECT generation_order,backoff_seconds,retry_after FROM ledger_perps_ranges LIMIT 0");
     } finally {
-      await client.query(
-        "SELECT pg_advisory_unlock(hashtextextended('tonswap:ledger:schema',0))",
-      );
-      client.release?.();
+      await releaseLedgerLock(client, 'tonswap:ledger:schema');
     }
   }
 
@@ -200,29 +210,23 @@ export class PostgresLedgerStore {
   ): Promise<boolean> {
     const client = await this.pool.connect();
     let key: string | undefined;
-    let locked = false;
     try {
       // Resolve on the lock's own connection: search_path is session state.
       const schema = (await client.query("SELECT current_schema() AS schema")).rows[0]?.schema;
       if (typeof schema !== "string" || !schema) throw new Error("ledger_schema_unavailable");
       key = `ledger:${schema}:${network}:${account}`;
-      locked =
+      const locked =
         (
           await client.query(
             "SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS locked",
             [key],
           )
         ).rows[0]?.locked === true;
-      if (!locked) return false;
+      if (!locked) { key = undefined; return false; }
       await work();
       return true;
     } finally {
-      if (locked)
-        await client.query(
-          "SELECT pg_advisory_unlock(hashtextextended($1, 0))",
-          [key],
-        );
-      client.release?.();
+      await releaseLedgerLock(client, key);
     }
   }
 

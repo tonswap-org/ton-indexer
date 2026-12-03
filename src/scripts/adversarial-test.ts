@@ -1769,11 +1769,11 @@ const testBackfillContinuesAfterShortPagesUntilHistoryStartProof = async () => {
       if (lt === '141') {
         return makeLinkedRawRange(141, 123);
       }
-      if (lt === '123') {
-        return makeLinkedRawRange(123, 75);
+      if (lt === '122') {
+        return makeLinkedRawRange(122, 75);
       }
-      if (lt === '75') return makeLinkedRawRange(75, 27);
-      if (lt === '27') return makeLinkedRawRange(27, 1);
+      if (lt === '74') return makeLinkedRawRange(74, 27);
+      if (lt === '26') return makeLinkedRawRange(26, 1);
       throw new Error(`unexpected cursor ${String(lt)}:${String(hash)}`);
     },
   });
@@ -1788,7 +1788,7 @@ const testBackfillContinuesAfterShortPagesUntilHistoryStartProof = async () => {
   await (worker as any).processAddress(validAddress);
 
   const entry = store.get(validAddress);
-  assert.deepEqual(calls.map((call) => call.lt), ['141', '123', '75', '27']);
+  assert.deepEqual(calls.map((call) => call.lt), ['141', '122', '74', '26']);
   assert.deepEqual(calls.map((call) => call.limit), [50, 50, 50, 50]);
   assert.equal(entry?.txs.length, 158);
   assert.deepEqual(

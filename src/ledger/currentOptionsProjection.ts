@@ -26,7 +26,7 @@ export async function projectCurrentOptions(input: ProjectionInput, nodes: Node[
         if (!node.raw.rawBoc || !node.raw.prevTransactionLt || !node.raw.prevTransactionHash)
             continue;
         try {
-            const before = await input.stateAt(node.account, node.raw.prevTransactionLt, node.raw.prevTransactionHash), after = await input.stateAt(node.account, node.raw.lt, node.raw.hash);
+            const before = await input.stateAt(node.account, node.raw.prevTransactionLt, node.raw.prevTransactionHash, node.raw), after = await input.stateAt(node.account, node.raw.lt, node.raw.hash);
             if (!before || !after)
                 continue;
             currentT3OriginalBoundary(node, before, after);

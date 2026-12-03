@@ -53,7 +53,7 @@ export async function currentT3Boundary(input: ProjectionInput, node: Node, code
     try {
         if (!authenticT3Node(node) || !node.raw.success || node.raw.inMessage?.bounced || !node.raw.prevTransactionLt || !node.raw.prevTransactionHash)
             return null;
-        const before = await input.stateAt(node.account, node.raw.prevTransactionLt, node.raw.prevTransactionHash), after = await input.stateAt(node.account, node.raw.lt, node.raw.hash);
+        const before = await input.stateAt(node.account, node.raw.prevTransactionLt, node.raw.prevTransactionHash, node.raw), after = await input.stateAt(node.account, node.raw.lt, node.raw.hash);
         if (!match(before, node.raw.prevTransactionLt, node.raw.prevTransactionHash, codeHash, cold, frozen) || !match(after, node.raw.lt, node.raw.hash, codeHash) || before!.seqno > after!.seqno)
             return null;
         const physical = currentT3OriginalBoundary(node, before!, after!);

@@ -308,6 +308,7 @@ export async function decodeOptionPurchases(
           factory.address,
           ack.raw.prevTransactionLt,
           ack.raw.prevTransactionHash,
+          ack.raw,
         );
         const after = await input.stateAt(
           factory.address,

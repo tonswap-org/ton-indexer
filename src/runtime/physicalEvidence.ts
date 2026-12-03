@@ -45,18 +45,40 @@ export function createPhysicalEvidenceReader(source: ChainSource, store: Physica
   let remaining = options.newTransactions;
   const retained = async (account: string, lt: string, hash: string) => {
     const row = await store.evidenceBoundary(account, lt, hash);
+    options.signal?.throwIfAborted();
     // Older exact reads also stored the archive's replay block and config.
     return row && { seqno: row.seqno, evidence: transactionEvidence(row.evidence.account, row.evidence) };
   };
   const original = async (account: string, cursor: { lt: string; hash: string }) => {
     const page = await source.getTransactions(account, 1, cursor.lt, cursor.hash, { signal: options.signal });
+    options.signal?.throwIfAborted();
     const cell = page.length === 1 && page[0].rawBoc ? orderCell(page[0].rawBoc) : undefined;
     if (!cell || cell.hash().toString('base64') !== cursor.hash) throw new ChainReadError('upstream_unavailable');
     return cell;
   };
+  const archived = async (account: string, cursor: { lt: string; hash: string }, latestSeqno: number, cell?: Cell) => {
+    options.signal?.throwIfAborted();
+    const located = await findTransactionState(source, account, cursor, latestSeqno,
+      { signal: options.signal, transactionTime: cell && loadTransaction(cell.beginParse()).now });
+    options.signal?.throwIfAborted();
+    if (!located) throw new ChainReadError('upstream_unavailable');
+    const state = located.state.replayBoundary ? located.state : await source.getAccountStateAtTransaction(account, cursor, located.seqno, { signal: options.signal });
+    options.signal?.throwIfAborted();
+    const proof = state.replayBoundary;
+    if (!proof || cell && !orderCell(proof.transactionBoc).equals(cell)) throw new ChainReadError('upstream_unavailable');
+    return { evidence: transactionEvidence(account, proof), seqno: located.seqno };
+  };
+  const verify = (boundary: PhysicalBoundary, account: string, lt: string, hash: string, latestSeqno: number) => {
+    const checked = verifyOrderTransaction(boundary.evidence);
+    if (boundary.evidence.account !== account || checked.tx.lt.toString() !== lt || checked.hash !== hash ||
+        checked.tx.now > head.utime || !Number.isSafeInteger(boundary.seqno) || boundary.seqno < 0 || boundary.seqno > latestSeqno)
+      throw new ChainReadError('upstream_unavailable');
+    return checked;
+  };
   const current = async (account: string) => {
     options.signal?.throwIfAborted();
     const state = await source.getAccountState(account, { at: head, signal: options.signal });
+    options.signal?.throwIfAborted();
     if (!state.shardAccountBoc || !state.anchor || state.anchor.genUtime > head.utime) throw new ChainReadError('upstream_unavailable');
     const shard = orderShard(state.shardAccountBoc, account).shard;
     if (state.lastTxLt !== shard.lastTransactionLt.toString() || !state.lastTxHash
@@ -66,6 +88,7 @@ export function createPhysicalEvidenceReader(source: ChainSource, store: Physica
   };
   const history = async (account: string, state: AccountStateResponse, limit: number,
     stop?: (boundary: PhysicalBoundary) => boolean) => {
+    options.signal?.throwIfAborted();
     if (!state.shardAccountBoc) throw new ChainReadError('upstream_unavailable');
     const shard = orderShard(state.shardAccountBoc, account).shard, rows: PhysicalBoundary[] = [], gaps: PhysicalGap[] = [];
     let lt = shard.lastTransactionLt, hash = boundaryHash(shard.lastTransactionHash), expected = orderCell(state.shardAccountBoc), stopped = false;
@@ -74,32 +97,28 @@ export function createPhysicalEvidenceReader(source: ChainSource, store: Physica
       options.signal?.throwIfAborted();
       if (rows.length % 16 === 0) { await new Promise<void>(resolve => setImmediate(resolve)); options.signal?.throwIfAborted(); }
       try {
-        let boundary = await retained(account, lt.toString(), hash);
+        const cached = await retained(account, lt.toString(), hash);
+        let boundary = cached;
         if (!boundary) {
           if (remaining <= 0) { gaps.push({ code: 'archive_work_limit', account, lt: lt.toString() }); break; }
           remaining--;
           const cursor = { lt: lt.toString(), hash: Buffer.from(hash, 'hex').toString('base64') };
           const cell = await original(account, cursor);
-          const located = await findTransactionState(source, account, cursor, latestSeqno,
-            { signal: options.signal, transactionTime: loadTransaction(cell.beginParse()).now });
-          if (!located) throw new ChainReadError('upstream_unavailable');
-          const exact = located.state.replayBoundary ? located.state : await source.getAccountStateAtTransaction(account, cursor, located.seqno, { signal: options.signal });
-          const proof = exact.replayBoundary;
-          if (!proof || !orderCell(proof.transactionBoc).equals(cell)) throw new ChainReadError('upstream_unavailable');
-          const evidence = transactionEvidence(account, proof);
-          verifyOrderTransaction(evidence);
-          if (!orderCell(evidence.afterShardAccountBoc).equals(expected)) throw new ChainReadError('upstream_unavailable');
-          await store.retain(evidence, located.seqno); boundary = { evidence, seqno: located.seqno };
+          boundary = await archived(account, cursor, latestSeqno, cell);
         }
-        const checked = verifyOrderTransaction(boundary.evidence);
-        if (checked.tx.lt !== lt || checked.hash !== hash || checked.tx.now > head.utime || boundary.seqno > latestSeqno
-          || !orderCell(boundary.evidence.afterShardAccountBoc).equals(expected)) throw new ChainReadError('upstream_unavailable');
+        options.signal?.throwIfAborted();
+        const checked = verify(boundary, account, lt.toString(), hash, latestSeqno);
+        if (!orderCell(boundary.evidence.afterShardAccountBoc).equals(expected)) throw new ChainReadError('upstream_unavailable');
+        if (!cached) {
+          await store.retain(boundary.evidence, boundary.seqno);
+          options.signal?.throwIfAborted();
+        }
         rows.push(boundary); lt = checked.tx.prevTransactionLt; hash = boundaryHash(checked.tx.prevTransactionHash);
         latestSeqno = boundary.seqno;
         expected = orderCell(boundary.evidence.beforeShardAccountBoc);
         if (stop?.(boundary)) { stopped = true; break; }
-      } catch (error) {
-        if (options.signal?.aborted) throw error;
+      } catch {
+        options.signal?.throwIfAborted();
         gaps.push({ code: 'archive_evidence_unavailable', account, lt: lt.toString() }); break;
       }
     }
@@ -109,26 +128,21 @@ export function createPhysicalEvidenceReader(source: ChainSource, store: Physica
   const exact = async (account: string, lt: string, hash: string): Promise<PhysicalBoundary> => {
     options.signal?.throwIfAborted();
     if (!/^[1-9][0-9]*$/.test(lt) || !/^[0-9a-f]{64}$/.test(hash)) throw new ChainReadError('upstream_unavailable');
-    let boundary = await retained(account, lt, hash);
+    const cached = await retained(account, lt, hash);
+    let boundary = cached;
     if (!boundary) {
       if (remaining <= 0) throw new ChainReadError('upstream_unavailable');
       remaining--;
       const cursor = { lt, hash: Buffer.from(hash, 'hex').toString('base64') };
       const cell = source.getMasterchainSeqnoAtTime ? await original(account, cursor).catch(() => undefined) : undefined;
-      const located = await findTransactionState(source, account, cursor, head.seqno, { signal: options.signal,
-        transactionTime: cell && loadTransaction(cell.beginParse()).now });
-      if (!located) throw new ChainReadError('upstream_unavailable');
-      const state = located.state.replayBoundary ? located.state : await source.getAccountStateAtTransaction(account, cursor, located.seqno, { signal: options.signal });
-      if (!state.replayBoundary) throw new ChainReadError('upstream_unavailable');
-      boundary = { evidence: transactionEvidence(account, state.replayBoundary), seqno: located.seqno };
-      const verified = verifyOrderTransaction(boundary.evidence);
-      if (String(verified.tx.lt) !== lt || verified.hash !== hash || verified.tx.now > head.utime || boundary.seqno > head.seqno)
-        throw new ChainReadError('upstream_unavailable');
-      await store.retain(boundary.evidence, boundary.seqno);
+      boundary = await archived(account, cursor, head.seqno, cell);
     }
-    const verified = verifyOrderTransaction(boundary.evidence);
-    if (boundary.evidence.account !== account || String(verified.tx.lt) !== lt || verified.hash !== hash || verified.tx.now > head.utime || boundary.seqno > head.seqno)
-      throw new ChainReadError('upstream_unavailable');
+    options.signal?.throwIfAborted();
+    verify(boundary, account, lt, hash, head.seqno);
+    if (!cached) {
+      await store.retain(boundary.evidence, boundary.seqno);
+      options.signal?.throwIfAborted();
+    }
     return boundary;
   };
   return { current, history, exact };

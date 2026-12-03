@@ -76,6 +76,7 @@ export async function decodePerps(
           engine.address,
           n.raw.prevTransactionLt,
           n.raw.prevTransactionHash,
+          n.raw,
         ),
         input.stateAt(engine.address, n.raw.lt, n.raw.hash),
       ]);

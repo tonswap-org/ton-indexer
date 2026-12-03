@@ -4,7 +4,7 @@ import { Address, beginCell } from '@ton/core';
 import {RawTransaction} from '../data/dataSource';
 import { evaluateTransactionStatus } from '../data/transactionEvidence';
 import { loadOpcodes } from '../utils/opcodes';
-import { classifyTransaction } from '../utils/txClassifier';
+import { classifyTransaction, refreshStoredTransfer } from '../utils/txClassifier';
 
 const opcodes = loadOpcodes();
 const account = Address.parseRaw(`0:${'1'.repeat(64)}`);
@@ -140,6 +140,81 @@ const testUnknownOpWithValueIsContractCall = () => {
   assert.equal(indexed.actions[0]?.kind, 'contract_call');
 };
 
+const testNativePaymentActions = () => {
+  const owner = account.toString(), to = counterparty.toString();
+  const output = { source: owner, destination: to, value: '1500000000', op: 0 };
+  const send = (op?: number, outMessages: RawTransaction['outMessages'] = [output]) =>
+    classifyTransaction(account.toRawString(), makeRawTransaction({ inMessage: { destination: owner, op }, outMessages }), opcodes);
+  for (const op of [undefined, 0x7369676e]) {
+    const payment = send(op);
+    assert.equal(payment.kind, 'transfer');
+    assert.deepEqual(payment.actions, [{ kind: 'transfer', asset: { kind: 'ton' }, amount: output.value,
+      from: owner, to, source: 'out' }]);
+    assert.deepEqual(payment.ui.detail, { kind: 'transfer', asset: 'ton', amount: output.value });
+  }
+  const batched = send(0x7369676e, [output, { ...output, destination: pool.toString(), value: '7' }]);
+  assert.equal(batched.actions.length, 2);
+  assert.deepEqual(batched.actions[1], { kind: 'transfer', asset: { kind: 'ton' }, amount: '7',
+    from: owner, to: pool.toString(), source: 'out' });
+  assert.equal(batched.ui.detail.kind === 'transfer' && batched.ui.detail.amount, undefined);
+  assert.equal(send(0x7369676e, [{ ...output, op: 0x12345678 }]).kind, 'contract_call');
+  assert.equal(send(0x7369676e, []).kind, 'contract_call');
+};
+
+const testUndecodedJettonAmount = () => {
+  const indexed = classifyTransaction(account.toRawString(), makeRawTransaction({
+    inMessage: { source: counterparty.toString(), destination: account.toString(), value: '70000000',
+      op: 0x7362d09c, body: beginCell().storeUint(0x7362d09c, 32).endCell().toBoc().toString('base64') },
+  }), opcodes);
+  assert.equal(indexed.kind, 'transfer');
+  assert.equal(indexed.ui.detail.kind === 'transfer' && indexed.ui.detail.amount, undefined);
+  assert.deepEqual(indexed.actions, []);
+};
+
+const testBatchedJettonRequests = () => {
+  const request = (recipient: Address, amount: bigint) => ({
+    source: account.toString(), destination: pool.toString(), value: '70000000', op: 0x0f8a7ea5,
+    body: beginCell().storeUint(0x0f8a7ea5, 32).storeUint(1n, 64).storeCoins(amount)
+      .storeAddress(recipient).storeAddress(account).storeBit(0).storeCoins(0n).storeBit(0)
+      .endCell().toBoc().toString('base64'),
+  });
+  const one = request(counterparty, 11n);
+  const two = request(decoy, 22n);
+  const send = (outMessages: RawTransaction['outMessages']) => classifyTransaction(account.toRawString(),
+    makeRawTransaction({ inMessage: { op: 0x7369676e, destination: account.toString() }, outMessages }), opcodes);
+  const batch = send([one, two]);
+  assert.deepEqual(batch.actions.map(action => action.kind === 'transfer' && [action.amount, action.to, action.source]), [
+    ['11', counterparty.toString(), 'out'], ['22', decoy.toString(), 'out'],
+  ]);
+  assert.equal(batch.ui.detail.kind === 'transfer' && batch.ui.detail.amount, undefined);
+  const self = send([request(account, 33n)]).actions[0];
+  assert.equal(self?.kind === 'transfer' && self.source, 'out');
+  const partial = send([{ ...one, body: undefined }, two]);
+  assert.deepEqual(partial.actions, batch.actions.slice(1));
+  assert.equal(partial.ui.detail.kind === 'transfer' && partial.ui.detail.amount, undefined);
+
+  const payment = { source: account.toString(), destination: counterparty.toString(), value: '1500000000', op: 0 };
+  const mixed = send([one, payment, two]);
+  assert.deepEqual(mixed.actions.map(action => action.kind === 'transfer' && [action.asset.kind, action.amount]),
+    [['jetton', '11'], ['ton', payment.value], ['jetton', '22']]);
+  assert.deepEqual(mixed.ui.detail, { kind: 'transfer', asset: undefined, amount: undefined });
+  const old = send([one]);
+  old.outMessages = [one, payment, two];
+  refreshStoredTransfer(old, opcodes);
+  assert.deepEqual(old.actions, mixed.actions);
+  assert.deepEqual(old.ui.detail, mixed.ui.detail);
+  const oldUnreadable = send([{ ...one, body: undefined }]);
+  oldUnreadable.outMessages.push(two);
+  refreshStoredTransfer(oldUnreadable, opcodes);
+  assert.deepEqual(oldUnreadable.actions, partial.actions);
+
+  const processed = classifyTransaction(account.toRawString(), makeRawTransaction({
+    inMessage: { ...one, source: decoy.toString(), destination: account.toString() },
+    outMessages: [payment],
+  }), opcodes);
+  assert.equal(processed.actions.length, 1, 'a contract response to a token request is not a separate wallet payment');
+};
+
 const testDirectActionsUseMatchedMessagePool = () => {
   const directTransaction = (op: number, body: string) =>
     makeRawTransaction({
@@ -211,6 +286,9 @@ const testFinalizedStorageStatus = () => {
 const run = async () => {
   testDlmmForwardLayout();
   testCanonicalTransferDirection();
+  testNativePaymentActions();
+  testUndecodedJettonAmount();
+  testBatchedJettonRequests();
   testUnknownOpWithValueIsContractCall();
   testDirectActionsUseMatchedMessagePool();
   testFinalizedStorageStatus();

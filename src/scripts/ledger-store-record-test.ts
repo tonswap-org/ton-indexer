@@ -2,8 +2,42 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { PostgresLedgerStore, type LedgerSqlPool, type OwnerCheckRecord } from '../ledger/store';
+import { PostgresMarketStore } from '../ledger/marketStore';
+import type { CurrentDlmmMarketProjection } from '../ledger/currentDlmmMarketTypes';
+
+async function interruptedUnlocks() {
+  let checkedOut = false, failUnlock = true;
+  const released: boolean[] = [];
+  const pool: LedgerSqlPool = {
+    async query() { throw Error('expected a checked-out connection'); },
+    async end() {},
+    async connect() {
+      assert.equal(checkedOut, false, 'the preceding attempt must return the connection slot');
+      checkedOut = true;
+      return {
+        async query(sql) {
+          if (sql.includes('current_schema()')) return { rows: [{ schema: 'test' }] };
+          if (sql.includes('pg_try_advisory_lock')) return { rows: [{ locked: true }] };
+          if (failUnlock && sql.includes('pg_advisory_unlock')) throw Error('unlock interrupted');
+          return { rows: [] };
+        },
+        release(destroy = false) { assert(checkedOut); checkedOut = false; released.push(destroy); },
+      };
+    },
+  };
+  const ledger = new PostgresLedgerStore(pool), market = new PostgresMarketStore<CurrentDlmmMarketProjection>(pool, 'dlmm-market-ledger-v2');
+  for (const work of [() => ledger.withAccountLock('localnet', 'account', async () => {}), () => ledger.initialize(), () => market.initialize()]) {
+    failUnlock = true;
+    await assert.rejects(work, /unlock interrupted/);
+    assert.equal(released.at(-1), true, 'a session whose advisory lock may still be held must be discarded');
+    failUnlock = false;
+    await work();
+    assert.equal(released.at(-1), false, 'cleanly unlocked connections remain reusable');
+  }
+}
 
 async function main() {
+  await interruptedUnlocks();
   const db = new PGlite();
   const pool: LedgerSqlPool = {
     query: async (sql, params) => !params && sql.includes(';') ? { rows: (await db.exec(sql)).at(-1)?.rows ?? [] } : db.query(sql, params),

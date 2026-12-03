@@ -118,7 +118,7 @@ export async function reconstructCurrentT3Receipts(input: {
             const after = await input.stateAt(binding.hub, n.raw.lt, n.raw.hash);
             if (!validSnapshot(after, currentState, binding.hubCodeHash, previousSeqno) || after.state.lastTxLt !== n.raw.lt || !after.state.lastTxHash || canonicalLedgerHash(after.state.lastTxHash) !== canonicalLedgerHash(n.raw.hash))
                 throw Error('historical_code_unavailable');
-            const before = await input.stateAt(binding.hub, n.raw.prevTransactionLt!, n.raw.prevTransactionHash!);
+            const before = await input.stateAt(binding.hub, n.raw.prevTransactionLt!, n.raw.prevTransactionHash!, n.raw);
             if (!before)
                 throw Error('original_state_boundary_unavailable');
             currentT3OriginalBoundary(n, before, after);
@@ -245,7 +245,7 @@ export async function reconstructCurrentT3WalletClaims(input: {
                 || (!frozen && !validSnapshot(after, currentState, binding.walletCodeHash, previousSeqno))
                 || after.state.lastTxLt !== raw.lt || !after.state.lastTxHash || canonicalLedgerHash(after.state.lastTxHash) !== canonicalLedgerHash(raw.hash))
                 throw Error('wallet_state_unavailable');
-            const before = await input.stateAt(wallet, raw.prevTransactionLt!, raw.prevTransactionHash!);
+            const before = await input.stateAt(wallet, raw.prevTransactionLt!, raw.prevTransactionHash!, raw);
             if (!before)
                 throw Error('original_state_boundary_unavailable');
             const physical = currentT3OriginalBoundary(node, before, after);

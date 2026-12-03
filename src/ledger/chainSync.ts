@@ -6,7 +6,7 @@ import type { RuntimeMetrics } from '../runtimeMetrics';
 import type { Logger } from '../utils/logger';
 import type { OpcodeSets } from '../utils/opcodes';
 import type { DependencyRefresh, OwnerCycle, RefreshDependency } from './cycle';
-import { canonicalLedgerAddress, canonicalLedgerHash, normalizeLedgerEvent } from './normalize';
+import { canonicalLedgerAddress, canonicalLedgerHash, ledgerAccountHead, normalizeLedgerEvent } from './normalize';
 import type { PostgresLedgerStore } from './store';
 import type { LedgerAsset } from './types';
 
@@ -26,12 +26,7 @@ function assertNotBehind(target: Head, stored: Head) {
   if (stored && target && target.lt === stored.lt && target.hash !== stored.hash) throw new SyncFailure('head_conflict');
 }
 function accountHead(state: AccountStateResponse): Head {
-  if (state.lastTxLt === undefined && state.lastTxHash === undefined && state.accountState === 'uninitialized') return null;
-  if (state.lastTxLt === '0' && state.lastTxHash && canonicalLedgerHash(state.lastTxHash) === Buffer.alloc(32).toString('base64')
-    && state.accountState === 'uninitialized') return null;
-  if (!state.lastTxLt || !/^[1-9][0-9]*$/.test(state.lastTxLt) || BigInt(state.lastTxLt) > 0xffffffffffffffffn || !state.lastTxHash)
-    throw new SyncFailure('head_unavailable');
-  try { return { lt: state.lastTxLt, hash: canonicalLedgerHash(state.lastTxHash) }; }
+  try { return ledgerAccountHead(state); }
   catch { throw new SyncFailure('head_unavailable'); }
 }
 const failureCode = (error: unknown) => error instanceof SyncFailure ? error.message
@@ -68,6 +63,7 @@ async function syncLocked(deps: ChainSyncDeps, account: string, cycle: OwnerCycl
     `SELECT generation,head_lt::text,head_hash,next_lt::text,next_hash,source_complete FROM ledger_runs
      WHERE generation=$1 AND network=$2 AND account=$3 AND complete=false`,
     [previous.latest_generation, network, account])).rows[0] : undefined;
+  if (run) assertNotBehind(boundaryHead, runHead(run));
   for (;;) {
     cycle.signal?.throwIfAborted();
     if (!run) {
@@ -94,10 +90,12 @@ async function syncLocked(deps: ChainSyncDeps, account: string, cycle: OwnerCycl
       if (seen.has(key)) throw new SyncFailure('history_cursor_stalled');
       seen.add(key);
       const raw = await source.getTransactions(account, 100, cursor.lt, cursor.hash, { signal: cycle.signal });
+      cycle.signal?.throwIfAborted();
       if (!raw.length || raw.length > 100 || !transactionPageIsLinkedInclusiveSegment(raw, cursor, raw[raw.length - 1]))
         throw new SyncFailure('history_chain_unverified');
       const events = [];
       for (const tx of raw) events.push(await normalizeLedgerEvent(network, account, tx, deps.opcodes, deps.resolveIdentity));
+      cycle.signal?.throwIfAborted();
       await store.append(run.generation, events, raw);
       const tail = raw[raw.length - 1];
       if (transactionPageReachesHistoryStart(raw, cursor)) { run.source_complete = true; break; }
@@ -105,11 +103,12 @@ async function syncLocked(deps: ChainSyncDeps, account: string, cycle: OwnerCycl
       cursor = { lt: tail.prevTransactionLt, hash: canonicalLedgerHash(tail.prevTransactionHash) };
       await store.pool.query('UPDATE ledger_runs SET next_lt=$2,next_hash=$3 WHERE generation=$1', [run.generation, cursor.lt, cursor.hash]);
     }
-    await store.pool.query('UPDATE ledger_runs SET source_complete=true,next_lt=NULL,next_hash=NULL WHERE generation=$1', [run.generation]);
-    const head = runHead(run);
+    cycle.signal?.throwIfAborted();
     if (publish) await store.complete(network, account, run.generation, observedAt);
+    else await store.pool.query('UPDATE ledger_runs SET source_complete=true,next_lt=NULL,next_hash=NULL WHERE generation=$1', [run.generation]);
+    cycle.signal?.throwIfAborted();
+    const head = runHead(run);
     if (sameHead(head, boundaryHead)) return { generation: run.generation, head };
-    assertNotBehind(boundaryHead, head);
     // Finishing an old head is progress, never freshness. Finish it as physical
     // history, then follow the boundary head inside this same allowance.
     reusable = run.generation;
@@ -127,14 +126,21 @@ export function createRefreshDependency(deps: ChainSyncDeps): RefreshDependency 
     try {
       result = storedResult(account, await deps.store.physicalAccount(deps.network, account));
       const locked = await deps.store.withAccountLock(deps.network, account, async () => {
-        const previous = await deps.store.physicalAccount(deps.network, account);
-        result = storedResult(account, previous);
-        cycle.signal?.throwIfAborted();
-        const head = accountHead(await deps.source.getAccountState(account, { at: cycle.boundary, signal: cycle.signal }));
-        if (result.complete && sameHead(head, result.head)) { result.atBoundary = true; return; }
-        const synced = await syncLocked(deps, account, cycle, true, head, previous);
-        result = { account, generation: synced.generation, head: synced.head, complete: true,
-          atBoundary: sameHead(synced.head, head), errorCode: null };
+        try {
+          const previous = await deps.store.physicalAccount(deps.network, account);
+          result = storedResult(account, previous);
+          cycle.signal?.throwIfAborted();
+          const head = accountHead(await deps.source.getAccountState(account, { at: cycle.boundary, signal: cycle.signal }));
+          cycle.signal?.throwIfAborted();
+          if (result.complete && sameHead(head, result.head)) { result.atBoundary = true; return; }
+          const synced = await syncLocked(deps, account, cycle, true, head, previous);
+          result = { account, generation: synced.generation, head: synced.head, complete: true,
+            atBoundary: sameHead(synced.head, head), errorCode: null };
+        } catch (error) {
+          // A later lock holder may already have recovered by the time this callback returns.
+          try { await deps.store.failed(deps.network, account, failureCode(error)); } catch { /* preserve the sync failure */ }
+          throw error;
+        }
       });
       if (!locked) result.errorCode = 'lock_busy';
     } catch (error) {
@@ -143,7 +149,6 @@ export function createRefreshDependency(deps: ChainSyncDeps): RefreshDependency 
       try { result = storedResult(account, await deps.store.physicalAccount(deps.network, account)); } catch { /* preserve facts */ }
       result.atBoundary = false;
       result.errorCode = failureCode(error);
-      try { await deps.store.failed(deps.network, account, result.errorCode); } catch { /* preserve original failure */ }
     }
     report(deps, account, result.errorCode);
     return result;

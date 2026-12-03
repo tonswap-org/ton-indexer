@@ -16,7 +16,7 @@ import { WalletIdentityStore } from './identities';
 import type { JettonTokenPin } from '../data/jettonWallet';
 import { createRefreshDependency, syncOwnerChain, type ChainSyncDeps } from './chainSync';
 import type { OwnerCycle } from './cycle';
-import { decidePublication, countConfirmedRegressions, encodeBindings, decodeBindings, parseArchiveBindingKey, type PublicationInputs } from './publication';
+import { decidePublication, countConfirmedRegressions, encodeBindings, decodeBindings, recheckPublishedArchiveBindings, type PublicationInputs } from './publication';
 
 export type OwnerCycleResult = {
   status: 'published' | 'kept' | 'quiet'; generation: string | null; retry: boolean;
@@ -229,6 +229,7 @@ export class LedgerService {
     const locked = await this.store.withAccountLock(this.network, account, async () => {
       let previousCheck: OwnerCheckRecord | null = null;
       let cycle: OwnerCycle | undefined;
+      let boundary: OwnerCheckRecord['boundary'] | undefined;
       let checkpoint: ReturnType<typeof decodeBindings> = null;
       let previous: any;
       const save = async (record: OwnerCheckRecord) => this.store.saveOwnerCheck(this.network, account, record);
@@ -236,17 +237,18 @@ export class LedgerService {
         previous = await this.store.account(this.network, account);
         result.generation = previous?.current_generation ?? null;
         previousCheck = await this.store.ownerCheck(this.network, account);
+        boundary = previousCheck?.boundary;
         checkpoint = decodeBindings(previousCheck?.bindings);
         let phase = performance.now();
         cycle = { boundary: await this.source.head() };
         timings.headMs = performance.now() - phase;
-        const boundary = { seqno: cycle.boundary.seqno, utime: cycle.boundary.utime };
+        if (boundary && cycle.boundary.seqno < boundary.seqno) throw new Error('boundary_behind');
+        boundary = { seqno: cycle.boundary.seqno, utime: cycle.boundary.utime };
         const old = previous?.current_generation ? (await this.store.pool.query(
           'SELECT projection_scope,related_accounts,fingerprint FROM ledger_projection_coverage WHERE generation=$1',
           [previous.current_generation])).rows[0] : null;
         if (old && (!validProjectionScope(old.projection_scope, account) || !checkpoint?.published ||
           checkpoint.published.generation !== previous.current_generation)) throw new Error('publication_checkpoint_invalid');
-        if (previousCheck && boundary.seqno < previousCheck.boundary.seqno) throw new Error('boundary_behind');
         let ownerHead: ReturnType<typeof pointer> | undefined;
         if (old && previousCheck && !previousCheck.pendingAccounts.length && !previousCheck.unresolved && !previousCheck.errorCode &&
           previousCheck.headVector.some(row => row.account === account)) {
@@ -295,11 +297,7 @@ export class LedgerService {
         // Historical bindings are populated by project-time stateAt calls. A
         // skipped old operation cannot silently drop its published proof inputs:
         // recheck those exact archives before applying the publication rule.
-        for (const [key, resolved] of Object.entries(checkpoint?.published?.bindings ?? {})) {
-          if (!resolved || Object.hasOwn(graph.bindings, key)) continue;
-          const archive = parseArchiveBindingKey(key);
-          if (archive) await graph.stateAt(archive.account, archive.lt, archive.hash).catch(() => null);
-        }
+        await recheckPublishedArchiveBindings(checkpoint?.published?.bindings ?? {}, graph);
         const related = [...graph.chains.values()].map(({ transactions, checkedAt, ...chain }) => chain);
         const inputs: PublicationInputs = { accounts: related.map(row => ({ account: row.account,
           headLt: row.headLt ?? null, headHash: row.headHash ?? null })), bindings: graph.bindings };
@@ -344,14 +342,14 @@ export class LedgerService {
         result = { status: 'published', generation, retry: unresolved || pendingAccounts.length > 0, pendingAccounts,
           confirmedRegressions: regressions, timings, ...(errorCode ? { errorCode } : {}) };
       } catch (error) {
-        const known = ['publication_checkpoint_invalid', 'boundary_behind', 'head_unavailable', 'page_allowance',
+        const known = ['publication_checkpoint_invalid', 'boundary_behind', 'head_conflict', 'head_unavailable', 'page_allowance',
           'history_chain_unverified', 'history_cursor_stalled', 'history_predecessor_unavailable', 'owner_history_unavailable', 'source_unavailable'];
         const code = error instanceof Error && known.includes(error.message) ? error.message : 'owner_cycle_unavailable';
         // Retain the publication checkpoint on every failure, including failed
         // diagnostics writes. Never derive authority from the last current map.
         const state = await this.store.account(this.network, account).catch(() => null);
-        if (state && (cycle || previousCheck)) await save({
-          checkedAt: new Date().toISOString(), boundary: cycle ? { seqno: cycle.boundary.seqno, utime: cycle.boundary.utime } : previousCheck!.boundary,
+        if (state && boundary) await save({
+          checkedAt: new Date().toISOString(), boundary,
           headVector: previousCheck?.headVector ?? [], pendingAccounts: [...new Set([...(previousCheck?.pendingAccounts ?? []), account])].sort(),
           bindings: previousCheck?.bindings ?? encodeBindings({}, null), unresolved: true, errorCode: code,
         }).catch(() => undefined);

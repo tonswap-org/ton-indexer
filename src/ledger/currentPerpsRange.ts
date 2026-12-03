@@ -14,10 +14,10 @@ type Bounds={fromUtime:number;toUtime:number};
 type Capture={transactions:RawTransaction[];headTransactions:RawTransaction[];boundary:RawTransaction|null};
 /** The range scheduler owns persistence and budgets. This adapter uses only the
  * current release peers, original archive boundaries and physical T3 protocol. */
-export async function collectCurrentPerpsRange(input:{network:Network;owner:string;generation:string;source:ChainSource;head:ChainHead;binding:NativePerpsProofBinding;bounds:Bounds;opcodes:OpcodeSets;stateAt:ProjectionInput['stateAt'];capture:(account:string,state:AccountStateResponse,bounds:Bounds)=>Promise<Capture>}){
+export async function collectCurrentPerpsRange(input:{network:Network;owner:string;generation:string;source:ChainSource;head:ChainHead;signal?:AbortSignal;binding:NativePerpsProofBinding;bounds:Bounds;opcodes:OpcodeSets;stateAt:ProjectionInput['stateAt'];capture:(account:string,state:AccountStateResponse,bounds:Bounds)=>Promise<Capture>}){
  const {network,owner,generation,source,head,binding:b,bounds,stateAt}=input,p=b.perps,root=p.t3Root.toRawString(),engine=p.engine.toRawString(),risk=p.riskVault.toRawString();
  if(network!==b.network)throw Error('perps_range_binding_unconfigured');
- const options={at:head},states=new Map<string,AccountStateResponse>();
+ const options={at:head,signal:input.signal},states=new Map<string,AccountStateResponse>();
  const current=async(account:string)=>{let state=states.get(account);if(!state){state=await source.getAccountState(account,options);states.set(account,state);}return state;};
  const original=async(account:string)=>{const state=await current(account);if(!state.shardAccountBoc)throw Error('perps_range_original_state_unavailable');return orderShard(state.shardAccountBoc,account).shard;};
  const engineState=readBoundCurrentPerpsEngine(activeOrderAccount(await original(engine),p.engineHash).data,b),hub=readCurrentT3Hub(activeOrderAccount(await original(root),p.t3MasterHash).data);
@@ -34,7 +34,7 @@ export async function collectCurrentPerpsRange(input:{network:Network;owner:stri
   const shard=await original(account);if(shard.account?.storage.state.type==='active')return activeOrderAccount(shard,pin).data;
   const rows=await Promise.all(chains.get(account)!.headTransactions.map(async raw=>{
    if(!raw.rawBoc||!raw.prevTransactionLt||!raw.prevTransactionHash)throw Error('perps_range_original_state_unavailable');
-   const before=await stateAt(account,raw.prevTransactionLt,raw.prevTransactionHash),after=await stateAt(account,raw.lt,raw.hash);if(!before?.state.shardAccountBoc||!after?.state.shardAccountBoc)throw Error('perps_range_original_state_unavailable');
+   const before=await stateAt(account,raw.prevTransactionLt,raw.prevTransactionHash,raw),after=await stateAt(account,raw.lt,raw.hash);if(!before?.state.shardAccountBoc||!after?.state.shardAccountBoc)throw Error('perps_range_original_state_unavailable');
    return{evidence:{account,transactionBoc:raw.rawBoc,beforeShardAccountBoc:before.state.shardAccountBoc,afterShardAccountBoc:after.state.shardAccountBoc}};
   }));
   verifyFrozenProductHistory(rows,shard,pin);

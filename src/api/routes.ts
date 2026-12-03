@@ -953,14 +953,14 @@ export const registerRoutes = (
         const limit = Math.max(1, Math.min(50, limitParsed ?? 5));
         const lt = readString(params.lt);
         const hash = readString(params.hash);
-        if ((lt && !hash) || (!lt && hash)) {
+        if ((params.lt != null || params.hash != null) && (!lt || !hash)) {
           return sendToncenterCompat(
             reply,
             { ok: false, code: 400, error: 'lt and hash must be provided together' },
             id
           );
         }
-        if (lt && hash && (!isValidLt(lt) || !isValidHashBase64(hash))) {
+        if (lt && hash && (!isValidLt(lt) || BigInt(lt) === 0n || !isValidHashBase64(hash))) {
           return sendToncenterCompat(reply, { ok: false, code: 400, error: 'invalid cursor' }, id);
         }
 
@@ -1297,9 +1297,8 @@ export const registerRoutes = (
           if (!isValidLt(cursorLt) || !isValidHashBase64(cursorHash)) {
             return sendError(reply, 400, 'invalid_cursor', 'invalid cursor');
           }
-        }
-        if (cursorLt !== undefined && cursorHash !== undefined) {
-          return await service.getTransactionsByCursor(addr, cursorLt, cursorHash, { signal: requestDeadline(request, ROUTE_DEADLINE_MS.rpc) });
+          const canonicalHash = Buffer.from(cursorHash, 'base64').toString('base64');
+          return await service.getTransactionsByCursor(addr, cursorLt, canonicalHash, { signal: requestDeadline(request, ROUTE_DEADLINE_MS.rpc) });
         }
         return await service.getTransactions(addr, page, { signal: requestDeadline(request, ROUTE_DEADLINE_MS.rpc) });
       } catch (error) {

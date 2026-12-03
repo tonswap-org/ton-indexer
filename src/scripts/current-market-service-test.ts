@@ -23,7 +23,24 @@ async function main(){const originals=currentDlmmMarketOriginals();for(const con
  for(const suffix of ['?limit=0','?limit=501','?from_utime=2&to_utime=1','?cursor=bad','?generation=bad'])assert.equal((await app.inject(`${url}/observations${suffix}`)).statusCode,400);
  assert.equal((await app.inject('/api/indexer/v1/markets/invalid/observations')).statusCode,400);assert.equal((await app.inject(`/api/indexer/v1/markets/${encodeURIComponent(f.binding.t3.root)}/observations`)).statusCode,404);
  const priorIdentityCalls=f.control.identityCalls;const limited=await new CurrentDlmmMarketGraphBuilder(f.ledger,f.source,1).build(f.binding);assert(limited.issues.includes('market_related_account_limit'));assert.equal(f.control.identityCalls,priorIdentityCalls,'identity RPC budget checked before discovery');assert.equal(projectCurrentDlmmMarket(f.binding,limited.evidence,limited.wallets,limited.dependencies,limited.executionSeqnos,limited.archives,limited.anchors).observations.length,0);
- f.control.badExecutionSeqno=true;const mismatched=await builder.build(f.binding),mismatchProjection=projectCurrentDlmmMarket(f.binding,mismatched.evidence,mismatched.wallets,mismatched.dependencies,mismatched.executionSeqnos,mismatched.archives,mismatched.anchors);assert(mismatched.issues.includes('market_execution_block_unavailable'));assert.equal(mismatchProjection.historyComplete,false);assert(mismatchProjection.observations.every(o=>o.assetPrecision.input.status==='unresolved'&&o.assetPrecision.output.status==='unresolved'));f.control.badExecutionSeqno=false;
+ if(config==='default'){
+  const cached=new Map(f.states);
+  for(const [key,row] of cached) if(!key.startsWith(f.binding.pool+':')){
+   const seqno=f.adapter.head.seqno+1;
+   f.states.set(key,{seqno,state:{...row.state,sourceMasterchain:{...row.state.sourceMasterchain,seqno}}});
+  }
+  const older=await builder.build(f.binding);
+  assert(!older.evidence.some(e=>e.account!==f.binding.pool),'wallet evidence from after the pinned market head must not enter the projection');
+  for(const [key,row] of cached)f.states.set(key,row);
+ }
+ f.control.badExecutionSeqno=true;
+ await service.sync(f.binding.pool);
+ const mismatched=await service.page(f.binding.pool,{});
+ assert(mismatched.coverage!.issues.includes('market_execution_block_unavailable'));
+ assert.equal(mismatched.coverage!.historyComplete,false);
+ assert.equal(mismatched.coverage!.totalObservations,0,'transactions with no in-bound pool evidence cannot qualify an observation');
+ assert.equal((await service.page(f.binding.pool,{generation})).coverage!.historyComplete,true);
+ f.control.badExecutionSeqno=false;
  f.control.missingRootCacheContext=true;const sourceReads=f.control.rootSourceReads,refreshed=await builder.build(f.binding);assert(f.control.rootSourceReads>sourceReads,'old cache context refreshed from configured source');assert.equal(projectCurrentDlmmMarket(f.binding,refreshed.evidence,refreshed.wallets,refreshed.dependencies,refreshed.executionSeqnos,refreshed.archives,refreshed.anchors).historyComplete,true);f.control.missingRootSourceContext=true;const noContext=await builder.build(f.binding);assert(noContext.issues.includes('market_historical_precision_unavailable'));assert.equal(projectCurrentDlmmMarket(f.binding,noContext.evidence,noContext.wallets,noContext.dependencies,noContext.executionSeqnos,noContext.archives,noContext.anchors).historyComplete,false);f.control.missingRootCacheContext=false;f.control.missingRootSourceContext=false;
  f.control.stale=true;await service.sync(f.binding.pool);const stale=await service.page(f.binding.pool,{});assert.equal(stale.coverage!.historyComplete,false);assert(stale.coverage!.issues.includes('market_current_boundary_unavailable'));assert.equal((await service.page(f.binding.pool,{generation})).coverage!.historyComplete,true);f.control.stale=false;
  f.control.getterOutage=true;const missing=await builder.build(f.binding);assert(missing.issues.includes('market_current_identity_unavailable'));assert.equal(projectCurrentDlmmMarket(f.binding,missing.evidence,missing.wallets,missing.dependencies,missing.executionSeqnos,missing.archives,missing.anchors).observations.length,0);

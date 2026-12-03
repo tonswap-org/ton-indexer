@@ -1,6 +1,7 @@
 import { Address, Cell } from '@ton/core';
 import { createHash } from 'node:crypto';
-import type { RawMessage, RawTransaction } from '../data/dataSource';
+import type { AccountStateResponse, RawMessage, RawTransaction, TransactionCursor } from '../data/dataSource';
+import { assertAccountTransactionPointer, hasEmptyAccountHistory } from '../data/accountState';
 import type { Network } from '../models';
 import type { OpcodeSets } from '../utils/opcodes';
 import { classifyTransaction } from '../utils/txClassifier';
@@ -26,6 +27,16 @@ export const canonicalLedgerHash = (value: string) => {
   }
   return bytes.toString('base64');
 };
+
+export function ledgerAccountHead(state: AccountStateResponse): TransactionCursor | null {
+  const lt = state.lastTxLt;
+  const hash = state.lastTxHash === undefined ? undefined : canonicalLedgerHash(state.lastTxHash);
+  assertAccountTransactionPointer(lt, hash);
+  if (hasEmptyAccountHistory({ accountState: state.accountState, lastTxLt: lt, lastTxHash: hash })) return null;
+  if (lt === undefined || lt === '0' || hash === undefined) throw new Error('Missing ledger account transaction head.');
+  return { lt, hash };
+}
+
 const atomic = (value: unknown): value is string =>
   typeof value === 'string' && /^(0|[1-9]\d*)$/.test(value);
 const addressOrUndefined = (value?: string) => {

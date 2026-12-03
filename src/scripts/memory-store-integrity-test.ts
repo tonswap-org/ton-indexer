@@ -101,13 +101,13 @@ const testDuplicateAddressesAreRejectedAtomically = () => {
   assert.equal(store.getAddressCount(), 1);
 };
 
-const testImportDeduplicatesAndCapsPerAddress = () => {
+const testImportDeduplicatesAndCapsPerAddress = (maxPagesPerAddress: number, globalMaxPages: number) => {
   const config = {
     ...loadConfig(),
     pageSize: 2,
-    maxPagesPerAddress: 1,
+    maxPagesPerAddress,
     maxAddresses: 10,
-    globalMaxPages: 100,
+    globalMaxPages,
   };
   const store = new MemoryStore(config);
   const inputTxs = [
@@ -218,6 +218,57 @@ const testImportOnlyPreservesCertifiedCompleteness = () => {
   assert.equal(store.get(mismatchedHeadAddress)?.stats.historyComplete, false);
   assert.equal(store.get(brokenChainAddress)?.stats.historyComplete, false);
   assert.equal(store.get(brokenTailAddress)?.stats.historyComplete, false);
+};
+
+const testSnapshotRefreshesBuiltInTransferSummaries = () => {
+  const store = new MemoryStore(loadConfig());
+  const owner = `0:${'1'.repeat(64)}`;
+  const recipient = `0:${'2'.repeat(64)}`;
+  const signed = makeTx(owner, 3);
+  signed.kind = 'contract_call';
+  signed.inMessage = { destination: owner, op: 0x7369676e };
+  signed.outMessages = [{ source: owner, destination: recipient, value: '15', op: 0 }];
+  const call = { kind: 'contract_call', contract: owner, op: 0x7369676e } as const;
+  signed.actions = [call];
+  signed.ui = { ...signed.ui, kind: signed.kind, detail: call, txType: 'Contract Call',
+    outCount: 1, status: 'pending', reason: 'retained status', actions: signed.actions };
+
+  const token = makeTx(owner, 2);
+  token.kind = 'transfer';
+  token.inMessage = { source: recipient, destination: owner, value: '70', op: 0x7362d09c };
+  const transfer = { kind: 'transfer', asset: { kind: 'jetton', master: 'unknown' }, amount: '70' } as const;
+  token.actions = [transfer];
+  token.ui = { ...token.ui, kind: token.kind, txType: 'Transfer', actions: token.actions,
+    detail: { kind: 'transfer', asset: 'jetton', amount: '70' } };
+  const enriched = makeTx(owner, 1);
+  enriched.kind = token.kind;
+  enriched.inMessage = token.inMessage;
+  enriched.actions = [{ ...transfer, asset: { kind: 'jetton', master: recipient, decimals: 6 } }];
+  enriched.ui = { ...token.ui, txId: enriched.ui.txId, utime: 1, actions: enriched.actions };
+
+  store.importSnapshot({ version: 1, createdAt: 1, entries: [makeSnapshotEntry(owner, [signed, token, enriched], false)] });
+  const [payment, undecoded, retained] = store.get(owner)!.txs;
+  assert.equal(payment.kind, 'transfer');
+  assert.equal(payment.ui.txType, 'Transfer');
+  assert.equal(payment.ui.status, 'pending');
+  assert.equal(payment.ui.reason, 'retained status');
+  assert.deepEqual(payment.actions, [{ kind: 'transfer', asset: { kind: 'ton' }, amount: '15',
+    from: owner, to: recipient, source: 'out' }]);
+  assert.deepEqual(payment.ui.actions, payment.actions);
+  assert.deepEqual(undecoded.actions, []);
+  assert.deepEqual(undecoded.ui.actions, []);
+  assert.equal(undecoded.ui.detail.kind === 'transfer' && undecoded.ui.detail.amount, undefined);
+  assert.deepEqual(retained, enriched);
+};
+
+const testRestoredHistoryRequiresDecreasingLogicalTimes = () => {
+  const store = new MemoryStore(loadConfig());
+  const account = 'overlapping-times';
+  const earlier = makeLinkedTx(account, 1);
+  const later = { ...makeTx(account, 1, hash32(2)), prevTransactionLt: '1', prevTransactionHash: earlier.hash };
+  store.importSnapshot({ version: 1, createdAt: 1, entries: [makeSnapshotEntry(account, [later, earlier], true,
+    { address: account, balance: '1', updatedAt: 1, lastTxLt: later.lt, lastTxHash: later.hash })] });
+  assert.equal(store.getPage(account, 1)?.historyComplete, false);
 };
 
 const testSnapshotHashesAreValidatedAndCanonicalized = () => {
@@ -389,6 +440,18 @@ const testWorkerMutationsDoNotTouchIdleAge = async () => {
   assert.ok(store.get('renewed'));
 };
 
+const testWorkerReadsPreserveForegroundRecency = () => {
+  const store = new MemoryStore({ ...loadConfig(), maxAddresses: 2 });
+  store.touch('active');
+  store.touch('cold');
+  store.touch('active');
+  store.get('cold');
+  store.setLastUpdateSeqno('cold', 1);
+  assert.deepEqual(store.exportSnapshot().entries.map(entry => entry.address), ['active', 'cold']);
+  store.touch('newcomer');
+  assert.deepEqual(store.listWatchlist().map(entry => entry.address), ['newcomer', 'active']);
+};
+
 const testAddressLockSerializesOnlyMatchingAddresses = async () => {
   const store = new MemoryStore({ ...loadConfig(), maxAddresses: 10 });
   const events: string[] = [];
@@ -533,11 +596,15 @@ const testSnapshotImportRejectsInFlightAddressUpdates = async () => {
 const run = async () => {
   testMalformedImportIsAtomic();
   testDuplicateAddressesAreRejectedAtomically();
-  testImportDeduplicatesAndCapsPerAddress();
+  testImportDeduplicatesAndCapsPerAddress(1, 100);
+  testImportDeduplicatesAndCapsPerAddress(10, 1);
   testImportOnlyPreservesCertifiedCompleteness();
+  testSnapshotRefreshesBuiltInTransferSummaries();
+  testRestoredHistoryRequiresDecreasingLogicalTimes();
   testSnapshotHashesAreValidatedAndCanonicalized();
   testReplaceTransactionsRebuildsIndexesAndAccounting();
   await testWorkerMutationsDoNotTouchIdleAge();
+  testWorkerReadsPreserveForegroundRecency();
   await testAddressLockSerializesOnlyMatchingAddresses();
   await testActiveAddressWorkflowIsPinnedFromCapacityEviction();
   await testSnapshotImportRejectsInFlightAddressUpdates();
