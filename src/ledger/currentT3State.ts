@@ -32,6 +32,10 @@ export function readCurrentT3Hub(data: string | Cell) {
     s.endParse();
     const c = ordinary(configCell), governance = c.loadAddress().toRawString(), proofCodeHash = hash(c.loadUintBig(256)), amp = c.loadUint(16), rentBits = c.loadUint(32), rentCells = c.loadUint(32), walletCode = c.loadRef(), metadata = c.loadRef();
     const policies = c.loadDict(Dictionary.Keys.Uint(8), readOnly(p => { const v = { scale: p.loadUint(32), codeHash: hash(p.loadUintBig(256)), lockExit: p.loadUint(16), balanceExit: p.loadUint(16) }; p.endParse(); return v; }));
+    // Everything before the write-once activity relay is immutable for the hub's lifetime.
+    const fixed = beginCell().storeBits(configCell.bits.substring(0, configCell.bits.length - c.remainingBits));
+    for (const ref of configCell.refs.slice(0, configCell.refs.length - c.remainingRefs)) fixed.storeRef(ref);
+    const immutableConfigHash = fixed.endCell().hash().toString('hex');
     const activity = c.remainingBits ? c.loadMaybeAddress() : null;
     c.endParse();
     if (activity && activity.workChain !== 0) throw Error('Invalid T3 activity relay');
@@ -48,7 +52,7 @@ export function readCurrentT3Hub(data: string | Cell) {
     e.endParse();
     const t = ordinary(treesCell), trees = Array.from({ length: 4 }, () => { const v = ordinary(t.loadRef()), root = v.loadUintBig(256), initialized = v.loadBit(), lastKey = v.loadUintBig(64), lastLeaf = v.loadUintBig(256), frontier = v.loadMaybeRef(); v.endParse(); return { root, initialized, lastKey, lastLeaf, frontier }; });
     t.endParse();
-    return { dataHash: cell.hash().toString('hex'), configHash: configCell.hash().toString('hex'), activity: activity?.toRawString() ?? null, governance, proofCodeHash, amp, rentBits, rentCells, walletCode, walletCodeHash: walletCode.hash().toString('hex'), policies, slots, owed, backing, pending, supply, feeBps, admitted, frozen, withdrawalsOnly, clears, trees };
+    return { dataHash: cell.hash().toString('hex'), configHash: configCell.hash().toString('hex'), immutableConfigHash, activity: activity?.toRawString() ?? null, governance, proofCodeHash, amp, rentBits, rentCells, walletCode, walletCodeHash: walletCode.hash().toString('hex'), policies, slots, owed, backing, pending, supply, feeBps, admitted, frozen, withdrawalsOnly, clears, trees };
 }
 export function readCurrentT3Wallet(data: string | Cell) {
     const cell = typeof data === 'string' ? Cell.fromBase64(data) : data, s = ordinary(cell), c = ordinary(s.loadRef());
