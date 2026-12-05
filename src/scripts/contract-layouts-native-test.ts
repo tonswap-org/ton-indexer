@@ -27,7 +27,7 @@ import { readGovernanceStorage } from '../utils/governanceStorage';
 import { readCurrentT3Hub } from '../ledger/currentT3State';
 import { currentT3BoundaryConfig } from '../ledger/currentT3Proof';
 import { CurrentOwedArchiveTree } from '../runtime/launchpadOwedArchiveEvidence';
-import { runtimeManifestFixture } from './fixtures/runtimeManifest';
+import { legacyRuntimeManifestFixture, runtimeManifestFixture } from './fixtures/runtimeManifest';
 
 type Policy = { factory: string; shoutHash: string; shoutDepth: number; outperfHash: string; outperfDepth: number };
 type RingCase = { name: string; boc: string; count: number; curValue: number; curHealthy: boolean; splitOldest: boolean;
@@ -321,7 +321,7 @@ function check(f: Fixture) {
   }
 
   // A v1 release reads only the unbound holder, a v2 release only the holder bound to its FeeRouter.
-  const v1 = runtimeManifestFixture(), v2 = runtimeManifestFixture({ schema: 'tonswap-release-v2' });
+  const v1 = legacyRuntimeManifestFixture(), v2 = runtimeManifestFixture({ schema: 'tonswap-release-v2' });
   assert.deepEqual(f.holders.map(h => `${h.role}:${h.relay}`), ['Governance', 'RiskVault'].flatMap(r => ['none', 'feeRouter', 'other'].map(x => `${r}:${x}`)));
   for (const h of f.holders) {
     const data = cell(h.boc), read = (m: typeof v1) => readCurrentOwedState(data, h.role, m, m.contracts[h.role]!.address);
