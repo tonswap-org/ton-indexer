@@ -27,6 +27,7 @@ import { readGovernanceStorage } from '../utils/governanceStorage';
 import { readCurrentT3Hub } from '../ledger/currentT3State';
 import { currentT3BoundaryConfig } from '../ledger/currentT3Proof';
 import { CurrentOwedArchiveTree } from '../runtime/launchpadOwedArchiveEvidence';
+import { readLaunchChild, readLaunchSaleConfig } from '../runtime/launchpadEvidenceState';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 
 type Policy = { factory: string; shoutHash: string; shoutDepth: number; outperfHash: string; outperfDepth: number };
@@ -43,6 +44,7 @@ type Fixture = {
   holders: { role: 'Governance' | 'RiskVault'; relay: Relay; boc: string }[];
   t3Hub: { relay: string; deployed: string; preBinding: string; bound: string; afterBinding: string };
   perpsOpen: { owner: string; data: string };
+  saleChild: string;
   swaps: { name: string; boc: string; buyback: boolean; minOut: string; deadline: number; recipient: string; refundTo: string; notifyOrigin: boolean;
     fwdGram: string; refundFwdGram: string; fwdPayload: string | null }[];
 };
@@ -193,8 +195,12 @@ async function produce(): Promise<Fixture> {
   await pw.deposit({ kind: 'open', marketId: 1, deadline: pw.chain.now! + 600, size: core.toNano('5'), limit: core.toNano('1'), leverage: 10000 });
   const engine = (await pw.chain.getContract(pw.perps.address)).accountState; assert(engine?.type === 'active');
   const perpsOpen = { owner: pw.owner.address.toRawString(), data: boc(engine.state.data) };
+  // A sale SaleFactory created: the child storage with the config the factory writes.
+  const { launchpadFixture } = need('./tests/fixtures/launchpad'), lf = await launchpadFixture({});
+  const sale = (await lf.chain.getContract(lf.sale.address)).accountState; assert(sale?.type === 'active');
+  const saleChild = boc(sale.state.data);
   return { schema: 'tonswap-contract-layouts-native-v1', contractsCommit: commit, rings, pools, factories, perps,
-    owed: { holder: holder.address.toRawString(), slot: 0, appends }, holders, t3Hub, perpsOpen, swaps };
+    owed: { holder: holder.address.toRawString(), slot: 0, appends }, holders, t3Hub, perpsOpen, saleChild, swaps };
 }
 
 const policyText = (p: { factory: string; shoutHash: bigint; shoutDepth: number; outperfHash: bigint; outperfDepth: number } | null) =>
@@ -381,6 +387,13 @@ function check(f: Fixture) {
   assert(positionCell.bits.at(positionCell.bits.length - 1) && positionCell.refs.length === 2, 'the open position holds its holder');
   const withoutHolder = beginCell().storeBits(positionCell.bits.substring(0, positionCell.bits.length - 1)).storeRef(positionCell.refs[0]).endCell();
   rejects(() => decodeNativePerpsPosition(withoutHolder, positionKey), 'Perps position without its holder field'); checks++;
+
+  // The sale config ends with its settlement reserve; a config ending before it is not one the factory writes.
+  const saleConfig = readLaunchChild(cell(f.saleChild)).config!;
+  assert.equal(typeof readLaunchSaleConfig(saleConfig).reserve, 'bigint'); checks++;
+  const withoutReserve = beginCell().storeBits(saleConfig.bits.substring(0, 16)); saleConfig.refs.forEach(r => withoutReserve.storeRef(r));
+  const saleConfigWithoutReserve = withoutReserve.endCell();
+  rejects(() => readLaunchSaleConfig(saleConfigWithoutReserve), 'sale config without its settlement reserve'); checks++;
 
   // Pools execute SWP3 and BuybackExecutor's BBSW alike, so market history reads both.
   assert.deepEqual(f.swaps.map(x => x.buyback), [false, true, true]);
