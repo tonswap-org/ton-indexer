@@ -381,6 +381,14 @@ function check(f: Fixture) {
   const funding = marketCell.refs[2], withoutSweep = replaceRef(marketCell, 2, beginCell().storeBits(funding.bits.substring(0, funding.bits.length - 256)).endCell());
   assert.equal(decodeNativePerpsMarket(marketCell).funding.sweepCursor, perpsOpen.book.markets.get(1)!.funding.sweepCursor);
   rejects(() => decodeNativePerpsMarket(withoutSweep), 'Perps funding without its sweep cursor'); checks++;
+  // Operation evidence reads the same engine storage: the open engine binds, the same engine with that market does not.
+  const openCell = cell(f.perpsOpen.data), openBook = openCell.refs[3], venue = openBook.refs[0].beginParse();
+  const openMarkets = venue.loadDict(Dictionary.Keys.Uint(32), Dictionary.Values.Cell()); openMarkets.set(1, withoutSweep);
+  const openWithoutSweep = replaceRef(openCell, 3, replaceRef(openBook, 0, beginCell().storeDict(openMarkets).storeSlice(venue).endCell()));
+  const openBase = engineManifest(perpsOpen, perpsOpen.peers.launchPools.keys().map(a => a.toRawString()));
+  const openManifest = { ...openBase, perpsMarkets: [{ ...openBase.perpsMarkets[0]!, marketId: 1, pool: decodeNativePerpsMarket(marketCell).pool.toRawString() }] };
+  assert.equal(readCurrentPerpsEngine(openCell, openManifest).pools.size, 1);
+  rejects(() => readCurrentPerpsEngine(openWithoutSweep, openManifest), 'operation evidence: Perps funding without its sweep cursor'); checks++;
   // The position stores its holder field (Cell<PxHolder>?); a position cell without the field is not engine storage.
   const positionKey = nativePerpsPositionKey(Address.parse(f.perpsOpen.owner), 1), positionCell = perpsOpen.book.positions.get(positionKey)!;
   assert.notEqual(decodeNativePerpsPosition(positionCell, positionKey).size, 0n);
