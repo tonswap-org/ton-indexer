@@ -44,9 +44,11 @@ export function blockHeaderTime(block: Cell, expected: Block): number {
 }
 
 /** Bind account time to its requested masterchain context and authenticated
- * shard block/state commitments. Never substitute a server-clock timestamp. */
+ * shard block/state commitments. Never substitute a server-clock timestamp.
+ * `proofCells`, when given, are the already parsed roots of exactly `response.proof`. */
 export async function readAccountAnchor(response: AccountProof, at: ChainHead,
-  getHeader: (block: Block) => Promise<{ id: Block; headerProof: Buffer }>, address?: string): Promise<AccountAnchor> {
+  getHeader: (block: Block) => Promise<{ id: Block; headerProof: Buffer }>, address?: string,
+  proofCells?: readonly Cell[]): Promise<AccountAnchor> {
   try {
     if (!equal(asId(response.block), at)) throw new Error('Anchor masterchain context mismatch');
     const shardBlock = asId(response.shardBlock);
@@ -54,7 +56,7 @@ export async function readAccountAnchor(response: AccountProof, at: ChainHead,
     if (shardBlock.workchain === -1 && !equal(shardBlock, at)) throw new Error('Masterchain account has another block');
     let genUtime: number | undefined;
     if (response.proof.length) {
-      const roots = Cell.fromBoc(response.proof);
+      const roots = proofCells ?? Cell.fromBoc(response.proof);
       if (roots.length !== 2) throw new Error('Expected block and state proofs');
       const block = merkleRoot(roots[0]);
       if (!block.hash(0).equals(response.shardBlock.rootHash)) throw new Error('Anchor proof belongs to another block');

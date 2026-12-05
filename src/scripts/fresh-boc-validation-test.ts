@@ -117,8 +117,26 @@ async function actualFreshLayers() {
   } finally { parser.mock.restore(); }
 }
 
+/** A lite source serializes each verified code/data cell once; checking that exact text again needs no parse. */
+function serializedTextNeedsNoParse() {
+  const counted = countingCache(2, 4096);
+  const root = beginCell().storeUint(11, 32).storeRef(beginCell().storeUint(12, 8).endCell()).endCell();
+  const text = counted.cache.serialize(root);
+  assert.equal(text, root.toBoc().toString('base64'), 'The recorded text is exactly the ordinary serialization');
+  assert.equal(counted.cache.hasSingleRoot(text), true);
+  assert.equal(counted.parses(), 0, 'Serialized single-root text is a parse fact without a second parse');
+  assert.equal(counted.cache.hasSingleRoot(boc(13)), true);
+  assert.equal(counted.cache.hasSingleRoot(boc(14)), true);
+  assert.equal(counted.cache.hasSingleRoot(text), true);
+  assert.equal(counted.parses(), 3, 'Recorded serializations share the bounded LRU and are parsed again after eviction');
+  const tiny = countingCache(2, 64);
+  assert.equal(tiny.cache.serialize(root), text, 'An oversized serialization is returned but not retained');
+  tiny.cache.hasSingleRoot(text);
+  assert.equal(tiny.parses(), 1);
+}
+
 async function main() {
-  parseFactsAndEviction(); failuresNeverRetained(); await actualFreshLayers();
+  parseFactsAndEviction(); failuresNeverRetained(); serializedTextNeedsNoParse(); await actualFreshLayers();
   console.log('fresh BOC exact-content certificates, strict fresh gates and bounded eviction ok');
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });

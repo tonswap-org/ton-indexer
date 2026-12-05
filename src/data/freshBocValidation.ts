@@ -29,9 +29,22 @@ export class SingleRootBocValidationCache {
     // retaining a larger backing string through a caller's substring/rope.
     const canonical = bytes.toString('base64');
     if (canonical !== encoded || this.decode(bytes).length !== 1) return false;
+    this.retain(canonical);
+    return true;
+  }
+
+  /** Records the canonical base64 of `root.toBoc()`, which has exactly one root by construction, so a
+   * later check of that exact text needs no second parse. Returns the text. */
+  serialize(root: Cell): string {
+    const encoded = root.toBoc().toString('base64');
+    if (!this.entries.has(encoded)) this.retain(encoded);
+    return encoded;
+  }
+
+  private retain(canonical: string): void {
     // UTF-16 is a conservative bound even when V8 stores ASCII in one byte.
     const retainedBytes = 2 * canonical.length + 64;
-    if (retainedBytes > this.limits.maxRetainedBytes) return true;
+    if (retainedBytes > this.limits.maxRetainedBytes) return;
     while (this.entries.size >= this.limits.maxEntries || this.retainedBytes + retainedBytes > this.limits.maxRetainedBytes) {
       const oldest = this.entries.values().next().value!;
       this.entries.delete(oldest.encoded);
@@ -39,9 +52,10 @@ export class SingleRootBocValidationCache {
     }
     this.entries.set(canonical, { encoded: canonical, retainedBytes });
     this.retainedBytes += retainedBytes;
-    return true;
   }
 }
 
 const cache = new SingleRootBocValidationCache();
 export const hasSingleRootFreshBoc = (encoded: string): boolean => cache.hasSingleRoot(encoded);
+/** Serializes one cell for a fresh answer and records that its text has a single root. */
+export const serializeFreshBoc = (root: Cell): string => cache.serialize(root);

@@ -20,6 +20,7 @@ import { readAccountAnchor, blockHeaderTime } from './accountAnchor';
 import { emptyHistoricalShardAccount } from './accountState';
 import { executeFreshCalls, freshMasterchainBlock,
   FreshReadUnavailableError, type FreshReadCall } from './freshRead';
+import { serializeFreshBoc } from './freshBocValidation';
 import { errorDiagnostic, type Logger } from '../utils/logger';
 import { Functions } from 'ton-lite-client/dist/schema';
 import { Network } from '../models';
@@ -454,8 +455,12 @@ export class LiteClientDataSource implements ChainSource {
     const parsed = Address.parse(address);
     const state = await this.accountStateAnswer(parsed, block);
     assertBlockId(state.block, block, 'Account masterchain block');
-    const anchor = await readAccountAnchor(state, head, shard => this.client.getBlockHeader(shard), address);
-    const exact = provenShardAccount(state, head, parsed);
+    // The block/state proof is parsed once: it proves both the account's time and its state.
+    let proofCells: Cell[] | undefined;
+    try { proofCells = state.proof.length ? Cell.fromBoc(state.proof) : undefined; }
+    catch (cause) { throw new ChainReadError('upstream_unavailable', { cause }); }
+    const anchor = await readAccountAnchor(state, head, shard => this.client.getBlockHeader(shard), address, proofCells);
+    const exact = provenShardAccount(state, head, parsed, proofCells);
     const proven = exact ? loadShardAccount(exact.beginParse()) : null;
     const lastTx = proven ? { lt: proven.lastTransactionLt, hash: proven.lastTransactionHash } : null;
     if (lastTx && (lastTx.lt === 0n) !== (lastTx.hash === 0n)) throw new Error('Invalid proven account transaction pointer.');
@@ -472,17 +477,20 @@ export class LiteClientDataSource implements ChainSource {
     const activeState = storageType === 'active' && storageState ? storageState.state : null;
     const codeCell = activeState?.code ?? null;
     const dataCell = activeState?.data ?? null;
+    let shardAccountBoc: string | undefined;
     return {
       anchor,
       sourceMasterchain: Object.freeze({ ...head }),
       balance: account?.storage.balance.coins.toString() ?? '0',
-      shardAccountBoc: exact?.toBoc().toString('base64'),
+      // Serialized on first use, once: current-read batches return code and data, never the whole ShardAccount,
+      // which is about as large as both together.
+      get shardAccountBoc() { return exact ? shardAccountBoc ??= exact.toBoc().toString('base64') : undefined; },
       ...(exact === null ? { provenAbsent: true as const } : {}),
       lastTxLt: lastTx?.lt?.toString(),
       lastTxHash: lastTx ? bigintToBuffer(lastTx.hash).toString('base64') : undefined,
       accountState,
-      codeBoc: codeCell ? Buffer.from(codeCell.toBoc()).toString('base64') : null,
-      dataBoc: dataCell ? Buffer.from(dataCell.toBoc()).toString('base64') : null
+      codeBoc: codeCell ? serializeFreshBoc(codeCell) : null,
+      dataBoc: dataCell ? serializeFreshBoc(dataCell) : null
     };
   }
 
