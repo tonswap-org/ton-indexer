@@ -42,7 +42,11 @@ assert.equal(realpathSync(join(web, '..', 'tonswap_tolk')), contracts, 'the cont
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const root = resolve(runArg ?? join(INDEXER, '.local/recapture', stamp));
 const jobs = Number(process.env.RECAPTURE_JOBS ?? 3), wrap = (process.env.RECAPTURE_WRAP ?? '').split(' ').filter(Boolean);
-const env = { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH}` };
+const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH}` };
+// Jest 30 and Vitest change their output when they detect a coding agent (Jest then omits the PASS line every capture
+// log keeps and the verifier requires); every step runs with the environment of a person's shell instead.
+for (const name of ['AI_AGENT', 'CLAUDECODE', 'CLAUDE_CODE', 'REPL_ID', 'GEMINI_CLI', 'CODEX_SANDBOX', 'CODEX_THREAD_ID', 'OPENCODE', 'AUGMENT_AGENT',
+  'GOOSE_PROVIDER', 'JUNIE_DATA', 'JUNIE_SHIM_PATH', 'COPILOT_AGENT', 'COPILOT_CLI', 'CURSOR_AGENT']) delete env[name];
 const say = (line: string) => { console.log(`[recapture ${new Date().toISOString().slice(11, 19)}] ${line}`); };
 
 /** Runs one command (wrapped), output to a log file; resolves with the exit code. */

@@ -5,6 +5,7 @@ import { brotliCompressSync, constants, gunzipSync, gzipSync } from 'node:zlib';
 import { sha256 } from './pool';
 import { RUNNER, copyInto, json, readRun, resetFixture, writeSourceTar } from './packRun';
 import { repin } from './pins';
+import { Cell, loadTransaction } from '@ton/core';
 import { descendants, linked, verifyLaunchpadTransaction, type CurrentLaunchpadTransaction } from '../../ledger/currentLaunchpadProof';
 
 /** current-launchpad-native: tests/wire/currentLaunchpad.test.ts + launchpadRecovery.wire.test.ts (captures, complete, refund). */
@@ -93,6 +94,13 @@ const CLMA = 0x434c4d41, JRCM = 0x4a52434d;
 type Row = { account: string; transactionBoc: string; beforeShardAccountBoc: string; afterShardAccountBoc: string };
 const inOp = (t: CurrentLaunchpadTransaction) => { const m = t.tx.inMessage; return m && m.body.bits.length >= 32 ? m.body.beginParse().preloadUint(32) : null; };
 const byLt = (a: CurrentLaunchpadTransaction, b: CurrentLaunchpadTransaction) => a.tx.lt < b.tx.lt ? -1 : a.tx.lt > b.tx.lt ? 1 : a.hash.localeCompare(b.hash);
+/** Account, logical time and inbound opcode/source of a row from its transaction BOC alone (a complete capture holds
+ * thousands of rows with large account states; only the selected rows are verified in full). */
+const glance = (row: Row) => {
+  const tx = loadTransaction(Cell.fromBase64(row.transactionBoc).beginParse()), m = tx.inMessage;
+  return { account: row.account, lt: tx.lt, op: m && m.body.bits.length >= 32 ? m.body.beginParse().preloadUint(32) : null,
+    src: m?.info.type === 'internal' ? m.info.src.toRawString() : null };
+};
 const one = <T>(items: T[], what: string) => { assert.equal(items.length, 1, what); return items[0]; };
 type Output = { path: string; sha256: string };
 
@@ -115,17 +123,22 @@ export function packLaunchpadOriginals(archiveRun: string, holderRun: string, fi
     const output: Output = one(archive.receipt.outputs.filter((o: Output) => new RegExp(`^captures/${config}/consumed/\\d+-${config}-complete\\.json$`).test(o.path)), `${config} consumed capture`);
     const file = join(archiveRun, output.path), bytes = readFileSync(file), capture = JSON.parse(bytes.toString('utf8'));
     assert.equal(sha256(bytes), output.sha256);
-    const rows: Row[] = capture.completeTransactions, txs = rows.map(row => verifyLaunchpadTransaction(row)), ordered = [...txs].sort(byLt);
+    const rows: Row[] = capture.completeTransactions, light = rows.map(glance), verified = new Map<number, CurrentLaunchpadTransaction>();
+    const verify = (i: number) => { if (!verified.has(i)) verified.set(i, verifyLaunchpadTransaction(rows[i])); return verified.get(i)!; };
+    const indices = (keep: (g: ReturnType<typeof glance>) => boolean) => light.flatMap((g, i) => keep(g) ? [i] : []);
     const sale = JSON.parse(readFileSync(join(archiveRun, 'captures', config, 'consumed', 'archive.json'), 'utf8')).request.sale;
-    const claim = one(txs.filter(t => t.succeeded && t.account === sale && inOp(t) === CLMA), `${config} CLMA`);
-    const dispatch = one(txs.filter(t => t.succeeded && linked(t, claim)), `${config} CLMA dispatch`);
-    const before = (address: string) => ordered.filter(t => t.account === address && t.tx.lt < claim.tx.lt).at(-1);
+    const claimIndex = one(indices(g => g.account === sale && g.op === CLMA).filter(i => verify(i).succeeded), `${config} CLMA`), claim = verify(claimIndex);
+    const initiator = light[claimIndex].src; assert(initiator, `${config}: the CLMA is an internal message`);
+    const dispatch = one(indices(g => g.account === initiator && g.lt < claim.tx.lt).map(verify).filter(t => t.succeeded && linked(t, claim)), `${config} CLMA dispatch`);
+    // The trace is causal, so every descendant is a later transaction.
+    const trace = descendants(dispatch, indices(g => g.lt >= dispatch.tx.lt).map(verify).sort(byLt));
     const boundaries = [capture.release.contracts.SaleFactory.address, capture.bindings.t3Root, capture.bindings.projectRoot].map(address => {
-      const t = before(address); assert(t, `${config}: a transaction of ${address} before the claim`); return t.hash; });
-    const selected = new Set([...descendants(dispatch, ordered), ...boundaries]);
+      const last = indices(g => g.account === address && g.lt < claim.tx.lt).sort((a, b) => light[a].lt < light[b].lt ? -1 : 1).at(-1);
+      assert(last !== undefined, `${config}: a transaction of ${address} before the claim`); return verify(last).hash; });
+    const selected = new Set([...trace, ...boundaries]);
     business.push({ file, sourceSha256: sha256(bytes), schema: capture.schema, release: capture.release, fixtureAuthorityHash: capture.fixtureAuthority.codeHash,
-      owner: dispatch.account, transactions: rows.filter((_, i) => selected.has(txs[i].hash)) });
-    recovery.archive.push({ file, sourceSha256: sha256(bytes), kind: 'archive', evidence: rows[txs.indexOf(claim)] });
+      owner: dispatch.account, transactions: [...verified].filter(([, t]) => selected.has(t.hash)).sort(([a], [b]) => a - b).map(([i]) => rows[i]) });
+    recovery.archive.push({ file, sourceSha256: sha256(bytes), kind: 'archive', evidence: rows[claimIndex] });
   }
   for (const name of ['notification-default', 'notification-x6', 'lost-bounce-default', 'lost-bounce-x6']) {
     const output: Output = one(holder.receipt.outputs.filter((o: Output) => o.path === `captures/${name}.json`), name);
