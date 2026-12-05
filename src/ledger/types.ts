@@ -245,66 +245,6 @@ export type LedgerEvent = {
     currentLaunchpad?: import("./currentLaunchpad").CurrentLaunchpadEconomics;
     currentOptions?: import("./currentOptions").CurrentOptionsEconomics;
     optionLifecycle?: import("./optionLifecycle").OptionLifecycleMetadata;
-    perps?: {
-      engine: string;
-      engineCodeHash: string;
-      root: string;
-      owner: string;
-      ownerWallet: string;
-      engineWallet: string;
-      marketId: number;
-      positionKey: string;
-      queryId: string;
-      fundingQueryId?: string;
-      request: import("./perpsWire").PerpsRequest;
-      outcome: "accepted" | "rejected" | "retry" | "unresolved";
-      depositRaw: string;
-      execution?: { status: "failed"; transaction: LedgerEvidenceRef };
-      oracleExecution?: {
-        status: "pending" | "accepted" | "rejected";
-        wireQueryId: string;
-        requestHash: string;
-        nativeBudgetRaw: string;
-        requestedPool: string;
-        reason: number;
-        queued: LedgerEvidenceRef;
-        pool: LedgerEvidenceRef | null;
-        completed: LedgerEvidenceRef | null;
-        admission?: { version: 'perps-funded-admission-v1'; vault: string; controller: string;
-          reservation: LedgerEvidenceRef; vaultResponse: LedgerEvidenceRef;
-          policyRequest: LedgerEvidenceRef | null; policyResponse: LedgerEvidenceRef | null };
-        intakeEvidence: LedgerMovement["evidence"];
-        intake: {
-          account: import("./perpsState").PerpsAccount;
-          position: import("./perpsState").PerpsPosition | null;
-          pending: import("./perpsState").PerpsPending | null;
-        };
-      };
-      before?: {
-        account: import("./perpsState").PerpsAccount;
-        position: import("./perpsState").PerpsPosition | null;
-        pending: import("./perpsState").PerpsPending | null;
-      };
-      after?: {
-        account: import("./perpsState").PerpsAccount;
-        position: import("./perpsState").PerpsPosition | null;
-        pending: import("./perpsState").PerpsPending | null;
-      };
-      economics?: import("./perpsEconomics").PerpsEconomics;
-      stateEvidence?: LedgerMovement["evidence"];
-      counterpartyPayout: import("./perpsCounterparty").PerpsCounterpartyPayout;
-      payout: {
-        status: "none" | "pending" | "completed" | "aggregate_unresolved";
-        amountRaw: string;
-        wireId?: string;
-        evidence: LedgerEvidenceRef[];
-      };
-      localNetworkFees: {
-        transaction: LedgerEvidenceRef;
-        amountRaw: string | null;
-        includedInOwnerFeeMovements: boolean;
-      }[];
-    };
     t3?: {
       hub: string;
       root: string;
