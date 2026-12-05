@@ -67,9 +67,11 @@ export class CurrentOwedArchiveTree {
     check(id === this.count && this.count < 1n << 64n && amount > 0n && this.total + amount < 1n << 120n);
     const leaf = owedArchiveLeaf(this.holder, this.slot, id, owner, amount); let cursor = id, node = leaf, stored = false;
     for (let level = 0; level < 64; level++, cursor >>= 1n) {
-      if (!(cursor & 1n)) { if (!stored) { this.frontier.set(level, node); stored = true; } node = pair(node, this.zero[level]); }
+      if (!(cursor & 1n)) { if (!stored) { if (!cursor) this.frontier.clear(); this.frontier.set(level, node); stored = true; } node = pair(node, this.zero[level]); }
       else { const prefix = this.frontier.get(level); check(prefix !== undefined); node = pair(prefix, node); }
     }
+    // A count that becomes a power of two keeps only the merged subtree (owed_archive.tolk append).
+    if (!stored) this.frontier.clear();
     this.set(id, leaf); check(node === this.root); this.count++; this.total += amount;
   }
   consume(id: bigint, owner: string, amount: bigint, proof: Cell) {

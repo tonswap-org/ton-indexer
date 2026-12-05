@@ -66,6 +66,8 @@ export function verifyOwedArchiveAppend(before:OwedArchiveState,after:OwedArchiv
   const hash=(c:Cell)=>BigInt('0x'+c.hash().toString('hex')),pair=(a:bigint,b:bigint)=>hash(beginCell().storeUint(3,8).storeUint(a,256).storeUint(b,256).endCell());
   owedCheck(before.count<1n<<64n&&after.count===before.count+1n&&amount>0n&&after.total===before.total+amount);
   let node=hash(beginCell().storeUint(1,8).storeAddress(Address.parse(holder)).storeUint(slot,8).storeUint(before.count,64).storeAddress(Address.parse(owner)).storeUint(amount,120).endCell()),zero=hash(beginCell().storeUint(0,8).endCell()),cursor=before.count,stored=false;const frontier=new Map(before.frontier);
-  for(let level=0;level<64;level++,cursor>>=1n){if(cursor&1n){const left=frontier.get(level);owedCheck(left!==undefined);node=pair(left,node);}else{if(!stored){frontier.set(level,node);stored=true;}node=pair(node,zero);}zero=pair(zero,zero);}
+  for(let level=0;level<64;level++,cursor>>=1n){if(cursor&1n){const left=frontier.get(level);owedCheck(left!==undefined);node=pair(left,node);}else{if(!stored){if(!cursor)frontier.clear();frontier.set(level,node);stored=true;}node=pair(node,zero);}zero=pair(zero,zero);}
+  // A count that becomes a power of two keeps only the merged subtree (owed_archive.tolk append).
+  if(!stored)frontier.clear();
   owedCheck(node===after.root&&frontier.size===after.frontier.size&&[...frontier].every(([level,value])=>after.frontier.get(level)===value));return true;
 }
