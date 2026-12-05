@@ -1013,8 +1013,9 @@ export const registerRoutes = (
       const address = readString(call?.address);
       if (!call || !address || !isValidAddress(address))
         return sendError(reply, 400, 'invalid_fresh_read', 'Invalid fresh read address.');
-      if (call.kind === 'account' && Object.keys(call).every(key => ['kind', 'address'].includes(key))) {
-        calls.push({ kind: 'account', address: Address.parse(address).toRawString() });
+      if (call.kind === 'account' && Object.keys(call).every(key => ['kind', 'address', 'code'].includes(key))
+        && (!('code' in call) || call.code === 'hash')) {
+        calls.push({ kind: 'account', address: Address.parse(address).toRawString(), ...(call.code === 'hash' ? { code: 'hash' as const } : {}) });
       } else if (call.kind === 'getter' && Object.keys(call).every(key => ['kind', 'address', 'method', 'stack'].includes(key))) {
         const method = readString(call.method);
         if (!method || !/^[a-zA-Z0-9_]{1,64}$/.test(method) || isRetiredPerpsGetter(method))

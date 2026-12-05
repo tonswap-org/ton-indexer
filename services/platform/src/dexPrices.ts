@@ -228,10 +228,13 @@ const getter = (value: unknown, size: number): unknown[] => {
   requireValue(integer(result.exit_code, -0x80000000n, 0x7fffffffn) === 0n && Array.isArray(result.stack) && result.stack.length === size, 'dex_getter_failed');
   return result.stack;
 };
+/** Account calls ask the indexer for `code_hash` (the representation hash of the code root of the same proven
+ * state) instead of the code BOC: only identity is checked here. Equality with the pinned hash of executable
+ * code also rules out pruned or Merkle code cells, whose representation hashes differ. */
 const account = (value: unknown, expectedHash: string): void => {
   const result = record(value);
   requireValue(result.account_state === 'active', 'dex_account_inactive');
-  requireValue(cell(result.code_boc, true).hash().toString('hex') === expectedHash, 'dex_code_hash_mismatch');
+  requireValue(typeof result.code_hash === 'string' && result.code_hash === expectedHash, 'dex_code_hash_mismatch');
 };
 /** The authenticated shard block holding an account at the batch's masterchain head. A getter runs on that
  * shard state, so its `now()` is this block's time, which can precede the masterchain head by a few seconds. */
@@ -301,7 +304,7 @@ const poolEvidence = (state: unknown[], release: DexReleaseBinding, market: DexM
   integer(tupleNumber(state, 13), 0n, 255n);
   assertDexPoolBinding(pool, release, market); return pool;
 };
-type Call = { kind: 'account'; address: string } | { kind: 'getter'; address: string; method: string; stack: Array<['num', string]> };
+type Call = { kind: 'account'; address: string; code: 'hash' } | { kind: 'getter'; address: string; method: string; stack: Array<['num', string]> };
 const identity = (binding: DexReleaseBinding) => ({ releaseId: binding.releaseId, manifestHash: binding.manifestHash });
 const unavailable = (assetId: string, issue: string, stale = false): DexPriceQuote => ({
   assetId, price: null, observedAt: null, source: 'tonswap-dex', status: 'unavailable', stale, change24h: null,
@@ -340,8 +343,8 @@ export class DexPrices {
     return response;
   }
   private async readMarkets(release: DexReleaseBinding, markets: DexMarketBinding[]): Promise<DexPriceQuote[]> {
-    const calls: Call[] = [{ kind: 'account', address: release.quoteRoot }];
-    for (const market of markets) calls.push({ kind: 'account', address: market.assetId }, { kind: 'account', address: market.address },
+    const calls: Call[] = [{ kind: 'account', address: release.quoteRoot, code: 'hash' }];
+    for (const market of markets) calls.push({ kind: 'account', address: market.assetId, code: 'hash' }, { kind: 'account', address: market.address, code: 'hash' },
       { kind: 'getter', address: market.address, method: 'get_pool_info', stack: [] },
       { kind: 'getter', address: market.address, method: 'oracle_evidence', stack: [['num', '0']] });
     try {

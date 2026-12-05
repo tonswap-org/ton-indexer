@@ -5,8 +5,11 @@ import type { AccountStateResponse, TonBlockIdExt } from './dataSource';
 import { assertAccountTransactionPointer } from './accountState';
 import { hasSingleRootFreshBoc } from './freshBocValidation';
 
+/** `code: 'hash'` returns the account's code as `code_hash` (the representation hash of the code root the
+ * full answer's `code_boc` carries, from the same proven state) instead of the code BOC, for callers that
+ * only check code identity. */
 export type FreshReadCall =
-  | { kind: 'account'; address: string }
+  | { kind: 'account'; address: string; code?: 'hash' }
   | { kind: 'getter'; address: string; method: string; args: TupleItem[] };
 export type FreshReadResult =
   | { kind: 'account'; address: string; state: AccountStateResponse }

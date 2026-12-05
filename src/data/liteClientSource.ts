@@ -490,6 +490,7 @@ export class LiteClientDataSource implements ChainSource {
       lastTxHash: lastTx ? bigintToBuffer(lastTx.hash).toString('base64') : undefined,
       accountState,
       codeBoc: codeCell ? serializeFreshBoc(codeCell) : null,
+      codeHash: codeCell ? codeCell.hash().toString('hex') : null,
       dataBoc: dataCell ? serializeFreshBoc(dataCell) : null
     };
   }

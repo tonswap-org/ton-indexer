@@ -22,13 +22,14 @@ export function* nativeDexFixtures() {
       const decoded = loadShardAccount(Cell.fromBase64(row.shardAccountBoc).beginParse()).account!;
       if (decoded.storage.state.type !== 'active' || !decoded.storage.state.state.code || !decoded.storage.state.state.data) throw new Error('Native root is not active');
       return { kind:'account', address, account_state:'active', balance_raw:decoded.storage.balance.coins.toString(),
-        code_boc:decoded.storage.state.state.code.toBoc().toString('base64'), data_boc:decoded.storage.state.state.data.toBoc().toString('base64') };
+        // The indexer's code: 'hash' answer: the representation hash of the proven code root.
+        code_hash:decoded.storage.state.state.code.hash().toString('hex'), data_boc:decoded.storage.state.state.data.toBoc().toString('base64') };
     };
     const pool = snapshot.calls[1].address, t3Root = peer(4), t3 = account(t3Root), x = account(xMaster);
     const manifest = currentNativeDexManifest();
     for (const [role,address] of [['T3Hub',t3Root],['USDT',xMaster],['DlmmPoolFactory',peer(1)],['FeeRouter',peer(2)],['Treasury',peer(3)]]) manifest.contracts[role!].address=address;
-    manifest.contracts.T3Hub.codeHash=Cell.fromBase64(t3.code_boc).hash().toString('hex');
-    manifest.contracts.USDT.codeHash=Cell.fromBase64(x.code_boc).hash().toString('hex');
+    manifest.contracts.T3Hub.codeHash=t3.code_hash;
+    manifest.contracts.USDT.codeHash=x.code_hash;
     manifest.tokens=[{symbol:'T3',root:t3Root,decimals:9,masterCodeHash:manifest.contracts.T3Hub.codeHash,walletCodeHash:manifest.templates.T3Wallet},
       {symbol:'USDT',root:xMaster,decimals:xDecimals,masterCodeHash:manifest.contracts.USDT.codeHash,walletCodeHash:manifest.templates.JettonV21Wallet}];
     manifest.spotMarkets=[{symbol:'USDT',pool,binSpacing,feePips,xDecimals,walletGasX,walletGramX,walletBudgetX}]; manifest.perpsMarkets=[];manifest.options=[];
@@ -36,7 +37,7 @@ export function* nativeDexFixtures() {
     const response={network:'testnet',release:{releaseId:release.releaseId,manifestHash:release.manifestHash},
       readContext:{source:'lite',queriedAt:head.utime*1000+1000,head:{...head,workchain:-1,shard:'-9223372036854775808',fileHashHex:'2'.repeat(64)}},
       // Synthetic envelope: the sandbox pool shares the head's time, as the indexer's shard anchor would report it.
-      results:[t3,x,{kind:'account',address:pool,account_state:original.state,balance_raw:original.balance,code_boc:original.codeBoc,data_boc:original.dataBoc,
+      results:[t3,x,{kind:'account',address:pool,account_state:original.state,balance_raw:original.balance,code_hash:Cell.fromBase64(original.codeBoc).hash().toString('hex'),data_boc:original.dataBoc,
         shard_block:{workchain:0,shard:'-9223372036854775808',seqno:head.seqno,rootHashHex:'3'.repeat(64),fileHashHex:'4'.repeat(64)},shard_utime:head.utime},
         ...snapshot.response.results.slice(2).map((result:any)=>({kind:'getter',address:pool,exit_code:result.exitCode,stack:result.stack,gas_used:null}))]};
     yield { file, manifest:signed, release, response, now:head.utime*1000+1000, assetId:xMaster,

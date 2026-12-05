@@ -72,6 +72,9 @@ function scenarios(recording: Pick<Recording, 'bin' | 'owner' | 'tokens' | 'mark
   return {
     'readFresh swap (3 calls)': (s: Services) => s.service.readFresh(swap),
     [`readFresh dex (${dex.length} calls)`]: (s: Services) => s.service.readFresh(dex),
+    // The same batch as the platform sends it: code hashes instead of code BOCs.
+    [`readFresh dex code hashes (${dex.length} calls)`]: (s: Services) =>
+      s.service.readFresh(dex.map(call => call.kind === 'account' ? { ...call, code: 'hash' as const } : call)),
     [`balances (${recording.tokens.length} tokens)`]: (s: Services) => s.balances.read(recording.owner),
     'state (pool account)': (s: Services) => s.service.getState(usdt.pool),
     'runGetMethod get_pool_info': (s: Services) => s.service.runGetMethod(usdt.pool, 'get_pool_info', []),

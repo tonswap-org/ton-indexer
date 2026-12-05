@@ -451,10 +451,20 @@ export class IndexerService {
     const read = await withReadDeadline(options, 18_000, signal => this.source.read(captured, { signal, lane: 'fresh' }));
     const batch = { network: this.source.network, readContext: { source: 'lite' as const, head: read.head, queriedAt: startedAt }, results: read.results };
     assertFreshReadBatch(batch, captured, this.network, startedAt);
-    return { network: batch.network, readContext: batch.readContext, results: batch.results.map(result => {
+    return { network: batch.network, readContext: batch.readContext, results: batch.results.map((result, index) => {
       if (result.kind === 'getter') return { kind: result.kind, address: result.address,
         stack: result.stack.map(tupleItemToToncenterStackEntry), exit_code: result.exitCode, gas_used: null };
-      const state = result.state;
+      const state = result.state, call = captured[index];
+      const hashOnly = call.kind === 'account' && call.code === 'hash';
+      // The source hashes the code root of the same proven state it serialized into codeBoc. Without that
+      // hash, or with one that does not match the presence of code, the read is refused, never recomputed.
+      const codeHash = state.codeHash;
+      if (hashOnly && (state.codeBoc ? typeof codeHash !== 'string' || !/^[0-9a-f]{64}$/.test(codeHash) : codeHash !== null))
+        throw new FreshReadUnavailableError();
+      if (hashOnly) return { kind: result.kind, address: result.address, balance_raw: state.balance,
+        account_state: state.accountState, code_hash: codeHash ?? null, data_boc: state.dataBoc ?? null,
+        last_tx_lt: state.lastTxLt ?? null, last_tx_hash: state.lastTxHash ?? null,
+        shard_block: state.anchor?.shardBlock ?? null, shard_utime: state.anchor?.genUtime ?? null };
       return { kind: result.kind, address: result.address, balance_raw: state.balance,
         account_state: state.accountState, code_boc: state.codeBoc ?? null, data_boc: state.dataBoc ?? null,
         last_tx_lt: state.lastTxLt ?? null, last_tx_hash: state.lastTxHash ?? null,
