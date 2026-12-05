@@ -20,13 +20,14 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { Address, beginCell, Cell, Dictionary } from '@ton/core';
 import { decodeBuybackSwap, decodeObsRing, decodeSwap, factoryPoolSeedLocked, DLMM_POOL_SEED_LOCK, readCurrentDlmmPool, readCurrentPoolFactory } from '../ledger/currentDlmmState';
 import { currentMarketSwap } from '../ledger/currentDlmmMarketProjection';
-import { decodeNativePerpsState, perpsLaunchPoolsMatch } from '../ledger/currentPerpsState';
+import { decodeNativePerpsMarket, decodeNativePerpsPosition, decodeNativePerpsState, nativePerpsPositionKey, perpsLaunchPoolsMatch } from '../ledger/currentPerpsState';
 import { readCurrentPerpsEngine } from '../runtime/perpsEvidenceState';
 import { emptyOwedArchive, readCurrentOwedState, readOwedArchive, verifyOwedArchiveAppend } from '../runtime/currentOwedState';
 import { readGovernanceStorage } from '../utils/governanceStorage';
 import { readCurrentT3Hub } from '../ledger/currentT3State';
 import { currentT3BoundaryConfig } from '../ledger/currentT3Proof';
 import { CurrentOwedArchiveTree } from '../runtime/launchpadOwedArchiveEvidence';
+import { readLaunchChild, readLaunchSaleConfig } from '../runtime/launchpadEvidenceState';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 
 type Policy = { factory: string; shoutHash: string; shoutDepth: number; outperfHash: string; outperfDepth: number };
@@ -42,6 +43,8 @@ type Fixture = {
   owed: { holder: string; slot: number; appends: { owner: string; amount: string; before: string | null; after: string }[] };
   holders: { role: 'Governance' | 'RiskVault'; relay: Relay; boc: string }[];
   t3Hub: { relay: string; deployed: string; preBinding: string; bound: string; afterBinding: string };
+  perpsOpen: { owner: string; data: string };
+  saleChild: string;
   swaps: { name: string; boc: string; buyback: boolean; minOut: string; deadline: number; recipient: string; refundTo: string; notifyOrigin: boolean;
     fwdGram: string; refundFwdGram: string; fwdPayload: string | null }[];
 };
@@ -187,8 +190,17 @@ async function produce(): Promise<Fixture> {
   await w.deposit(0, 1_000_000n, t3HubIntent('mint', w.owner.address));
   assert.equal(w.records[0].size, 2, 'the deposit after the binding is a receipt');
   const t3Hub = { relay: relay.toRawString(), deployed, preBinding, bound, afterBinding: await hubData() };
+  // PerpsEngine storage after an open position, written by the engine itself.
+  const { createPerpsWorld } = need('./tests/fixtures/perpsFresh'), pw = await createPerpsWorld('default');
+  await pw.deposit({ kind: 'open', marketId: 1, deadline: pw.chain.now! + 600, size: core.toNano('5'), limit: core.toNano('1'), leverage: 10000 });
+  const engine = (await pw.chain.getContract(pw.perps.address)).accountState; assert(engine?.type === 'active');
+  const perpsOpen = { owner: pw.owner.address.toRawString(), data: boc(engine.state.data) };
+  // A sale SaleFactory created: the child storage with the config the factory writes.
+  const { launchpadFixture } = need('./tests/fixtures/launchpad'), lf = await launchpadFixture({});
+  const sale = (await lf.chain.getContract(lf.sale.address)).accountState; assert(sale?.type === 'active');
+  const saleChild = boc(sale.state.data);
   return { schema: 'tonswap-contract-layouts-native-v1', contractsCommit: commit, rings, pools, factories, perps,
-    owed: { holder: holder.address.toRawString(), slot: 0, appends }, holders, t3Hub, swaps };
+    owed: { holder: holder.address.toRawString(), slot: 0, appends }, holders, t3Hub, perpsOpen, saleChild, swaps };
 }
 
 const policyText = (p: { factory: string; shoutHash: bigint; shoutDepth: number; outperfHash: bigint; outperfDepth: number } | null) =>
@@ -359,6 +371,37 @@ function check(f: Fixture) {
   currentT3BoundaryConfig(deployed, preBinding, binding(preBinding));
   rejects(() => currentT3BoundaryConfig(preBinding, bound, binding(preBinding)), 'a relay the current hub does not have');
   checks += 4;
+
+  // PerpsEngine after an open: the market's funding ends with its sweep cursor.
+  const perpsOpen = decodeNativePerpsState(cell(f.perpsOpen.data));
+  assert.equal(perpsOpen.book.positions.size, 1, 'the open position is held');
+  assert.equal(typeof perpsOpen.book.markets.get(1)?.funding.sweepCursor, 'bigint'); checks++;
+  const marketCell = cell(f.perpsOpen.data).refs[3].refs[0].beginParse().loadDict(Dictionary.Keys.Uint(32), Dictionary.Values.Cell()).get(1)!;
+  const replaceRef = (c: Cell, index: number, ref: Cell) => { const b = beginCell().storeBits(c.bits); c.refs.forEach((r, i) => b.storeRef(i === index ? ref : r)); return b.endCell(); };
+  const funding = marketCell.refs[2], withoutSweep = replaceRef(marketCell, 2, beginCell().storeBits(funding.bits.substring(0, funding.bits.length - 256)).endCell());
+  assert.equal(decodeNativePerpsMarket(marketCell).funding.sweepCursor, perpsOpen.book.markets.get(1)!.funding.sweepCursor);
+  rejects(() => decodeNativePerpsMarket(withoutSweep), 'Perps funding without its sweep cursor'); checks++;
+  // Operation evidence reads the same engine storage: the open engine binds, the same engine with that market does not.
+  const openCell = cell(f.perpsOpen.data), openBook = openCell.refs[3], venue = openBook.refs[0].beginParse();
+  const openMarkets = venue.loadDict(Dictionary.Keys.Uint(32), Dictionary.Values.Cell()); openMarkets.set(1, withoutSweep);
+  const openWithoutSweep = replaceRef(openCell, 3, replaceRef(openBook, 0, beginCell().storeDict(openMarkets).storeSlice(venue).endCell()));
+  const openBase = engineManifest(perpsOpen, perpsOpen.peers.launchPools.keys().map(a => a.toRawString()));
+  const openManifest = { ...openBase, perpsMarkets: [{ ...openBase.perpsMarkets[0]!, marketId: 1, pool: decodeNativePerpsMarket(marketCell).pool.toRawString() }] };
+  assert.equal(readCurrentPerpsEngine(openCell, openManifest).pools.size, 1);
+  rejects(() => readCurrentPerpsEngine(openWithoutSweep, openManifest), 'operation evidence: Perps funding without its sweep cursor'); checks++;
+  // The position stores its holder field (Cell<PxHolder>?); a position cell without the field is not engine storage.
+  const positionKey = nativePerpsPositionKey(Address.parse(f.perpsOpen.owner), 1), positionCell = perpsOpen.book.positions.get(positionKey)!;
+  assert.notEqual(decodeNativePerpsPosition(positionCell, positionKey).size, 0n);
+  assert(positionCell.bits.at(positionCell.bits.length - 1) && positionCell.refs.length === 2, 'the open position holds its holder');
+  const withoutHolder = beginCell().storeBits(positionCell.bits.substring(0, positionCell.bits.length - 1)).storeRef(positionCell.refs[0]).endCell();
+  rejects(() => decodeNativePerpsPosition(withoutHolder, positionKey), 'Perps position without its holder field'); checks++;
+
+  // The sale config ends with its settlement reserve; a config ending before it is not one the factory writes.
+  const saleConfig = readLaunchChild(cell(f.saleChild)).config!;
+  assert.equal(typeof readLaunchSaleConfig(saleConfig).reserve, 'bigint'); checks++;
+  const withoutReserve = beginCell().storeBits(saleConfig.bits.substring(0, 16)); saleConfig.refs.forEach(r => withoutReserve.storeRef(r));
+  const saleConfigWithoutReserve = withoutReserve.endCell();
+  rejects(() => readLaunchSaleConfig(saleConfigWithoutReserve), 'sale config without its settlement reserve'); checks++;
 
   // Pools execute SWP3 and BuybackExecutor's BBSW alike, so market history reads both.
   assert.deepEqual(f.swaps.map(x => x.buyback), [false, true, true]);

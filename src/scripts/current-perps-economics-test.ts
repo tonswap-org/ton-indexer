@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { Address } from '@ton/core';
 import { currentPerpsFunding,currentPerpsPlan,currentPerpsFill,perpsFloor,type CurrentPerpsMarket } from '../ledger/currentPerpsEconomics';
 import type { NativePerpsPosition,NativePerpsTrade } from '../ledger/currentPerpsState';
-const market:CurrentPerpsMarket={pool:Address.parse('0:'+'1'.repeat(64)),params:{depthUnit:100000000000n,oiCap:22500000000n,impactAlpha:0n,impactBeta:0n,maxLeverageBps:10000,maintenanceBps:1500,fundingCapBps:1000},totals:{longOi:5000000000n,shortOi:0n,pending:0n},funding:{index:0n,remainder:0n,rate:0n,accruedAt:0n,observedAt:0n,validUntil:0n}};
+const market:CurrentPerpsMarket={pool:Address.parse('0:'+'1'.repeat(64)),params:{depthUnit:100000000000n,oiCap:22500000000n,impactAlpha:0n,impactBeta:0n,maxLeverageBps:10000,maintenanceBps:1500,fundingCapBps:1000},totals:{longOi:5000000000n,shortOi:0n,pending:0n},funding:{index:0n,remainder:0n,rate:0n,accruedAt:0n,observedAt:0n,validUntil:0n,sweepCursor:0n}};
 const position=():NativePerpsPosition=>({gen:1n,size:5000000000n,margin:6000000000n,entryNotional:5000000000n,lastFundingIndex:0n,counterparty:{reserved:10000000000n,pendingFunding:0n,collectedLoss:0n,remainingEntitlement:5000000000n}});
 const trade=(kind:NativePerpsTrade['kind'],extra:Partial<NativePerpsTrade>={}):NativePerpsTrade=>({kind,queryId:1n,marketId:1,deadline:1800001000,gen:1n,...extra});
 assert.equal(perpsFloor(-1n,3n),-1n);assert.equal(perpsFloor(1n,3n),0n);assert.throws(()=>perpsFloor(1n,0n));

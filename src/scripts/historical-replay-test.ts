@@ -244,13 +244,11 @@ async function main() {
     for (const state of [beforeState, ...snapshots.values()])
       assert.throws(() => decodeNativePerpsState(Cell.fromBase64(state.dataBoc!)),
         'Authenticated archived storage cannot enter the current PxStorage decoder');
-    // Public identities captured from this immutable archive before retiring its decoder.
-    const decoded = { root: '0:0158b4cf7b5ec1669943ab79d3e521b396883cede549fe1789a7716eb47ad06b', walletCodeHash: '5f84fc5075c0553ce1ed92fed04cc23ffa903acda5c697ecefd36cd05f0e075e' };
-    const asset = (wallet: string, owner: string) => ({ kind: 'jetton' as const, id: `localnet:jetton:${decoded.root}`, master: decoded.root, wallet, owner, decimals: 9 });
+    // Public identity captured from this immutable archive before retiring its decoder.
+    const root = '0:0158b4cf7b5ec1669943ab79d3e521b396883cede549fe1789a7716eb47ad06b';
+    const asset = (wallet: string, owner: string) => ({ kind: 'jetton' as const, id: `localnet:jetton:${root}`, master: root, wallet, owner, decimals: 9 });
     const projection: ProjectionInput = { network: 'localnet', owner, chains, opcodes: loadOpcodes(), pools: new Map(),
       wallets: new Map([[ownerWallet, asset(ownerWallet, owner)], [engineWallet, asset(engineWallet, engine)]]),
-      perpsEngines: new Map([[engine, { address: engine, root: decoded.root, codeHash: active.state.code!.hash().toString('hex'),
-        walletCodeHash: decoded.walletCodeHash, ownerWallet, engineWallet }]]),
       stateAt: async (a, lt, hash) => {
         const state = snapshots.get(lt);
         const h = /^[0-9a-f]{64}$/i.test(hash) ? Buffer.from(hash, 'hex') : Buffer.from(hash, 'base64');
@@ -269,7 +267,7 @@ async function main() {
       assert(retained.movements.some(movement => movement.asset.kind === 'native' && movement.direction === 'fee'),
         'Unsupported business storage does not erase physical native charges');
       assert(result.events.every(event => event.kind !== 'perps_operation'
-        && event.settlement?.protocol !== 'perps' && !event.settlement?.perps && !event.settlement?.currentPerps),
+        && event.settlement?.protocol !== 'perps' && !('perps' in (event.settlement ?? {})) && !event.settlement?.currentPerps),
         'Old code pins and exact replay cannot enroll a retired business decoder');
       assert(result.events.every(event => event.movements.every(movement => movement.asset.kind !== 'perps_balance')),
         'Archived position bookkeeping cannot create a current financial balance');
