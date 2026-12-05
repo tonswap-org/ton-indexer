@@ -1,6 +1,7 @@
 /** Storage the sibling contracts write, decoded by the indexer's readers: DLMM oracle rings (with history,
  * pending and captured marks, the option policy and a split oldest bucket), pool and factory storage
- * (treasury seed lock, seed pools), PerpsEngine launch pools, and owed archive appends.
+ * (treasury seed lock, seed pools), PerpsEngine launch pools, owed archive appends, and the swap requests a pool
+ * executes (SWP3 and BuybackExecutor's BBSW).
  *
  * The cells come from the contracts' own code (ObsRingHarness, JettonSlotHarness) and wrapper serializers at
  * `contractsCommit`, retained in fixtures/contract-layouts-native.json.gz so the ordinary gate needs no sibling.
@@ -15,7 +16,8 @@ import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { Address, beginCell, Cell, Dictionary } from '@ton/core';
-import { decodeObsRing, factoryPoolSeedLocked, DLMM_POOL_SEED_LOCK, readCurrentDlmmPool, readCurrentPoolFactory } from '../ledger/currentDlmmState';
+import { decodeBuybackSwap, decodeObsRing, decodeSwap, factoryPoolSeedLocked, DLMM_POOL_SEED_LOCK, readCurrentDlmmPool, readCurrentPoolFactory } from '../ledger/currentDlmmState';
+import { currentMarketSwap } from '../ledger/currentDlmmMarketProjection';
 import { decodeNativePerpsState, perpsLaunchPoolsMatch } from '../ledger/currentPerpsState';
 import { readCurrentPerpsEngine } from '../runtime/perpsEvidenceState';
 import { emptyOwedArchive, readOwedArchive, verifyOwedArchiveAppend } from '../runtime/currentOwedState';
@@ -32,6 +34,8 @@ type Fixture = {
   factories: { name: string; boc: string; seedPools: { usdt: string; usdc: string } | null; policy: Policy | null; seeded: string[]; unseeded: string[] }[];
   perps: { name: string; boc: string; launchPools: string[] }[];
   owed: { holder: string; slot: number; appends: { owner: string; amount: string; before: string | null; after: string }[] };
+  swaps: { name: string; boc: string; buyback: boolean; minOut: string; deadline: number; recipient: string; refundTo: string; notifyOrigin: boolean;
+    fwdGram: string; refundFwdGram: string; fwdPayload: string | null }[];
 };
 const fixturePath = join(__dirname, 'fixtures/contract-layouts-native.json.gz');
 const tolk = resolve(process.env.TONSWAP_TOLK_DIR ?? join(__dirname, '../../../tonswap_tolk'));
@@ -53,6 +57,7 @@ async function produce(): Promise<Fixture> {
   const { perpsEngineConfigToCell, perpsLaunchPools } = need('./wrappers/PerpsEngine');
   const { JettonSlotHarness } = need('./wrappers/JettonSlotHarness'), { owedArchiveToCell } = need('./wrappers/jettonSlots');
   const { standardJettonWalletProfile } = need('./wrappers/jettonWalletBudget'), { deployJettonV21 } = need('./tests/fixtures/jettonV21');
+  const { encodeSwap, encodeBuybackSwap } = need('./wrappers/utils/swapPayload');
   const built = (name: string) => core.Cell.fromBoc(readFileSync(join(tolk, 'build', `${name}.boc`)))[0];
   const addr = (byte: number) => new core.Address(0, Buffer.alloc(32, byte));
   const chain = await Blockchain.create(); chain.now = 1_800_000_000;
@@ -139,8 +144,17 @@ async function produce(): Promise<Fixture> {
     await holder.sendOwedCredit(admin.getSender(), core.toNano('1'), 0, to, amount);
     appends.push({ owner: to.toRawString(), amount: amount.toString(), before, after: (await archive())! });
   }
+  // Swap requests as the wrappers encode them; a buyback order is shaped as BuybackExecutor sends it.
+  const order = (fwdPayload: any) => ({ minOut: 987654321n, deadline: 1_800_000_120, recipient: addr(61), refundTo: addr(62), notifyOrigin: false,
+    fwdGram: 20_000_000n, refundFwdGram: 3_000_000n, fwdPayload });
+  const swaps = ([['swap', false, null], ['buyback', true, null], ['buyback-payload', true, core.beginCell().storeUint(7, 32).endCell()]] as const)
+    .map(([name, buyback, payload]) => {
+      const o = order(payload), c = buyback ? encodeBuybackSwap(o) : encodeSwap(o);
+      return { name, boc: boc(c), buyback, minOut: o.minOut.toString(), deadline: o.deadline, recipient: o.recipient.toRawString(), refundTo: o.refundTo.toRawString(),
+        notifyOrigin: o.notifyOrigin, fwdGram: o.fwdGram.toString(), refundFwdGram: o.refundFwdGram.toString(), fwdPayload: payload && boc(payload) };
+    });
   return { schema: 'tonswap-contract-layouts-native-v1', contractsCommit: commit, rings, pools, factories, perps,
-    owed: { holder: holder.address.toRawString(), slot: 0, appends } };
+    owed: { holder: holder.address.toRawString(), slot: 0, appends }, swaps };
 }
 
 const policyText = (p: { factory: string; shoutHash: bigint; shoutDepth: number; outperfHash: bigint; outperfDepth: number } | null) =>
@@ -271,6 +285,26 @@ function check(f: Fixture) {
     assert.deepEqual([...tree.frontier].sort(([x], [y]) => x - y), [...after.frontier].sort(([x], [y]) => x - y));
     checks += 3;
   }
+
+  // Pools execute SWP3 and BuybackExecutor's BBSW alike, so market history reads both.
+  assert.deepEqual(f.swaps.map(x => x.buyback), [false, true, true]);
+  for (const x of f.swaps) {
+    const c = cell(x.boc), read = currentMarketSwap(c);
+    assert(read, x.name);
+    assert.equal(read.buyback, x.buyback, x.name);
+    const w = read.swap;
+    assert.deepEqual({ minOut: w.minOut.toString(), deadline: w.deadline, recipient: w.recipient.toRawString(), refundTo: w.refundTo.toRawString(), notifyOrigin: w.notifyOrigin,
+      fwdGram: w.fwdGram.toString(), refundFwdGram: w.refundFwdGram.toString(), fwdPayload: w.fwdPayload && boc(w.fwdPayload) },
+      { minOut: x.minOut, deadline: x.deadline, recipient: x.recipient, refundTo: x.refundTo, notifyOrigin: x.notifyOrigin, fwdGram: x.fwdGram, refundFwdGram: x.refundFwdGram, fwdPayload: x.fwdPayload }, x.name);
+    assert.equal((x.buyback ? decodeSwap(c) : decodeBuybackSwap(c)), null, `${x.name}: read under the other tag`);
+    assert.equal(currentMarketSwap(beginCell().storeSlice(c.beginParse()).storeBit(false).endCell()), null, `${x.name}: trailing bit`);
+    checks++;
+  }
+  const buyback = cell(f.swaps[1].boc), inner = buyback.beginParse(); inner.skip(32);
+  assert.equal(currentMarketSwap(beginCell().storeUint(0x42425357, 32).endCell()), null, 'a BBSW tag without an order');
+  assert.equal(currentMarketSwap(beginCell().storeUint(0x42425357, 32).storeUint(0x42425357, 32).storeSlice(inner).endCell()), null, 'a BBSW inside a BBSW');
+  assert.equal(currentMarketSwap(beginCell().storeUint(0x42425358, 32).storeSlice(inner).endCell()), null, 'another tag');
+  checks += 3;
   return checks;
 }
 

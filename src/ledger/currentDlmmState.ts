@@ -104,7 +104,7 @@ export const nativeFarmCreateBody=(binId:number,duration:number)=>beginCell().st
 export function nativeFarmActionBody(action:number,id:bigint,owner:string,queryId:bigint){if(action<1||action>5)throw fail('Invalid farm action');return beginCell().storeUint(POOL_OP.farmAction,32).storeUint(queryId,64).storeUint(action,8).storeUint(id,64).storeAddress(Address.parse(owner)).endCell();}
 
 
-const OP = { SWAP: 0x53575033, SWAP_RESULT: 0x53575233, SWAP_OUTCOME: 0x53574f33, SWAP_EVENT: 0x53574533, ROUTE_CONT: 0x52435433 };
+const OP = { SWAP: 0x53575033, BUYBACK_SWAP: 0x42425357, SWAP_RESULT: 0x53575233, SWAP_OUTCOME: 0x53574f33, SWAP_EVENT: 0x53574533, ROUTE_CONT: 0x52435433 };
 export const SwapStatus = { EXECUTED: 0, REFUND: 1, INPUT_OWED: 2, REFUND_PLAIN: 3 } as const;
 export const SwapReason = {
     NONE: 0, MALFORMED: 1, NOT_READY: 2, PAUSED: 3, DEADLINE: 4, ADDRESS: 5, VALUE: 6,
@@ -180,6 +180,13 @@ export function decodeSwap(payload: Payload): Swap | null {
         minOut: s.loadCoins(), deadline: s.loadUint(32), recipient: address(s), refundTo: address(s),
         notifyOrigin: s.loadBit(), fwdGram: s.loadCoins(), refundFwdGram: s.loadCoins(), fwdPayload: maybeRef(s),
     }));
+}
+
+/** BuybackExecutor's swap request (BBSW): an ordinary SWP3 request behind its own tag. Pools execute it as a swap. */
+export function decodeBuybackSwap(payload: Cell): Swap | null {
+    if (payload.isExotic) return null;
+    const s = payload.beginParse();
+    return s.remainingBits >= 32 && s.loadUint(32) === OP.BUYBACK_SWAP ? decodeSwap(s) : null;
 }
 
 export function encodeSwapResult(result: SwapResult): Cell {

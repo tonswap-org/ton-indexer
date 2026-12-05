@@ -3,7 +3,7 @@ import { Address, beginCell, Cell, contractAddress, storeStateInit } from '@ton/
 import { currentDlmmMarketBindingsFromManifest, type CurrentDlmmMarketBinding, type CurrentDlmmMarketObservation, type CurrentDlmmMarketProjection, type CurrentDlmmMarketProof, type CurrentDlmmMarketCandidate, type CurrentDlmmExecutionAnchor } from './currentDlmmMarketTypes';
 import { currentT3WalletAddress } from './currentT3State';
 import { currentT3ActiveState, decodeSpotTokenTransfer, verifyCurrentT3Transaction, verifySpotMessageLink, verifySpotPoolBoundary, verifySpotTokenDelivery, type CurrentDlmmWallet, type CurrentT3Transaction, type CurrentT3TransactionEvidence, type SpotProofBinding } from './currentDlmmPhysical';
-import { decodeSwap, decodeSwapEvent, decodeSwapResult, readCurrentDlmmPool, SwapStatus } from './currentDlmmState';
+import { decodeBuybackSwap, decodeSwap, decodeSwapEvent, decodeSwapResult, readCurrentDlmmPool, SwapStatus } from './currentDlmmState';
 import { resolveCurrentDlmmMarketPrecision, validateCurrentMarketAnchor } from './currentDlmmMarketPrecision';
 import type { HistoricalRootArchive } from './jettonPrecision';
 import type { LedgerEvidenceRef } from './types';
@@ -19,7 +19,9 @@ const stable=(v:unknown):unknown=>Array.isArray(v)?v.map(stable):v&&typeof v==='
 const equal=(a:unknown,b:unknown)=>JSON.stringify(stable(a))===JSON.stringify(stable(b));
 export const currentMarketId=(network:string,r:LedgerEvidenceRef)=>createHash('sha256').update(`dlmm-market-v2:${network}:${r.account}:${r.lt}:${r.hash}`).digest('hex');
 function either(s:ReturnType<Cell['beginParse']>){if(s.loadBit()){const r=s.loadRef();s.endParse();return r;}return beginCell().storeSlice(s).endCell();}
-export function currentMarketNotice(t:CurrentT3Transaction){return maybe(()=>{const m=t.tx.inMessage;need(m?.info.type==='internal'&&!m.info.bounced,'pool input');const s=m.body.beginParse();need(s.loadUint(32)===0x7362d09c,'notification');const query=s.loadUintBig(64),amount=s.loadCoins(),payer=s.loadAddress().toRawString(),payload=either(s),swap=decodeSwap(payload);need(swap,'SWP3');return{query,amount,payer,payload,swap,source:m.info.src.toRawString()};});}
+/** A pool executes an ordinary swap request (SWP3) and BuybackExecutor's buyback request (BBSW) alike; both are market trades. */
+export function currentMarketSwap(payload:Cell){const swap=decodeSwap(payload);if(swap)return{swap,buyback:false};const buyback=decodeBuybackSwap(payload);return buyback?{swap:buyback,buyback:true}:null;}
+export function currentMarketNotice(t:CurrentT3Transaction){return maybe(()=>{const m=t.tx.inMessage;need(m?.info.type==='internal'&&!m.info.bounced,'pool input');const s=m.body.beginParse();need(s.loadUint(32)===0x7362d09c,'notification');const query=s.loadUintBig(64),amount=s.loadCoins(),payer=s.loadAddress().toRawString(),payload=either(s),request=currentMarketSwap(payload);need(request,'SWP3 or BBSW');return{query,amount,payer,payload,...request,source:m.info.src.toRawString()};});}
 /** Canonical wallet addresses are fixed by the reviewed per-token family. The
  * original executable code is still required; an observed code never adds a family. */
 export function currentMarketWalletAddress(b:CurrentDlmmMarketBinding,w:CurrentDlmmWallet,code:Cell){
