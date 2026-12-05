@@ -236,6 +236,25 @@ describe('current covered DEX TWAP quote', () => {
   it('binds oracle served time to the exact head',async()=>{
     const response=await mutate((b,c)=>replaceOracle(b,c,{servedAt:1n,at:1n}));expect(response.quotes[0]!.issues).toEqual(['dex_oracle_head_mismatch']);
   });
+  // The getter runs on the pool's shard state: on testnet that block is often one or two seconds older than the head.
+  const poolIndex=(c:FixtureCall[])=>c.findIndex(call=>call.kind==='account'&&call.address===POOL);
+  it('binds oracle served time to the pool shard block of that head',async()=>{
+    const head=Math.floor(NOW.getTime()/1000)-1, shard=head-2;
+    const response=await mutate((b,c)=>{b.results[poolIndex(c)].shard_utime=shard;replaceOracle(b,c,{servedAt:BigInt(shard),at:BigInt(shard)});});
+    expect(response.quotes[0]).toMatchObject({status:'available',price:'1',observedAt:new Date(head*1000).toISOString(),
+      evidence:{head:{utime:head},poolShard:{utime:shard,block:{workchain:0,seqno:100_000_000}}}});
+    const masterTime=await mutate((b,c)=>{b.results[poolIndex(c)].shard_utime=shard;});
+    expect(masterTime.quotes[0]!.issues).toEqual(['dex_oracle_head_mismatch']);
+  });
+  it.each([
+    ['missing pool shard time',(b:any,c:FixtureCall[])=>{delete b.results[poolIndex(c)].shard_utime;},'dex_invalid_read_context'],
+    ['missing pool shard block',(b:any,c:FixtureCall[])=>{b.results[poolIndex(c)].shard_block=null;},'dex_invalid_read_context'],
+    ['masterchain pool shard',(b:any,c:FixtureCall[])=>{b.results[poolIndex(c)].shard_block.workchain=-1;},'dex_invalid_read_context'],
+    ['pool shard after the head',(b:any,c:FixtureCall[])=>{b.results[poolIndex(c)].shard_utime=b.readContext.head.utime+1;},'dex_invalid_read_context'],
+    ['stale pool shard',(b:any,c:FixtureCall[])=>{const old=b.readContext.head.utime-40;b.results[poolIndex(c)].shard_utime=old;replaceOracle(b,c,{servedAt:BigInt(old),at:BigInt(old)});},'dex_stale_state'],
+  ])('fails closed for %s',async(_label,change,issue)=>{
+    const response=await mutate(change); expect(response.quotes[0]).toMatchObject({price:null,status:'unavailable',issues:[issue]});
+  });
   it('rejects malformed current getter shapes and cells',async()=>{
     for(const change of [
       (b:any,c:FixtureCall[])=>{stack(b,c,'get_pool_info').pop();},

@@ -233,6 +233,19 @@ const account = (value: unknown, expectedHash: string): void => {
   requireValue(result.account_state === 'active', 'dex_account_inactive');
   requireValue(cell(result.code_boc, true).hash().toString('hex') === expectedHash, 'dex_code_hash_mismatch');
 };
+/** The authenticated shard block holding an account at the batch's masterchain head. A getter runs on that
+ * shard state, so its `now()` is this block's time, which can precede the masterchain head by a few seconds. */
+const accountShard = (value: unknown, headUtime: number) => {
+  const result = record(value), block = record(result.shard_block);
+  requireValue(result.shard_utime !== null && result.shard_utime !== undefined && result.shard_block && typeof result.shard_block === 'object', 'dex_invalid_read_context');
+  requireValue(integer(block.workchain, -1n, 0n) === 0n && typeof block.shard === 'string' &&
+    /^-?[0-9]{1,19}$/.test(block.shard) && typeof block.rootHashHex === 'string' && HASH.test(block.rootHashHex) &&
+    typeof block.fileHashHex === 'string' && HASH.test(block.fileHashHex), 'dex_invalid_read_context');
+  const utime = Number(integer(result.shard_utime, 1n, 0xffffffffn));
+  requireValue(utime <= headUtime, 'dex_invalid_read_context');
+  return { utime, block: { workchain: 0, shard: block.shard as string, seqno: safeInteger(block.seqno),
+    rootHashHex: block.rootHashHex as string, fileHashHex: block.fileHashHex as string } };
+};
 const fresh = (timestamp: number, now: number): void => {
   if (timestamp > now + DEX_PRICE_FUTURE_SKEW_MS) throw new DexFailure('dex_future_timestamp');
   if (now - timestamp > DEX_PRICE_MAX_AGE_MS) throw new DexFailure('dex_stale_state', true);
@@ -356,9 +369,12 @@ export class DexPrices {
           const token = release.tokens.find(token => token.assetId === market.assetId)!;
           const offset = 1 + index * 4;
           account(results[offset], token.codeHash); account(results[offset + 1], market.codeHash);
+          const poolShard = accountShard(results[offset + 1], headUtime);
+          fresh(poolShard.utime * 1000, now);
           const pool = poolEvidence(getter(results[offset + 2], 14), release, market);
           const evidence = tupleCell(getter(results[offset + 3], 1), 0), oracle = decodeDexOracle(evidence.boc);
-          requireValue(oracle.servedAt === BigInt(headUtime), 'dex_oracle_head_mismatch');
+          // The oracle getter ran on the pool's shard state at this head: its served time is that shard block's time.
+          requireValue(oracle.servedAt === BigInt(poolShard.utime), 'dex_oracle_head_mismatch');
           const observedAt = new Date(headMs).toISOString(), ratio = oracle.ratio;
           return { assetId: token.assetId, price: ratio.price, observedAt, source: 'tonswap-dex', status: 'available', stale: false,
             change24h: null, issues: [], evidence: { method: 'pool_twap_median_v1', precision: 'indicative_display', network: release.network,
@@ -366,7 +382,7 @@ export class DexPrices {
               marketKey: market.marketKey, marketAddress: market.address, codeHash: market.codeHash,
               observedAt, queriedAt: new Date(queriedAt).toISOString(), source: 'ton-indexer/lite',
               head: { workchain: -1, shard: head.shard, seqno, rootHashHex: head.rootHashHex, fileHashHex: head.fileHashHex, utime: headUtime },
-              exactRatio: { numerator: ratio.numerator, denominator: ratio.denominator }, pool,
+              poolShard, exactRatio: { numerator: ratio.numerator, denominator: ratio.denominator }, pool,
               oracle: { evidenceBoc: evidence.boc, windowsSeconds: [300, 1800, 7200], medianPriceE9: oracle.median.toString() },
               rootBindings: { assetRoot: token.root, quoteRoot: release.quoteRoot, assetCodeHash: token.codeHash, quoteCodeHash: release.quoteCodeHash },
             } } as DexPriceQuote;

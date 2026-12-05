@@ -58,6 +58,8 @@ export function poolIdFixture(overrides: Record<string, any> = {}): string {
   return beginCell().storeAddress(Address.parse(v.xMaster)).storeUint(v.binSpacing,16).storeUint(v.feePips,32).storeUint(v.xDecimals,8)
     .storeUint(v.walletGasX,32).storeCoins(BigInt(v.walletGramX)).storeRef(budget.endCell()).endCell().toBoc().toString('base64');
 }
+/** A synthetic basechain shard block; the indexer returns each account's authenticated shard block and time. */
+export const FIXTURE_SHARD_BLOCK = { workchain: 0, shard: '-9223372036854775808', seqno: 100_000_000, rootHashHex: 'c'.repeat(64), fileHashHex: 'd'.repeat(64) };
 export function freshDexBody(calls: FixtureCall[], now = NOW): Record<string, any> {
   const chainTime = Math.floor(now.getTime() / 1000) - 1, release = dexConfig().dexRelease!;
   return { network: 'testnet', release: { releaseId: release.releaseId, manifestHash: release.manifestHash },
@@ -66,7 +68,7 @@ export function freshDexBody(calls: FixtureCall[], now = NOW): Record<string, an
     results: calls.map(call => {
       if (call.kind === 'account') return { kind: 'account', address: call.address, account_state: 'active', balance_raw: '1',
         code_boc: (call.address === POOL ? POOL_CODE : ROOT_CODE).toBoc().toString('base64'),
-        data_boc: beginCell().endCell().toBoc().toString('base64') };
+        data_boc: beginCell().endCell().toBoc().toString('base64'), shard_block: { ...FIXTURE_SHARD_BLOCK }, shard_utime: chainTime };
       const stack = {
         get_pool_info: [['cell',{bytes:poolIdFixture()}], addr(release.factory), addr(release.feeSink), addr(release.treasury), addr(T3),
           num(1),num(-1),num(0),num(10n ** 13n),num(10n ** 13n),num(0),num(1),num(1),num(0)],

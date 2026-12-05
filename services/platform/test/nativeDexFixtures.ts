@@ -35,7 +35,9 @@ export function* nativeDexFixtures() {
     const signed=signDexManifest(manifest), release=parseDexReleaseManifest(signed), original=snapshot.response.results[1], head=snapshot.response.head;
     const response={network:'testnet',release:{releaseId:release.releaseId,manifestHash:release.manifestHash},
       readContext:{source:'lite',queriedAt:head.utime*1000+1000,head:{...head,workchain:-1,shard:'-9223372036854775808',fileHashHex:'2'.repeat(64)}},
-      results:[t3,x,{kind:'account',address:pool,account_state:original.state,balance_raw:original.balance,code_boc:original.codeBoc,data_boc:original.dataBoc},
+      // Synthetic envelope: the sandbox pool shares the head's time, as the indexer's shard anchor would report it.
+      results:[t3,x,{kind:'account',address:pool,account_state:original.state,balance_raw:original.balance,code_boc:original.codeBoc,data_boc:original.dataBoc,
+        shard_block:{workchain:0,shard:'-9223372036854775808',seqno:head.seqno,rootHashHex:'3'.repeat(64),fileHashHex:'4'.repeat(64)},shard_utime:head.utime},
         ...snapshot.response.results.slice(2).map((result:any)=>({kind:'getter',address:pool,exit_code:result.exitCode,stack:result.stack,gas_used:null}))]};
     yield { file, manifest:signed, release, response, now:head.utime*1000+1000, assetId:xMaster,
       provenance:{scope:capture.scope,originalPoolSnapshot:snapshot,rootAccounts:capture.currentAccounts.filter((row:any)=>[t3Root,xMaster].includes(row.address))} };
