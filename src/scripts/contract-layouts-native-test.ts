@@ -160,7 +160,7 @@ async function produce(): Promise<Fixture> {
         notifyOrigin: o.notifyOrigin, fwdGram: o.fwdGram.toString(), refundFwdGram: o.refundFwdGram.toString(), fwdPayload: payload && boc(payload) };
     });
   // Owed holders of the manifest fixture's release, written by the wrappers' storage serializers.
-  const m = runtimeManifestFixture(), at = (role: string) => core.Address.parse(m.contracts[role]!.address);
+  const m = runtimeManifestFixture(), at = (role: keyof typeof m.contracts) => core.Address.parse(m.contracts[role]!.address);
   const relays: [Relay, any][] = [['none', undefined], ['feeRouter', at('FeeRouter')], ['other', addr(71)]];
   const governanceHolder = (activityRelay: any) => governanceStateToCell({ phase: 1, bootstrap: null, bootstrapDeadline: 2_592_000, salt: 7n, handoffBucket: 0,
     jetton: jettonLedgerConfigToCell([{ slot: 0, master: at('TSMinter'), ...t3Wallet }]), sweeps: core.beginCell().storeUint(0, 256).storeDict(null).endCell(),
