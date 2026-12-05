@@ -152,6 +152,14 @@ function virtualSources(snapshot: CurrentCaptureSnapshot) {
     assert(!Object.hasOwn(virtual,row.module),`${role}: duplicate virtual source`);
     const bytes=artifact(snapshot,role);virtual[row.module]=`fun ${row.function}(): cell asm "B{${bytes.toString('hex')}} B>boc PUSHREF";\n`;dependencies.push(role);
   }
+  // The contracts build generates the T3 wallet's own code geometry (scripts/build/walletGeometry.ts), which the
+  // wallet's rent calculation prices: its distinct cells plus the one cell wrapping the code reference, and its bits.
+  // Derived from the authenticated T3Wallet artifact, so a wallet compiled against another geometry fails its closure.
+  if(snapshot.manifest.targets.T3Wallet) {
+    const geometry='contracts/generated/t3_wallet_geometry.tolk',wallet=snapshot.manifest.targets.T3Wallet;
+    assert(!Object.hasOwn(virtual,geometry),'T3 wallet geometry: duplicate virtual source');artifact(snapshot,'T3Wallet');
+    virtual[geometry]=`const T3_SELF_CODE_CELLS = ${wallet.cells+1};\nconst T3_SELF_CODE_BITS = ${wallet.bits};\n`;dependencies.push('T3Wallet');
+  }
   return {virtual,dependencies};
 }
 function sourceClosure(snapshot: CurrentCaptureSnapshot, source: string, virtual: Record<string,string>) {

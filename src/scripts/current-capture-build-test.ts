@@ -102,5 +102,15 @@ try {
   write(join(capture,'case-01.json'),'changed original bytes');reject(()=>producer(),/artifact differs/);write(join(capture,'case-01.json'),artifacts['case-01.json']);
   reject(()=>producer(receipt,Buffer.from('other log')),/log differs/);
   assert.equal(producer().binding.producer,'fixture');checks++;
+  // The T3 wallet imports its own code geometry, which the verifier regenerates from the authenticated wallet artifact.
+  const walletCode=beginCell().storeUint(4,8).storeRef(beginCell().storeUint(5,16).endCell()).endCell(),walletBoc=walletCode.toBoc({idx:false,crc32:false});
+  const t3Source='tolk 1.5.0\nimport "@gen/t3_wallet_geometry";\n',geometry=(cells:number,bits:number)=>`const T3_SELF_CODE_CELLS = ${cells};\nconst T3_SELF_CODE_BITS = ${bits};\n`;
+  file('contracts/t3/wallet.tolk',t3Source);write(join(build,'T3Wallet.boc'),walletBoc);
+  file('contracts/targets.ts',"export const DEPLOY_TARGETS = { Engine:'contracts/engine.tolk', JettonV21Wallet:'contracts/vendor/jetton-v2.1/JettonWallet.tolk', JettonV21Minter:'contracts/vendor/jetton-v2.1/JettonMinter.tolk' } as const; export const TEST_TARGETS={ T3Wallet:'contracts/t3/wallet.tolk' } as const;");
+  const withWallet=(text:string)=>{const m=clone(manifest);m.targets.T3Wallet={source:'contracts/t3/wallet.tolk',codeHash:walletCode.hash().toString('hex'),bocBytes:walletBoc.length,cells:2,bits:24,
+    inputs:sorted({'contracts/generated/t3_wallet_geometry.tolk':sha(text),'contracts/t3/wallet.tolk':sha(t3Source)})};return snapshot(m);};
+  assert.deepEqual(Object.keys(assertCurrentCaptureTargets(withWallet(geometry(3,24)),['T3Wallet'])),['T3Wallet']);checks++;
+  reject(()=>assertCurrentCaptureTargets(withWallet(geometry(2,24)),['T3Wallet']),/source closure/);
+  reject(()=>assertCurrentCaptureTargets(withWallet(geometry(3,25)),['T3Wallet']),/source closure/);
   console.log(`Current 1.5 capture verifier: ${checks} virtual opcode/vendor closure, original manifest, artifact and adversarial checks passed; synthetic verifier test only`);
 } finally {rmSync(root,{recursive:true,force:true});}
