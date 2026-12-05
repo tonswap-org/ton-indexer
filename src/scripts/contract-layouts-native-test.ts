@@ -3,7 +3,8 @@
  * (treasury seed lock, seed pools), PerpsEngine launch pools, owed archive appends, and the swap requests a pool
  * executes (SWP3 and BuybackExecutor's BBSW), and the Governance and RiskVault owed holders whose storage ends with
  * the release-bound activity relay (none, the release FeeRouter, another address), and T3Hub states around its
- * write-once activity relay binding, with a reserve deposit registered before the binding.
+ * write-once activity relay binding, with a reserve deposit registered before the binding, and SpotOrderFactory
+ * storage (due queue rows, optional StateInit relay) with an automated creation's row insert.
  *
  * The cells come from the contracts' own code (ObsRingHarness, JettonSlotHarness) and wrapper serializers at
  * `contractsCommit`, retained in fixtures/contract-layouts-native.json.gz so the ordinary gate needs no sibling.
@@ -28,6 +29,7 @@ import { readCurrentT3Hub } from '../ledger/currentT3State';
 import { currentT3BoundaryConfig } from '../ledger/currentT3Proof';
 import { CurrentOwedArchiveTree } from '../runtime/launchpadOwedArchiveEvidence';
 import { readLaunchChild, readLaunchSaleConfig } from '../runtime/launchpadEvidenceState';
+import { orderCreationKey, readOrderFactory } from '../orders/factoryQueue';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 
 type Policy = { factory: string; shoutHash: string; shoutDepth: number; outperfHash: string; outperfDepth: number };
@@ -45,6 +47,7 @@ type Fixture = {
   t3Hub: { relay: string; deployed: string; preBinding: string; bound: string; afterBinding: string };
   perpsOpen: { owner: string; data: string };
   saleChild: string;
+  orderFactories: { name: string; boc: string; relay: string | null; seq: number; rows: { dueAt: number; seq: number; order: string }[] }[];
   swaps: { name: string; boc: string; buyback: boolean; minOut: string; deadline: number; recipient: string; refundTo: string; notifyOrigin: boolean;
     fwdGram: string; refundFwdGram: string; fwdPayload: string | null }[];
 };
@@ -199,8 +202,17 @@ async function produce(): Promise<Fixture> {
   const { launchpadFixture } = need('./tests/fixtures/launchpad'), lf = await launchpadFixture({});
   const sale = (await lf.chain.getContract(lf.sale.address)).accountState; assert(sale?.type === 'active');
   const saleChild = boc(sale.state.data);
+  // SpotOrderFactory StateInit data and later due queues, written by the wrapper's storage serializer.
+  const { spotOrderFactoryConfigToCell } = need('./wrappers/SpotOrderFactory'), orderCode = built('SpotOrder');
+  const orderRows = [{ dueAt: 1_800_000_600, seq: 1, order: addr(81) }, { dueAt: 1_800_000_300, seq: 2, order: addr(82) }, { dueAt: 1_800_000_900, seq: 3, order: addr(83) }];
+  const orderFactory = (name: string, activityRelay: any, rows: typeof orderRows, seq = rows.length) => ({ name,
+    boc: boc(spotOrderFactoryConfigToCell({ orderCode, salt: 0x0a0b0c0dn, activityRelay }, rows, seq)), relay: activityRelay?.toRawString() ?? null, seq,
+    rows: rows.map(r => ({ dueAt: r.dueAt, seq: r.seq, order: r.order.toRawString() })) });
+  const orderFactories = [orderFactory('deployed', undefined, []), orderFactory('deployed-relay', at('FeeRouter'), []),
+    orderFactory('queued', at('FeeRouter'), orderRows.slice(0, 2)), orderFactory('inserted', at('FeeRouter'), orderRows),
+    orderFactory('drained', at('FeeRouter'), [], 3)];
   return { schema: 'tonswap-contract-layouts-native-v1', contractsCommit: commit, rings, pools, factories, perps,
-    owed: { holder: holder.address.toRawString(), slot: 0, appends }, holders, t3Hub, perpsOpen, saleChild, swaps };
+    owed: { holder: holder.address.toRawString(), slot: 0, appends }, holders, t3Hub, orderFactories, perpsOpen, saleChild, swaps };
 }
 
 const policyText = (p: { factory: string; shoutHash: bigint; shoutDepth: number; outperfHash: bigint; outperfDepth: number } | null) =>
@@ -403,6 +415,26 @@ function check(f: Fixture) {
   const saleConfigWithoutReserve = withoutReserve.endCell();
   rejects(() => readLaunchSaleConfig(saleConfigWithoutReserve), 'sale config without its settlement reserve'); checks++;
 
+  // SpotOrderFactory storage always holds the due queue (count, seq, rows), then the optional StateInit relay.
+  for (const o of f.orderFactories) {
+    const s = readOrderFactory(cell(o.boc));
+    assert.deepEqual({ count: s.queueCount, seq: s.sequence, rows: s.root !== null, relay: s.relay?.toRawString() ?? null },
+      { count: o.rows.length, seq: o.seq, rows: o.rows.length > 0, relay: o.relay }, `order factory ${o.name}`); checks++;
+  }
+  const orderFactoryCell = (name: string) => cell(f.orderFactories.find(o => o.name === name)!.boc);
+  const inserted = f.orderFactories.find(o => o.name === 'inserted')!.rows.at(-1)!, insertedOrder = Address.parse(inserted.order);
+  // A manual order leaves the queue unchanged and its OrderInit carries key 0; an automated one inserts the row dueAt:seq.
+  assert.equal(orderCreationKey(orderFactoryCell('queued'), orderFactoryCell('queued'), false, inserted.dueAt, insertedOrder), 0n); checks++;
+  assert.equal(orderCreationKey(orderFactoryCell('queued'), orderFactoryCell('inserted'), true, inserted.dueAt, insertedOrder),
+    (BigInt(inserted.dueAt) << 32n) | BigInt(inserted.seq)); checks++;
+  rejects(() => orderCreationKey(orderFactoryCell('queued'), orderFactoryCell('inserted'), true, inserted.dueAt + 1, insertedOrder), 'a row under another due time');
+  // Order code and salt alone (the factory before its due queue) is not a layout the contract writes.
+  const preQueue = (c: Cell) => { const s = c.beginParse(); return beginCell().storeRef(s.loadRef()).storeUint(s.loadUintBig(64), 64).endCell(); };
+  for (const name of ['deployed', 'drained']) {
+    rejects(() => readOrderFactory(preQueue(orderFactoryCell(name))), `order factory ${name} without its due queue`);
+    rejects(() => orderCreationKey(preQueue(orderFactoryCell(name)), preQueue(orderFactoryCell(name)), false, 0, insertedOrder), `no creation key without the due queue`);
+    checks++;
+  }
   // Pools execute SWP3 and BuybackExecutor's BBSW alike, so market history reads both.
   assert.deepEqual(f.swaps.map(x => x.buyback), [false, true, true]);
   for (const x of f.swaps) {
