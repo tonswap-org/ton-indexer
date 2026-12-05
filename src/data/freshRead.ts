@@ -86,6 +86,11 @@ export function assertFreshReadBatch(batch: FreshReadBatch, calls: FreshReadCall
   }
 }
 
+/** Calls of one batch in flight at once. Each account or getter is one lite query, so a batch takes
+ * ceil(calls / this) round trips after its head: the 13-call DEX price batch took four at 4. Lite
+ * peers multiplex queries on one connection; a route batch holds at most 32 calls. */
+export const FRESH_READ_CONCURRENCY = 16;
+
 export async function executeFreshCalls(calls: FreshReadCall[], read: (call: FreshReadCall, signal: AbortSignal) => Promise<FreshReadResult>, signal?: AbortSignal): Promise<FreshReadResult[]> {
   assertFreshReadActive(signal);
   const results = new Array<FreshReadResult>(calls.length);
@@ -102,7 +107,7 @@ export async function executeFreshCalls(calls: FreshReadCall[], read: (call: Fre
   try {
     // Workers catch locally: rejection must not release this operation's
     // ownership while siblings can still dispatch work or overlap fallback.
-    await Promise.all(Array.from({ length: Math.min(4, calls.length) }, async () => {
+    await Promise.all(Array.from({ length: Math.min(FRESH_READ_CONCURRENCY, calls.length) }, async () => {
       while (!failed && index < calls.length) {
         const current = index++;
         try {
