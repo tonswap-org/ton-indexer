@@ -291,7 +291,7 @@ async function consumers() {
 
 async function main() {
   assert(!existsSync(root) || process.env.RECAPTURE_ONLY_TESTS, `${root} already exists; every re-capture gets a new run directory`);
-  mkdirSync(root, { recursive: true });
+  mkdirSync(join(root, 'collectors'), { recursive: true });
   say(`run ${root}; contracts ${contracts}; web ${web}; node ${process.version}`);
   if (!process.env.RECAPTURE_ONLY_TESTS) {
     const manifestSha256 = await captureBuild();
@@ -299,7 +299,7 @@ async function main() {
       ...Object.fromEntries(Object.keys(SPECS).filter(n => !['holder-proof'].includes(n)).map(n => [n, { work: () => producer(n) }])),
       'pool-collector': { after: ['liquidity'], work: () => must('pool operation collector', tsx('current-pool-operation-evidence-test.ts', join(runs('liquidity'), 'captures'),
         join(root, 'collectors/pool-collector.json'), '^(add|farm|remove|public-outside)-'), INDEXER, join(root, 'logs', 'pool-collector.log')) },
-      'holder-collector': { after: ['holder-capture'], work: async () => { mkdirSync(join(root, 'collectors'), { recursive: true });
+      'holder-collector': { after: ['holder-capture'], work: async () => {
         await must('holder recovery collector', tsx('current-launchpad-holder-native-test.ts', join(runs('holder-capture'), 'captures'), join(root, 'collectors/holder-collector.json')),
           INDEXER, join(root, 'logs', 'holder-collector.log')); } },
       'holder-proof': { after: ['holder-collector'], work: () => producer('holder-proof') },
