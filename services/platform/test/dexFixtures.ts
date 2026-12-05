@@ -69,7 +69,7 @@ export function freshDexBody(calls: FixtureCall[], now = NOW): Record<string, an
         data_boc: beginCell().endCell().toBoc().toString('base64') };
       const stack = {
         get_pool_info: [['cell',{bytes:poolIdFixture()}], addr(release.factory), addr(release.feeSink), addr(release.treasury), addr(T3),
-          num(1),num(-1),num(0),num(10n ** 13n),num(10n ** 13n),num(0),num(1),num(1),num(0)],
+          num(5),num(-1),num(0),num(10n ** 13n),num(10n ** 13n),num(0),num(1),num(1),num(0)],
         oracle_evidence: [['cell',{bytes:oracleFixture({ servedAt:chainTime, at:chainTime })}]],
       }[call.method!];
       return { kind: 'getter', address: call.address, exit_code: stack ? 0 : 11, stack: stack ?? [], gas_used: null };

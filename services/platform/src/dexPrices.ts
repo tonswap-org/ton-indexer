@@ -62,6 +62,37 @@ const walletBudget = z.object({ senderGas: uint(32, 10000), walletBounceGas: uin
   rentSeconds: uint(32, 1), rentBits: uint(32, 1), rentCells: uint(16, 1), initBits: uint(32, 1), initCells: uint(16, 1),
   initCopies: uint(8, 1).max(4), transferBits: uint(16, 880), transferCells: uint(8, 1), transferCopies: uint(8, 3).max(8),
   creditProtection: z.boolean() }).strict();
+/** Same-origin proxy path such as `/api/taira`, without dot segments, query or fragment. */
+const isSamePath = (value: string) => /^(?:\/[A-Za-z0-9._~-]+)+\/?$/.test(value) && !value.split('/').some(segment => segment === '.' || segment === '..');
+/** TLS services or explicit loopback development services, without credentials, query or fragment. */
+const serviceUrl = (value: string): URL | null => {
+  if (value !== value.trim() || !/^https?:\/\//.test(value)) return null;
+  try {
+    const url = new URL(value);
+    if (!url.hostname || url.username || url.password || url.search || url.hash) return null;
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) return null;
+    return url;
+  } catch { return null; }
+};
+const isToriiBase = (value: string) => isSamePath(value) || (() => {
+  const url = serviceUrl(value);
+  return !!url && (url.pathname === '/' || isSamePath(url.pathname)) && !value.includes('//', url.protocol.length + 2);
+})();
+/** SCCP v1 TON profiles by TON global id (tonswap_tolk deploy/manifestRuntime.ts SCCP_TON_PROFILES). */
+const SCCP_TON_PROFILES: Record<number, { network: string; networkTag: number; domain: number; routeId: string }> = {
+  [-239]: { network: 'ton_mainnet', networkTag: 0x44, domain: 4, routeId: 'taira_ton_xor' },
+  [-3]: { network: 'ton_testnet', networkTag: 0x45, domain: 6, routeId: 'taira_ton_testnet_xor' },
+};
+// The optional SCCP bridge binding, by the rules of the release's own validator (tonswap_tolk deploy/manifestRuntime.ts).
+const sccpBinding = z.object({
+  network: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/), networkTag: uint(8, 1).refine(tag => tag !== 0x40), domain: uint(32, 1),
+  routeId: z.string().regex(/^[\x21-\x7e]{1,256}$/), toriiUrl: z.string().refine(isToriiBase),
+  connectToriiUrl: z.string().refine(value => serviceUrl(value)?.origin === value).nullable(),
+  tairaNetworkId: z.string().regex(/^hash:[0-9A-F]{63}[13579BDF]#[0-9A-F]{4}$/), consensusInstance: digest.refine(value => /[1-9a-f]/.test(value)),
+  minter: address,
+  feeLimit: z.object({ assetDefinitionId: z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{20,40}$/),
+    maxAmount: z.string().regex(/^(?:0|[1-9][0-9]{0,28})(?:\.[0-9]{0,8}[1-9])?$/).refine(value => /[1-9]/.test(value)) }).strict(),
+}).strict();
 const commonManifest = z.object({
   network: z.enum(['ton:testnet', 'ton:mainnet']), globalId: z.number().int(),
   releaseId: z.string().regex(/^[a-z]+-[A-Za-z0-9._-]+-[0-9a-f]{12}$/), createdAt: z.string().datetime(),
@@ -81,6 +112,7 @@ const commonManifest = z.object({
   perpsMarkets: z.array(z.object({ marketId: uint(32, 1), symbol, pool: address }).strict()),
   options: z.array(z.object({ templateId: uint(32, 1), kind: z.enum(['shout', 'outperformance']), symbol,
     comparisonSymbol: symbol.optional(), seriesId: atomic.optional(), option: address.optional(), expiry: atomic.optional() }).strict()),
+  sccp: sccpBinding.optional(),
   manifestHash: digest,
 }).strict();
 const manifestSchema = z.discriminatedUnion('schema', [
@@ -102,6 +134,9 @@ export function parseDexReleaseManifest(value: unknown): DexReleaseBinding {
   const network: Network = manifest.network === 'ton:testnet' ? 'testnet' : 'mainnet';
   if (manifest.globalId !== (network === 'testnet' ? -3 : -239) ||
     !manifest.releaseId.endsWith(`-${manifest.source.build.slice(0, 12)}`)) throw new Error('DEX release identity is inconsistent.');
+  const sccpProfile = SCCP_TON_PROFILES[manifest.globalId];
+  if (manifest.sccp && (!sccpProfile || Object.entries(sccpProfile).some(([key, value]) => manifest.sccp![key as keyof typeof sccpProfile] !== value)))
+    throw new Error('DEX release SCCP binding does not name its network profile.');
   const service = new URL(manifest.services.indexer);
   for (const value of Object.values(manifest.services)) {
     const url = new URL(value);
@@ -117,7 +152,8 @@ export function parseDexReleaseManifest(value: unknown): DexReleaseBinding {
   const contracts = Object.values(manifest.contracts);
   const unique = (values: string[]) => new Set(values).size === values.length;
   const identities = [...contracts.map(contract => contract.address), ...(manifest.schema === 'tonswap-release-v1' ? [manifest.orderKeeper.address] : []),
-    ...manifest.spotMarkets.map(market => market.pool), ...manifest.options.flatMap(option => option.option ? [option.option] : [])];
+    ...manifest.spotMarkets.map(market => market.pool), ...manifest.options.flatMap(option => option.option ? [option.option] : []),
+    ...(manifest.sccp ? [manifest.sccp.minter] : [])];
   if (!unique(manifest.tokens.map(token => token.symbol)) || !unique(manifest.tokens.map(token => token.root)) ||
     !unique(manifest.spotMarkets.map(market => market.symbol)) || !unique(identities)) throw new Error('DEX release contains duplicate identities.');
   const tokens = manifest.tokens.map(token => {
@@ -261,6 +297,9 @@ export function decodeDexOracle(boc: unknown) {
   const median = prices.slice(1).sort((a, b) => a < b ? -1 : a > b ? 1 : 0)[1]!;
   return { servedAt, at, flags, median, ratio: dexTwapRatio(median) };
 }
+/** Pool flags of a quotable release pool: initialized (1), not paused (2 clear), and the Treasury seed lock (4)
+ * that the USDT and USDC reserve pools carry from StateInit (tonswap_tolk deploy/contracts.ts releasePools). */
+export const dexPoolFlags = (marketKey: string): number => /^spot:(USDT|USDC)-T3$/.test(marketKey) ? 5 : 1;
 export type DexPoolEvidence = { idBoc: string; factory: string; feeSink: string; treasury: string; t3Master: string;
   flags: number; ready: boolean; activeBin: number };
 export function assertDexPoolBinding(pool: DexPoolEvidence, release: DexReleaseBinding, market: DexMarketBinding): void {
@@ -277,7 +316,7 @@ export function assertDexPoolBinding(pool: DexPoolEvidence, release: DexReleaseB
     walletGasX === market.walletGasX && walletGramX.toString() === market.walletGramX && stableJson(budget) === stableJson(market.walletBudgetX) &&
     pool.factory === release.factory && pool.feeSink === release.feeSink && pool.treasury === release.treasury && pool.t3Master === release.quoteRoot,
     'dex_pool_binding_mismatch');
-  requireValue(pool.flags === 1 && pool.ready === true && Number.isInteger(pool.activeBin) && pool.activeBin >= -2147483648 && pool.activeBin <= 2147483647, 'dex_pool_unavailable');
+  requireValue(pool.flags === dexPoolFlags(market.marketKey) && pool.ready === true && Number.isInteger(pool.activeBin) && pool.activeBin >= -2147483648 && pool.activeBin <= 2147483647, 'dex_pool_unavailable');
 }
 const poolEvidence = (state: unknown[], release: DexReleaseBinding, market: DexMarketBinding): DexPoolEvidence => {
   const pool = { idBoc: tupleCell(state, 0).boc, factory: tupleAddress(state, 1), feeSink: tupleAddress(state, 2),
