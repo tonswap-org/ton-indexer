@@ -20,7 +20,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { Address, beginCell, Cell, Dictionary } from '@ton/core';
 import { decodeBuybackSwap, decodeObsRing, decodeSwap, factoryPoolSeedLocked, DLMM_POOL_SEED_LOCK, readCurrentDlmmPool, readCurrentPoolFactory } from '../ledger/currentDlmmState';
 import { currentMarketSwap } from '../ledger/currentDlmmMarketProjection';
-import { decodeNativePerpsMarket, decodeNativePerpsState, perpsLaunchPoolsMatch } from '../ledger/currentPerpsState';
+import { decodeNativePerpsMarket, decodeNativePerpsPosition, decodeNativePerpsState, nativePerpsPositionKey, perpsLaunchPoolsMatch } from '../ledger/currentPerpsState';
 import { readCurrentPerpsEngine } from '../runtime/perpsEvidenceState';
 import { emptyOwedArchive, readCurrentOwedState, readOwedArchive, verifyOwedArchiveAppend } from '../runtime/currentOwedState';
 import { readGovernanceStorage } from '../utils/governanceStorage';
@@ -375,6 +375,12 @@ function check(f: Fixture) {
   const funding = marketCell.refs[2], withoutSweep = replaceRef(marketCell, 2, beginCell().storeBits(funding.bits.substring(0, funding.bits.length - 256)).endCell());
   assert.equal(decodeNativePerpsMarket(marketCell).funding.sweepCursor, perpsOpen.book.markets.get(1)!.funding.sweepCursor);
   rejects(() => decodeNativePerpsMarket(withoutSweep), 'Perps funding without its sweep cursor'); checks++;
+  // The position stores its holder field (Cell<PxHolder>?); a position cell without the field is not engine storage.
+  const positionKey = nativePerpsPositionKey(Address.parse(f.perpsOpen.owner), 1), positionCell = perpsOpen.book.positions.get(positionKey)!;
+  assert.notEqual(decodeNativePerpsPosition(positionCell, positionKey).size, 0n);
+  assert(positionCell.bits.at(positionCell.bits.length - 1) && positionCell.refs.length === 2, 'the open position holds its holder');
+  const withoutHolder = beginCell().storeBits(positionCell.bits.substring(0, positionCell.bits.length - 1)).storeRef(positionCell.refs[0]).endCell();
+  rejects(() => decodeNativePerpsPosition(withoutHolder, positionKey), 'Perps position without its holder field'); checks++;
 
   // Pools execute SWP3 and BuybackExecutor's BBSW alike, so market history reads both.
   assert.deepEqual(f.swaps.map(x => x.buyback), [false, true, true]);
