@@ -11,7 +11,7 @@
     "test:public-mount": "tsx src/scripts/public-mount-test.ts",
     "test:release-surface": "tsx src/scripts/first-release-surface-test.ts",
     "test:rpc-network": "tsx src/scripts/rpc-network-test.ts",
-    "test:fresh-read": "tsx src/scripts/fresh-read-test.ts && tsx src/scripts/fresh-head-test.ts && tsx src/scripts/fresh-read-ownership-test.ts && tsx src/scripts/fresh-boc-validation-test.ts",
+    "test:fresh-read": "tsx src/scripts/fresh-read-test.ts && tsx src/scripts/fresh-head-test.ts && tsx src/scripts/fresh-read-ownership-test.ts && tsx src/scripts/fresh-boc-validation-test.ts && tsx src/scripts/fresh-read-failure-modes-test.ts",
     "test:governance": "tsx src/scripts/governance-pagination-test.ts",
     "dev": "TON_NETWORK=testnet tsx src/index.ts",
     "dev:mainnet": "TON_NETWORK=mainnet tsx src/index.ts",

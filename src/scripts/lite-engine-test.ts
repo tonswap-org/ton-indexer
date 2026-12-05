@@ -65,6 +65,34 @@ async function main() {
     assert.equal(slow.active, 0, 'winning hedge cancels the loser');
   } finally { hedged.close(); }
 
+  // A lost hedge race bounds the loser's answer time from below. A preferred peer that stops answering in
+  // time moves behind the winner; a bound below an estimate (or below the unknown-peer default) is no sample.
+  let stalls = false;
+  const degrading = new FakeLiteEngine(async () => { await delay(stalls ? 1_000 : 2); return 1; });
+  const standby = new FakeLiteEngine(async () => { await delay(30); return 2; });
+  const raced = new BoundedLiteEngine([degrading, standby]);
+  try {
+    for (let round = 0; round < 3; round++) assert.equal(await raced.query(method, {}), 1);
+    assert.equal(standby.requests.length, 0);
+    stalls = true;
+    assert.equal(await raced.query(method, {}), 2, 'the hedge answers while the preferred peer stalls');
+    assert.ok(raced.health()[0].latencyMs! > raced.health()[1].latencyMs!, 'the stalled peer now orders behind the winner');
+    assert.equal(await raced.query(method, {}), 2);
+    assert.equal(degrading.requests.length, 4, 'the stalled peer is not asked first again');
+    assert.deepEqual(raced.health().map(row => [row.failures, row.open]), [[0, false], [0, false]], 'losing a race is not a failure');
+  } finally { raced.close(); }
+  const answersLate = new FakeLiteEngine(async () => { await delay(stalls ? 200 : 2); return 3; });
+  const unknown = new FakeLiteEngine(async () => new Promise(() => {}));
+  const lowerBound = new BoundedLiteEngine([answersLate, unknown]);
+  try {
+    stalls = false;
+    for (let round = 0; round < 2; round++) assert.equal(await lowerBound.query(method, {}), 3);
+    stalls = true;
+    assert.equal(await lowerBound.query(method, {}), 3, 'the primary answered after the hedge started');
+    assert.equal(unknown.requests.length, 1);
+    assert.equal(lowerBound.health()[1].latencyMs, null, 'a cancelled hedge that ran briefly gains no latency it never measured');
+  } finally { lowerBound.close(); }
+
   const hanging = new FakeLiteEngine(async () => new Promise(() => {}));
   const aborting = new BoundedLiteEngine([hanging]);
   try {

@@ -280,7 +280,14 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
         if (cause instanceof UnusableLiteAnswer || cause instanceof LiteServerAnswerError) {
           answered.add(index);
           if (!signal.aborted) failures.push({ endpointIndex: index, cause });
-        } else if (attemptSignal.reason !== hedgeCancelled && !signal.aborted) {
+        } else if (attemptSignal.reason === hedgeCancelled) {
+          // Another peer answered first. That is no fault, but this peer's small-answer time is at least
+          // what it has taken so far. Without raising its latency a peer that stopped answering in time
+          // (overloaded, or a half-open connection) stayed first, and every later query waited a hedge
+          // delay for it. A bound below the current estimate says nothing and is not sampled.
+          const floor = performance.now() - start;
+          if (!sized && floor > (state.latencyMs ?? 500)) state.latencyMs = state.latencyMs === null ? floor : state.latencyMs * 0.75 + floor * 0.25;
+        } else if (!signal.aborted) {
           state.failures++;
           if (state.failures >= 2) state.until = performance.now() + Math.min(60_000, 2_000 * 2 ** Math.min(state.failures - 2, 5));
           failures.push({ endpointIndex: index, cause });
