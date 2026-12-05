@@ -1,0 +1,314 @@
+/*
+ * Re-captures every native corpus the indexer and platform readers are tested against, from one contracts checkout:
+ *
+ *   npm run recapture -- <tonswap_tolk checkout> <tonswap_web checkout> [<new run directory>]
+ *
+ * 1. Capture build: current-capture-build-producer.ts builds every target in the contracts checkout and retains the
+ *    build; it replaces fixtures/current-capture-build, and the manifest digest is re-pinned in every loader.
+ * 2. Producers: every web and contracts capture suite runs once against that build through producer-runner.py (or the
+ *    contracts' own `npm run capture`, one at a time), with the indexer collectors the holder and pool corpora need in
+ *    between; a suite that fails runs once more from a clean directory. contract-layouts-native-test.ts --refresh
+ *    rewrites the storage cells the contracts' own code writes.
+ * 3. Localnet manifest: the owed producer's in-process sandbox release (deployment-default/manifest.json) becomes
+ *    fixtures/runtimeManifest.ts nativeLocalnetManifestText.
+ * 4. Packers rewrite each committed corpus from its run and re-pin the loaders (digests, test and case counts).
+ * 5. The consuming tests run; the summary is <run>/tests.txt and the exit code is non-zero if any failed.
+ *
+ * Environment: RECAPTURE_JOBS (parallel producers, default 3), RECAPTURE_WRAP (a command prefix for every heavy step,
+ * for example a load limiter), RECAPTURE_ONLY_TESTS=1 (skip 1-4 and only run the consuming tests).
+ * The web checkout must be a sibling of this indexer checkout (web suites import ../ton-indexer and ../tonswap_tolk).
+ */
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { packArchiveCorpus } from './packArchive';
+import { packOptions, packPerps, packWalletTransfer } from './packCaptureProducer';
+import { packMarketOriginals, packOrderOriginals, packPoolOperations, packPoolRecoveryOriginals, packSpotOriginals } from './packDlmm';
+import { packLaunchpadHolder, packLaunchpadLp, packLaunchpadNative, packLaunchpadOriginals } from './packLaunchpad';
+import { packOrderExpired } from './packOrderExpired';
+import { packOrderRecovery } from './packOrderRecovery';
+import { packPoolFactory } from './packPoolFactory';
+import { packGovernance, packProtocol } from './packProtocol';
+import { SCRIPTS, repin, repinArchiveLoader, repinCount, repinDigest, repinLiteral, repinTests } from './pins';
+import { sha256 } from './pool';
+
+const INDEXER = resolve(SCRIPTS, '../..'), FIXTURES = join(SCRIPTS, 'fixtures'), RUNNER = join(__dirname, 'producer-runner.py');
+const [contractsArg, webArg, runArg] = process.argv.slice(2);
+assert(contractsArg && webArg, 'usage: npm run recapture -- <tonswap_tolk checkout> <tonswap_web checkout> [<new run directory>]');
+const contracts = realpathSync(contractsArg), web = realpathSync(webArg);
+assert.equal(realpathSync(join(web, '..', 'ton-indexer')), realpathSync(INDEXER), 'the web checkout must sit next to this indexer checkout');
+assert.equal(realpathSync(join(web, '..', 'tonswap_tolk')), contracts, 'the contracts checkout must sit next to the web checkout');
+const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+const root = resolve(runArg ?? join(INDEXER, '.local/recapture', stamp));
+const jobs = Number(process.env.RECAPTURE_JOBS ?? 3), wrap = (process.env.RECAPTURE_WRAP ?? '').split(' ').filter(Boolean);
+const env = { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH}` };
+const say = (line: string) => { console.log(`[recapture ${new Date().toISOString().slice(11, 19)}] ${line}`); };
+
+/** Runs one command (wrapped), output to a log file; resolves with the exit code. */
+function run(command: string[], cwd: string, log: string, extra: Record<string, string> = {}) {
+  mkdirSync(dirname(log), { recursive: true });
+  return new Promise<number>(done => {
+    const out = require('node:fs').openSync(log, 'w'), argv = [...wrap, ...command];
+    const child = spawn(argv[0], argv.slice(1), { cwd, env: { ...env, ...extra }, stdio: ['ignore', out, out] });
+    child.on('close', code => { require('node:fs').closeSync(out); done(code ?? 1); });
+  });
+}
+async function must(name: string, command: string[], cwd: string, log: string, extra: Record<string, string> = {}) {
+  const t = Date.now(), code = await run(command, cwd, log, extra);
+  say(`${code === 0 ? 'ok  ' : 'FAIL'} ${name} (${Math.round((Date.now() - t) / 1000)} s, ${log})`);
+  if (code !== 0) throw Error(`${name} failed with exit ${code}; see ${log}`);
+}
+const tsx = (script: string, ...args: string[]) => [join(INDEXER, 'node_modules/.bin/tsx'), join(SCRIPTS, script), ...args];
+
+type Spec = { tests: string[]; env?: Record<string, string>; outputs?: string[]; inputs?: Record<string, string>; repo?: 'web' | 'contracts';
+  command?: string[]; seeds?: string[]; patches?: unknown[]; lockSchema: string; receiptSchema: string; log: string };
+const vitest = (tests: string[], ...filter: string[]) => ['node', '--no-turbo-fast-api-calls', 'node_modules/vitest/vitest.mjs', '--configLoader', 'runner', 'run', ...tests,
+  ...filter, '--maxWorkers=1', '--no-file-parallelism', '--testTimeout=3600000', '--hookTimeout=3600000'];
+const runs = (name: string) => join(root, 'runs', name);
+
+/** Every web/contracts producer suite, with the environment variable its capture hook reads. */
+const SPECS: Record<string, Spec> = {
+  spot: { tests: ['tests/wire/parity.spot.test.ts'], env: { TONSWAP_SPOT_EVIDENCE_OUTPUT: 'captures' }, lockSchema: 'current-spot-source-lock-v1', receiptSchema: 'current-spot-native-run-v1', log: 'native.log' },
+  liquidity: { tests: ['tests/wire/parity.liquidity.test.ts'], env: { TONSWAP_POOL_EVIDENCE_OUTPUT: 'captures' }, lockSchema: 'current-pool-source-lock-v1', receiptSchema: 'current-pool-native-run-v1', log: 'native.log' },
+  order: { tests: ['tests/wire/currentOrderLedger.native.test.ts'], env: { TONSWAP_ORDER_LEDGER_OUTPUT: 'captures' }, lockSchema: 'order-ledger-source-lock-v1', receiptSchema: 'order-ledger-native-run-v1', log: 'native.log' },
+  // The market corpus prices T3 with the decimals a real deployment writes on chain (deploy/contracts.ts); the
+  // contracts' T3 harness keeps off-chain metadata, so this producer variant swaps in on-chain metadata.
+  market: { tests: ['tests/wire/currentOrderLedger.native.test.ts', 'tests/wire/parity.spot.test.ts'],
+    env: { TONSWAP_ORDER_LEDGER_OUTPUT: 'captures', TONSWAP_SPOT_EVIDENCE_OUTPUT: 'captures' },
+    patches: [
+      { repo: 'contracts', file: 'simulations/t3/harness.ts', find: "import { discoverWalletsBody } from '../../wrappers/jettonSlots';\n",
+        replace: "import { discoverWalletsBody } from '../../wrappers/jettonSlots';\nimport { jettonOnchainMetadata } from '../../wrappers/Jetton';\n" },
+      { repo: 'contracts', file: 'simulations/t3/harness.ts', find: "metadata: beginCell().storeUint(1, 8).storeStringTail('https://example.invalid/t3').endCell(),",
+        replace: "metadata: jettonOnchainMetadata({ name: 'TONSwap T3', symbol: 'T3', decimals: '9' })," }],
+    lockSchema: 'current-market-source-lock-v1', receiptSchema: 'current-market-native-run-v1', log: 'native.log' },
+  'order-delayed-init': { tests: ['tests/wire/currentOrderDelayedInit.native.test.ts'], env: { TONSWAP_ORDER_DELAYED_INIT_OUTPUT: 'captures' }, lockSchema: 'current-order-delayed-init-source-lock-v1', receiptSchema: 'current-order-delayed-init-native-run-v1', log: 'native.log' },
+  'order-expired': { tests: ['tests/wire/currentOrderExpiredRecovery.native.test.ts'], env: { TONSWAP_ORDER_EXPIRED_RECOVERY_OUTPUT: 'captures' }, lockSchema: 'order-expired-recovery-source-lock-v1', receiptSchema: 'order-expired-recovery-native-run-v1', log: 'native.log' },
+  'order-recovery': { tests: ['tests/wire/currentOrderLedgerRecovery.native.test.ts'], env: { TONSWAP_ORDER_LEDGER_RECOVERY_OUTPUT: 'captures' }, lockSchema: 'order-ledger-source-lock-v1', receiptSchema: 'order-ledger-native-run-v1', log: 'native.log' },
+  launchpad: { tests: ['tests/wire/currentLaunchpad.test.ts', 'tests/wire/launchpadRecovery.wire.test.ts'],
+    env: { TONSWAP_LAUNCHPAD_CAPTURE_DIR: 'captures', TONSWAP_LAUNCHPAD_COMPLETE_DIR: 'complete', TONSWAP_LAUNCHPAD_RECOVERY_COMPLETE_DIR: 'refund' },
+    lockSchema: 'launchpad-ledger-source-lock-v1', receiptSchema: 'launchpad-ledger-native-run-v1', log: 'producer.log' },
+  'launchpad-archive': { tests: ['tests/wire/launchpadArchive.native.test.ts'], env: { TONSWAP_LAUNCHPAD_ARCHIVE_CAPTURE_DIR: 'captures' }, lockSchema: 'launchpad-ledger-source-lock-v1', receiptSchema: 'launchpad-ledger-native-run-v1', log: 'producer.log' },
+  'holder-capture': { tests: ['tests/wire/launchpadHolderCapture.wire.test.ts'], env: { TONSWAP_LAUNCHPAD_HOLDER_CAPTURE_DIR: 'captures' }, lockSchema: 'launchpad-ledger-source-lock-v1', receiptSchema: 'launchpad-ledger-native-run-v1', log: 'producer.log' },
+  'holder-proof': { tests: ['tests/wire/launchpadHolderProof.native.test.ts'], env: { TONSWAP_HOLDER_PROOF_OUTPUT: 'captures' },
+    inputs: { TONSWAP_LAUNCHPAD_HOLDER_COLLECTOR: join(root, 'collectors/holder-collector.json') }, lockSchema: 'launchpad-ledger-source-lock-v1', receiptSchema: 'launchpad-ledger-native-run-v1', log: 'producer.log' },
+  owed: { tests: ['tests/wire/currentOwedRecovery.native.test.ts'], env: { TONSWAP_OWED_CAPTURE_DIR: 'captures' }, lockSchema: 'current-owed-source-lock-v1', receiptSchema: 'current-owed-native-run-v1', log: 'native.log' },
+  route: { tests: ['tests/wire/currentSpotRoute.native.test.ts'], env: { TONSWAP_ROUTE_NATIVE_OUTPUT: 'captures' }, lockSchema: 'current-route-source-lock-v1', receiptSchema: 'current-route-native-run-v1', log: 'native.log' },
+  't3-basket': { tests: ['tests/wire/currentT3Basket.native.test.ts'], env: { TONSWAP_T3_BASKET_NATIVE_OUTPUT: 'captures' }, lockSchema: 'current-t3-basket-source-lock-v1', receiptSchema: 'current-t3-basket-native-run-v1', log: 'native.log' },
+  options: { tests: ['tests/wire/parity.options.test.ts', 'tests/wire/parity.options-writer.test.ts'], env: { TONSWAP_OPTIONS_EVIDENCE_OUTPUT: 'captures' }, lockSchema: 'current-options-source-lock-v1', receiptSchema: 'current-options-native-run-v1', log: 'producer.log' },
+  perps: { tests: ['tests/wire/perps.native.test.ts'], env: { TONSWAP_PERPS_EVIDENCE_OUTPUT: 'captures' }, lockSchema: 'current-perps-source-lock-v1', receiptSchema: 'current-perps-native-run-v1', log: 'producer.log' },
+  wallet: { tests: ['tests/wire/parity.wallet.test.ts'], env: { TONSWAP_WALLET_TRANSFER_EVIDENCE_OUTPUT: 'captures' }, lockSchema: 'wallet-transfer-source-lock-v1', receiptSchema: 'wallet-transfer-native-run-v1', log: 'native.log' },
+  'pool-factory': { tests: ['tests/wire/parity.liquidity.test.ts'], command: vitest(['tests/wire/parity.liquidity.test.ts'], '-t', 'outside'),
+    env: { TONSWAP_POOL_EVIDENCE_OUTPUT: 'captures' }, lockSchema: 'pool-factory-source-lock-v1', receiptSchema: 'pool-factory-native-run-v1', log: 'producer.log' },
+  'lp-automatic': { repo: 'contracts', tests: ['tests/launchpad/LaunchpadSettlementActivity.spec.ts'], seeds: ['contracts:jest.config.cjs'],
+    command: ['node', 'node_modules/jest/bin/jest.js', '--config', 'jest.config.cjs', '--runInBand', '--runTestsByPath', 'tests/launchpad/LaunchpadSettlementActivity.spec.ts'],
+    env: { TONSWAP_LP_INDEX_CAPTURE: 'captures/ordinary.json.gz' }, outputs: ['captures'], lockSchema: 'launchpad-lp-source-lock-v1', receiptSchema: 'launchpad-lp-native-run-v1', log: 'native.log' },
+};
+/** The contracts' own capture producers (`npm run capture -- <producer> <dir>`), kept in current-protocol / current-governance. */
+const PROTOCOL = ['claims', 'remint', 'route', 'gasVault', 'owed'], GOVERNANCE = 'governance';
+
+/** A suite that fails (for example a per-test time limit hit under machine load) runs once more from a clean directory. */
+async function twice(name: string, out: string, attempt: (log: string) => Promise<void>) {
+  try { await attempt(join(root, 'logs', `${name}.log`)); }
+  catch (error) {
+    say(`${name}: ${String(error).split('\n')[0]}; running it once more from a clean directory`);
+    rmSync(out, { recursive: true, force: true }); rmSync(`${out}.log`, { force: true });
+    await attempt(join(root, 'logs', `${name}.retry.log`));
+  }
+}
+async function producer(name: string) {
+  const spec = SPECS[name], file = join(root, 'specs', `${name}.json`);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ web, contracts, indexer: INDEXER, out: runs(name), ...spec }, null, 2) + '\n');
+  await twice(`${name}.runner`, runs(name), log => must(`producer ${name}`, ['python3', RUNNER, file], INDEXER, log));
+}
+async function contractsCapture(name: string) {
+  mkdirSync(join(root, 'contracts'), { recursive: true });
+  const out = join(root, 'contracts', name);
+  await twice(`contracts-${name}`, out, log => must(`contracts capture ${name}`, ['npm', 'run', 'capture', '--', name, out], contracts, log));
+}
+/** The governance getter probe runs inside the contracts checkout (it imports the contracts' sandbox helpers). */
+async function governanceProbe() {
+  const probe = join(root, 'probe'), source = readFileSync(join(__dirname, 'governance-getters-probe.ts.txt'));
+  const binding = JSON.parse(readFileSync(join(root, 'contracts', GOVERNANCE, 'build-binding.json'), 'utf8'));
+  const local = join(contracts, '.local/recapture'), script = join(local, 'native-getters.ts');
+  mkdirSync(local, { recursive: true }); mkdirSync(probe, { recursive: true }); writeFileSync(script, source);
+  try {
+    await must('governance getter probe', ['npx', 'ts-node', '--transpile-only', script], contracts, join(probe, 'native-getters.log'), {
+      TONSWAP_GOVERNANCE_PROBE_CAPTURES: join(root, 'contracts', GOVERNANCE), TONSWAP_GOVERNANCE_CODE_HASH: binding.targets.Governance.codeHash,
+      TONSWAP_GOVERNANCE_PROBE_OUTPUT: join(probe, 'native-getters.json') });
+  } finally { rmSync(local, { recursive: true, force: true }); }
+  writeFileSync(join(probe, 'native-getters.ts.txt'), source);
+  // The retained log is the probe's own line, without the wrapper's banner.
+  const log = readFileSync(join(probe, 'native-getters.log'), 'utf8').split('\n').filter(line => line.startsWith('Native getter probe passed')).join('\n') + '\n';
+  writeFileSync(join(probe, 'native-getters.log'), log);
+}
+
+/** A small promise pool: `jobs` producers at a time, each started once its dependencies resolved. */
+async function pool(tasks: Record<string, { after?: string[]; work: () => Promise<void> }>) {
+  const done = new Map<string, Promise<void>>(), slots: Promise<void>[] = [];
+  let free = jobs; const waiting: (() => void)[] = [];
+  const acquire = () => free > 0 ? (free--, Promise.resolve()) : new Promise<void>(r => waiting.push(r));
+  const release = () => { const next = waiting.shift(); if (next) next(); else free++; };
+  const start = (name: string): Promise<void> => {
+    if (!done.has(name)) done.set(name, (async () => {
+      await Promise.all((tasks[name].after ?? []).map(start)); await acquire();
+      try { await tasks[name].work(); } finally { release(); }
+    })());
+    return done.get(name)!;
+  };
+  for (const name of Object.keys(tasks)) slots.push(start(name));
+  const results = await Promise.allSettled(slots), failed = results.flatMap((r, i) => r.status === 'rejected' ? [`${Object.keys(tasks)[i]}: ${r.reason}`] : []);
+  if (failed.length) throw Error(`producers failed:\n${failed.join('\n')}`);
+}
+
+const MANIFEST_LOADERS = () => {
+  const files: string[] = [], walk = (dir: string, rel: string) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (e.isDirectory() && !['fixtures', 'node_modules', 'recapture'].includes(e.name)) walk(join(dir, e.name), `${rel}${e.name}/`);
+      else if (e.isFile() && e.name.endsWith('.ts')) files.push(`${rel}${e.name}`);
+    }
+  };
+  walk(SCRIPTS, ''); walk(join(INDEXER, 'services/platform/test'), '../../services/platform/test/');
+  return files;
+};
+
+async function captureBuild() {
+  const out = join(root, 'capture-build'), fixture = join(FIXTURES, 'current-capture-build');
+  await must('capture build', tsx('current-capture-build-producer.ts', contracts, out), INDEXER, join(root, 'logs', 'capture-build.log'));
+  const before = sha256(readFileSync(join(fixture, 'manifest.json'))), after = sha256(readFileSync(join(out, 'manifest.json')));
+  rmSync(fixture, { recursive: true }); cpSync(out, fixture, { recursive: true });
+  const changed = before === after ? [] : repinLiteral(MANIFEST_LOADERS(), before, after);
+  say(`capture build ${after} (was ${before}); manifest pin moved in ${changed.length} files`);
+  return after;
+}
+
+/** The owed producer's sandbox release becomes the indexer's exact native localnet manifest fixture. */
+function localnetManifest() {
+  const bytes = readFileSync(join(runs('owed'), 'captures/deployment-default/manifest.json'), 'utf8'), manifest = JSON.parse(bytes);
+  const file = 'fixtures/runtimeManifest.ts';
+  repin(file, /export const nativeLocalnetManifestText = ".*";\n/, () => `export const nativeLocalnetManifestText = ${JSON.stringify(bytes)};\n`);
+  repin('release-manifest-test.ts', /assert\.equal\(native\.manifestHash, '[0-9a-f]{64}'\);/, `assert.equal(native.manifestHash, '${manifest.manifestHash}');`);
+  say(`localnet manifest ${manifest.releaseId} (${manifest.schema}), manifestHash ${manifest.manifestHash}`);
+}
+
+function pack(manifestSha256: string) {
+  const f = (name: string) => join(FIXTURES, name), shaOf = (file: string) => sha256(readFileSync(file));
+  const contractsCommit = require('node:child_process').execFileSync('git', ['-C', contracts, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  const webCommit = require('node:child_process').execFileSync('git', ['-C', web, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  const results: Record<string, unknown> = {};
+  // DLMM
+  const dlmm = f('current-dlmm-native');
+  packSpotOriginals(runs('spot'), join(dlmm, 'spot-originals.json.gz'));
+  packOrderOriginals(runs('order'), join(dlmm, 'order-originals.json.gz'));
+  packMarketOriginals(runs('market'), runs('market'), join(dlmm, 'market-originals.json.gz'));
+  packPoolRecoveryOriginals(runs('liquidity'), join(dlmm, 'pool-recovery-originals.json.gz'));
+  const poolOps = packPoolOperations([join(root, 'collectors/pool-collector.json')], join(dlmm, 'pool-operations.json.gz'));
+  repin('ledger-current-dlmm-test.ts', /fixtures\/current-dlmm-native\/pool-operations\.json\.gz'\)\)\)\.digest\('hex'\),'[0-9a-f]{64}'/,
+    `fixtures/current-dlmm-native/pool-operations.json.gz'))).digest('hex'),'${poolOps}'`);
+  results.dlmm = { poolOperations: poolOps };
+  // Archive-style corpora
+  for (const [name, loader, receiptSchema] of [['owed', 'support/currentOwedFixture.ts', 'current-owed-native-run-v1'], ['route', 'support/currentRouteFixture.ts', 'current-route-native-run-v1'],
+    ['t3-basket', 'support/currentT3BasketFixture.ts', 'current-t3-basket-native-run-v1'], ['order-delayed-init', 'support/currentOrderDelayedInitFixture.ts', 'current-order-delayed-init-native-run-v1']]) {
+    const p = packArchiveCorpus(runs(name), f(`current-${name}`), name, receiptSchema);
+    repinArchiveLoader(loader, { sourceSha256: p.sourceSha256, originalsSha256: p.originalsSha256, tests: p.tests!, cases: p.cases,
+      ...(readFileSync(join(SCRIPTS, loader), 'utf8').match(/receipt\.outputs\.length, \d+\)/) ? { outputs: readRunOutputs(runs(name)) } : {}) });
+    results[name] = p;
+  }
+  results['order-expired'] = packOrderExpired(runs('order-expired'), f('current-order-expired-native'), webCommit);
+  results['order-recovery'] = packOrderRecovery(runs('order-recovery'), f('current-order-recovery-native'), manifestSha256, webCommit);
+  // Launchpad
+  const launchpadIndex = shaOf(join(f('current-launchpad-native'), 'index.json'));
+  const targets = Object.keys(JSON.parse(readFileSync(join(f('current-capture-build'), 'manifest.json'), 'utf8')).targets).sort();
+  const launchpad = packLaunchpadNative(runs('launchpad'), f('current-launchpad-native'), { manifestSha256, targets });
+  repinDigest(['support/currentLaunchpadCaptures.ts'], launchpadIndex, launchpad.indexSha256);
+  repinCount('support/currentLaunchpadCaptures.ts', 'JSON.parse(inventory.toString()).files.length,', launchpad.lockFiles);
+  repinCount('support/currentLaunchpadCaptures.ts', 'index.files.length,', launchpad.files);
+  repinCount('support/currentLaunchpadCaptures.ts', 'receipt.outputs.length,', launchpad.files);
+  repinTests('support/currentLaunchpadCaptures.ts', launchpad.tests);
+  results.launchpad = launchpad;
+  results['launchpad-originals'] = packLaunchpadOriginals(runs('launchpad-archive'), runs('holder-proof'), f('current-launchpad-native'));
+  results.holder = packLaunchpadHolder(runs('holder-capture'), join(root, 'collectors/holder-collector.json'), runs('holder-proof'), f('current-launchpad-holder-native'));
+  results.lp = packLaunchpadLp(runs('lp-automatic'), f('current-launchpad-lp-v2'), { contractsCommit, manifest: JSON.parse(readFileSync(join(f('current-capture-build'), 'manifest.json'), 'utf8')) });
+  // Options and Perps (capture-producer receipts)
+  const optionsIndex = shaOf(join(f('current-options-native'), 'index.json')), options = packOptions(runs('options'), f('current-options-native'), manifestSha256);
+  const optionsLoaders = ['ledger-current-options-test.ts', '../../services/platform/test/currentLedgerNative.test.ts'];
+  repinDigest(optionsLoaders, optionsIndex, options.indexSha256);
+  repinCount('ledger-current-options-test.ts', 'receipt.tests,', options.tests); repinCount('ledger-current-options-test.ts', 'receipt.captureCount,', options.captures);
+  for (const loader of optionsLoaders) repinTests(loader, options.tests);
+  results.options = options;
+  const perpsIndex = shaOf(join(f('current-perps-native'), 'index.json')), perps = packPerps(runs('perps'), f('current-perps-native'), manifestSha256);
+  repinDigest(['support/currentPerpsCaptures.ts'], perpsIndex, perps.indexSha256);
+  for (const label of ['receipt.captureCount,', 'index.files.length,', 'pooled.cases.length,']) repinCount('support/currentPerpsCaptures.ts', label, perps.captures);
+  repinCount('support/currentPerpsCaptures.ts', 'receipt.tests,', perps.tests); repinTests('support/currentPerpsCaptures.ts', perps.tests);
+  results.perps = perps;
+  results.wallet = packWalletTransfer(runs('wallet'), f('current-wallet-transfer'));
+  results['pool-factory'] = packPoolFactory(runs('pool-factory'), f('current-pool-factory/v3'), manifestSha256);
+  results.protocol = packProtocol(join(root, 'contracts'), f('current-protocol'), f('current-capture-build'), manifestSha256, PROTOCOL);
+  results.governance = packGovernance(join(root, 'contracts'), join(root, 'probe'), f('current-governance'), f('current-capture-build'), manifestSha256);
+  writeFileSync(join(root, 'packed.json'), JSON.stringify(results, null, 2) + '\n');
+}
+function readRunOutputs(run: string) { return JSON.parse(readFileSync(join(run, 'completion.json'), 'utf8')).outputs.length; }
+
+/** Every test that reads a regenerated corpus, the capture build or the localnet manifest fixture. */
+const CONSUMERS = [
+  'release-manifest-test.ts', 'current-release-contract-test.ts', 'current-capture-build-test.ts', 'runtime-manifest-test.ts', 'runtime-t3-binding-test.ts',
+  'ledger-current-dlmm-swap-test.ts', 'ledger-current-dlmm-market-test.ts', 'current-market-store-test.ts', 'current-market-service-test.ts',
+  'ledger-current-dlmm-test.ts', 'ledger-current-dlmm-projection-test.ts', 'ledger-current-dlmm-order-test.ts', 'ledger-current-dlmm-order-projection-test.ts',
+  'ledger-current-dlmm-order-discovery-test.ts', 'ledger-current-dlmm-order-absence-test.ts', 'ledger-current-dlmm-order-recovery-test.ts',
+  'ledger-current-dlmm-order-recovery-discovery-test.ts', 'ledger-current-dlmm-order-delayed-init-test.ts', 'current-order-expired-evidence-test.ts',
+  'current-spot-route-evidence-test.ts', 'current-t3-basket-evidence-test.ts', 'current-t3-operation-request-test.ts',
+  'ledger-current-launchpad-test.ts', 'ledger-current-launchpad-discovery-test.ts', 'ledger-current-launchpad-holder-test.ts',
+  'ledger-current-launchpad-recovery-test.ts', 'ledger-current-launchpad-archive-test.ts', 'ledger-current-launchpad-liquidity-test.ts',
+  'ledger-current-launchpad-automatic-test.ts', 'current-launchpad-token-evidence-test.ts', 'current-launchpad-owed-archive-test.ts', 'current-archive-checkpoint-test.ts',
+  'current-owed-evidence-test.ts', 'current-owed-state-test.ts', 'current-owed-native-evidence-test.ts', 'current-owed-wallet-claim-evidence-test.ts',
+  'current-t3-wallet-frozen-history-test.ts', 'physical-evidence-chain-test.ts',
+  'current-options-operation-evidence-test.ts', 'ledger-current-options-test.ts', 'ledger-current-perps-test.ts', 'ledger-current-perps-range-test.ts',
+  'current-perps-native-evidence-test.ts', 'current-wallet-transfer-evidence-test.ts', 'current-pool-tracker-test.ts', 'history-integrity-test.ts',
+  'current-protocol-events-test.ts', 'current-protocol-native-test.ts', 'governance-pagination-test.ts', 'contract-layouts-native-test.ts',
+];
+const PLATFORM = ['test/currentLedgerNative.test.ts', 'test/dexPrices.native.test.ts'];
+
+async function consumers() {
+  const lines: string[] = [];
+  const one = async (name: string, command: string[], cwd: string) => {
+    const log = join(root, 'tests', `${basename(name)}.log`), code = await run(command, cwd, log);
+    lines.push(`${code === 0 ? 'PASS' : `FAIL(${code})`} ${name}`); say(`${code === 0 ? 'PASS' : 'FAIL'} ${name}`);
+  };
+  const queue = [...CONSUMERS.filter(t => existsSync(join(SCRIPTS, t))).map(t => () => one(t, tsx(t), INDEXER)),
+    ...PLATFORM.map(t => () => one(`platform/${t}`, [join(INDEXER, 'services/platform/node_modules/.bin/vitest'), 'run', t], join(INDEXER, 'services/platform')))];
+  await Promise.all(Array.from({ length: jobs }, async () => { for (let next = queue.shift(); next; next = queue.shift()) await next(); }));
+  lines.sort((a, b) => a.split(' ')[1].localeCompare(b.split(' ')[1]));
+  writeFileSync(join(root, 'tests.txt'), lines.join('\n') + '\n');
+  return lines.filter(line => !line.startsWith('PASS'));
+}
+
+async function main() {
+  assert(!existsSync(root) || process.env.RECAPTURE_ONLY_TESTS, `${root} already exists; every re-capture gets a new run directory`);
+  mkdirSync(root, { recursive: true });
+  say(`run ${root}; contracts ${contracts}; web ${web}; node ${process.version}`);
+  if (!process.env.RECAPTURE_ONLY_TESTS) {
+    const manifestSha256 = await captureBuild();
+    await pool({
+      ...Object.fromEntries(Object.keys(SPECS).filter(n => !['holder-proof'].includes(n)).map(n => [n, { work: () => producer(n) }])),
+      'pool-collector': { after: ['liquidity'], work: () => must('pool operation collector', tsx('current-pool-operation-evidence-test.ts', join(runs('liquidity'), 'captures'),
+        join(root, 'collectors/pool-collector.json'), '^(add|farm|remove|public-outside)-'), INDEXER, join(root, 'logs', 'pool-collector.log')) },
+      'holder-collector': { after: ['holder-capture'], work: async () => { mkdirSync(join(root, 'collectors'), { recursive: true });
+        await must('holder recovery collector', tsx('current-launchpad-holder-native-test.ts', join(runs('holder-capture'), 'captures'), join(root, 'collectors/holder-collector.json')),
+          INDEXER, join(root, 'logs', 'holder-collector.log')); } },
+      'holder-proof': { after: ['holder-collector'], work: () => producer('holder-proof') },
+      // The contracts captures are Jest suites with a fixed per-test time limit: one at a time.
+      ...Object.fromEntries([...PROTOCOL, GOVERNANCE].map((n, i, all) => [`contracts-${n}`, { after: i ? [`contracts-${all[i - 1]}`] : [], work: () => contractsCapture(n) }])),
+      'governance-probe': { after: [`contracts-${GOVERNANCE}`], work: governanceProbe },
+      // Storage cells the contracts' own code writes (contract-layouts-native.json.gz), from the checkout the capture build just built.
+      'contract-layouts': { work: () => must('contract layouts', tsx('contract-layouts-native-test.ts', '--refresh'), INDEXER, join(root, 'logs', 'contract-layouts.log'), { TONSWAP_TOLK_DIR: contracts }) },
+    });
+    localnetManifest();
+    pack(manifestSha256);
+    say('packed every corpus; loaders re-pinned');
+  }
+  const failed = await consumers();
+  say(failed.length ? `${failed.length} consuming test(s) failed:\n${failed.join('\n')}` : 'every consuming test passed');
+  process.exitCode = failed.length ? 1 : 0;
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });
