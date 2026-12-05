@@ -4,7 +4,7 @@ import { Address, beginCell, Cell, Dictionary, type Slice } from '@ton/core';
  * before using this layout; getters cannot select or substitute a layout. */
 export const OWED_ROLES = ['Governance','MerkleClaim','SwapCoordinator','PerpsEngine','RiskVault','OptionVault','FeeRouter','BuybackExecutor','EmissionsSplitter','CoverVault'] as const;
 export type OwedRole = typeof OWED_ROLES[number] | 'DlmmPool';
-export type OwedManifest = { contracts: Partial<Record<string,{address:string;codeHash:string}>>; templates: {DlmmPool:string};
+export type OwedManifest = { schema?: string; contracts: Partial<Record<string,{address:string;codeHash:string}>>; templates: {DlmmPool:string};
   tokens: readonly {root:string;masterCodeHash:string;walletCodeHash:string;symbol:string;decimals:number}[];
   spotMarkets: readonly {pool:string;symbol:string;binSpacing:number;feePips:number;xDecimals:number}[] };
 const fail=()=>Error('Unverified current owed holder');
@@ -12,6 +12,9 @@ export function owedCheck(value:unknown):asserts value {if(!value)throw fail();}
 const s=(c:Cell)=>{owedCheck(!c.isExotic);return c.beginParse();};
 const addr=(v:Slice)=>{const a=v.loadAddress().toRawString();owedCheck(/^0:[0-9a-f]{64}$/.test(a)&&!/^0:0+$/.test(a));return a;};
 const onlyRead=()=>{throw fail();};
+// Release-bound holders end with their activity relay (platform_activity.tolk platform_activity_peer,
+// governance_activity.tolk governance_relay): a tonswap-release-v2 deployment binds it to its FeeRouter.
+const activityRelay=(r:Slice,manifest:OwedManifest)=>owedCheck((r.remainingBits?addr(r):null)===(manifest.schema==='tonswap-release-v2'?manifest.contracts.FeeRouter?.address??'':null));
 export function owedHolderPin(manifest:OwedManifest,holder:string,allowPublicPoolCandidate=false):{role:OwedRole;codeHash:string} {
   owedCheck(/^0:[0-9a-f]{64}$/.test(holder)&&!/^0:0+$/.test(holder)&&Address.parse(holder).toRawString()===holder);
   const matches=OWED_ROLES.filter(role=>manifest.contracts[role]?.address===holder);
@@ -35,7 +38,7 @@ export function readCurrentOwedState(data:Cell,role:OwedRole,manifest:OwedManife
   const q=s(data),expected=(name:string)=>{const value=manifest.contracts[name]?.address;owedCheck(value);return value;},peer=(r:Slice,name:string)=>owedCheck(addr(r)===expected(name));
   let ledger:Cell,kind:'plain'|'managed'|'coordinator'|'pool'='managed';
   if(role==='Governance'){
-    owedCheck(q.loadUint(8)<=1);q.loadMaybeAddress();q.loadUint(32);q.loadUintBig(64);q.loadUint(32);const a=s(q.loadRef());ledger=a.loadRef();a.loadRef();const treasury=a.loadMaybeAddress();owedCheck(!treasury||treasury.toRawString()===expected('Treasury'));a.endParse();
+    owedCheck(q.loadUint(8)<=1);q.loadMaybeAddress();q.loadUint(32);q.loadUintBig(64);q.loadUint(32);const a=s(q.loadRef());ledger=a.loadRef();a.loadRef();const treasury=a.loadMaybeAddress();owedCheck(!treasury||treasury.toRawString()===expected('Treasury'));activityRelay(a,manifest);a.endParse();
     if(q.loadBit()){peer(q,'MerkleClaim');q.loadUintBig(120);q.loadUintBig(120);}q.loadMaybeRef();q.loadUint(16);q.loadRef();q.loadRef();kind='plain';
   }else if(role==='MerkleClaim'){
     q.loadRef();peer(q,'Governance');const a=s(q.loadRef());ledger=a.loadRef();a.loadRef();peer(a,'Treasury');a.endParse();q.loadMaybeRef();q.loadMaybeRef();q.loadUintBig(120);q.loadUintBig(120);kind='plain';
@@ -46,7 +49,7 @@ export function readCurrentOwedState(data:Cell,role:OwedRole,manifest:OwedManife
   }else if(role==='PerpsEngine'||role==='OptionVault'){
     peer(q,'Governance');q.loadBit();q.loadRef();ledger=q.loadRef();q.loadRef();q.loadRef();
   }else if(role==='RiskVault'){
-    peer(q,'Governance');q.loadBit();peer(q,'Treasury');ledger=q.loadRef();q.loadRef();q.loadMaybeRef();q.loadMaybeRef();q.loadUint(16);
+    peer(q,'Governance');q.loadBit();peer(q,'Treasury');ledger=q.loadRef();q.loadRef();q.loadMaybeRef();q.loadMaybeRef();q.loadUint(16);activityRelay(q,manifest);
   }else if(role==='FeeRouter'){
     peer(q,'Governance');q.loadRef();ledger=q.loadRef();q.loadRef();q.loadCoins();q.loadUint(16);q.loadCoins();
   }else if(role==='BuybackExecutor'){
