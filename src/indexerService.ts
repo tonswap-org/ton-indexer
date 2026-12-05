@@ -19,15 +19,13 @@ import {
   HealthStatus,
   IndexedTx,
   Network,
-  SwapExecutionType,
-  TxAction,
   UiTx,
 } from './models';
 import { classifyTransaction } from './utils/txClassifier';
 import { MetricsCollector } from './metricsCollector';
 import { PoolTracker } from './poolTracker';
 import { LRUCache } from 'lru-cache';
-import { resolveDlmmPoolSettlementEvidence } from './utils/dlmmSettlementEvidence';
+import { readDlmmPoolTrade } from './utils/dlmmPoolTrade';
 import { assertFreshReadBatch, FreshReadUnavailableError, type FreshReadCall } from './data/freshRead';
 
 import { createSnapshotReader, type SnapshotReader, type SnapshotReadOptions } from './api/snapshotReader';
@@ -61,41 +59,6 @@ const retainedExactInitialTransactionPage = (
   const retainedIdentities = new Set(retained.map(transactionIdentity));
   return retainedIdentities.size === retained.length &&
     [...rawIdentities].every((identity) => retainedIdentities.has(identity));
-};
-
-const normalizeTokenSymbol = (value?: string | null) => {
-  if (!value) return null;
-  const normalized = value.trim().toUpperCase();
-  return normalized.length > 0 ? normalized : null;
-};
-
-type SwapExecutionStatus = UiTx['status'];
-
-export type AccountSwapExecution = {
-  txId: string;
-  lt: string;
-  hash: string;
-  utime: number;
-  status: SwapExecutionStatus;
-  reason?: string;
-  payToken?: string;
-  receiveToken?: string;
-  /** Original requested wallet debit, distinct from verified consumption. */
-  requestedPayAmount?: string;
-  /** Verified input consumption after any unused-input return. */
-  payAmount?: string;
-  returnedPayAmount?: string;
-  receiveAmount?: string;
-  receiveAmountSource?: 'actual';
-  minimumReceiveAmount?: string;
-  receipt?: { ledgerEventId: string; generation: string; assetId: string };
-  queryId?: string;
-  executionType: SwapExecutionType;
-  twapSlice?: number;
-  twapTotal?: number;
-  querySequence?: number;
-  queryNonce?: number;
-  twapRunId?: string;
 };
 
 export type MarketCandleInterval = '1m' | '5m' | '15m' | '1h' | '4h' | '1d';
@@ -728,8 +691,6 @@ export class IndexerService {
     marketKey: string,
     marketAddress: string,
     options: {
-      assetSymbol: string;
-      quoteSymbol: string;
       assetDecimals?: number;
       quoteDecimals?: number;
       interval?: MarketCandleInterval;
@@ -760,11 +721,6 @@ export class IndexerService {
       typeof options.limit === 'number' && Number.isFinite(options.limit)
         ? Math.max(1, Math.min(1_000, Math.trunc(options.limit)))
         : 320;
-    const assetSymbol = normalizeTokenSymbol(options.assetSymbol);
-    const quoteSymbol = normalizeTokenSymbol(options.quoteSymbol);
-    if (!assetSymbol || !quoteSymbol || assetSymbol === quoteSymbol) {
-      throw new Error('assetSymbol and quoteSymbol must be distinct non-empty symbols');
-    }
     const assetDecimals =
       typeof options.assetDecimals === 'number' && Number.isFinite(options.assetDecimals)
         ? Math.max(0, Math.min(30, Math.trunc(options.assetDecimals)))
@@ -798,48 +754,22 @@ export class IndexerService {
       base: number;
       quote: number;
     }> = [];
-    const poolSettlementEvidence = resolveDlmmPoolSettlementEvidence(marketAddress, entry.txs);
+    // Every candle market is a DLMM pool quoted in T3 (side 0). Trades are the
+    // pool's own executed swaps, so a hop of a route prints at its own pool.
     for (const tx of entry.txs) {
-      const swap = this.toSwapExecution(tx);
-      if (!swap || swap.status !== 'success') continue;
-      const receiveAmount =
-        swap.receiveAmountSource === 'actual'
-          ? swap.receiveAmount
-          : poolSettlementEvidence.get(swap.txId)?.amountOutRaw;
-      if (receiveAmount === undefined) continue;
-      if (fromUtime !== null && swap.utime < fromUtime) continue;
-      if (toUtime !== null && swap.utime > toUtime) continue;
-
-      const paySymbolRaw = normalizeTokenSymbol(swap.payToken);
-      const receiveSymbolRaw = normalizeTokenSymbol(swap.receiveToken);
-      const paySymbol: string | null = paySymbolRaw === 'X' ? assetSymbol : paySymbolRaw;
-      const receiveSymbol: string | null = receiveSymbolRaw === 'X' ? assetSymbol : receiveSymbolRaw;
-
-      let baseRaw: string | undefined;
-      let quoteRaw: string | undefined;
-      if (paySymbol === assetSymbol && receiveSymbol === quoteSymbol) {
-        baseRaw = swap.payAmount;
-        quoteRaw = receiveAmount;
-      } else if (paySymbol === quoteSymbol && receiveSymbol === assetSymbol) {
-        baseRaw = receiveAmount;
-        quoteRaw = swap.payAmount;
-      } else {
-        continue;
-      }
-
+      const trade = readDlmmPoolTrade(marketAddress, tx);
+      if (!trade) continue;
+      if (fromUtime !== null && tx.utime < fromUtime) continue;
+      if (toUtime !== null && tx.utime > toUtime) continue;
+      const [baseRaw, quoteRaw] = trade.inSide === 0
+        ? [trade.amountOutRaw, trade.amountInRaw]
+        : [trade.amountInRaw, trade.amountOutRaw];
       const base = rawAmountToNumber(baseRaw, assetDecimals);
       const quote = rawAmountToNumber(quoteRaw, quoteDecimals);
       if (base === null || quote === null) continue;
       const price = quote / base;
       if (!Number.isFinite(price) || price <= 0) continue;
-      trades.push({
-        utime: swap.utime,
-        lt: BigInt(swap.lt),
-        txId: swap.txId,
-        price,
-        base,
-        quote,
-      });
+      trades.push({ utime: tx.utime, lt: BigInt(tx.lt), txId: tx.ui.txId, price, base, quote });
     }
 
     trades.sort((left, right) => {
@@ -1124,53 +1054,6 @@ export class IndexerService {
   classify(address: string, raw: any[]): IndexedTx[] {
     address = normalizeAddress(address);
     return raw.map((tx) => classifyTransaction(address, tx, this.opcodes));
-  }
-
-  private toSwapExecution(tx: IndexedTx): AccountSwapExecution | null {
-    const detail = tx.ui.detail.kind === 'swap' ? tx.ui.detail : null;
-    const swapAction = tx.actions.find((action): action is Extract<TxAction, { kind: 'swap' }> => action.kind === 'swap');
-    if (!detail && !swapAction) return null;
-
-    const actionPayToken =
-      swapAction?.tokenIn?.kind === 'jetton'
-        ? swapAction.tokenIn.symbol
-        : swapAction?.tokenIn?.kind === 'ton'
-          ? 'GRAM'
-          : undefined;
-    const actionReceiveToken =
-      swapAction?.tokenOut?.kind === 'jetton'
-        ? swapAction.tokenOut.symbol
-        : swapAction?.tokenOut?.kind === 'ton'
-          ? 'GRAM'
-          : undefined;
-    const executionType = detail?.executionType ?? swapAction?.executionType ?? 'unknown';
-    const querySequence = detail?.querySequence ?? swapAction?.querySequence;
-    const queryNonce = detail?.queryNonce ?? swapAction?.queryNonce;
-    const twapRunId = executionType === 'twap' && querySequence !== undefined ? `seq:${querySequence}` : undefined;
-
-    const actualReceiveAmount = tx.ui.status === 'success' ? swapAction?.amountOut : undefined;
-
-    return {
-      txId: tx.ui.txId,
-      lt: tx.lt,
-      hash: tx.hash,
-      utime: tx.ui.utime,
-      status: tx.ui.status,
-      reason: tx.ui.reason,
-      payToken: detail?.payToken ?? actionPayToken,
-      receiveToken: detail?.receiveToken ?? actionReceiveToken,
-      payAmount: detail?.payAmount ?? swapAction?.amountIn,
-      receiveAmount: actualReceiveAmount,
-      receiveAmountSource: actualReceiveAmount !== undefined ? 'actual' : undefined,
-      minimumReceiveAmount: swapAction?.minOut,
-      queryId: detail?.queryId ?? swapAction?.queryId,
-      executionType,
-      twapSlice: detail?.twapSlice ?? swapAction?.twapSlice,
-      twapTotal: detail?.twapTotal ?? swapAction?.twapTotal,
-      querySequence,
-      queryNonce,
-      twapRunId,
-    };
   }
 
   private toApiTx(tx: IndexedTx): UiTx & {

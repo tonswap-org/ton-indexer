@@ -324,7 +324,7 @@ const testHistorySurvivesEvictionAtReadCompletion = async () => {
     assert.deepEqual(page.txs.map((tx: { lt: string }) => tx.lt), ['1']);
     const cursorPage = await service.getTransactionsByCursor(address, '1', hash(1));
     assert.deepEqual(cursorPage.txs.map((tx: { lt: string }) => tx.lt), ['1']);
-    const candles = await service.getMarketCandles('example', address, { assetSymbol: 'X', quoteSymbol: 'Y' });
+    const candles = await service.getMarketCandles('example', address, {});
     assert.equal(candles.history_complete, true);
     assert.equal(store.get(address), undefined);
     assert.equal(store.getTotalTxs(), 1);

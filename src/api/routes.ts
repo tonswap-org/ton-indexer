@@ -1342,6 +1342,10 @@ export const registerRoutes = (
       if (!assetSymbol || !quoteSymbol || assetSymbol === quoteSymbol) {
         return sendError(reply, 400, 'bad_request', 'asset_symbol and quote_symbol must be distinct');
       }
+      // Candles come from DLMM pool executions, which are always quoted in T3.
+      if (quoteSymbol !== 'T3') {
+        return sendError(reply, 400, 'bad_request', 'quote_symbol must be T3');
+      }
       const canonicalMarket =
         canonicalCandleMarkets.length > 0
           ? canonicalCandleMarkets.find((market) => market.marketKey === marketKey)
@@ -1402,8 +1406,6 @@ export const registerRoutes = (
           canonicalMarket?.marketKey ?? marketKey,
           canonicalMarket?.marketAddress ?? query.market_address,
           {
-          assetSymbol: canonicalMarket?.assetSymbol ?? assetSymbol,
-          quoteSymbol: canonicalMarket?.quoteSymbol ?? quoteSymbol,
           assetDecimals: canonicalMarket?.assetDecimals ?? assetDecimals ?? undefined,
           quoteDecimals: canonicalMarket?.quoteDecimals ?? quoteDecimals ?? undefined,
           interval: query.interval,

@@ -1,4 +1,4 @@
-import { fixtureChainSource, type FixtureChainSource } from './support/chainFixture';
+import { fixtureChainSource } from './support/chainFixture';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -33,9 +33,6 @@ import { readDlmmLiquidityState } from '../ledger/dlmmLiquidityState';
 import { loadOpcodes } from '../utils/opcodes';
 import { classifyTransaction } from '../utils/txClassifier';
 import { resolveDlmmPoolSettlementEvidence, type DlmmPoolMessageEvidence } from '../utils/dlmmSettlementEvidence';
-import { IndexerService } from '../indexerService';
-import { MemoryStore } from '../store/memoryStore';
-import { loadConfig } from '../config';
 
 const addr = (n: number) => `0:${n.toString(16).padStart(64, '0')}`;
 const A = (s: string) => Address.parse(s);
@@ -653,28 +650,6 @@ function testAuthenticPoolSettlementEvidence() {
   console.log('authentic pool evidence: four immediate full/repeated/partial proofs, exact original messages, failed-retry isolation and recovery/refund exclusion passed');
 }
 
-async function testCandlePoolEvidenceConsumer() {
-  const { f } = swapFixture();
-  const raw = f.chains.get(pool)!.transactions;
-  for (const malformed of [false, true]) {
-    const rows = raw.map(row => classifyTransaction(pool, row, opcodes));
-    if (malformed) delete rows[1].inMessage!.createdLt;
-    const config = { ...loadConfig(), network: 'testnet' as const, responseCacheEnabled: false };
-    const store = new MemoryStore(config);
-    store.addTransactions(pool, rows);
-    store.setBalance(pool, { address: pool, balance: '0', lastTxLt: '80', lastTxHash: hash(80), updatedAt: Date.now() });
-    store.markHistoryComplete(pool);
-    let calls = 0;
-    const unavailable = async (): Promise<never> => { calls++; throw Error('Unexpected source request'); };
-    const source: FixtureChainSource = fixtureChainSource({ network: 'testnet', head: unavailable, getAccountState: unavailable,
-      getTransactions: unavailable, runGetMethod: unavailable, walletBalance: unavailable, jettonMetadata: unavailable, close: async () => {} });
-    const service = new IndexerService(config, store, source, opcodes, []);
-    const result = await service.getMarketCandles('spot:TOKEN-T3', pool, { assetSymbol: 'TOKEN', quoteSymbol: 'T3', assetDecimals: 9, quoteDecimals: 9 });
-    assert.equal(result.candle_count, malformed ? 0 : 1, 'candle fallback consumes the rich evidence amount only when its identities qualify');
-    if (!malformed) assert.deepEqual(result.candles[0].sourceTxIds, [`40:${hash(40)}`]);
-    assert.equal(calls, 0, 'consumer regression uses local indexed evidence only');
-  }
-}
 async function testDeposit() {
   const f = fixture(),
     qid = 99n;
@@ -1005,7 +980,6 @@ async function main() {
   await testImmediateSwapFinalization();
   await testPoolSettlementEvidence();
   testAuthenticPoolSettlementEvidence();
-  await testCandlePoolEvidenceConsumer();
   await testDeposit();
   await testWithdrawal();
   await testTransfersAndDedup();
