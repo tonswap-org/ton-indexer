@@ -1,4 +1,4 @@
-import { TupleReader, beginCell, type Slice } from '@ton/core';
+import { TupleReader, beginCell, type Cell, type Slice } from '@ton/core';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainHead, ChainSource } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
@@ -8,6 +8,18 @@ import type { PhysicalEvidenceStore } from './physicalEvidence';
 import { ProductEvidenceError, requireProduct, productUint, productAddress, productCell, productDispatch,
   collectProductPhysicalGraph, boundProductResponse, type ProductDispatch, type ProductPhysicalGraph } from './productEvidence';
 
+/** get_factory's peers cell (FactoryPeers): vault, series manager, both child templates, then the release-bound
+ * activity relay (`activity`), which a tonswap-release-v2 release binds to its FeeRouter. */
+export function currentOptionFactoryPeers(cell: Cell, manifest: RuntimeReleaseManifest, vault: string): boolean {
+  try {
+    if (cell.isExotic) return false;
+    const peers = cell.beginParse(), relay = manifest.schema === 'tonswap-release-v2' ? manifest.contracts.FeeRouter?.address ?? '' : null;
+    if (peers.loadAddress().toRawString() !== vault || peers.loadMaybeAddress()?.toRawString() !== manifest.contracts.OptionSeriesManager?.address) return false;
+    if (peers.loadRef().hash().toString('hex') !== manifest.templates.ShoutOption || peers.loadRef().hash().toString('hex') !== manifest.templates.OutperformanceOption) return false;
+    if ((peers.remainingBits ? peers.loadAddress().toRawString() : null) !== relay) return false;
+    peers.endParse(); return true;
+  } catch { return false; }
+}
 export type CurrentOptionsEvidenceRequest = { network: string; releaseId: string; manifestHash: string;
   kind: 'buy' | 'fund' | 'withdraw' | 'payout' | 'owed'; owner: string; factory: string; vault: string; series: string | null;
   seriesId: string; queryId: string; amountRaw: string; notionalRaw: string | null; tokenId: string | null;
@@ -85,9 +97,7 @@ export async function readOptionsEvidenceContext(manifest: RuntimeReleaseManifes
   const factory = await source.runGetMethod(request.factory, 'get_factory', [], { at: head, signal });
   if (!factory || ![0,1].includes(factory.exitCode) || factory.stack.length !== 4) throw unavailable();
   const f = new TupleReader(factory.stack); if (f.readAddress().toRawString() !== manifest.contracts.Governance?.address || ![0n,-1n].includes(f.readBigNumber())) throw unavailable();
-  const peers = f.readCell().beginParse(); f.readCell(); if (f.remaining) throw unavailable();
-  if (peers.loadAddress().toRawString() !== request.vault || peers.loadMaybeAddress()?.toRawString() !== manifest.contracts.OptionSeriesManager?.address) throw unavailable();
-  if (peers.loadRef().hash().toString('hex') !== manifest.templates.ShoutOption || peers.loadRef().hash().toString('hex') !== manifest.templates.OutperformanceOption) throw unavailable(); peers.endParse();
+  const peers = f.readCell(); f.readCell(); if (f.remaining || !currentOptionFactoryPeers(peers, manifest, request.vault)) throw unavailable();
   let child: string | null = null;
   if (request.kind !== 'owed') {
     const series = await source.runGetMethod(request.factory, 'series_info', [{ type:'int', value: BigInt(request.seriesId) }], { at: head, signal });
