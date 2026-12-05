@@ -20,7 +20,6 @@ import type { DlmmMarketBinding } from "./marketTypes";
 import { readDlmmRouterState } from "./dlmmRouterState";
 import { readDlmmMarketState } from "./dlmmState";
 import { ROUTED_SWAP_INTENT, ROUTER_POOL_EXECUTE, ROUTER_POOL_COMPLETED, ROUTER_POOL_COMPLETION_ACK } from "./dlmmRoutedWire";
-import type { LedgerPerpsEngine } from "./perps";
 import type { LedgerLaunchpadSale } from "./launchpadModels";
 import type { LedgerLaunchpadCodeHashes } from "./bindings";
 import { readFixedSaleState } from "./launchpadState";
@@ -108,7 +107,6 @@ export class LedgerGraphBuilder {
       pools = new Map<string, LedgerPool>(),
       optionFactories = new Map<string, LedgerOptionFactory>(),
       launchpadSales = new Map<string, LedgerLaunchpadSale>(),
-      perpsEngines = new Map<string, LedgerPerpsEngine>(),
       t3Hubs = new Map<string, LedgerT3Hub>(),
       issues = new Set<string>();
     const options = { at: cycle.boundary, signal: cycle.signal };
@@ -887,7 +885,6 @@ export class LedgerGraphBuilder {
         addr(this.optionVault),
       ].filter((s): s is string => Boolean(s)),
       t3Hubs,
-      perpsEngines,
       stateAt,
       issues: [...issues],
       checkedAt: checkedTimes[0] ?? null,

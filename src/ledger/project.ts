@@ -1,14 +1,9 @@
 import { projectCurrentLaunchpad } from './currentLaunchpadProjection';
 import { projectCurrentProtocolObservations } from './currentProtocolEvents';
 import { projectCurrentDlmm } from './currentDlmmProjection';
-import { projectCurrentPerps } from './currentPerpsProjection';
+import { projectCurrentPerps, type CurrentPerpsLedgerOperation } from './currentPerpsProjection';
 import { CURRENT_OPTIONS_USER_OPS } from './currentOptions';
 import { projectCurrentOptions, type CurrentOptionLedgerOperation } from './currentOptionsProjection';
-import {
-  decodePerps,
-  type LedgerPerpsEngine,
-  type PerpsLedgerOperation,
-} from "./perps";
 import { decodeLaunchpadRefunds, type LaunchpadRefundOperation } from "./launchpad";
 import { decodeLaunchpadContributions, type LaunchpadParticipationOperation } from "./launchpadContributions";
 import type { LedgerLaunchpadSale } from "./launchpadModels";
@@ -115,7 +110,6 @@ export type ProjectionInput = {
   currentOptionsBinding?: import("./currentOptionsProof").NativeOptionProofBinding;
   network: Network;
   owner: string;
-  perpsEngines?: Map<string, LedgerPerpsEngine>;
   launchpadSales?: Map<string, LedgerLaunchpadSale>;
   launchpadControllers?: string[];
   t3Hubs?: Map<string, LedgerT3Hub>;
@@ -453,7 +447,7 @@ export async function projectOwnerLedger(
     | OptionLedgerOperation
     | OptionLifecycleOperation
     | T3LedgerOperation
-    | PerpsLedgerOperation
+    | CurrentPerpsLedgerOperation
     | LaunchpadRefundOperation
     | LaunchpadParticipationOperation
   )[] = [];

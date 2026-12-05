@@ -32,7 +32,7 @@
     "test:ledger:liquidity": "tsx src/scripts/ledger-current-dlmm-test.ts && tsx src/scripts/ledger-current-dlmm-projection-test.ts && tsx src/scripts/ledger-current-launchpad-liquidity-test.ts && tsx src/scripts/ledger-current-launchpad-automatic-test.ts",
     "test:ledger:native-terminal": "tsx src/scripts/ledger-native-terminal-test.ts",
     "test:report": "tsx src/scripts/report-regression-test.ts && tsx src/scripts/metadata-test.ts && tsx src/scripts/transaction-evidence-test.ts && tsx src/scripts/dataflow-regression-test.ts && tsx src/scripts/market-candles-test.ts && tsx src/scripts/ledger-current-t3-test.ts",
-    "test:ledger:native-funding": "tsx src/scripts/ledger-native-funding-test.ts && tsx src/scripts/ledger-native-risk-vault-test.ts",
+    "test:ledger:native-funding": "tsx src/scripts/ledger-native-funding-test.ts",
     "test:runtime-manifest": "tsx src/scripts/runtime-manifest-test.ts && tsx src/scripts/runtime-t3-binding-test.ts",
     "test:capture-build": "tsx src/scripts/capture-build-test.ts && tsx src/scripts/current-capture-build-test.ts",
     "test:ledger:readiness": "npm run build && tsx src/scripts/ledger-readiness-test.ts",
