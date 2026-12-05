@@ -1,0 +1,268 @@
+/** Storage the sibling contracts write, decoded by the indexer's readers: DLMM oracle rings (with history,
+ * pending and captured marks, the option policy and a split oldest bucket), pool and factory storage
+ * (treasury seed lock, seed pools), PerpsEngine launch pools, and owed archive appends.
+ *
+ * The cells come from the contracts' own code (ObsRingHarness, JettonSlotHarness) and wrapper serializers at
+ * `contractsCommit`, retained in fixtures/contract-layouts-native.json.gz so the ordinary gate needs no sibling.
+ *   tsx src/scripts/contract-layouts-native-test.ts            decode the retained cells
+ *   tsx src/scripts/contract-layouts-native-test.ts --verify   rebuild them from ../tonswap_tolk and require equal bytes
+ *   tsx src/scripts/contract-layouts-native-test.ts --refresh  rewrite the fixture from ../tonswap_tolk (built, clean)
+ */
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join, resolve } from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import { Address, beginCell, Cell, Dictionary } from '@ton/core';
+import { decodeObsRing, factoryPoolSeedLocked, DLMM_POOL_SEED_LOCK, readCurrentDlmmPool, readCurrentPoolFactory } from '../ledger/currentDlmmState';
+import { decodeNativePerpsState, perpsLaunchPoolsMatch } from '../ledger/currentPerpsState';
+import { emptyOwedArchive, readOwedArchive, verifyOwedArchiveAppend } from '../runtime/currentOwedState';
+import { CurrentOwedArchiveTree } from '../runtime/launchpadOwedArchiveEvidence';
+
+type Policy = { factory: string; shoutHash: string; shoutDepth: number; outperfHash: string; outperfDepth: number };
+type RingCase = { name: string; boc: string; count: number; curValue: number; curHealthy: boolean; splitOldest: boolean;
+  slots: [number, { cumV: string; cumH: string; priorRun: number; mask: number; lanes: string }][]; pending: string[]; marks: string[]; policy: Policy | null };
+type Fixture = {
+  schema: 'tonswap-contract-layouts-native-v1'; contractsCommit: string;
+  rings: RingCase[];
+  pools: { name: string; boc: string; address: string; flags: number; policy: Policy | null; ring: string }[];
+  factories: { name: string; boc: string; seedPools: { usdt: string; usdc: string } | null; policy: Policy | null; seeded: string[]; unseeded: string[] }[];
+  perps: { name: string; boc: string; launchPools: string[] }[];
+  owed: { holder: string; slot: number; appends: { owner: string; amount: string; before: string | null; after: string }[] };
+};
+const fixturePath = join(__dirname, 'fixtures/contract-layouts-native.json.gz');
+const tolk = resolve(process.env.TONSWAP_TOLK_DIR ?? join(__dirname, '../../../tonswap_tolk'));
+const boc = (c: { toBoc(): Buffer }) => c.toBoc().toString('base64');
+const cell = (b64: string) => { const roots = Cell.fromBoc(Buffer.from(b64, 'base64')); assert.equal(roots.length, 1); return roots[0]; };
+const hex = (c: { hash(): Buffer }) => BigInt('0x' + c.hash().toString('hex')).toString();
+
+/** Builds every case from the contracts checkout; requires its build and in-process harness compiles. */
+async function produce(): Promise<Fixture> {
+  const commit = execFileSync('git', ['-C', tolk, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  const dirty = execFileSync('git', ['-C', tolk, 'status', '--porcelain', '--', 'contracts', 'wrappers'], { encoding: 'utf8' }).trim();
+  assert.equal(dirty, '', 'The contracts checkout must be clean');
+  const need = createRequire(join(tolk, 'package.json'));
+  const core = need('@ton/core'), { Blockchain } = need('@ton/sandbox');
+  const { compile } = need('./tests/helpers/compile');
+  const { ObsRingHarness } = need('./wrappers/ObsRingHarness');
+  const oracle = need('./wrappers/utils/oracleEvidence'), { worstCaseRing } = need('./wrappers/ObsRingHarness');
+  const { poolInitialData, poolIdToCell } = need('./wrappers/DlmmPool'), { poolFactoryInitialData, optionMarkPolicy } = need('./wrappers/DlmmPoolFactory');
+  const { perpsEngineConfigToCell, perpsLaunchPools } = need('./wrappers/PerpsEngine');
+  const { JettonSlotHarness } = need('./wrappers/JettonSlotHarness'), { owedArchiveToCell } = need('./wrappers/jettonSlots');
+  const { standardJettonWalletProfile } = need('./wrappers/jettonWalletBudget'), { deployJettonV21 } = need('./tests/fixtures/jettonV21');
+  const built = (name: string) => core.Cell.fromBoc(readFileSync(join(tolk, 'build', `${name}.boc`)))[0];
+  const addr = (byte: number) => new core.Address(0, Buffer.alloc(32, byte));
+  const chain = await Blockchain.create(); chain.now = 1_800_000_000;
+  const admin = await chain.treasury('layout-admin'), peer = await chain.treasury('layout-peer');
+
+  const harness = chain.openContract(ObsRingHarness.createFromConfig(await compile('ObsRingHarness')));
+  await harness.sendDeploy(admin.getSender(), core.toNano('1'));
+  const marksOf = async (ring: any) => {
+    const stack = (await chain.runGetMethod(harness.address, 'marks', [{ type: 'cell', cell: ring }])).stackReader;
+    const inline = { serialize() { throw Error('read only'); }, parse(s: any) { s.skip(s.remainingBits); return null; } };
+    const keys = (c: any) => c ? core.Dictionary.loadDirect(core.Dictionary.Keys.BigUint(256), inline, c).keys().map(String) : [];
+    stack.readNumber(); return { pending: keys(stack.readCellOpt()), marks: keys(stack.readCellOpt()) };
+  };
+  const policyOf = (p: any): Policy | null => {
+    if (!p) return null;
+    const s = p.beginParse(), v = { factory: s.loadAddress().toRawString(), shoutHash: s.loadUintBig(256).toString(), shoutDepth: s.loadUint(16), outperfHash: s.loadUintBig(256).toString(), outperfDepth: s.loadUint(16) };
+    s.endParse(); return v;
+  };
+  const ringCase = async (name: string, ring: any, policy: any): Promise<RingCase> => {
+    const r = oracle.ringFromCell(ring), m = await marksOf(ring);
+    return { name, boc: boc(ring), count: r.count, curValue: r.curValue, curHealthy: r.curHealthy, splitOldest: r.splitOldest,
+      slots: [...r.slots].map(([k, s]: [number, any]) => [k, { cumV: s.cumV.toString(), cumH: s.cumH.toString(), priorRun: s.priorRun, mask: s.mask, lanes: s.lanes.toString() }]),
+      pending: m.pending, marks: m.marks, policy: policyOf(policy) };
+  };
+  const policy = optionMarkPolicy(addr(21), built('ShoutOption'), built('OutperformanceOption'));
+  const empty = await harness.getEmptyRing();
+  assert(empty.equals(oracle.emptyRingCell()), 'empty_ring() equals the wrapper empty ring');
+  // Forty-eight writes: same-bucket updates, adjacent buckets, long gaps, outages and recoveries.
+  let ts = 1_800_000_000;
+  const writes = Array.from({ length: 48 }, (_, i) => ({ ts: ts += i % 5 === 0 ? 400 : 3 + (i * 7) % 13, value: 1000 + ((i * 37) % 23) - 11, healthy: i % 7 !== 3 }));
+  const history = await harness.getTouchMany(empty, writes), last = writes[writes.length - 1].ts;
+  let marked = history;
+  const owner = 0x1234_5678_9abc_def0_1234_5678_9abc_def0_1234_5678_9abc_def0_1234_5678_9abc_def0n;
+  for (const [i, at] of [last - 100, last - 60, last - 20, last + 500].entries()) marked = await harness.getMark(marked, at, owner - BigInt(i) * (1n << 40n));
+  for (const ts of [last + 10, last + 30]) marked = (await harness.getTouch(marked, { ts, value: 990, healthy: true })).ring;
+  const withPolicy = await harness.getTouchMany(oracle.emptyRingCell(policy), writes.slice(0, 9));
+  const full = worstCaseRing(1500);
+  const evicted = (await harness.getTouch(oracle.ringToCell(full.ring), { ts: full.newest * 8, value: 1501, healthy: true })).ring;
+  const rings = [await ringCase('empty', empty, null), await ringCase('history', history, null), await ringCase('marks', marked, null),
+    await ringCase('policy', withPolicy, policy), await ringCase('evicted', evicted, null)];
+  assert.deepEqual(rings.map(r => [r.count > 0, r.pending.length, r.marks.length, r.splitOldest]),
+    [[false, 0, 0, false], [true, 0, 0, false], [true, 2, 2, false], [true, 0, 0, false], [true, 0, 0, true]], 'every ring branch is covered');
+  assert.equal(rings[4].count, oracle.OBS_CAPACITY);
+
+  const t3Wallet = standardJettonWalletProfile(30000), budget = standardJettonWalletProfile(40000).budget;
+  const id = (xMaster: any) => ({ xMaster, binSpacing: 10, feePips: 3000, xDecimals: 6, walletGasX: 40000, walletGramX: 0n, walletBudgetX: budget });
+  const [usdt, usdc, project] = [id(addr(31)), id(addr(32)), id(addr(33))];
+  const identity = (x: any, lockTreasurySeed: boolean, optionPolicy?: any) => ({ lockTreasurySeed, optionPolicy, factory: addr(11), feeSink: addr(12), treasury: addr(13), t3Master: addr(14), t3Wallet, id: x });
+  const poolCase = (name: string, data: any, address: any, optionPolicy: any) => ({ name, boc: boc(data), address: address.toRawString(), flags: data.beginParse().loadUint(8), policy: policyOf(optionPolicy), ring: boc(data.refs[2]) });
+  // The oracle reference of a pool with activity is the contracts' ring: the initial pool with `marks` in its place.
+  const reserve = poolInitialData(identity(usdt, true, policy)), active = poolInitialData(identity(project, false));
+  const activeRing = core.beginCell().storeBits(active.beginParse().loadBits(active.bits.length));
+  active.refs.forEach((r: any, i: number) => activeRing.storeRef(i === 2 ? marked : r));
+  const pools = [poolCase('reserve-seed-locked', reserve, addr(41), policy), poolCase('project-with-ring', activeRing.endCell(), addr(42), null)];
+
+  const poolCode = built('DlmmPool');
+  const factoryConfig = { governance: addr(1), feeSink: addr(12), treasury: addr(13), t3Master: addr(14), t3Wallet, blockedX: addr(15), poolCode };
+  const factories = [
+    { name: 'release', boc: boc(poolFactoryInitialData({ ...factoryConfig, optionPolicy: policy, seedPools: { usdt, usdc } })),
+      seedPools: { usdt: hex(poolIdToCell(usdt)), usdc: hex(poolIdToCell(usdc)) }, policy: policyOf(policy),
+      seeded: [boc(poolIdToCell(usdt)), boc(poolIdToCell(usdc))], unseeded: [boc(poolIdToCell(project))] },
+    { name: 'plain', boc: boc(poolFactoryInitialData({ ...factoryConfig, blockedX: null })), seedPools: null, policy: null,
+      seeded: [], unseeded: [boc(poolIdToCell(usdt))] },
+  ];
+
+  const perpsConfig = (launchPools: any[]) => perpsEngineConfigToCell({ launchPools, governance: addr(1), feeSink: addr(12), riskVault: addr(16), treasury: addr(13),
+    t3: { slot: 0, master: addr(14), ...t3Wallet }, feeBps: 30 });
+  const perps = [[], [addr(41)], [addr(41), addr(42), addr(43)]].map((pools, i) => {
+    const data = perpsConfig(pools);
+    return { name: `launch-pools-${pools.length}`, boc: boc(data), launchPools: perpsLaunchPools(data).map((a: any) => a.toRawString()) };
+  });
+
+  // A direct cap of one owner: every later credit to another owner appends one archived leaf.
+  const jetton = await deployJettonV21(chain, admin);
+  const holder = chain.openContract(JettonSlotHarness.createFromConfig({ admin: admin.address, peer: peer.address,
+    slots: [{ ...t3Wallet, slot: 0, master: jetton.minter.address }], owedCap: 1 }, await compile('JettonSlotHarness')));
+  await holder.sendDeploy(admin.getSender(), core.toNano('10'));
+  await holder.sendDiscoverWallets(peer.getSender(), await holder.getMinDiscover());
+  const archive = async () => { const a = (await holder.getLedger()).owed.get(0)?.archive; return a ? boc(owedArchiveToCell(a)) : null; };
+  await holder.sendOwedCredit(admin.getSender(), core.toNano('1'), 0, addr(50), 1n);
+  const appends: Fixture['owed']['appends'] = [];
+  for (let i = 0; i < 17; i++) {
+    const before = await archive(), to = addr(51 + i % 3), amount = BigInt(2 + i);
+    await holder.sendOwedCredit(admin.getSender(), core.toNano('1'), 0, to, amount);
+    appends.push({ owner: to.toRawString(), amount: amount.toString(), before, after: (await archive())! });
+  }
+  return { schema: 'tonswap-contract-layouts-native-v1', contractsCommit: commit, rings, pools, factories, perps,
+    owed: { holder: holder.address.toRawString(), slot: 0, appends } };
+}
+
+const policyText = (p: { factory: string; shoutHash: bigint; shoutDepth: number; outperfHash: bigint; outperfDepth: number } | null) =>
+  p && { factory: p.factory, shoutHash: p.shoutHash.toString(), shoutDepth: p.shoutDepth, outperfHash: p.outperfHash.toString(), outperfDepth: p.outperfDepth };
+const rejects = (decode: () => unknown, why: string) => assert.throws(decode, undefined, why);
+
+function check(f: Fixture) {
+  assert.equal(f.schema, 'tonswap-contract-layouts-native-v1');
+  let checks = 0;
+  for (const r of f.rings) {
+    const c = cell(r.boc), ring = decodeObsRing(c);
+    assert.deepEqual({ count: ring.count, curValue: ring.curValue, curHealthy: ring.curHealthy }, { count: r.count, curValue: r.curValue, curHealthy: r.curHealthy }, r.name);
+    assert.deepEqual(ring.history.map(b => [b.key, { cumV: b.slot.cumV.toString(), cumH: b.slot.cumH.toString(), priorRun: b.slot.priorRun, mask: b.slot.mask, lanes: b.slot.lanes.toString() }]), r.slots, r.name);
+    assert.deepEqual(ring.pending.keys().map(String).sort(), [...r.pending].sort(), r.name);
+    assert.deepEqual(ring.marks.keys().map(String).sort(), [...r.marks].sort(), r.name);
+    assert.equal(ring.markCount, r.pending.length + r.marks.length);
+    assert.deepEqual(policyText(ring.policy), r.policy, r.name);
+    checks++;
+  }
+  // Each ring layout rule rejects a cell that breaks only that rule.
+  const marks = cell(f.rings.find(r => r.name === 'marks')!.boc), history = cell(f.rings.find(r => r.name === 'history')!.boc);
+  const withHeader = (c: Cell, edit: (s: ReturnType<Cell['beginParse']>, b: ReturnType<typeof beginCell>) => void) => {
+    const s = c.beginParse(), b = beginCell(); edit(s, b); b.storeSlice(s); return b.endCell();
+  };
+  rejects(() => decodeObsRing(withHeader(history, (s, b) => b.storeUint(s.loadUint(16) + 1, 16))), 'count above the buckets held');
+  rejects(() => decodeObsRing(withHeader(history, (s, b) => b.storeUint(s.loadUint(16) - 1, 16))), 'count below the buckets held');
+  const tail = (c: Cell) => { const s = c.beginParse(); s.skip(16 + 32 + 1); const h = s.loadMaybeRef(); return { h, s }; };
+  const { h: markHistory, s: markTail } = tail(marks), markCount = markTail.loadUint(16), pending = markTail.loadMaybeRef(), captured = markTail.loadMaybeRef();
+  markTail.endParse();
+  const rebuild = (count: number, p: Cell | null, m: Cell | null, extra?: (b: ReturnType<typeof beginCell>) => void) => {
+    const s = marks.beginParse(), b = beginCell().storeUint(s.loadUint(16), 16).storeInt(s.loadInt(32), 32).storeBit(s.loadBit()).storeMaybeRef(markHistory)
+      .storeUint(count, 16).storeMaybeRef(p).storeMaybeRef(m); extra?.(b); return b.endCell();
+  };
+  assert.equal(decodeObsRing(rebuild(markCount, pending, captured)).markCount, markCount);
+  rejects(() => decodeObsRing(rebuild(markCount + 1, pending, captured)), 'mark count above the marks held');
+  rejects(() => decodeObsRing(rebuild(markCount - 1, pending, captured)), 'mark count below the marks held');
+  const pendingDict = Dictionary.loadDirect(Dictionary.Keys.BigUint(256), Dictionary.Values.Bool(), pending!);
+  const capturedKey = Dictionary.loadDirect(Dictionary.Keys.BigUint(256), { serialize() {}, parse(s) { s.skip(s.remainingBits); return 0; } }, captured!).keys()[0];
+  const overlap = Dictionary.empty(Dictionary.Keys.BigUint(256), Dictionary.Values.Bool()); for (const [k, v] of pendingDict) overlap.set(k, v); overlap.set(capturedKey, true);
+  rejects(() => decodeObsRing(rebuild(markCount + 1, beginCell().storeDictDirect(overlap).endCell(), captured)), 'a key both pending and captured');
+  const unset = Dictionary.empty(Dictionary.Keys.BigUint(256), Dictionary.Values.Bool()); for (const [k] of pendingDict) unset.set(k, false);
+  rejects(() => decodeObsRing(rebuild(markCount, beginCell().storeDictDirect(unset).endCell(), captured)), 'a pending flag that is not true');
+  rejects(() => decodeObsRing(rebuild(markCount, pending, captured, b => b.storeBit(false))), 'trailing ring bits');
+  const policyCase = f.rings.find(r => r.name === 'policy')!, policyCell = cell(policyCase.boc).refs.at(-1)!;
+  rejects(() => decodeObsRing(rebuild(markCount, pending, captured, b => b.storeRef(beginCell().storeSlice(policyCell.beginParse()).storeBit(true).endCell()))), 'a policy with trailing bits');
+  rejects(() => decodeObsRing(rebuild(markCount, pending, captured, b => b.storeRef(policyCell).storeRef(policyCell))), 'two policy references');
+  // A history whose last bucket precedes its oldest one.
+  const bucket = (key: number) => beginCell().storeUint(key, 32).storeInt(0, 64).storeUint(0, 40).storeInt(-1, 33).storeUint(0, 8).storeUint(0, 256);
+  const disordered = beginCell().storeMaybeRef(bucket(9).endCell()).storeDict(null).storeBit(false).storeBuilder(bucket(5)).endCell();
+  rejects(() => decodeObsRing(beginCell().storeUint(2, 16).storeInt(0, 32).storeBit(false).storeMaybeRef(disordered).storeUint(0, 16).storeDict(null).storeDict(null).endCell()), 'buckets out of order');
+  const ordered = beginCell().storeMaybeRef(bucket(5).endCell()).storeDict(null).storeBit(false).storeBuilder(bucket(9)).endCell();
+  assert.deepEqual(decodeObsRing(beginCell().storeUint(2, 16).storeInt(0, 32).storeBit(false).storeMaybeRef(ordered).storeUint(0, 16).storeDict(null).storeDict(null).endCell()).history.map(b => b.key), [5, 9]);
+  checks += 10;
+
+  for (const p of f.pools) {
+    const state = readCurrentDlmmPool(cell(p.boc), p.address);
+    assert.equal(state.flags, p.flags, p.name);
+    assert.deepEqual(policyText(state.oracle.policy), p.policy, p.name);
+    assert.equal(state.oracle.count, decodeObsRing(cell(p.ring)).count, p.name);
+    checks++;
+  }
+  assert.equal(f.pools[0].flags, DLMM_POOL_SEED_LOCK, 'the reserve pool StateInit locks its treasury seed');
+  assert(f.pools[1].flags === 0 && decodeObsRing(cell(f.pools[1].ring)).marks.size > 0);
+
+  for (const x of f.factories) {
+    const factory = readCurrentPoolFactory(cell(x.boc));
+    assert.deepEqual(factory.seedPools && { usdt: factory.seedPools.usdt.toString(), usdc: factory.seedPools.usdc.toString() }, x.seedPools, x.name);
+    assert.deepEqual(policyText(factory.optionPolicy), x.policy, x.name);
+    for (const id of x.seeded) assert.equal(factoryPoolSeedLocked(factory, cell(id)), true, x.name);
+    for (const id of x.unseeded) assert.equal(factoryPoolSeedLocked(factory, cell(id)), false, x.name);
+    const s = cell(x.boc).beginParse(), refs = cell(x.boc).refs;
+    rejects(() => readCurrentPoolFactory(beginCell().storeSlice(s).storeBit(false).endCell()), 'factory trailing bits');
+    if (factory.seedPools) {
+      const short = beginCell().storeUint(factory.seedPools.usdt, 256).endCell(), data = cell(x.boc), b = beginCell().storeBits(data.beginParse().loadBits(data.bits.length));
+      refs.forEach((r, i) => b.storeRef(i === refs.length - 1 ? short : r));
+      rejects(() => readCurrentPoolFactory(b.endCell()), 'a seed pools cell without the USDC id');
+    }
+    checks++;
+  }
+
+  for (const p of f.perps) {
+    const state = decodeNativePerpsState(cell(p.boc)), pools = p.launchPools.map(a => Address.parse(a));
+    assert.deepEqual(state.peers.launchPools.keys().map(a => a.toRawString()).sort(), [...p.launchPools].sort(), p.name);
+    assert.equal(perpsLaunchPoolsMatch(state, { launchPools: pools }), true, p.name);
+    assert.equal(perpsLaunchPoolsMatch(state, { launchPools: [...pools, Address.parse(`0:${'ee'.repeat(32)}`)] }), false, p.name);
+    if (pools.length) assert.equal(perpsLaunchPoolsMatch(state, { launchPools: pools.slice(1) }), false, p.name);
+    checks++;
+  }
+  const engine = cell(f.perps.at(-1)!.boc), peers = engine.refs[0].beginParse();
+  const peerAddresses = [peers.loadAddress(), peers.loadAddress(), peers.loadAddress()], bucketId = peers.loadUint(16), launch = peers.loadDict(Dictionary.Keys.Address(), Dictionary.Values.Bool());
+  launch.set(launch.keys()[0], false);
+  const peersWith = (pools: typeof launch) => { const b = beginCell(); for (const a of peerAddresses) b.storeAddress(a); return b.storeUint(bucketId, 16).storeDict(pools).endCell(); };
+  const engineWith = (peerCell: Cell) => { const b = beginCell().storeBits(engine.beginParse().loadBits(engine.bits.length)); engine.refs.forEach((r, i) => b.storeRef(i === 0 ? peerCell : r)); return b.endCell(); };
+  rejects(() => decodeNativePerpsState(engineWith(peersWith(launch))), 'a launch pool stored false');
+  const withoutPools = beginCell(); for (const a of peerAddresses) withoutPools.storeAddress(a);
+  rejects(() => decodeNativePerpsState(engineWith(withoutPools.storeUint(bucketId, 16).endCell())), 'peers without the launch pools map');
+  checks += 2;
+
+  // Each append, including the frontier reset at every power-of-two count, replays from the original root and frontier.
+  const { holder, slot, appends } = f.owed, tree = new CurrentOwedArchiveTree(holder, slot);
+  assert(appends.length >= 16);
+  for (const [i, a] of appends.entries()) {
+    const before = a.before ? readOwedArchive(cell(a.before)) : emptyOwedArchive(), after = readOwedArchive(cell(a.after)), amount = BigInt(a.amount), count = i + 1;
+    assert.equal(before.count, BigInt(i)); assert.equal(after.count, BigInt(count));
+    if ((count & (count - 1)) === 0) assert.deepEqual([...after.frontier.keys()], [Math.log2(count)], `frontier reset at ${count}`);
+    assert.equal(verifyOwedArchiveAppend(before, after, holder, slot, a.owner, amount), true);
+    rejects(() => verifyOwedArchiveAppend(before, after, holder, slot, a.owner, amount + 1n), 'another amount');
+    if (before.frontier.size) {
+      const stale = { ...after, frontier: new Map([...before.frontier, ...after.frontier]) };
+      if (stale.frontier.size !== after.frontier.size) rejects(() => verifyOwedArchiveAppend(before, stale, holder, slot, a.owner, amount), 'a frontier kept across a reset');
+    }
+    tree.append(BigInt(i), a.owner, amount);
+    assert.equal(tree.root, after.root);
+    assert.deepEqual([...tree.frontier].sort(([x], [y]) => x - y), [...after.frontier].sort(([x], [y]) => x - y));
+    checks += 3;
+  }
+  return checks;
+}
+
+async function main() {
+  const mode = process.argv[2];
+  if (mode === '--refresh') writeFileSync(fixturePath, gzipSync(JSON.stringify(await produce())));
+  const fixture: Fixture = JSON.parse(gunzipSync(readFileSync(fixturePath)).toString());
+  if (mode === '--verify') assert.deepEqual(await produce(), fixture, 'retained cells differ from the contracts checkout');
+  console.log(`Contract layout checks passed (${check(fixture)}) for contracts ${fixture.contractsCommit}`);
+}
+main().catch(error => { console.error(error); process.exit(1); });
