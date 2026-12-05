@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { deriveT3RedemptionBinding } from '../ledger/runtimeT3Binding';
 import { validateT3RedemptionBinding } from '../ledger/bindings';
-import { runtimeManifestFixture } from './fixtures/runtimeManifest';
+import { legacyRuntimeManifestFixture } from './fixtures/runtimeManifest';
 import { currentT3Fixture } from './support/currentT3Fixture';
 import { fakeChainSource } from './support/fakeChainSource';
 import { fixtureHead } from './support/chainFixture';
@@ -12,7 +12,7 @@ const cell = (path: string) => Cell.fromBoc(readFileSync(join(__dirname, 'fixtur
 const addr = (address: string): TupleItem => ({ type: 'slice', cell: beginCell().storeAddress(Address.parse(address)).endCell() });
 async function main() {
     // The current-t3 corpus is a T3Hub without an activity relay: it binds a release that declares none.
-    const f = currentT3Fixture(), base = runtimeManifestFixture({ schema: 'tonswap-release-v1' }), head = fixtureHead(123), last = f.hubRows.at(-1)!;
+    const f = currentT3Fixture(), base = legacyRuntimeManifestFixture(), head = fixtureHead(123), last = f.hubRows.at(-1)!;
     const walletCodes = [cell('stablecoin/JettonWallet.code.boc'), cell('stablecoin/JettonWallet.code.boc'), cell('hub/compiler/JettonV21Wallet.boc')];
     const masterCodes = [cell('stablecoin/JettonMinter.code.boc'), cell('stablecoin/JettonMinter.code.boc'), cell('hub/compiler/JettonV21Minter.boc')];
     const tokens = f.binding.reserveRoutes.map((r, i) => ({ symbol: ['USDT', 'USDC', 'KUSD'][i], root: r.root, decimals: r.decimals, masterCodeHash: masterCodes[i].hash().toString('hex'), walletCodeHash: walletCodes[i].hash().toString('hex') }));

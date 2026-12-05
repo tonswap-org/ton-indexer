@@ -5,14 +5,10 @@ import { join } from 'node:path';
 import { buildRuntimeManifestBundle, hashRegistry, hashReleaseManifest, parseCanonicalReleaseManifest, readCanonicalReleaseManifest } from '../config/releaseManifest';
 import { validateReleaseManifest } from '../config/runtimeManifest';
 import { deriveRuntimeManifestBindings } from '../config/runtimeManifestBindings';
-import { nativeLocalnetManifestText, retainedNativeLocalnetManifestText, runtimeAddress, runtimeManifestFixture } from './fixtures/runtimeManifest';
+import { legacyRuntimeManifestFixture, nativeLocalnetManifestText, retainedNativeLocalnetManifestText, runtimeAddress, runtimeManifestFixture } from './fixtures/runtimeManifest';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'ton-indexer-release-manifest-')));
-/** A tonswap-release-v1 release (an order keeper, no execution mode) with the native fixture's contracts. */
-const legacyFixture = (overrides: Record<string, unknown> = {}) => {
-  const { execution: _execution, manifestHash: _hash, ...v1 } = runtimeManifestFixture({ schema: 'tonswap-release-v1', orderKeeper: { address: runtimeAddress(0x6b) }, ...overrides });
-  return { ...v1, manifestHash: hashReleaseManifest(v1) } as ReturnType<typeof runtimeManifestFixture>;
-};
+const legacyFixture = legacyRuntimeManifestFixture;
 const writeManifest = (name: string, overrides: Record<string, unknown> = {}, build = runtimeManifestFixture) => {
   const path = join(root, name);
   writeFileSync(path, JSON.stringify(build(overrides), null, 2) + '\n');
