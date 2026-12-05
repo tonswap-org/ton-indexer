@@ -6,7 +6,7 @@ import type { LedgerT3RedemptionBinding } from './bindings';
 import type { Node, ProjectionInput } from './project';
 import { canonicalLedgerHash } from './normalize';
 import { readCurrentT3Hub, readCurrentT3Wallet, currentT3WalletAddress } from './currentT3State';
-import { authenticT3Node, currentT3HubBoundary, currentT3ReceiptCommitted, currentT3OriginalBoundary } from './currentT3Proof';
+import { authenticT3Node, currentT3HistoricalConfig, currentT3HubBoundary, currentT3ReceiptCommitted, currentT3OriginalBoundary } from './currentT3Proof';
 import { t3ReceiptLog, t3Receipt, t3Attempt, t3Delivery, t3Burn, t3PathRoot, t3SameRequest } from './currentT3Wire';
 async function cooperate(index: number, signal?: AbortSignal) {
     signal?.throwIfAborted();
@@ -79,17 +79,6 @@ export type CurrentT3ReceiptResult = {
     status: 'unavailable';
     reason: string;
 };
-/** T3HubConfig is immutable except its write-once activity relay (`activity`, set by governance T3GV action 5 after
- * deployment, because FeeRouter's StateInit names the hub). Hub history before that binding therefore carries the same
- * config with no relay; from the binding on, exactly the current config. Returns whether the history is now bound. */
-export function currentT3HistoricalConfig(state: { configHash: string; immutableConfigHash: string; activity: string | null },
-    current: { immutableConfigHash: string; activity: string | null }, configHash: string, bound: boolean): boolean {
-    if (state.configHash === configHash)
-        return true;
-    if (!bound && state.activity === null && current.activity !== null && state.immutableConfigHash === current.immutableConfigHash)
-        return false;
-    throw Error('historical_config_mismatch');
-}
 /** Original physical history is required. Missing external hints are recoverable
  * only when the retained records still reproduce every authenticated tree root.
  * These are current membership witnesses, never balance or payment evidence. */

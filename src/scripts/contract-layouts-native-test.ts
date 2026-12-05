@@ -2,7 +2,8 @@
  * pending and captured marks, the option policy and a split oldest bucket), pool and factory storage
  * (treasury seed lock, seed pools), PerpsEngine launch pools, owed archive appends, and the swap requests a pool
  * executes (SWP3 and BuybackExecutor's BBSW), and the Governance and RiskVault owed holders whose storage ends with
- * the release-bound activity relay (none, the release FeeRouter, another address).
+ * the release-bound activity relay (none, the release FeeRouter, another address), and T3Hub states around its
+ * write-once activity relay binding, with a reserve deposit registered before the binding.
  *
  * The cells come from the contracts' own code (ObsRingHarness, JettonSlotHarness) and wrapper serializers at
  * `contractsCommit`, retained in fixtures/contract-layouts-native.json.gz so the ordinary gate needs no sibling.
@@ -23,6 +24,8 @@ import { decodeNativePerpsState, perpsLaunchPoolsMatch } from '../ledger/current
 import { readCurrentPerpsEngine } from '../runtime/perpsEvidenceState';
 import { emptyOwedArchive, readCurrentOwedState, readOwedArchive, verifyOwedArchiveAppend } from '../runtime/currentOwedState';
 import { readGovernanceStorage } from '../utils/governanceStorage';
+import { readCurrentT3Hub } from '../ledger/currentT3State';
+import { currentT3BoundaryConfig } from '../ledger/currentT3Proof';
 import { CurrentOwedArchiveTree } from '../runtime/launchpadOwedArchiveEvidence';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 
@@ -38,6 +41,7 @@ type Fixture = {
   perps: { name: string; boc: string; launchPools: string[] }[];
   owed: { holder: string; slot: number; appends: { owner: string; amount: string; before: string | null; after: string }[] };
   holders: { role: 'Governance' | 'RiskVault'; relay: Relay; boc: string }[];
+  t3Hub: { relay: string; deployed: string; preBinding: string; bound: string; afterBinding: string };
   swaps: { name: string; boc: string; buyback: boolean; minOut: string; deadline: number; recipient: string; refundTo: string; notifyOrigin: boolean;
     fwdGram: string; refundFwdGram: string; fwdPayload: string | null }[];
 };
@@ -64,6 +68,7 @@ async function produce(): Promise<Fixture> {
   const { encodeSwap, encodeBuybackSwap } = need('./wrappers/utils/swapPayload');
   const { governanceStateToCell, emptyGovernanceProps, emptyGovernanceStake, governancePolicyNode } = need('./wrappers/utils/governanceBook');
   const { jettonLedgerConfigToCell } = need('./wrappers/jettonSlots'), { riskVaultConfigToCell } = need('./wrappers/RiskVault');
+  const { createT3HubWorld } = need('./tests/fixtures/t3Hub'), { t3HubActivityBody, t3HubIntent } = need('./wrappers/T3Hub'), { OP } = need('./wrappers/generated/opcodes');
   const built = (name: string) => core.Cell.fromBoc(readFileSync(join(tolk, 'build', `${name}.boc`)))[0];
   const addr = (byte: number) => new core.Address(0, Buffer.alloc(32, byte));
   const chain = await Blockchain.create(); chain.now = 1_800_000_000;
@@ -169,8 +174,21 @@ async function produce(): Promise<Fixture> {
   const riskHolder = (activityRelay: any) => riskVaultConfigToCell({ governance: at('Governance'), treasury: at('Treasury'), t3Master: at('T3Hub'), t3Wallet, activityRelay });
   const holders = ([['Governance', governanceHolder], ['RiskVault', riskHolder]] as const)
     .flatMap(([role, build]) => relays.map(([relay, address]) => ({ role, relay, boc: boc(build(address)) })));
+  // A hub deployed without its relay (as a release deploys T3Hub before FeeRouter) registers a reserve deposit as a
+  // pending receipt even though it refuses the mint, then governance binds the relay once (T3GV action 5).
+  const w = await createT3HubWorld('default', undefined, {}, null);
+  const hubData = async () => { const s = (await w.chain.getContract(w.hub.address)).accountState; assert(s?.type === 'active'); return boc(s.state.data); };
+  const deployed = await hubData();
+  await w.deposit(0, 1_000_000n, t3HubIntent('mint', w.owner.address), core.toNano('1'));
+  assert.equal(w.records[0].size, 1, 'the deposit before the binding is a receipt');
+  const preBinding = await hubData(), relay = (await w.chain.treasury('t3-activity-relay')).address;
+  await w.hub.send(w.issuer.getSender(), await w.hub.getMinValue(OP.T3_GOV), t3HubActivityBody(relay));
+  const bound = await hubData();
+  await w.deposit(0, 1_000_000n, t3HubIntent('mint', w.owner.address));
+  assert.equal(w.records[0].size, 2, 'the deposit after the binding is a receipt');
+  const t3Hub = { relay: relay.toRawString(), deployed, preBinding, bound, afterBinding: await hubData() };
   return { schema: 'tonswap-contract-layouts-native-v1', contractsCommit: commit, rings, pools, factories, perps,
-    owed: { holder: holder.address.toRawString(), slot: 0, appends }, holders, swaps };
+    owed: { holder: holder.address.toRawString(), slot: 0, appends }, holders, t3Hub, swaps };
 }
 
 const policyText = (p: { factory: string; shoutHash: bigint; shoutDepth: number; outperfHash: bigint; outperfDepth: number } | null) =>
@@ -325,6 +343,22 @@ function check(f: Fixture) {
       rejects(() => readCurrentOwedState(extended, h.role, v2, v2.contracts[h.role]!.address), `${h.role}: a bit after the relay`); checks++;
     }
   }
+
+  // T3Hub history around the write-once relay: every state keeps the immutable config; the relay appears once.
+  const [deployed, preBinding, bound, afterBinding] = (['deployed', 'preBinding', 'bound', 'afterBinding'] as const).map(k => readCurrentT3Hub(cell(f.t3Hub[k])));
+  assert.deepEqual([deployed, preBinding, bound, afterBinding].map(s => s.activity), [null, null, f.t3Hub.relay, f.t3Hub.relay]);
+  assert.equal(new Set([deployed, preBinding, bound, afterBinding].map(s => s.immutableConfigHash)).size, 1);
+  assert.notEqual(preBinding.configHash, afterBinding.configHash, 'the receipt before the binding carries another config hash');
+  const binding = (s: typeof bound) => ({ configHash: s.configHash, immutableConfigHash: s.immutableConfigHash, activity: s.activity });
+  const current = binding(afterBinding);
+  // A bound hub: the pre-binding receipt, the binding itself and later receipts are all current history.
+  for (const [a, z] of [[deployed, preBinding], [preBinding, bound], [bound, afterBinding]]) { currentT3BoundaryConfig(a, z, current); checks++; }
+  rejects(() => currentT3BoundaryConfig(bound, preBinding, current), 'a relay that unbinds');
+  rejects(() => currentT3BoundaryConfig(bound, afterBinding, { ...current, configHash: '00'.repeat(32), activity: `0:${'ee'.repeat(32)}` }), 'another relay');
+  // An unbound hub knows only its own config.
+  currentT3BoundaryConfig(deployed, preBinding, binding(preBinding));
+  rejects(() => currentT3BoundaryConfig(preBinding, bound, binding(preBinding)), 'a relay the current hub does not have');
+  checks += 4;
 
   // Pools execute SWP3 and BuybackExecutor's BBSW alike, so market history reads both.
   assert.deepEqual(f.swaps.map(x => x.buyback), [false, true, true]);

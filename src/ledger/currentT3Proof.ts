@@ -72,14 +72,33 @@ export async function currentT3Boundary(input: ProjectionInput, node: Node, code
         return null;
     }
 }
+/** T3HubConfig is immutable except its write-once activity relay (`activity`, set by governance T3GV action 5 after
+ * deployment, because FeeRouter's StateInit names the hub). Hub history before that binding therefore carries the same
+ * config with no relay; from the binding on, exactly the current config. Returns whether the history is now bound. */
+export function currentT3HistoricalConfig(state: { configHash: string; immutableConfigHash: string; activity: string | null },
+    current: { immutableConfigHash: string; activity: string | null }, configHash: string, bound: boolean): boolean {
+    if (state.configHash === configHash)
+        return true;
+    if (!bound && state.activity === null && current.activity !== null && state.immutableConfigHash === current.immutableConfigHash)
+        return false;
+    throw Error('historical_config_mismatch');
+}
+/** Both sides of one hub transaction against the current binding. A receipt can precede the relay binding: the hub
+ * registers every reserve deposit, refused or not (hub.tolk t3_hub_register), and refuses non-proportional intents while
+ * unbound. The relay never unbinds, so an unbound state never follows a bound one. Throws historical_config_mismatch. */
+export function currentT3BoundaryConfig(before: Parameters<typeof currentT3HistoricalConfig>[0], after: Parameters<typeof currentT3HistoricalConfig>[0],
+    binding: Pick<LedgerT3RedemptionBinding, 'configHash' | 'immutableConfigHash' | 'activity'>) {
+    currentT3HistoricalConfig(after, binding, binding.configHash, currentT3HistoricalConfig(before, binding, binding.configHash, false));
+}
 export async function currentT3HubBoundary(input: ProjectionInput, node: Node, binding: LedgerT3RedemptionBinding) {
     try {
         const boundary = await currentT3Boundary(input, node, binding.hubCodeHash);
         if (!boundary || node.account !== binding.hub)
             return null;
         const before = readCurrentT3Hub(boundary.before.state.dataBoc!), after = readCurrentT3Hub(boundary.after.state.dataBoc!);
+        currentT3BoundaryConfig(before, after, binding);
         for (const s of [before, after])
-            if (s.configHash !== binding.configHash || s.walletCodeHash !== binding.walletCodeHash || s.proofCodeHash !== binding.proofCodeHash || s.governance !== binding.governance || binding.reserveRoutes.some(r => { const slot = s.slots.get(r.slot), p = s.policies.get(r.slot); return !slot || !p || slot.master !== r.root || (slot.wallet !== r.vault && !(r.slot === 2 && slot.wallet === null)) || p.scale !== r.scale || p.codeHash !== r.walletCodeHash; }))
+            if (s.walletCodeHash !== binding.walletCodeHash || s.proofCodeHash !== binding.proofCodeHash || s.governance !== binding.governance || binding.reserveRoutes.some(r => { const slot = s.slots.get(r.slot), p = s.policies.get(r.slot); return !slot || !p || slot.master !== r.root || (slot.wallet !== r.vault && !(r.slot === 2 && slot.wallet === null)) || p.scale !== r.scale || p.codeHash !== r.walletCodeHash; }))
                 return null;
         return { ...boundary, beforeState: before, afterState: after };
     }
