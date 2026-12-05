@@ -1,7 +1,8 @@
 /** Storage the sibling contracts write, decoded by the indexer's readers: DLMM oracle rings (with history,
  * pending and captured marks, the option policy and a split oldest bucket), pool and factory storage
  * (treasury seed lock, seed pools), PerpsEngine launch pools, owed archive appends, and the swap requests a pool
- * executes (SWP3 and BuybackExecutor's BBSW).
+ * executes (SWP3 and BuybackExecutor's BBSW), and the Governance and RiskVault owed holders whose storage ends with
+ * the release-bound activity relay (none, the release FeeRouter, another address).
  *
  * The cells come from the contracts' own code (ObsRingHarness, JettonSlotHarness) and wrapper serializers at
  * `contractsCommit`, retained in fixtures/contract-layouts-native.json.gz so the ordinary gate needs no sibling.
@@ -20,13 +21,15 @@ import { decodeBuybackSwap, decodeObsRing, decodeSwap, factoryPoolSeedLocked, DL
 import { currentMarketSwap } from '../ledger/currentDlmmMarketProjection';
 import { decodeNativePerpsState, perpsLaunchPoolsMatch } from '../ledger/currentPerpsState';
 import { readCurrentPerpsEngine } from '../runtime/perpsEvidenceState';
-import { emptyOwedArchive, readOwedArchive, verifyOwedArchiveAppend } from '../runtime/currentOwedState';
+import { emptyOwedArchive, readCurrentOwedState, readOwedArchive, verifyOwedArchiveAppend } from '../runtime/currentOwedState';
+import { readGovernanceStorage } from '../utils/governanceStorage';
 import { CurrentOwedArchiveTree } from '../runtime/launchpadOwedArchiveEvidence';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 
 type Policy = { factory: string; shoutHash: string; shoutDepth: number; outperfHash: string; outperfDepth: number };
 type RingCase = { name: string; boc: string; count: number; curValue: number; curHealthy: boolean; splitOldest: boolean;
   slots: [number, { cumV: string; cumH: string; priorRun: number; mask: number; lanes: string }][]; pending: string[]; marks: string[]; policy: Policy | null };
+type Relay = 'none' | 'feeRouter' | 'other';
 type Fixture = {
   schema: 'tonswap-contract-layouts-native-v1'; contractsCommit: string;
   rings: RingCase[];
@@ -34,6 +37,7 @@ type Fixture = {
   factories: { name: string; boc: string; seedPools: { usdt: string; usdc: string } | null; policy: Policy | null; seeded: string[]; unseeded: string[] }[];
   perps: { name: string; boc: string; launchPools: string[] }[];
   owed: { holder: string; slot: number; appends: { owner: string; amount: string; before: string | null; after: string }[] };
+  holders: { role: 'Governance' | 'RiskVault'; relay: Relay; boc: string }[];
   swaps: { name: string; boc: string; buyback: boolean; minOut: string; deadline: number; recipient: string; refundTo: string; notifyOrigin: boolean;
     fwdGram: string; refundFwdGram: string; fwdPayload: string | null }[];
 };
@@ -58,6 +62,8 @@ async function produce(): Promise<Fixture> {
   const { JettonSlotHarness } = need('./wrappers/JettonSlotHarness'), { owedArchiveToCell } = need('./wrappers/jettonSlots');
   const { standardJettonWalletProfile } = need('./wrappers/jettonWalletBudget'), { deployJettonV21 } = need('./tests/fixtures/jettonV21');
   const { encodeSwap, encodeBuybackSwap } = need('./wrappers/utils/swapPayload');
+  const { governanceStateToCell, emptyGovernanceProps, emptyGovernanceStake, governancePolicyNode } = need('./wrappers/utils/governanceBook');
+  const { jettonLedgerConfigToCell } = need('./wrappers/jettonSlots'), { riskVaultConfigToCell } = need('./wrappers/RiskVault');
   const built = (name: string) => core.Cell.fromBoc(readFileSync(join(tolk, 'build', `${name}.boc`)))[0];
   const addr = (byte: number) => new core.Address(0, Buffer.alloc(32, byte));
   const chain = await Blockchain.create(); chain.now = 1_800_000_000;
@@ -153,8 +159,18 @@ async function produce(): Promise<Fixture> {
       return { name, boc: boc(c), buyback, minOut: o.minOut.toString(), deadline: o.deadline, recipient: o.recipient.toRawString(), refundTo: o.refundTo.toRawString(),
         notifyOrigin: o.notifyOrigin, fwdGram: o.fwdGram.toString(), refundFwdGram: o.refundFwdGram.toString(), fwdPayload: payload && boc(payload) };
     });
+  // Owed holders of the manifest fixture's release, written by the wrappers' storage serializers.
+  const m = runtimeManifestFixture(), at = (role: keyof typeof m.contracts) => core.Address.parse(m.contracts[role]!.address);
+  const relays: [Relay, any][] = [['none', undefined], ['feeRouter', at('FeeRouter')], ['other', addr(71)]];
+  const governanceHolder = (activityRelay: any) => governanceStateToCell({ phase: 1, bootstrap: null, bootstrapDeadline: 2_592_000, salt: 7n, handoffBucket: 0,
+    jetton: jettonLedgerConfigToCell([{ slot: 0, master: at('TSMinter'), ...t3Wallet }]), sweeps: core.beginCell().storeUint(0, 256).storeDict(null).endCell(),
+    treasury: at('Treasury'), activityRelay, ts: { merkleClaim: at('MerkleClaim'), genesisTotal: 1_000_000n, supplyBase: 1_000n },
+    policy: core.Dictionary.empty(core.Dictionary.Keys.BigUint(256), governancePolicyNode), policyCount: 0, stake: emptyGovernanceStake(), props: emptyGovernanceProps() });
+  const riskHolder = (activityRelay: any) => riskVaultConfigToCell({ governance: at('Governance'), treasury: at('Treasury'), t3Master: at('T3Hub'), t3Wallet, activityRelay });
+  const holders = ([['Governance', governanceHolder], ['RiskVault', riskHolder]] as const)
+    .flatMap(([role, build]) => relays.map(([relay, address]) => ({ role, relay, boc: boc(build(address)) })));
   return { schema: 'tonswap-contract-layouts-native-v1', contractsCommit: commit, rings, pools, factories, perps,
-    owed: { holder: holder.address.toRawString(), slot: 0, appends }, swaps };
+    owed: { holder: holder.address.toRawString(), slot: 0, appends }, holders, swaps };
 }
 
 const policyText = (p: { factory: string; shoutHash: bigint; shoutDepth: number; outperfHash: bigint; outperfDepth: number } | null) =>
@@ -284,6 +300,30 @@ function check(f: Fixture) {
     assert.equal(tree.root, after.root);
     assert.deepEqual([...tree.frontier].sort(([x], [y]) => x - y), [...after.frontier].sort(([x], [y]) => x - y));
     checks += 3;
+  }
+
+  // A v1 release reads only the unbound holder, a v2 release only the holder bound to its FeeRouter.
+  const v1 = runtimeManifestFixture(), v2 = runtimeManifestFixture({ schema: 'tonswap-release-v2' });
+  assert.deepEqual(f.holders.map(h => `${h.role}:${h.relay}`), ['Governance', 'RiskVault'].flatMap(r => ['none', 'feeRouter', 'other'].map(x => `${r}:${x}`)));
+  for (const h of f.holders) {
+    const data = cell(h.boc), read = (m: typeof v1) => readCurrentOwedState(data, h.role, m, m.contracts[h.role]!.address);
+    const master = (h.role === 'Governance' ? v1.contracts.TSMinter : v1.contracts.T3Hub)!.address;
+    for (const [m, accepts] of [[v1, h.relay === 'none'], [v2, h.relay === 'feeRouter']] as const) {
+      if (accepts) assert.equal(read(m).slots.get(0)?.master, master, `${h.role} ${h.relay}`);
+      else rejects(() => read(m), `${h.role} ${h.relay} under ${m.schema}`);
+      checks++;
+    }
+    if (h.role === 'Governance') {
+      const relay = readGovernanceStorage(data).activityRelay?.toRawString() ?? null;
+      assert.equal(relay, { none: null, feeRouter: v1.contracts.FeeRouter!.address, other: `0:${'47'.repeat(32)}` }[h.relay], `Governance storage reader: ${h.relay}`); checks++;
+    }
+    if (h.relay === 'feeRouter') {
+      // Nothing may follow the relay.
+      const extended = h.role === 'RiskVault' ? beginCell().storeSlice(data.beginParse()).storeBit(false).endCell() : (() => {
+        const b = beginCell().storeBits(data.beginParse().loadBits(data.bits.length));
+        data.refs.forEach((r, i) => b.storeRef(i === 0 ? beginCell().storeSlice(r.beginParse()).storeBit(false).endCell() : r)); return b.endCell(); })();
+      rejects(() => readCurrentOwedState(extended, h.role, v2, v2.contracts[h.role]!.address), `${h.role}: a bit after the relay`); checks++;
+    }
   }
 
   // Pools execute SWP3 and BuybackExecutor's BBSW alike, so market history reads both.

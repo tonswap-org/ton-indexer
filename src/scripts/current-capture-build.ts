@@ -17,6 +17,7 @@ const digest = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{
 const relative = (v: unknown): v is string => typeof v === 'string' && /^(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+$/.test(v) && v.split('/').every(s => s !== '.' && s !== '..');
 const sourcePath = (v: unknown): v is string => relative(v) && v.startsWith('contracts/') && v.endsWith('.tolk');
 const roleName = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z][A-Za-z0-9]*$/.test(v);
+const T3_WALLET_GEOMETRY = 'contracts/generated/t3_wallet_geometry.tolk';
 function exact(v: unknown, keys: string[], at: string): asserts v is Record<string, any> {
   assert(object(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k)), `${at}: invalid fields`);
 }
@@ -154,11 +155,12 @@ function virtualSources(snapshot: CurrentCaptureSnapshot) {
   }
   // The contracts build generates the T3 wallet's own code geometry (scripts/build/walletGeometry.ts), which the
   // wallet's rent calculation prices: its distinct cells plus the one cell wrapping the code reference, and its bits.
-  // Derived from the authenticated T3Wallet artifact, so a wallet compiled against another geometry fails its closure.
+  // A target whose closure imports it also authenticates the T3Wallet artifact (assertCurrentCaptureTargets), so a
+  // wallet compiled against another geometry fails its closure.
   if(snapshot.manifest.targets.T3Wallet) {
-    const geometry='contracts/generated/t3_wallet_geometry.tolk',wallet=snapshot.manifest.targets.T3Wallet;
-    assert(!Object.hasOwn(virtual,geometry),'T3 wallet geometry: duplicate virtual source');artifact(snapshot,'T3Wallet');
-    virtual[geometry]=`const T3_SELF_CODE_CELLS = ${wallet.cells+1};\nconst T3_SELF_CODE_BITS = ${wallet.bits};\n`;dependencies.push('T3Wallet');
+    const wallet=snapshot.manifest.targets.T3Wallet;
+    assert(!Object.hasOwn(virtual,T3_WALLET_GEOMETRY),'T3 wallet geometry: duplicate virtual source');
+    virtual[T3_WALLET_GEOMETRY]=`const T3_SELF_CODE_CELLS = ${wallet.cells+1};\nconst T3_SELF_CODE_BITS = ${wallet.bits};\n`;
   }
   return {virtual,dependencies};
 }
@@ -180,10 +182,13 @@ function sourceClosure(snapshot: CurrentCaptureSnapshot, source: string, virtual
 }
 export function assertCurrentCaptureTargets(snapshot: CurrentCaptureSnapshot, roles: readonly string[]) {
   manifestIdentity(snapshot);assert(roles.length>0&&new Set(roles).size===roles.length,'Current target selection is empty/repeated');
-  const {virtual,dependencies}=virtualSources(snapshot);
-  for(const role of new Set([...roles,...dependencies])) {
+  const {virtual,dependencies}=virtualSources(snapshot),pending=[...roles,...dependencies],verified=new Set<string>();
+  while(pending.length) {
+    const role=pending.shift()!;if(verified.has(role))continue;verified.add(role);
     assert(roleName(role)&&snapshot.manifest.targets[role],`${role}: unknown current target`);const target=snapshot.manifest.targets[role];
-    assert.deepEqual(sourceClosure(snapshot,target.source,virtual),target.inputs,`${role}: current producer source closure differs`);artifact(snapshot,role);
+    const closure=sourceClosure(snapshot,target.source,virtual);
+    assert.deepEqual(closure,target.inputs,`${role}: current producer source closure differs`);artifact(snapshot,role);
+    if(Object.hasOwn(closure,T3_WALLET_GEOMETRY))pending.push('T3Wallet');
   }
   // Stablecoin executable libraries are not compiler targets; authenticate their original bytes separately.
   for(const [file,expected] of Object.entries(snapshot.manifest.vendor)) {
