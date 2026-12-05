@@ -17,8 +17,10 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { Address, beginCell, Cell, Dictionary } from '@ton/core';
 import { decodeObsRing, factoryPoolSeedLocked, DLMM_POOL_SEED_LOCK, readCurrentDlmmPool, readCurrentPoolFactory } from '../ledger/currentDlmmState';
 import { decodeNativePerpsState, perpsLaunchPoolsMatch } from '../ledger/currentPerpsState';
+import { readCurrentPerpsEngine } from '../runtime/perpsEvidenceState';
 import { emptyOwedArchive, readOwedArchive, verifyOwedArchiveAppend } from '../runtime/currentOwedState';
 import { CurrentOwedArchiveTree } from '../runtime/launchpadOwedArchiveEvidence';
+import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 
 type Policy = { factory: string; shoutHash: string; shoutDepth: number; outperfHash: string; outperfDepth: number };
 type RingCase = { name: string; boc: string; count: number; curValue: number; curHealthy: boolean; splitOldest: boolean;
@@ -144,6 +146,13 @@ async function produce(): Promise<Fixture> {
 const policyText = (p: { factory: string; shoutHash: bigint; shoutDepth: number; outperfHash: bigint; outperfDepth: number } | null) =>
   p && { factory: p.factory, shoutHash: p.shoutHash.toString(), shoutDepth: p.shoutDepth, outperfHash: p.outperfHash.toString(), outperfDepth: p.outperfDepth };
 const rejects = (decode: () => unknown, why: string) => assert.throws(decode, Error, why);
+/** A release manifest naming the engine's own peers, with the given spot pools. */
+function engineManifest(state: ReturnType<typeof decodeNativePerpsState>, spotPools: string[]) {
+  const base = runtimeManifestFixture(), role = (key: 'Governance' | 'FeeRouter' | 'RiskVault' | 'Treasury' | 'T3Hub', a: Address) => ({ ...base.contracts[key]!, address: a.toRawString() });
+  return { ...base, spotMarkets: spotPools.map((pool, i) => ({ ...base.spotMarkets[i % base.spotMarkets.length]!, pool })),
+    contracts: { ...base.contracts, Governance: role('Governance', state.governance), FeeRouter: role('FeeRouter', state.peers.feeSink),
+      RiskVault: role('RiskVault', state.peers.riskVault), Treasury: role('Treasury', state.peers.treasury), T3Hub: role('T3Hub', state.ledger.slots.get(0)!.master) } };
+}
 
 function check(f: Fixture) {
   assert.equal(f.schema, 'tonswap-contract-layouts-native-v1');
@@ -225,6 +234,10 @@ function check(f: Fixture) {
     assert.equal(perpsLaunchPoolsMatch(state, { launchPools: pools }), true, p.name);
     assert.equal(perpsLaunchPoolsMatch(state, { launchPools: [...pools, Address.parse(`0:${'ee'.repeat(32)}`)] }), false, p.name);
     if (pools.length) assert.equal(perpsLaunchPoolsMatch(state, { launchPools: pools.slice(1) }), false, p.name);
+    // The operation evidence reader binds the same set to the manifest's spot pools.
+    readCurrentPerpsEngine(cell(p.boc), engineManifest(state, p.launchPools));
+    rejects(() => readCurrentPerpsEngine(cell(p.boc), engineManifest(state, [...p.launchPools, `0:${'ee'.repeat(32)}`])), `${p.name}: manifest spot pool outside the launch pools`);
+    if (pools.length) rejects(() => readCurrentPerpsEngine(cell(p.boc), engineManifest(state, p.launchPools.slice(1))), `${p.name}: launch pool outside the manifest spot pools`);
     checks++;
   }
   const engine = cell(f.perps.at(-1)!.boc), peers = engine.refs[0].beginParse();
@@ -234,8 +247,11 @@ function check(f: Fixture) {
   const engineWith = (peerCell: Cell) => { const b = beginCell().storeBits(engine.beginParse().loadBits(engine.bits.length)); engine.refs.forEach((r, i) => b.storeRef(i === 0 ? peerCell : r)); return b.endCell(); };
   rejects(() => decodeNativePerpsState(engineWith(peersWith(launch))), 'a launch pool stored false');
   const withoutPools = beginCell(); for (const a of peerAddresses) withoutPools.storeAddress(a);
-  rejects(() => decodeNativePerpsState(engineWith(withoutPools.storeUint(bucketId, 16).endCell())), 'peers without the launch pools map');
-  checks += 2;
+  const noLaunchPools = withoutPools.storeUint(bucketId, 16).endCell(), manifest = engineManifest(decodeNativePerpsState(engine), f.perps.at(-1)!.launchPools);
+  rejects(() => decodeNativePerpsState(engineWith(noLaunchPools)), 'peers without the launch pools map');
+  rejects(() => readCurrentPerpsEngine(engineWith(peersWith(launch)), manifest), 'operation evidence: a launch pool stored false');
+  rejects(() => readCurrentPerpsEngine(engineWith(noLaunchPools), manifest), 'operation evidence: peers without the launch pools map');
+  checks += 4;
 
   // Each append, including the frontier reset at every power-of-two count, replays from the original root and frontier.
   const { holder, slot, appends } = f.owed, tree = new CurrentOwedArchiveTree(holder, slot);

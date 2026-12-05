@@ -22,10 +22,14 @@ function managed(cell: Cell, manifest: RuntimeReleaseManifest) {
  * from these original transport boundaries, never by the current state alone. */
 export function readCurrentPerpsEngine(data: Cell, manifest: RuntimeReleaseManifest) {
   const s = slice(data), governance = address(s); s.loadBit(); const p = slice(s.loadRef());
-  const fee = address(p), risk = address(p), treasury = address(p), bucket = p.loadUint(16); p.endParse();
+  const fee = address(p), risk = address(p), treasury = address(p), bucket = p.loadUint(16);
+  // PxPeers.launchPools: each member stores true, and the set is the release spot pools.
+  const launchPools = p.loadDict(Dictionary.Keys.Address(), readonly(q => { const member = q.loadBit(); q.endParse(); perpsCheck(member); return member; })); p.endParse();
+  const spotPools = new Set(manifest.spotMarkets.map(market => market.pool));
   const slot = managed(s.loadRef(), manifest); slice(s.loadRef()); const b = slice(s.loadRef()); s.endParse();
   perpsCheck(governance === manifest.contracts.Governance?.address && fee === manifest.contracts.FeeRouter?.address
-    && risk === manifest.contracts.RiskVault?.address && treasury === manifest.contracts.Treasury?.address && bucket === 1);
+    && risk === manifest.contracts.RiskVault?.address && treasury === manifest.contracts.Treasury?.address && bucket === 1
+    && launchPools.size === spotPools.size && launchPools.keys().every(pool => spotPools.has(pool.toRawString())));
   b.loadUintBig(64); const feeBps = b.loadUint(16), pendingCount = b.loadUint(16), settleCount = b.loadUint(16), positionCount = b.loadUint(8);
   for (let i = 0; i < 6; i++) b.loadCoins();
   const v = slice(b.loadRef()), markets = v.loadDict(Dictionary.Keys.Uint(32), Dictionary.Values.Cell());
