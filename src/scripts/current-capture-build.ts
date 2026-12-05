@@ -61,7 +61,7 @@ export type CurrentCaptureSnapshot = {
  * receipt (`runtime`) and binding (`tolkVersion`, `sandboxVersion`). A retained corpus kept on its own older build
  * states the toolchain that produced it instead; either way the check is exact. */
 export type CaptureRuntime = { node: string; tolk: string; sandbox: string };
-export const CURRENT_CAPTURE_RUNTIME: CaptureRuntime = { node: 'v22.23.3', tolk: '1.5.0', sandbox: '0.42.0' };
+export const CURRENT_CAPTURE_RUNTIME: CaptureRuntime = { node: 'v22.23.5', tolk: '1.5.0', sandbox: '0.45.0' };
 export type CurrentCaptureBinding = {
   schema: 'tonswap-capture-build-v1'; producer: string; suite: string; tolkVersion: string; sandboxVersion: string;
   manifestSha256: string; buildHash: string; targets: Record<string, CaptureBoundTarget>;
