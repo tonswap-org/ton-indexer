@@ -156,12 +156,14 @@ async function producer(name: string) {
 }
 /**
  * The contracts' Jest suites have a fixed 300 s per-test limit. With RECAPTURE_CONTRACTS_MAX_LOAD set, each attempt
- * starts only once the machine's one-minute load average is below it (checked every 30 s).
+ * starts only once both the machine's one-minute and five-minute load averages are below it (checked every 30 s): a
+ * one-minute dip inside a busy stretch is not a quiet machine, and an attempt started there times out.
  */
 async function quietEnough(name: string) {
   const limit = Number(process.env.RECAPTURE_CONTRACTS_MAX_LOAD ?? Infinity), start = Date.now();
-  for (let said = 0; require('node:os').loadavg()[0] >= limit; await new Promise(r => setTimeout(r, 30_000)))
-    if (Date.now() - start >= said * 600_000) { say(`${name}: load ${require('node:os').loadavg()[0].toFixed(0)} >= ${limit}; waiting`); said++; }
+  const busy = () => Math.max(...require('node:os').loadavg().slice(0, 2));
+  for (let said = 0; busy() >= limit; await new Promise(r => setTimeout(r, 30_000)))
+    if (Date.now() - start >= said * 600_000) { say(`${name}: load ${busy().toFixed(0)} >= ${limit}; waiting`); said++; }
 }
 async function contractsCapture(name: string) {
   mkdirSync(join(root, 'contracts'), { recursive: true });
