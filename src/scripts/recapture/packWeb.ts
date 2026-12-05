@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Cell } from '@ton/core';
+import { Cell, loadTransaction } from '@ton/core';
 import { sha256 } from './pool';
 
 /**
@@ -43,12 +43,54 @@ export function capturedHub(cases: string[], hubCodeHash: string, reserveWalletC
   return { description: 'Reduced offline wire/state fixtures from preserved sandbox captures; not live-chain proof or qualification.', cases: out, reserveWalletCodeBoc: [...reserve][0] };
 }
 
+/**
+ * fresh-t3/captured-wallet-claim.json comes from the indexer T3 collector (current-t3-operation-evidence-test.ts) over the
+ * contracts `t3Recovery` capture, case-01: its first redeem is the settled burn; the hub-refused burn that the owner's
+ * wallet then marks and cancels gives three recovery stages, each the collector's export over the original history
+ * before the wallet's mark transaction, before its cancel transaction, and complete.
+ */
+export const T3_RECOVERY_STAGES = [['before-mark', 0x5433574b], ['before-cancel', 0x54335758], ['cancelled', null]] as const;
+/** The redeem whose burn the hub refused: the one case of the complete export whose claim record is cancelled. */
+const walletClaims = (exported: any) => exported.cases.filter((c: any) => c.walletClaimRequest);
+function refusedBurn(complete: any) {
+  const found = walletClaims(complete).filter((c: any) => c.walletClaimResponse.claims.records.some((r: any) => r.cancelled));
+  assert.equal(found.length, 1, 'one cancelled T3 burn in the complete export'); return found[0];
+}
+/** The logical time of the refused burn wallet's transaction whose inbound message carries `op` (t3_wallet_mark / _cancel). */
+export function t3RecoveryStageLt(capture: string, completeExport: string, op: number) {
+  const wallet = refusedBurn(JSON.parse(readFileSync(completeExport, 'utf8'))).walletClaimRequest.wallet;
+  const rows = JSON.parse(readFileSync(join(capture, 'case-01.json'), 'utf8')).transactions.filter((r: any) => r.account === wallet).map((r: any) => loadTransaction(Cell.fromBase64(r.boc).beginParse()))
+    .filter((tx: any) => tx.inMessage?.info.type === 'internal' && tx.inMessage.body.bits.length >= 32 && tx.inMessage.body.beginParse().preloadUint(32) === op);
+  assert.equal(rows.length, 1, `one ${op.toString(16)} transaction of the refused burn's wallet`); return rows[0].lt.toString();
+}
+export function capturedWalletClaim(exports: (stage: string) => string) {
+  const read = (stage: string) => { const bytes = readFileSync(exports(stage)); return { bytes, value: JSON.parse(bytes.toString('utf8')) }; };
+  // The collector's operation cases carry the web's T3 release identity (services/t3RedemptionBinding.ts).
+  const complete = read('cancelled'), first = walletClaims(complete.value)[0], refused = refusedBurn(complete.value), binding = complete.value.cases[0].binding;
+  const description = (stage: string) => `ton-indexer src/scripts/current-t3-operation-evidence-test.ts over the contracts t3Recovery capture (tests/system/T3RecoveryCapture.spec.ts) case-01${stage === 'cancelled' ? '' : `, history before the refused burn wallet's ${stage.slice(7)} transaction`}`;
+  const recoveryStages = T3_RECOVERY_STAGES.map(([name]) => {
+    const stage = read(name), c = walletClaims(stage.value).filter((x: any) => x.walletClaimRequest.queryId === refused.walletClaimRequest.queryId);
+    assert.equal(c.length, 1, `${name}: the refused burn's request`); assert.deepEqual(stage.value.cases[0].binding, binding);
+    return { name, source: description(name), sourceSha256: sha256(stage.bytes), originalPrefixBeforeLt: stage.value.originalPrefixBeforeLt,
+      walletClaimRequest: c[0].walletClaimRequest, walletClaimResponse: c[0].walletClaimResponse, burnTransaction: c[0].burnTransaction };
+  });
+  return { schema: 'tonswap-browser-native-wallet-claim-fixture-v1', scope: complete.value.scope, source: description('cancelled'), sourceSha256: sha256(complete.bytes),
+    capture: 'contracts npm run capture -- t3Recovery', producerReceiptSha256: complete.value.producerReceiptSha256, binding,
+    walletClaimRequest: first.walletClaimRequest, walletClaimResponse: first.walletClaimResponse, burnTransaction: first.burnTransaction, recoveryStages };
+}
+
+/** The TWAP families the web producer order-physical writes, and the indexer collector exports over them the web reads. */
+export const TWAP_FAMILIES = { physical: 'collector', permissionless: 'permissionless-collector', 'recovery-gaps': 'controls-collector',
+  'recovery-native': 'recovery-operation-collector', 'firstleg-recovery-native': 'firstleg-recovery-operation-collector' } as const;
+export const TWAP_CLAIMS = { 'recovery-native': 'recovery-claims-collector', 'firstleg-recovery-native': 'firstleg-recovery-claims-collector' } as const;
+
 type WebPack = { web: string; webCommit: string; runs: (name: string) => string; root: string; fixtures: string; manifest: { targets: Record<string, { codeHash: string }> } };
 
 /**
  * Re-writes the web's native fixtures from this run: copies of the indexer corpora just packed (expired and delayed-init
- * orders, T3 basket, pool operations), the web's own packers over this run's captures and collector exports (pool
- * recovery reads, Launchpad wallet claims), and the T3Hub reduction of the contracts `hub` capture. Returns digests.
+ * orders, T3 basket, pool operations), the web TWAP producer's corpora and the indexer collector exports over them, the
+ * web's own packers over this run's captures and collector exports (pool recovery reads, Launchpad wallet claims), and
+ * the T3Hub reduction of the contracts `hub` capture. Returns digests.
  */
 export function packWeb(o: WebPack) {
   const w = (file: string) => join(o.web, 'tests/fixtures', file), f = (file: string) => join(o.fixtures, file), out: Record<string, unknown> = {};
@@ -76,6 +118,12 @@ export function packWeb(o: WebPack) {
   repinWeb(o.web, 'tests/helpers/currentT3BasketFixture.ts', /assert\.equal\(sha\(receiptBytes\),'[0-9a-f]{64}'\);/, `assert.equal(sha(receiptBytes),'${shaOf(w('current-t3-basket/completion.json'))}');`);
   repinWeb(o.web, 'tests/helpers/currentT3BasketFixture.ts', /pooled\.cases\.length,\d+\)/, `pooled.cases.length,${basketCases})`);
   out.orders = { expired: shaOf(w('fresh-order/expired-recovery/originals.json.gz')), delayed: shaOf(join(delayed, 'originals.json.gz')), basketCases };
+  // TWAP settlement: the web producer's five families (tests/wire/nativeTwapPhysical.native.test.ts) and the indexer's
+  // settlement and wallet-claim collector exports over them.
+  const twap = join(o.runs('order-physical'), 'captures');
+  for (const family of Object.keys(TWAP_FAMILIES)) copy(join(twap, `${family}.json`), w(`fresh-order/${family}.json`));
+  for (const name of [...Object.values(TWAP_FAMILIES), ...Object.values(TWAP_CLAIMS)]) copy(join(o.root, 'collectors', 'twap', `${name}.json`), w(`fresh-order/${name}.json`));
+  out.twap = Object.fromEntries(Object.keys(TWAP_FAMILIES).map(family => [family, JSON.parse(readFileSync(w(`fresh-order/${family}.json`), 'utf8')).cases.length]));
   // Pools: the indexer's pooled pool-operation export, and the final-head reads of the six withdrawal retry captures.
   copy(f('current-dlmm-native/pool-operations.json.gz'), w('fresh-pools/wallet-claims-collector.json.gz'));
   const retry = join(o.root, 'web', 'pool-retry'); rmSync(retry, { recursive: true, force: true }); mkdirSync(retry, { recursive: true });
@@ -94,6 +142,12 @@ export function packWeb(o: WebPack) {
   const hub = capturedHub(hubCases, o.manifest.targets.T3Hub.codeHash, o.manifest.targets.JettonV21Wallet.codeHash);
   writeFileSync(w('fresh-t3/captured-hub.json'), JSON.stringify(hub, null, 2) + '\n');
   out.capturedHub = { cases: hub.cases.length, sha256: shaOf(w('fresh-t3/captured-hub.json')) };
+  // T3 wallet claim: the indexer T3 collector's exports over the contracts t3Recovery capture.
+  const claim = capturedWalletClaim(stage => join(o.root, 'collectors', 't3', `${stage}.json`)), record = claim.recoveryStages[0].walletClaimResponse.claims.records[0];
+  writeFileSync(w('fresh-t3/captured-wallet-claim.json'), JSON.stringify(claim, null, 2) + '\n');
+  repinWeb(o.web, 'tests/t3RedemptionSettlement.test.ts', /toMatchObject\(\{id:'\d+',originLt:'\d+',attempt:'\d+',queryId:'\d+'\}\)/,
+    `toMatchObject({id:'${record.id}',originLt:'${record.originLt}',attempt:'${record.attempt}',queryId:'${record.queryId}'})`);
+  out.capturedWalletClaim = { sha256: shaOf(w('fresh-t3/captured-wallet-claim.json')), stages: claim.recoveryStages.length, refusedBurn: record.queryId };
   return out;
 }
 

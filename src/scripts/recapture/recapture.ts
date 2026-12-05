@@ -6,9 +6,11 @@
  * 1. Capture build: current-capture-build-producer.ts builds every target in the contracts checkout and retains the
  *    build; it replaces fixtures/current-capture-build, and the manifest digest is re-pinned in every loader.
  * 2. Producers: every web and contracts capture suite runs once against that build through producer-runner.py (or the
- *    contracts' own `npm run capture`, one at a time), with the indexer collectors the holder and pool corpora need in
- *    between; a suite that fails runs again from a clean directory. contract-layouts-native-test.ts --refresh
- *    rewrites the storage cells the contracts' own code writes.
+ *    contracts' own `npm run capture`, one at a time: the protocol producers, governance, `hub` and `t3Recovery`), with
+ *    the indexer collectors the holder, pool, Launchpad wallet-claim, TWAP and T3 wallet-claim corpora need in between;
+ *    a suite that fails runs again from a clean directory. contract-layouts-native-test.ts --refresh rewrites the
+ *    storage cells the contracts' own code writes. The contracts checkout must contain the `t3Recovery` producer
+ *    (tests/system/T3RecoveryCapture.spec.ts).
  * 3. Localnet manifest: the owed producer's in-process sandbox release (deployment-default/manifest.json) becomes
  *    fixtures/runtimeManifest.ts nativeLocalnetManifestText.
  * 4. Packers rewrite each committed corpus from its run and re-pin the loaders (digests, test and case counts); packWeb.ts
@@ -36,7 +38,7 @@ import { packOrderExpired } from './packOrderExpired';
 import { packOrderRecovery } from './packOrderRecovery';
 import { packPoolFactory } from './packPoolFactory';
 import { packGovernance, packProtocol } from './packProtocol';
-import { packWeb } from './packWeb';
+import { T3_RECOVERY_STAGES, TWAP_CLAIMS, TWAP_FAMILIES, packWeb, t3RecoveryStageLt } from './packWeb';
 import { SCRIPTS, repin, repinArchiveLoader, repinCount, repinDigest, repinLiteral, repinTests } from './pins';
 import { sha256 } from './pool';
 
@@ -98,6 +100,8 @@ const SPECS: Record<string, Spec> = {
   'order-delayed-init': { tests: ['tests/wire/currentOrderDelayedInit.native.test.ts'], env: { TONSWAP_ORDER_DELAYED_INIT_OUTPUT: 'captures' }, lockSchema: 'current-order-delayed-init-source-lock-v1', receiptSchema: 'current-order-delayed-init-native-run-v1', log: 'native.log' },
   'order-expired': { tests: ['tests/wire/currentOrderExpiredRecovery.native.test.ts'], env: { TONSWAP_ORDER_EXPIRED_RECOVERY_OUTPUT: 'captures' }, lockSchema: 'order-expired-recovery-source-lock-v1', receiptSchema: 'order-expired-recovery-native-run-v1', log: 'native.log' },
   'order-recovery': { tests: ['tests/wire/currentOrderLedgerRecovery.native.test.ts'], env: { TONSWAP_ORDER_LEDGER_RECOVERY_OUTPUT: 'captures' }, lockSchema: 'order-ledger-source-lock-v1', receiptSchema: 'order-ledger-native-run-v1', log: 'native.log' },
+  // The web's TWAP settlement corpora (tests/fixtures/fresh-order/{physical,permissionless,recovery-gaps,recovery-native,firstleg-recovery-native}.json).
+  'order-physical': { tests: ['tests/wire/nativeTwapPhysical.native.test.ts'], env: { TONSWAP_ORDER_PHYSICAL_OUTPUT: 'captures' }, lockSchema: 'order-physical-source-lock-v1', receiptSchema: 'order-physical-native-run-v1', log: 'native.log' },
   launchpad: { tests: ['tests/wire/currentLaunchpad.test.ts', 'tests/wire/launchpadRecovery.wire.test.ts'],
     env: { TONSWAP_LAUNCHPAD_CAPTURE_DIR: 'captures', TONSWAP_LAUNCHPAD_COMPLETE_DIR: 'complete', TONSWAP_LAUNCHPAD_RECOVERY_COMPLETE_DIR: 'refund' },
     lockSchema: 'launchpad-ledger-source-lock-v1', receiptSchema: 'launchpad-ledger-native-run-v1', log: 'producer.log' },
@@ -170,10 +174,10 @@ async function contractsCapture(name: string) {
   });
 }
 /** An indexer collector export; with RECAPTURE_RESUME=1 an export already written in this run directory is kept. */
-async function collector(name: string, output: string, command: string[]) {
+async function collector(name: string, output: string, command: string[], extra: Record<string, string> = {}) {
   if (RESUME && existsSync(output)) return say(`kept ${name}`);
   rmSync(output, { force: true });
-  await must(name, command, INDEXER, join(root, 'logs', `${basename(output, '.json')}.log`));
+  await must(name, command, INDEXER, join(root, 'logs', `${basename(output, '.json')}.log`), extra);
 }
 /** The governance getter probe runs inside the contracts checkout (it imports the contracts' sandbox helpers). */
 async function governanceProbe() {
@@ -319,7 +323,7 @@ const CONSUMERS = [
   'current-protocol-events-test.ts', 'current-protocol-native-test.ts', 'governance-pagination-test.ts', 'contract-layouts-native-test.ts',
 ];
 const PLATFORM = ['test/currentLedgerNative.test.ts', 'test/dexPrices.native.test.ts'];
-/** Every web unit test that reads a web corpus this run rewrites (and the order tests whose corpora it cannot re-produce). */
+/** Every web unit test that reads a web corpus this run rewrites. */
 const WEB = ['currentOrderExpiredRecovery', 'currentOrderHistory', 'currentT3BasketEvidence', 'currentT3BasketPreparation', 'currentT3BasketStore',
   'currentT3CaptureAuthorization', 'freshT3Contracts', 'jettonWalletState', 'launchpadWalletClaims', 'launchpadWalletRecoveryPlan', 'nativeTwapCollector',
   'nativeTwapPhysicalEvidence', 'nativeTwapPhysicalReads', 'nativeTwapRecoveryClaimReads', 'nativeTwapRecoveryClaims', 'poolWalletClaims',
@@ -360,6 +364,27 @@ async function main() {
       'holder-collector': { after: ['holder-capture'], work: () => collector('holder recovery collector', join(root, 'collectors/holder-collector.json'),
         tsx('current-launchpad-holder-native-test.ts', join(runs('holder-capture'), 'captures'), join(root, 'collectors/holder-collector.json'))) },
       'holder-proof': { after: ['holder-collector'], work: () => producer('holder-proof') },
+      // T3 wallet-claim evidence over the t3Recovery capture, complete and before the refused burn's mark and cancel (the
+      // web's fresh-t3/captured-wallet-claim.json).
+      't3-wallet-claims': { after: ['contracts-t3Recovery'], work: async () => {
+        const capture = join(root, 'contracts', 't3Recovery'), c = (stage: string) => join(root, 'collectors', 't3', `${stage}.json`);
+        mkdirSync(join(root, 'collectors', 't3'), { recursive: true });
+        await collector('T3 wallet-claim collector', c('cancelled'), tsx('current-t3-operation-evidence-test.ts', capture, c('cancelled')));
+        for (const [stage, op] of T3_RECOVERY_STAGES) if (op !== null)
+          await collector(`T3 wallet-claim collector ${stage}`, c(stage), tsx('current-t3-operation-evidence-test.ts', capture, c(stage), t3RecoveryStageLt(capture, c('cancelled'), op)));
+      } },
+      // Settlement and wallet-claim evidence the indexer collects over each TWAP family (the web's collector fixtures).
+      'twap-collectors': { after: ['order-physical'], work: async () => {
+        const captures = join(runs('order-physical'), 'captures'), c = (name: string) => join(root, 'collectors', 'twap', `${name}.json`), build = { TONSWAP_CONTRACT_BUILD_DIR: join(contracts, 'build') };
+        mkdirSync(join(root, 'collectors', 'twap'), { recursive: true });
+        // A failed-delivery family's settlement is collectable only once the frozen recipient is restored: its recovered cases.
+        const selected = (family: string) => family.endsWith('recovery-native') ? [JSON.parse(readFileSync(join(captures, `${family}.json`), 'utf8')).cases
+          .flatMap((x: { scenario: string }, i: number) => x.scenario.endsWith('-recovered') ? [i] : []).join(',')] : [];
+        for (const [family, out] of Object.entries(TWAP_FAMILIES))
+          await collector(`TWAP settlement collector ${family}`, c(out), tsx('current-order-settlement-evidence-test.ts', join(captures, `${family}.json`), c(out), ...selected(family)), build);
+        for (const [family, out] of Object.entries(TWAP_CLAIMS))
+          await collector(`TWAP wallet-claim collector ${family}`, c(out), tsx('current-order-wallet-claim-evidence-test.ts', join(captures, `${family}.json`), c(out)), build);
+      } },
       // The web's Launchpad wallet-claim corpus pools three indexer collector exports over the Launchpad captures.
       'launchpad-collectors': { after: ['launchpad', 'launchpad-wallet'], work: async () => {
         const complete = join(runs('launchpad'), 'complete'), requests = join(runs('launchpad'), 'captures'), c = (name: string) => join(root, 'collectors', name);
