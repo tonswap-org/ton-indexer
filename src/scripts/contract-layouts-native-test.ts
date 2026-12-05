@@ -20,7 +20,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { Address, beginCell, Cell, Dictionary } from '@ton/core';
 import { decodeBuybackSwap, decodeObsRing, decodeSwap, factoryPoolSeedLocked, DLMM_POOL_SEED_LOCK, readCurrentDlmmPool, readCurrentPoolFactory } from '../ledger/currentDlmmState';
 import { currentMarketSwap } from '../ledger/currentDlmmMarketProjection';
-import { decodeNativePerpsState, perpsLaunchPoolsMatch } from '../ledger/currentPerpsState';
+import { decodeNativePerpsMarket, decodeNativePerpsState, perpsLaunchPoolsMatch } from '../ledger/currentPerpsState';
 import { readCurrentPerpsEngine } from '../runtime/perpsEvidenceState';
 import { emptyOwedArchive, readCurrentOwedState, readOwedArchive, verifyOwedArchiveAppend } from '../runtime/currentOwedState';
 import { readGovernanceStorage } from '../utils/governanceStorage';
@@ -42,6 +42,7 @@ type Fixture = {
   owed: { holder: string; slot: number; appends: { owner: string; amount: string; before: string | null; after: string }[] };
   holders: { role: 'Governance' | 'RiskVault'; relay: Relay; boc: string }[];
   t3Hub: { relay: string; deployed: string; preBinding: string; bound: string; afterBinding: string };
+  perpsOpen: { owner: string; data: string };
   swaps: { name: string; boc: string; buyback: boolean; minOut: string; deadline: number; recipient: string; refundTo: string; notifyOrigin: boolean;
     fwdGram: string; refundFwdGram: string; fwdPayload: string | null }[];
 };
@@ -187,8 +188,13 @@ async function produce(): Promise<Fixture> {
   await w.deposit(0, 1_000_000n, t3HubIntent('mint', w.owner.address));
   assert.equal(w.records[0].size, 2, 'the deposit after the binding is a receipt');
   const t3Hub = { relay: relay.toRawString(), deployed, preBinding, bound, afterBinding: await hubData() };
+  // PerpsEngine storage after an open position, written by the engine itself.
+  const { createPerpsWorld } = need('./tests/fixtures/perpsFresh'), pw = await createPerpsWorld('default');
+  await pw.deposit({ kind: 'open', marketId: 1, deadline: pw.chain.now! + 600, size: core.toNano('5'), limit: core.toNano('1'), leverage: 10000 });
+  const engine = (await pw.chain.getContract(pw.perps.address)).accountState; assert(engine?.type === 'active');
+  const perpsOpen = { owner: pw.owner.address.toRawString(), data: boc(engine.state.data) };
   return { schema: 'tonswap-contract-layouts-native-v1', contractsCommit: commit, rings, pools, factories, perps,
-    owed: { holder: holder.address.toRawString(), slot: 0, appends }, holders, t3Hub, swaps };
+    owed: { holder: holder.address.toRawString(), slot: 0, appends }, holders, t3Hub, perpsOpen, swaps };
 }
 
 const policyText = (p: { factory: string; shoutHash: bigint; shoutDepth: number; outperfHash: bigint; outperfDepth: number } | null) =>
@@ -359,6 +365,16 @@ function check(f: Fixture) {
   currentT3BoundaryConfig(deployed, preBinding, binding(preBinding));
   rejects(() => currentT3BoundaryConfig(preBinding, bound, binding(preBinding)), 'a relay the current hub does not have');
   checks += 4;
+
+  // PerpsEngine after an open: the market's funding ends with its sweep cursor.
+  const perpsOpen = decodeNativePerpsState(cell(f.perpsOpen.data));
+  assert.equal(perpsOpen.book.positions.size, 1, 'the open position is held');
+  assert.equal(typeof perpsOpen.book.markets.get(1)?.funding.sweepCursor, 'bigint'); checks++;
+  const marketCell = cell(f.perpsOpen.data).refs[3].refs[0].beginParse().loadDict(Dictionary.Keys.Uint(32), Dictionary.Values.Cell()).get(1)!;
+  const replaceRef = (c: Cell, index: number, ref: Cell) => { const b = beginCell().storeBits(c.bits); c.refs.forEach((r, i) => b.storeRef(i === index ? ref : r)); return b.endCell(); };
+  const funding = marketCell.refs[2], withoutSweep = replaceRef(marketCell, 2, beginCell().storeBits(funding.bits.substring(0, funding.bits.length - 256)).endCell());
+  assert.equal(decodeNativePerpsMarket(marketCell).funding.sweepCursor, perpsOpen.book.markets.get(1)!.funding.sweepCursor);
+  rejects(() => decodeNativePerpsMarket(withoutSweep), 'Perps funding without its sweep cursor'); checks++;
 
   // Pools execute SWP3 and BuybackExecutor's BBSW alike, so market history reads both.
   assert.deepEqual(f.swaps.map(x => x.buyback), [false, true, true]);
