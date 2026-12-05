@@ -5,7 +5,7 @@ import { currentOptionFactoryPeers } from '../runtime/optionsOperationEvidence';
 
 /** Candidate OptionFactory peers (contracts/options/factory_types.tolk FactoryPeers) end with
  * `activity: RemainingBitsAndRefs`: the activity relay a tonswap-release-v2 release binds to its FeeRouter. */
-const v2 = runtimeManifestFixture({ schema: 'tonswap-release-v2' }), v1 = runtimeManifestFixture(), vault = runtimeAddress(0x515);
+const v2 = runtimeManifestFixture({ schema: 'tonswap-release-v2' }), v1 = runtimeManifestFixture({ schema: 'tonswap-release-v1' }), vault = runtimeAddress(0x515);
 const template = (bits: number) => beginCell().storeUint(bits, 16).endCell();
 const shout = template(1), outperf = template(2);
 const manifest = (m: typeof v2) => ({ ...m, templates: { ...m.templates, ShoutOption: shout.hash().toString('hex'), OutperformanceOption: outperf.hash().toString('hex') } });

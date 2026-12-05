@@ -7,7 +7,7 @@ import { readCurrentOwedState } from '../runtime/currentOwedState';
  * platform_activity_peer, governance_activity.tolk governance_relay): GovernanceAssets and
  * RiskVaultStorage carry `activity: RemainingBitsAndRefs`, one basechain address that a
  * tonswap-release-v2 deployment binds to its FeeRouter. */
-const v2 = runtimeManifestFixture({ schema: 'tonswap-release-v2' }), v1 = runtimeManifestFixture();
+const v2 = runtimeManifestFixture({ schema: 'tonswap-release-v2' }), v1 = runtimeManifestFixture({ schema: 'tonswap-release-v1' });
 const a = (value: string) => Address.parse(value);
 const slots = (manifest: typeof v2) => {
   const d = Dictionary.empty(Dictionary.Keys.Uint(8), { serialize: (slot: Cell, b) => { b.storeSlice(slot.beginParse()); }, parse: s => s.asCell() });

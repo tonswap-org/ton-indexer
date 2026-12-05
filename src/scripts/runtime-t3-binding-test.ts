@@ -11,7 +11,8 @@ import { fixtureHead } from './support/chainFixture';
 const cell = (path: string) => Cell.fromBoc(readFileSync(join(__dirname, 'fixtures/current-t3', path)))[0];
 const addr = (address: string): TupleItem => ({ type: 'slice', cell: beginCell().storeAddress(Address.parse(address)).endCell() });
 async function main() {
-    const f = currentT3Fixture(), base = runtimeManifestFixture(), head = fixtureHead(123), last = f.hubRows.at(-1)!;
+    // The current-t3 corpus is a T3Hub without an activity relay: it binds a release that declares none.
+    const f = currentT3Fixture(), base = runtimeManifestFixture({ schema: 'tonswap-release-v1' }), head = fixtureHead(123), last = f.hubRows.at(-1)!;
     const walletCodes = [cell('stablecoin/JettonWallet.code.boc'), cell('stablecoin/JettonWallet.code.boc'), cell('hub/compiler/JettonV21Wallet.boc')];
     const masterCodes = [cell('stablecoin/JettonMinter.code.boc'), cell('stablecoin/JettonMinter.code.boc'), cell('hub/compiler/JettonV21Minter.boc')];
     const tokens = f.binding.reserveRoutes.map((r, i) => ({ symbol: ['USDT', 'USDC', 'KUSD'][i], root: r.root, decimals: r.decimals, masterCodeHash: masterCodes[i].hash().toString('hex'), walletCodeHash: walletCodes[i].hash().toString('hex') }));
@@ -54,6 +55,7 @@ async function main() {
     await assert.rejects(() => deriveT3RedemptionBinding(manifest, source), /not authenticated/);
     corrupt = false;
     await assert.rejects(() => deriveT3RedemptionBinding({ ...manifest, templates: { ...manifest.templates, T3RecoveryProof: '0'.repeat(64) } }, source), /template mismatch/);
+    await assert.rejects(() => deriveT3RedemptionBinding({ ...manifest, schema: 'tonswap-release-v2' }, source), /activity relay differs/);
     await assert.rejects(() => deriveT3RedemptionBinding({ ...manifest, tokens: tokens.map((t, i) => i === 0 ? { ...t, decimals: 9 } : t) }, source), /precision/);
     assert.throws(() => validateT3RedemptionBinding({ ...binding, root: tokens[0].root }, 'localnet'));
     expectedSignal=new AbortController().signal;
