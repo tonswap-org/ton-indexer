@@ -16,7 +16,7 @@ import { loadOpcodes } from '../utils/opcodes';
 import { releaseDatabaseSchema } from '../releaseState';
 import { readLedgerCatalog, RELEASE_IDENTITY_DDL } from '../ledger/schemaReadiness';
 import type { LedgerSqlClient, LedgerSqlPool } from '../ledger/store';
-import { legacyRuntimeManifestFixture, runtimeManifestFixture } from './fixtures/runtimeManifest';
+import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 import { currentT3Fixture } from './support/currentT3Fixture';
 import { fixtureHead } from './support/chainFixture';
 import { fakeChainSource } from './support/fakeChainSource';
@@ -53,10 +53,10 @@ function currentT3BootstrapFixture() {
   const contracts = { ...base.contracts,
     T3Hub: { address: native.hub, codeHash: native.binding.hubCodeHash },
     Governance: { ...base.contracts.Governance!, address: native.state.governance },
+    FeeRouter: { ...base.contracts.FeeRouter!, address: native.state.activity! },
   };
   for (const token of reserves) contracts[token.symbol] = { address: token.root, codeHash: token.masterCodeHash };
-  // The retained current-t3 hub has no activity relay, so the runtime is a release without one (schema v1).
-  const runtime = legacyRuntimeManifestFixture({
+  const runtime = runtimeManifestFixture({
     network: 'ton:localnet', globalId: -3, releaseId: `localnet-runtime-bootstrap-${'b'.repeat(12)}`,
     contracts,
     templates: { ...base.templates, T3Wallet: native.state.walletCodeHash,

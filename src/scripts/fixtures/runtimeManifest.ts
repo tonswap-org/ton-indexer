@@ -24,7 +24,7 @@ export function runtimeManifestFixture(overrides: Record<string, unknown> = {}):
 }
 
 /** A tonswap-release-v1 release (an order keeper, no execution mode) with the native fixture's contracts: for tests of
- * v1 rules and for retained corpora whose contracts predate the release-bound activity relay. */
+ * v1 rules. */
 export function legacyRuntimeManifestFixture(overrides: Record<string, unknown> = {}): RuntimeReleaseManifest {
   const { execution: _execution, manifestHash: _hash, ...v1 } = runtimeManifestFixture({ schema: 'tonswap-release-v1', orderKeeper: { address: runtimeAddress(0x6b) }, ...overrides });
   return { ...v1, manifestHash: hashReleaseManifest(v1) } as RuntimeReleaseManifest;
