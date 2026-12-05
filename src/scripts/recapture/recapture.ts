@@ -1,5 +1,5 @@
 /*
- * Re-captures every native corpus the indexer and platform readers are tested against, from one contracts checkout:
+ * Re-captures every native corpus the indexer, platform and web readers are tested against, from one contracts checkout:
  *
  *   npm run recapture -- <tonswap_tolk checkout> <tonswap_web checkout> [<new run directory>]
  *
@@ -11,11 +11,14 @@
  *    rewrites the storage cells the contracts' own code writes.
  * 3. Localnet manifest: the owed producer's in-process sandbox release (deployment-default/manifest.json) becomes
  *    fixtures/runtimeManifest.ts nativeLocalnetManifestText.
- * 4. Packers rewrite each committed corpus from its run and re-pin the loaders (digests, test and case counts).
- * 5. The consuming tests run; the summary is <run>/tests.txt and the exit code is non-zero if any failed.
+ * 4. Packers rewrite each committed corpus from its run and re-pin the loaders (digests, test and case counts); packWeb.ts
+ *    then rewrites the web's own native fixtures (tests/fixtures) from the same run and re-pins the web loaders.
+ * 5. The consuming tests run (indexer, platform and web); the summary is <run>/tests.txt and the exit code is non-zero if
+ *    any failed. Both checkouts are left with uncommitted changes to commit.
  *
  * Environment: RECAPTURE_JOBS (parallel producers, default 3), RECAPTURE_WRAP (a command prefix for every heavy step,
- * for example a load limiter), RECAPTURE_ATTEMPTS (runs of a failing suite, default 2), RECAPTURE_RESUME=1 (continue an
+ * for example a load limiter), RECAPTURE_ATTEMPTS (runs of a failing suite, default 2), RECAPTURE_CONTRACTS_MAX_LOAD (start
+ * a contracts capture only below this one-minute load average), RECAPTURE_RESUME=1 (continue an
  * interrupted run in its directory: producers, captures and collector exports that finished there are kept; the
  * commits and capture build must be unchanged), RECAPTURE_ONLY_TESTS=1 (skip 1-4 and only run the consuming tests).
  * The web checkout must be a sibling of this indexer checkout (web suites import ../ton-indexer and ../tonswap_tolk).
@@ -32,6 +35,7 @@ import { packOrderExpired } from './packOrderExpired';
 import { packOrderRecovery } from './packOrderRecovery';
 import { packPoolFactory } from './packPoolFactory';
 import { packGovernance, packProtocol } from './packProtocol';
+import { packWeb } from './packWeb';
 import { SCRIPTS, repin, repinArchiveLoader, repinCount, repinDigest, repinLiteral, repinTests } from './pins';
 import { sha256 } from './pool';
 
@@ -97,6 +101,7 @@ const SPECS: Record<string, Spec> = {
     env: { TONSWAP_LAUNCHPAD_CAPTURE_DIR: 'captures', TONSWAP_LAUNCHPAD_COMPLETE_DIR: 'complete', TONSWAP_LAUNCHPAD_RECOVERY_COMPLETE_DIR: 'refund' },
     lockSchema: 'launchpad-ledger-source-lock-v1', receiptSchema: 'launchpad-ledger-native-run-v1', log: 'producer.log' },
   'launchpad-archive': { tests: ['tests/wire/launchpadArchive.native.test.ts'], env: { TONSWAP_LAUNCHPAD_ARCHIVE_CAPTURE_DIR: 'captures' }, lockSchema: 'launchpad-ledger-source-lock-v1', receiptSchema: 'launchpad-ledger-native-run-v1', log: 'producer.log' },
+  'launchpad-wallet': { tests: ['tests/wire/launchpadWalletRecovery.wire.test.ts'], env: { TONSWAP_LAUNCHPAD_WALLET_CAPTURE_DIR: 'captures' }, lockSchema: 'launchpad-ledger-source-lock-v1', receiptSchema: 'launchpad-ledger-native-run-v1', log: 'producer.log' },
   'holder-capture': { tests: ['tests/wire/launchpadHolderCapture.wire.test.ts'], env: { TONSWAP_LAUNCHPAD_HOLDER_CAPTURE_DIR: 'captures' }, lockSchema: 'launchpad-ledger-source-lock-v1', receiptSchema: 'launchpad-ledger-native-run-v1', log: 'producer.log' },
   'holder-proof': { tests: ['tests/wire/launchpadHolderProof.native.test.ts'], env: { TONSWAP_HOLDER_PROOF_OUTPUT: 'captures' },
     inputs: { TONSWAP_LAUNCHPAD_HOLDER_COLLECTOR: join(root, 'collectors/holder-collector.json') }, lockSchema: 'launchpad-ledger-source-lock-v1', receiptSchema: 'launchpad-ledger-native-run-v1', log: 'producer.log' },
@@ -114,6 +119,8 @@ const SPECS: Record<string, Spec> = {
 };
 /** The contracts' own capture producers (`npm run capture -- <producer> <dir>`), kept in current-protocol / current-governance. */
 const PROTOCOL = ['claims', 'remint', 'route', 'gasVault', 'owed'], GOVERNANCE = 'governance';
+/** The contracts' T3Hub producer, reduced into the web's fresh-t3/captured-hub.json. */
+const HUB = 'hub';
 
 const ATTEMPTS = Math.max(1, Number(process.env.RECAPTURE_ATTEMPTS ?? 2)), RESUME = process.env.RECAPTURE_RESUME === '1';
 /** With RECAPTURE_RESUME=1, a step whose receipt shows it finished in this run directory is kept. */
@@ -141,12 +148,24 @@ async function producer(name: string) {
   writeFileSync(file, JSON.stringify({ web, contracts, indexer: INDEXER, out: runs(name), ...spec }, null, 2) + '\n');
   await attempts(`${name}.runner`, runs(name), [join(runs(name), spec.log)], log => must(`producer ${name}`, ['python3', RUNNER, file], INDEXER, log));
 }
+/**
+ * The contracts' Jest suites have a fixed 300 s per-test limit. With RECAPTURE_CONTRACTS_MAX_LOAD set, each attempt
+ * starts only once the machine's one-minute load average is below it (checked every 30 s).
+ */
+async function quietEnough(name: string) {
+  const limit = Number(process.env.RECAPTURE_CONTRACTS_MAX_LOAD ?? Infinity), start = Date.now();
+  for (let said = 0; require('node:os').loadavg()[0] >= limit; await new Promise(r => setTimeout(r, 30_000)))
+    if (Date.now() - start >= said * 600_000) { say(`${name}: load ${require('node:os').loadavg()[0].toFixed(0)} >= ${limit}; waiting`); said++; }
+}
 async function contractsCapture(name: string) {
   mkdirSync(join(root, 'contracts'), { recursive: true });
   const out = join(root, 'contracts', name);
   if (finished(join(out, 'producer-receipt.json'))) return say(`kept contracts capture ${name}`);
   rmSync(out, { recursive: true, force: true }); rmSync(`${out}.log`, { force: true });
-  await attempts(`contracts-${name}`, out, [`${out}.log`], log => must(`contracts capture ${name}`, ['npm', 'run', 'capture', '--', name, out], contracts, log));
+  await attempts(`contracts-${name}`, out, [`${out}.log`], async log => {
+    await quietEnough(`contracts capture ${name}`);
+    await must(`contracts capture ${name}`, ['npm', 'run', 'capture', '--', name, out], contracts, log);
+  });
 }
 /** An indexer collector export; with RECAPTURE_RESUME=1 an export already written in this run directory is kept. */
 async function collector(name: string, output: string, command: string[]) {
@@ -294,6 +313,12 @@ const CONSUMERS = [
   'current-protocol-events-test.ts', 'current-protocol-native-test.ts', 'governance-pagination-test.ts', 'contract-layouts-native-test.ts',
 ];
 const PLATFORM = ['test/currentLedgerNative.test.ts', 'test/dexPrices.native.test.ts'];
+/** Every web unit test that reads a web corpus this run rewrites (and the order tests whose corpora it cannot re-produce). */
+const WEB = ['currentOrderExpiredRecovery', 'currentOrderHistory', 'currentT3BasketEvidence', 'currentT3BasketPreparation', 'currentT3BasketStore',
+  'currentT3CaptureAuthorization', 'freshT3Contracts', 'jettonWalletState', 'launchpadWalletClaims', 'launchpadWalletRecoveryPlan', 'nativeTwapCollector',
+  'nativeTwapPhysicalEvidence', 'nativeTwapPhysicalReads', 'nativeTwapRecoveryClaimReads', 'nativeTwapRecoveryClaims', 'poolWalletClaims',
+  'poolWalletRecoveryActions', 'poolWalletRecoveryPlan', 'releaseT3RedemptionAuthorization', 't3Redemption', 't3RedemptionSettlement', 't3RedemptionStore',
+  'uiT3RedemptionOutcome'].map(name => `tests/${name}.test.ts`);
 
 async function consumers() {
   const lines: string[] = [];
@@ -302,7 +327,8 @@ async function consumers() {
     lines.push(`${code === 0 ? 'PASS' : `FAIL(${code})`} ${name}`); say(`${code === 0 ? 'PASS' : 'FAIL'} ${name}`);
   };
   const queue = [...CONSUMERS.filter(t => existsSync(join(SCRIPTS, t))).map(t => () => one(t, tsx(t), INDEXER)),
-    ...PLATFORM.map(t => () => one(`platform/${t}`, [join(INDEXER, 'services/platform/node_modules/.bin/vitest'), 'run', t], join(INDEXER, 'services/platform')))];
+    ...PLATFORM.map(t => () => one(`platform/${t}`, [join(INDEXER, 'services/platform/node_modules/.bin/vitest'), 'run', t], join(INDEXER, 'services/platform'))),
+    ...WEB.map(t => () => one(`web/${t}`, ['node', 'node_modules/vitest/vitest.mjs', 'run', t, '--maxWorkers=1'], web))];
   await Promise.all(Array.from({ length: jobs }, async () => { for (let next = queue.shift(); next; next = queue.shift()) await next(); }));
   lines.sort((a, b) => a.split(' ')[1].localeCompare(b.split(' ')[1]));
   writeFileSync(join(root, 'tests.txt'), lines.join('\n') + '\n');
@@ -328,14 +354,24 @@ async function main() {
       'holder-collector': { after: ['holder-capture'], work: () => collector('holder recovery collector', join(root, 'collectors/holder-collector.json'),
         tsx('current-launchpad-holder-native-test.ts', join(runs('holder-capture'), 'captures'), join(root, 'collectors/holder-collector.json'))) },
       'holder-proof': { after: ['holder-collector'], work: () => producer('holder-proof') },
+      // The web's Launchpad wallet-claim corpus pools three indexer collector exports over the Launchpad captures.
+      'launchpad-collectors': { after: ['launchpad', 'launchpad-wallet'], work: async () => {
+        const complete = join(runs('launchpad'), 'complete'), requests = join(runs('launchpad'), 'captures'), c = (name: string) => join(root, 'collectors', name);
+        await collector('launchpad wallet-claim collector', c('launchpad-wallet-claims.json'), tsx('current-launchpad-wallet-claim-evidence-test.ts', complete, requests, c('launchpad-wallet-claims.json')));
+        await collector('launchpad operation collector', c('launchpad-operations.json'), tsx('current-launchpad-native-evidence-test.ts', complete, requests, c('launchpad-operations.json')));
+        await collector('launchpad wallet recovery collector', c('launchpad-wallet-recovery.json'),
+          tsx('current-launchpad-wallet-recovery-capture-test.ts', join(runs('launchpad-wallet'), 'captures'), c('launchpad-wallet-recovery.json')));
+      } },
       // The contracts captures are Jest suites with a fixed per-test time limit: one at a time.
-      ...Object.fromEntries([...PROTOCOL, GOVERNANCE].map((n, i, all) => [`contracts-${n}`, { after: i ? [`contracts-${all[i - 1]}`] : [], work: () => contractsCapture(n) }])),
+      ...Object.fromEntries([...PROTOCOL, GOVERNANCE, HUB].map((n, i, all) => [`contracts-${n}`, { after: i ? [`contracts-${all[i - 1]}`] : [], work: () => contractsCapture(n) }])),
       'governance-probe': { after: [`contracts-${GOVERNANCE}`], work: governanceProbe },
       // Storage cells the contracts' own code writes (contract-layouts-native.json.gz), from the checkout the capture build just built.
       'contract-layouts': { work: () => must('contract layouts', tsx('contract-layouts-native-test.ts', '--refresh'), INDEXER, join(root, 'logs', 'contract-layouts.log'), { TONSWAP_TOLK_DIR: contracts }) },
     });
     localnetManifest();
     pack(manifestSha256, run.contracts, run.web);
+    const webPacked = packWeb({ web, webCommit: run.web, runs, root, fixtures: FIXTURES, manifest: JSON.parse(readFileSync(join(FIXTURES, 'current-capture-build/manifest.json'), 'utf8')) });
+    writeFileSync(join(root, 'packed-web.json'), JSON.stringify(webPacked, null, 2) + '\n');
     say('packed every corpus; loaders re-pinned');
   }
   const failed = await consumers();
