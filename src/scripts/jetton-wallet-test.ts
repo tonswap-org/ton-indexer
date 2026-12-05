@@ -37,7 +37,7 @@ const state = async (address: string, options?: ReadOptions): Promise<AccountSta
     dataBoc: boc(beginCell().storeUint(0xfeed, 16).endCell()), // Storage layout is intentionally not JTW1.
     lastTxLt: '1000', lastTxHash: '1'.repeat(64) };
 };
-const getter = async (address: string, method: string, args: TupleItem[] = [], options?: ReadOptions) => {
+const getter = async (address: string, method: string, args: TupleItem[] = [], options?: ReadOptions): Promise<{ exitCode: number; stack: TupleItem[] }> => {
     checked(options); getters.push(`${address}:${method}`);
     if (method === 'get_jetton_data') {
       const index = roots.indexOf(address); assert(index >= 0);
