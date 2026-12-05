@@ -18,6 +18,56 @@ function ownerPositions(s:Slice){return{firstBin:s.loadInt(32),first:position(s)
 const ownerCodec=codec(s=>done(s,ownerPositions(s)));
 const inlineCellCodec=codec(s=>{const c=beginCell().storeSlice(s).endCell();s.skip(s.remainingBits);while(s.remainingRefs)s.loadRef();return c;});
 const bucketCodec=codec(s=>{const owner=s.loadAddress(),positions=ownerPositions(s),count=s.loadUint(2),others=s.loadDict(Dictionary.Keys.Address(),ownerCodec);s.endParse();if(others.size!==count||others.has(owner))throw fail('owner bucket count');return{owner,positions,others};});
+const obsSlot=(s:Slice)=>({cumV:s.loadIntBig(64),cumH:s.loadUintBig(40),priorRun:s.loadInt(33),mask:s.loadUint(8),lanes:s.loadUintBig(256)});
+const obsBucket=(s:Slice)=>({key:s.loadUint(32),slot:obsSlot(s)});
+const obsPairCodec=codec(s=>done(s,{first:obsSlot(s),second:obsBucket(s)}));
+const obsPoint=(s:Slice)=>({found:s.loadBit(),v:s.loadIntBig(64),h:s.loadUintBig(40)});
+const obsMarkCodec=codec(s=>done(s,{end:obsPoint(s),short:obsPoint(s),medium:obsPoint(s),long:obsPoint(s)}));
+// Registration only ever stores `true` (contracts/shared/oracle/responder.tolk).
+const obsPendingCodec=codec(s=>{const v=done(s,s.loadBit());if(!v)throw fail('oracle pending mark');return v;});
+export type ObsBucket=ReturnType<typeof obsBucket>;
+/** Option series admission policy, shared by the factory peers and each pool's ring (optionMarkPolicy in the contracts' wrappers). */
+export function decodeOptionMarkPolicy(cell:Cell){
+ const p=dlmmOrdinary(cell);
+ return done(p,{factory:p.loadAddress().toRawString(),shoutHash:p.loadUintBig(256),shoutDepth:p.loadUint(16),outperfHash:p.loadUintBig(256),outperfDepth:p.loadUint(16)});
+}
+export type OptionMarkPolicy=ReturnType<typeof decodeOptionMarkPolicy>;
+export const sameOptionMarkPolicy=(a:OptionMarkPolicy|null,b:OptionMarkPolicy|null)=>a===null||b===null?a===b:
+ a.factory===b.factory&&a.shoutHash===b.shoutHash&&a.shoutDepth===b.shoutDepth&&a.outperfHash===b.outperfHash&&a.outperfDepth===b.outperfDepth;
+/** DLMM factory storage (contracts/dlmm/pool_state_init.tolk PoolFactoryStorage). `seedPools` holds the PoolId hashes
+ * of the USDT and USDC reserve pools, which the factory deploys with their treasury seed locked. */
+export function readCurrentPoolFactory(data:Cell){
+ const s=dlmmOrdinary(data),p=dlmmOrdinary(s.loadRef());
+ const governance=p.loadAddress().toRawString(),feeSink=p.loadAddress().toRawString(),treasury=p.loadAddress().toRawString(),optionPolicy=p.remainingRefs?decodeOptionMarkPolicy(p.loadRef()):null;p.endParse();
+ const t3Master=s.loadAddress().toRawString(),blockedX=s.loadMaybeAddress()?.toRawString()??null,poolCodeBits=s.loadUint(32),poolCodeCells=s.loadUint(16),poolCode=s.loadRef();
+ const t3WalletGas=s.loadUint(32),t3WalletGram=s.loadCoins(),t3WalletBudget=s.loadRef(),seed=s.loadMaybeRef();s.endParse();
+ const seedPools=seed?(()=>{const q=dlmmOrdinary(seed);return done(q,{usdt:q.loadUintBig(256),usdc:q.loadUintBig(256)});})():null;
+ return{governance,feeSink,treasury,optionPolicy,t3Master,blockedX,poolCodeBits,poolCodeCells,poolCode,t3WalletGas,t3WalletGram,t3WalletBudget,seedPools};
+}
+/** POOL_TREASURY_SEED_LOCK: set in the StateInit of a factory pool whose PoolId is one of the factory's seed pools. */
+export const DLMM_POOL_SEED_LOCK=4;
+export function factoryPoolSeedLocked(factory:ReturnType<typeof readCurrentPoolFactory>,poolId:Cell){
+ const key=BigInt('0x'+poolId.hash().toString('hex'));
+ return factory.seedPools!==null&&(key===factory.seedPools.usdt||key===factory.seedPools.usdc);
+}
+/** ObsRing (contracts/shared/oracle/obs_ring.tolk): count, current state, history cell of buckets, marks, option policy. */
+export function decodeObsRing(cell:Cell){
+ const o=dlmmOrdinary(cell),count=o.loadUint(16),curValue=o.loadInt(32),curHealthy=o.loadBit(),historyCell=o.loadMaybeRef(),history:ObsBucket[]=[];
+ if(historyCell){
+  const h=dlmmOrdinary(historyCell),oldest=h.loadMaybeRef();
+  if(oldest){const b=dlmmOrdinary(oldest);history.push(done(b,obsBucket(b)));}
+  const pairs=h.loadDict(Dictionary.Keys.Uint(32),obsPairCodec);
+  for(const key of pairs.keys().sort((a,b)=>a-b)){const pair=pairs.get(key)!;history.push({key,slot:pair.first},pair.second);}
+  if(h.loadBit())history.push(obsBucket(h));
+  history.push(obsBucket(h));h.endParse();
+ }
+ if(count!==history.length||count>2049||history.some((b,i)=>i>0&&b.key<=history[i-1].key))throw fail('oracle history');
+ const markCount=o.loadUint(16),pending=o.loadDict(Dictionary.Keys.BigUint(256),obsPendingCodec),marks=o.loadDict(Dictionary.Keys.BigUint(256),obsMarkCodec);
+ if(markCount>1024||markCount!==pending.size+marks.size||pending.keys().some(k=>marks.has(k)))throw fail('oracle marks');
+ const policy=o.remainingRefs?decodeOptionMarkPolicy(o.loadRef()):null;
+ o.endParse();
+ return{count,curValue,curHealthy,history,markCount,pending,marks,policy};
+}
 export function readCurrentDlmmPool(data:Cell,pool:string){
  const s=dlmmOrdinary(data), flags=s.loadUint(8),binSpacing=s.loadUint(16),feePips=s.loadUint(32),xDecimals=s.loadUint(8),activeBin=s.loadInt(32),protocolFeesT3=s.loadCoins(),binCount=s.loadUint(16),positionCount=s.loadUint(16),campaignCount=s.loadUint(8);
  const jet=dlmmOrdinary(s.loadRef()),amm=dlmmOrdinary(s.loadRef()),oracle=s.loadRef(),cold=dlmmOrdinary(s.loadRef());s.endParse();
@@ -31,19 +81,7 @@ export function readCurrentDlmmPool(data:Cell,pool:string){
  if(binCount!==bins.size||positionCount!==count||campaignCount!==farms.size||binCount>8192||positionCount>12288||campaignCount>32||t!==reserveT||x!==reserveX||feePips>100000||xDecimals>18||slots.size!==2||!slots.has(0)||!slots.has(1))throw fail('book totals');
  for(const[id,c]of farms)if(id===0n||id>=nextId||!decodeNativeFarm(id,c))throw fail('campaign');
  const recovery=recoveryCell?(()=>{const r=dlmmOrdinary(recoveryCell);return done(r,{dispatched:r.loadUintBig(256),handled:r.loadUintBig(256),pending:r.loadCoins(),tree:r.loadMaybeRef(),restored:r.loadUintBig(256)});})():null;
- const o=dlmmOrdinary(oracle),oracleState={count:o.loadUint(16),curValue:o.loadInt(32),curHealthy:o.loadBit(),slots:o.loadDict(Dictionary.Keys.Uint(32),codec(v=>done(v,{cumV:v.loadIntBig(64),cumH:v.loadUintBig(40),mask:v.loadUint(8),lanes:v.loadUintBig(256)})))};
- if(o.remainingBits){
-  const count=o.loadUint(16),pending=o.loadDict(Dictionary.Keys.BigUint(256),Dictionary.Values.Bool());
-  const marks=o.loadDict(Dictionary.Keys.BigUint(256),codec(s=>{
-   for(let i=0;i<4;i++){s.loadBit();s.loadIntBig(64);s.loadUintBig(40);}
-   s.endParse();return true;
-  }));
-  if(count>1024||count!==pending.size+marks.size||pending.keys().some(k=>marks.has(k)))throw fail('oracle marks');
-  if(o.remainingRefs){
-   const policy=dlmmOrdinary(o.loadRef());policy.loadAddress();policy.loadUintBig(256);policy.loadUint(16);policy.loadUintBig(256);policy.loadUint(16);policy.endParse();
-  }
- }
- o.endParse();if(oracleState.count!==oracleState.slots.size||oracleState.count>2049)throw fail('oracle count');
+ const oracleState=decodeObsRing(oracle);
  return{flags,binSpacing,feePips,xDecimals,activeBin,protocolFeesT3,slots,owed,busy,sweeps,recovery,reserveT,reserveX,bins,factory,feeSink,treasury,positions,nextId,escrowT,escrowX,farms,oracle:oracleState};
 }
 export const POOL_OP={add:0x4c514133,remove:0x4c515233,outcome:0x4c514f33,event:0x4c514533,farmCreate:0x464d4333,farmAction:0x464d4133,farmEvent:0x464d4533,payout:0x50504f33,create:0x50435233} as const;
