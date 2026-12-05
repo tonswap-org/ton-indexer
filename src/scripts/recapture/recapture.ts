@@ -29,6 +29,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync,
 import { basename, dirname, join, resolve } from 'node:path';
 import { packArchiveCorpus } from './packArchive';
 import { packOptions, packPerps, packWalletTransfer } from './packCaptureProducer';
+import { packCurrentT3 } from './packCurrentT3';
 import { packMarketOriginals, packOrderOriginals, packPoolOperations, packPoolRecoveryOriginals, packSpotOriginals } from './packDlmm';
 import { packLaunchpadHolder, packLaunchpadLp, packLaunchpadNative, packLaunchpadOriginals } from './packLaunchpad';
 import { packOrderExpired } from './packOrderExpired';
@@ -119,8 +120,9 @@ const SPECS: Record<string, Spec> = {
 };
 /** The contracts' own capture producers (`npm run capture -- <producer> <dir>`), kept in current-protocol / current-governance. */
 const PROTOCOL = ['claims', 'remint', 'route', 'gasVault', 'owed'], GOVERNANCE = 'governance';
-/** The contracts' T3Hub producer, reduced into the web's fresh-t3/captured-hub.json. */
-const HUB = 'hub';
+/** The contracts' T3 capture producers, kept in current-t3: the release smoke's T3Hub boundaries (`hub`, also reduced
+ * into the web's fresh-t3/captured-hub.json) and the T3 recovery flows. */
+const T3 = ['hub', 't3Recovery'];
 
 const ATTEMPTS = Math.max(1, Number(process.env.RECAPTURE_ATTEMPTS ?? 2)), RESUME = process.env.RECAPTURE_RESUME === '1';
 /** With RECAPTURE_RESUME=1, a step whose receipt shows it finished in this run directory is kept. */
@@ -291,6 +293,7 @@ function pack(manifestSha256: string, contractsCommit: string, webCommit: string
   results['pool-factory'] = packPoolFactory(runs('pool-factory'), f('current-pool-factory/v3'), manifestSha256);
   results.protocol = packProtocol(join(root, 'contracts'), f('current-protocol'), f('current-capture-build'), manifestSha256, PROTOCOL);
   results.governance = packGovernance(join(root, 'contracts'), join(root, 'probe'), f('current-governance'), f('current-capture-build'), manifestSha256);
+  results['current-t3'] = packCurrentT3(join(root, 'contracts'), f('current-t3'), f('current-capture-build'), manifestSha256);
   writeFileSync(join(root, 'packed.json'), JSON.stringify(results, null, 2) + '\n');
 }
 function readRunOutputs(run: string) { return JSON.parse(readFileSync(join(run, 'completion.json'), 'utf8')).outputs.length; }
@@ -307,7 +310,10 @@ const CONSUMERS = [
   'ledger-current-launchpad-recovery-test.ts', 'ledger-current-launchpad-archive-test.ts', 'ledger-current-launchpad-liquidity-test.ts',
   'ledger-current-launchpad-automatic-test.ts', 'current-launchpad-token-evidence-test.ts', 'current-launchpad-owed-archive-test.ts', 'current-archive-checkpoint-test.ts',
   'current-owed-evidence-test.ts', 'current-owed-state-test.ts', 'current-owed-native-evidence-test.ts', 'current-owed-wallet-claim-evidence-test.ts',
-  'current-t3-wallet-frozen-history-test.ts', 'physical-evidence-chain-test.ts',
+  'current-t3-wallet-frozen-history-test.ts', 'physical-evidence-chain-test.ts', 'ledger-current-t3-test.ts', 'ledger-flag-rule-test.ts',
+  'current-ledger-bootstrap-test.ts', 'current-t3-config-binding-test.ts', 'ledger-graph-load-test.ts', 'ledger-dependency-refresh-test.ts',
+  // ledger-dependency-refresh-test's cycle harness (current-t3) also drives these two.
+  'ledger-boundary-test.ts', 'ledger-platform-contract-test.ts',
   'current-options-operation-evidence-test.ts', 'ledger-current-options-test.ts', 'ledger-current-perps-test.ts', 'ledger-current-perps-range-test.ts',
   'current-perps-native-evidence-test.ts', 'current-wallet-transfer-evidence-test.ts', 'current-pool-tracker-test.ts', 'history-integrity-test.ts',
   'current-protocol-events-test.ts', 'current-protocol-native-test.ts', 'governance-pagination-test.ts', 'contract-layouts-native-test.ts',
@@ -363,7 +369,7 @@ async function main() {
           tsx('current-launchpad-wallet-recovery-capture-test.ts', join(runs('launchpad-wallet'), 'captures'), c('launchpad-wallet-recovery.json')));
       } },
       // The contracts captures are Jest suites with a fixed per-test time limit: one at a time.
-      ...Object.fromEntries([...PROTOCOL, GOVERNANCE, HUB].map((n, i, all) => [`contracts-${n}`, { after: i ? [`contracts-${all[i - 1]}`] : [], work: () => contractsCapture(n) }])),
+      ...Object.fromEntries([...PROTOCOL, GOVERNANCE, ...T3].map((n, i, all) => [`contracts-${n}`, { after: i ? [`contracts-${all[i - 1]}`] : [], work: () => contractsCapture(n) }])),
       'governance-probe': { after: [`contracts-${GOVERNANCE}`], work: governanceProbe },
       // Storage cells the contracts' own code writes (contract-layouts-native.json.gz), from the checkout the capture build just built.
       'contract-layouts': { work: () => must('contract layouts', tsx('contract-layouts-native-test.ts', '--refresh'), INDEXER, join(root, 'logs', 'contract-layouts.log'), { TONSWAP_TOLK_DIR: contracts }) },

@@ -337,13 +337,18 @@ fun JettonLedger.owedCanCredit(self, slot: uint8, amount: coins, cap: int): bool
 
 // 0 refused, 1 direct update, 2 new direct owner, 3 archived; second result is retained storage funding.
 // At the direct cap skip the address trie entirely, including for an existing direct owner.
+@inline_ref
 fun JettonLedger.owedCredit(mutate self, slot: uint8, owner: address, amount: coins, cap: int): (int, coins) {
     if (!self.canPay(owner) || !self.owedCanCredit(slot, amount, cap)) { return (0, 0); }
     var book = self.book(slot); var result = 1; var keep: coins = 0;
     if (book.count < cap) {
-        val er = book.entries.get(owner); val prev: coins = er.isFound ? er.loadValue() : 0;
-        if (!er.isFound) { book.count += 1; result = 2; keep = jetton_owed_rent(); }
-        book.entries.set(owner, prev + amount);
+        // A new owner needs a single traversal even when every address bit forks.
+        val previous = book.entries.addOrGetExisting(owner, amount);
+        if (previous.isFound) {
+            book.entries.set(owner, previous.loadValue() + amount);
+        } else {
+            book.count += 1; result = 2; keep = jetton_owed_rent();
+        }
     } else {
         var archive = book.archive != null ? book.archive!.load() : OwedArchive { count: 0, root: 0, total: 0, frontier: [] };
         if (archive.count == 0) { keep = jetton_recovery_rent(); }
@@ -364,7 +369,7 @@ fun JettonLedger.owedTotal(self, slot: uint8): coins { return self.book(slot).to
 fun JettonLedger.owedCount(self, slot: uint8): int { return self.book(slot).count; }
 fun JettonLedger.owedArchive(self, slot: uint8): (uint65, uint256, coins) {
     val book = self.book(slot);
-    if (book.archive == null) { return (0, owed_archive_empty_root(), 0); }
+    if (book.archive == null) { return (0, OWED_ARCHIVE_EMPTY_ROOT, 0); }
     val archive = book.archive!.load(); return (archive.count, archive.root, archive.total);
 }
 // Conservative unique-cell bounds, including all admitted slots and full archive frontiers.
@@ -381,8 +386,10 @@ fun JettonLedger.owedStorageBounds(self): (int, int) {
 
 fun JettonLedger.owedTake(mutate self, slot: uint8, owner: address): coins {
     val br = self.owed.get(slot); if (!br.isFound) { return 0; }
-    var book = br.loadValue(); val er = book.entries.get(owner); if (!er.isFound) { return 0; }
-    val amount = er.loadValue(); book.entries.delete(owner); book.total -= amount; book.count -= 1;
+    var book = br.loadValue();
+    val removed = book.entries.deleteAndGetDeleted(owner);
+    if (!removed.isFound) { return 0; }
+    val amount = removed.loadValue(); book.total -= amount; book.count -= 1;
     self.owed.set(slot, book); return amount;
 }
 
@@ -442,11 +449,14 @@ fun JettonLedger.bounceToOwed(mutate self, b: JettonBounce, beneficiary: address
 // ---- refund or owe ----
 
 // Pure. The holder may send its own optional (+2) messages between plan and apply; their cost is r.spent.
+@inline_ref
 fun JettonLedger.refundPlan(self, c: JettonCredit, to: address, inValue: coins, r: JettonRefund): JettonRefundPlan {
     if (c.claimReceipt) { return { result: 0, dst: null }; }
     var dst = to;
-    if (!self.canPay(dst)) { dst = c.from; }
-    if (!self.canPay(dst)) { return { result: 0, dst: null }; }
+    if (!self.canPay(dst)) {
+        dst = c.from;
+        if (!self.canPay(dst)) { return { result: 0, dst: null }; }
+    }
     val sr = self.slots.get(c.slot);
     if (!sr.isFound) { return { result: 0, dst: null }; }
     val s = sr.loadValue();
@@ -460,18 +470,17 @@ fun JettonLedger.refundPlan(self, c: JettonCredit, to: address, inValue: coins, 
 }
 
 fun JettonLedger.refundApply(mutate self, c: JettonCredit, p: JettonRefundPlan, inValue: coins, r: JettonRefund, reason: uint8) {
-    if (p.dst == null || !self.canPay(p.dst!)) { return; }
+    if (p.dst == null) { return; }
     val sr = self.slots.get(c.slot);
     if (!sr.isFound || sr.loadValue().wallet == null) { return; }
-    if (p.result == 1 || p.result == 2) {
+    if (p.result == 3) {
+        // owedCredit checks the destination and capacity against the current ledger.
+        val (credited, _) = self.owedCredit(c.slot, p.dst!, c.amount, r.owedCap);
+        if (credited != 0) { jetton_log_owed(c.slot, p.dst!, c.amount, reason); }
+    } else if ((p.result == 1 || p.result == 2) && self.canPay(p.dst!)) {
         reserveGramsOnBalance(max(contract.getOriginalBalance() - inValue, 0) + r.keep, RESERVE_MODE_AT_MOST);
         self.sendTransfer(c.slot, { queryId: c.queryId, amount: c.amount, destination: p.dst!, excessTo: p.dst!,
             forwardGram: p.result == 1 ? r.forwardGram : 0, forwardPayload: p.result == 1 ? r.payload : null }, 0, SEND_MODE_CARRY_ALL_BALANCE);
-        return;
-    }
-    if (p.result == 3) {
-        self.owedCredit(c.slot, p.dst!, c.amount, r.owedCap);
-        jetton_log_owed(c.slot, p.dst!, c.amount, reason);
     }
 }
 

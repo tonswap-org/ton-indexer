@@ -9,7 +9,7 @@ import { repin } from './pins';
 const GEOMETRY = 'contracts/generated/t3_wallet_geometry.tolk';
 
 /** One contracts `npm run capture -- <producer> <dir>` run: the capture directory and the `<dir>.log` next to it. */
-function readCapture(runs: string, producer: string) {
+export function readCapture(runs: string, producer: string) {
   const directory = join(runs, producer), receiptBytes = readFileSync(join(directory, 'producer-receipt.json'));
   const receipt = JSON.parse(receiptBytes.toString('utf8')), bindingBytes = readFileSync(join(directory, 'build-binding.json'));
   assert.equal(receipt.producer, producer); assert.equal(receipt.exitCode, 0);
