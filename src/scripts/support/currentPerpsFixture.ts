@@ -72,7 +72,9 @@ export async function currentPerpsGraphFixture(input: ProjectionInput, override:
     const { LedgerGraphBuilder } = await import('../../ledger/graph.js');
     const { fakeChainSource } = await import('./fakeChainSource.js');
     const { fixtureHead } = await import('./chainFixture.js');
-    const boundary = fixtureHead(1), signal = new AbortController().signal;
+    // The boundary head is the capture's own: no original transaction can be later than the head it is read at.
+    const latest = Math.max(...[...input.chains.values()].flatMap(chain => chain.transactions.map(tx => tx.utime)));
+    const boundary = fixtureHead(1, latest), signal = new AbortController().signal;
     const source = fakeChainSource({ getAccountState: async (account, options) => {
             assert.deepEqual(options?.at, boundary);
             assert.equal(options?.signal, signal);
