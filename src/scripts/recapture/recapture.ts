@@ -7,7 +7,7 @@
  *    build; it replaces fixtures/current-capture-build, and the manifest digest is re-pinned in every loader.
  * 2. Producers: every web and contracts capture suite runs once against that build through producer-runner.py (or the
  *    contracts' own `npm run capture`, one at a time), with the indexer collectors the holder and pool corpora need in
- *    between; a suite that fails runs once more from a clean directory. contract-layouts-native-test.ts --refresh
+ *    between; a suite that fails runs again from a clean directory. contract-layouts-native-test.ts --refresh
  *    rewrites the storage cells the contracts' own code writes.
  * 3. Localnet manifest: the owed producer's in-process sandbox release (deployment-default/manifest.json) becomes
  *    fixtures/runtimeManifest.ts nativeLocalnetManifestText.
@@ -15,12 +15,14 @@
  * 5. The consuming tests run; the summary is <run>/tests.txt and the exit code is non-zero if any failed.
  *
  * Environment: RECAPTURE_JOBS (parallel producers, default 3), RECAPTURE_WRAP (a command prefix for every heavy step,
- * for example a load limiter), RECAPTURE_ONLY_TESTS=1 (skip 1-4 and only run the consuming tests).
+ * for example a load limiter), RECAPTURE_ATTEMPTS (runs of a failing suite, default 2), RECAPTURE_RESUME=1 (continue an
+ * interrupted run in its directory: producers, captures and collector exports that finished there are kept; the
+ * commits and capture build must be unchanged), RECAPTURE_ONLY_TESTS=1 (skip 1-4 and only run the consuming tests).
  * The web checkout must be a sibling of this indexer checkout (web suites import ../ton-indexer and ../tonswap_tolk).
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { packArchiveCorpus } from './packArchive';
 import { packOptions, packPerps, packWalletTransfer } from './packCaptureProducer';
@@ -113,32 +115,51 @@ const SPECS: Record<string, Spec> = {
 /** The contracts' own capture producers (`npm run capture -- <producer> <dir>`), kept in current-protocol / current-governance. */
 const PROTOCOL = ['claims', 'remint', 'route', 'gasVault', 'owed'], GOVERNANCE = 'governance';
 
-/** A suite that fails (for example a per-test time limit hit under machine load) runs once more from a clean directory. */
-async function twice(name: string, out: string, attempt: (log: string) => Promise<void>) {
-  try { await attempt(join(root, 'logs', `${name}.log`)); }
-  catch (error) {
-    say(`${name}: ${String(error).split('\n')[0]}; running it once more from a clean directory`);
-    rmSync(out, { recursive: true, force: true }); rmSync(`${out}.log`, { force: true });
-    await attempt(join(root, 'logs', `${name}.retry.log`));
+const ATTEMPTS = Math.max(1, Number(process.env.RECAPTURE_ATTEMPTS ?? 2)), RESUME = process.env.RECAPTURE_RESUME === '1';
+/** With RECAPTURE_RESUME=1, a step whose receipt shows it finished in this run directory is kept. */
+const finished = (receipt: string) => RESUME && existsSync(receipt) && JSON.parse(readFileSync(receipt, 'utf8')).exitCode === 0;
+/**
+ * A suite that fails (for example a per-test time limit hit under machine load) runs again from a clean directory, up to
+ * RECAPTURE_ATTEMPTS times in all. The failed attempt's own logs are kept under logs/.
+ */
+async function attempts(name: string, out: string, logs: string[], attempt: (log: string) => Promise<void>) {
+  for (let k = 1; ; k++) {
+    try { return await attempt(join(root, 'logs', k === 1 ? `${name}.log` : `${name}.attempt-${k}.log`)); }
+    catch (error) {
+      for (const log of logs) if (existsSync(log)) renameSync(log, join(root, 'logs', `${name}.attempt-${k}.failed.${basename(log)}`));
+      if (k >= ATTEMPTS) throw error;
+      say(`${name}: ${String(error).split('\n')[0]}; running it again from a clean directory (attempt ${k + 1} of ${ATTEMPTS})`);
+      rmSync(out, { recursive: true, force: true });
+    }
   }
 }
 async function producer(name: string) {
   const spec = SPECS[name], file = join(root, 'specs', `${name}.json`);
+  if (finished(join(runs(name), 'completion.json'))) return say(`kept producer ${name}`);
+  rmSync(runs(name), { recursive: true, force: true });
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify({ web, contracts, indexer: INDEXER, out: runs(name), ...spec }, null, 2) + '\n');
-  await twice(`${name}.runner`, runs(name), log => must(`producer ${name}`, ['python3', RUNNER, file], INDEXER, log));
+  await attempts(`${name}.runner`, runs(name), [join(runs(name), spec.log)], log => must(`producer ${name}`, ['python3', RUNNER, file], INDEXER, log));
 }
 async function contractsCapture(name: string) {
   mkdirSync(join(root, 'contracts'), { recursive: true });
   const out = join(root, 'contracts', name);
-  await twice(`contracts-${name}`, out, log => must(`contracts capture ${name}`, ['npm', 'run', 'capture', '--', name, out], contracts, log));
+  if (finished(join(out, 'producer-receipt.json'))) return say(`kept contracts capture ${name}`);
+  rmSync(out, { recursive: true, force: true }); rmSync(`${out}.log`, { force: true });
+  await attempts(`contracts-${name}`, out, [`${out}.log`], log => must(`contracts capture ${name}`, ['npm', 'run', 'capture', '--', name, out], contracts, log));
+}
+/** An indexer collector export; with RECAPTURE_RESUME=1 an export already written in this run directory is kept. */
+async function collector(name: string, output: string, command: string[]) {
+  if (RESUME && existsSync(output)) return say(`kept ${name}`);
+  rmSync(output, { force: true });
+  await must(name, command, INDEXER, join(root, 'logs', `${basename(output, '.json')}.log`));
 }
 /** The governance getter probe runs inside the contracts checkout (it imports the contracts' sandbox helpers). */
 async function governanceProbe() {
   const probe = join(root, 'probe'), source = readFileSync(join(__dirname, 'governance-getters-probe.ts.txt'));
   const binding = JSON.parse(readFileSync(join(root, 'contracts', GOVERNANCE, 'build-binding.json'), 'utf8'));
   const local = join(contracts, '.local/recapture'), script = join(local, 'native-getters.ts');
-  mkdirSync(local, { recursive: true }); mkdirSync(probe, { recursive: true }); writeFileSync(script, source);
+  rmSync(probe, { recursive: true, force: true }); mkdirSync(local, { recursive: true }); mkdirSync(probe, { recursive: true }); writeFileSync(script, source);
   try {
     await must('governance getter probe', ['npx', 'ts-node', '--transpile-only', script], contracts, join(probe, 'native-getters.log'), {
       TONSWAP_GOVERNANCE_PROBE_CAPTURES: join(root, 'contracts', GOVERNANCE), TONSWAP_GOVERNANCE_CODE_HASH: binding.targets.Governance.codeHash,
@@ -181,6 +202,7 @@ const MANIFEST_LOADERS = () => {
 
 async function captureBuild() {
   const out = join(root, 'capture-build'), fixture = join(FIXTURES, 'current-capture-build');
+  rmSync(out, { recursive: true, force: true });
   await must('capture build', tsx('current-capture-build-producer.ts', contracts, out), INDEXER, join(root, 'logs', 'capture-build.log'));
   const before = sha256(readFileSync(join(fixture, 'manifest.json'))), after = sha256(readFileSync(join(out, 'manifest.json')));
   rmSync(fixture, { recursive: true }); cpSync(out, fixture, { recursive: true });
@@ -198,10 +220,8 @@ function localnetManifest() {
   say(`localnet manifest ${manifest.releaseId} (${manifest.schema}), manifestHash ${manifest.manifestHash}`);
 }
 
-function pack(manifestSha256: string) {
+function pack(manifestSha256: string, contractsCommit: string, webCommit: string) {
   const f = (name: string) => join(FIXTURES, name), shaOf = (file: string) => sha256(readFileSync(file));
-  const contractsCommit = require('node:child_process').execFileSync('git', ['-C', contracts, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-  const webCommit = require('node:child_process').execFileSync('git', ['-C', web, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   const results: Record<string, unknown> = {};
   // DLMM
   const dlmm = f('current-dlmm-native');
@@ -290,18 +310,23 @@ async function consumers() {
 }
 
 async function main() {
-  assert(!existsSync(root) || process.env.RECAPTURE_ONLY_TESTS, `${root} already exists; every re-capture gets a new run directory`);
+  assert(!existsSync(root) || RESUME || process.env.RECAPTURE_ONLY_TESTS,
+    `${root} already exists; every re-capture gets a new run directory (RECAPTURE_RESUME=1 continues an interrupted one)`);
   mkdirSync(join(root, 'collectors'), { recursive: true });
   say(`run ${root}; contracts ${contracts}; web ${web}; node ${process.version}`);
   if (!process.env.RECAPTURE_ONLY_TESTS) {
-    const manifestSha256 = await captureBuild();
+    // The commits are read before any producer runs; a resumed run must use the same checkouts and capture build.
+    const git = (dir: string) => execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    const run = { contracts: git(contracts), web: git(web), manifestSha256: await captureBuild() }, runFile = join(root, 'run.json');
+    if (existsSync(runFile)) assert.deepEqual(JSON.parse(readFileSync(runFile, 'utf8')), run, 'a resumed run uses the same commits and capture build');
+    else writeFileSync(runFile, JSON.stringify(run, null, 2) + '\n');
+    const manifestSha256 = run.manifestSha256;
     await pool({
       ...Object.fromEntries(Object.keys(SPECS).filter(n => !['holder-proof'].includes(n)).map(n => [n, { work: () => producer(n) }])),
-      'pool-collector': { after: ['liquidity'], work: () => must('pool operation collector', tsx('current-pool-operation-evidence-test.ts', join(runs('liquidity'), 'captures'),
-        join(root, 'collectors/pool-collector.json'), '^(add|farm|remove|public-outside)-'), INDEXER, join(root, 'logs', 'pool-collector.log')) },
-      'holder-collector': { after: ['holder-capture'], work: async () => {
-        await must('holder recovery collector', tsx('current-launchpad-holder-native-test.ts', join(runs('holder-capture'), 'captures'), join(root, 'collectors/holder-collector.json')),
-          INDEXER, join(root, 'logs', 'holder-collector.log')); } },
+      'pool-collector': { after: ['liquidity'], work: () => collector('pool operation collector', join(root, 'collectors/pool-collector.json'),
+        tsx('current-pool-operation-evidence-test.ts', join(runs('liquidity'), 'captures'), join(root, 'collectors/pool-collector.json'), '^(add|farm|remove|public-outside)-')) },
+      'holder-collector': { after: ['holder-capture'], work: () => collector('holder recovery collector', join(root, 'collectors/holder-collector.json'),
+        tsx('current-launchpad-holder-native-test.ts', join(runs('holder-capture'), 'captures'), join(root, 'collectors/holder-collector.json'))) },
       'holder-proof': { after: ['holder-collector'], work: () => producer('holder-proof') },
       // The contracts captures are Jest suites with a fixed per-test time limit: one at a time.
       ...Object.fromEntries([...PROTOCOL, GOVERNANCE].map((n, i, all) => [`contracts-${n}`, { after: i ? [`contracts-${all[i - 1]}`] : [], work: () => contractsCapture(n) }])),
@@ -310,7 +335,7 @@ async function main() {
       'contract-layouts': { work: () => must('contract layouts', tsx('contract-layouts-native-test.ts', '--refresh'), INDEXER, join(root, 'logs', 'contract-layouts.log'), { TONSWAP_TOLK_DIR: contracts }) },
     });
     localnetManifest();
-    pack(manifestSha256);
+    pack(manifestSha256, run.contracts, run.web);
     say('packed every corpus; loaders re-pinned');
   }
   const failed = await consumers();
