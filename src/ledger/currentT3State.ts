@@ -36,7 +36,8 @@ export function readCurrentT3Hub(data: string | Cell) {
     const fixed = beginCell().storeBits(configCell.bits.substring(0, configCell.bits.length - c.remainingBits));
     for (const ref of configCell.refs.slice(0, configCell.refs.length - c.remainingRefs)) fixed.storeRef(ref);
     const immutableConfigHash = fixed.endCell().hash().toString('hex');
-    const activity = c.remainingBits ? c.loadMaybeAddress() : null;
+    // T3HubConfig.activity is `address?`: addr_none until governance binds the relay once, then the relay.
+    const activity = c.loadMaybeAddress();
     c.endParse();
     if (activity && activity.workChain !== 0) throw Error('Invalid T3 activity relay');
     if (walletCode.isExotic || metadata.isExotic || amp < 100 || amp > 250 || policies.size !== 3 || [0, 1, 2].some(i => !policies.has(i)))

@@ -383,6 +383,17 @@ function check(f: Fixture) {
   currentT3BoundaryConfig(deployed, preBinding, binding(preBinding));
   rejects(() => currentT3BoundaryConfig(preBinding, bound, binding(preBinding)), 'a relay the current hub does not have');
   checks += 4;
+  // The hub writes its relay field even before the binding (addr_none); a config without the field is not a hub state.
+  const withoutRelayField = (data: Cell) => {
+    const config = data.refs[0], bits = config.bits.length;
+    assert(!config.bits.at(bits - 2) && !config.bits.at(bits - 1), 'an unbound hub stores addr_none');
+    const stripped = beginCell().storeBits(config.bits.substring(0, bits - 2)); config.refs.forEach(r => stripped.storeRef(r));
+    const root = beginCell(); data.refs.forEach((r, i) => root.storeRef(i === 0 ? stripped.endCell() : r)); return root.endCell();
+  };
+  for (const k of ['deployed', 'preBinding'] as const) {
+    const stripped = withoutRelayField(cell(f.t3Hub[k]));
+    rejects(() => readCurrentT3Hub(stripped), `T3Hub ${k} without its relay field`); checks++;
+  }
 
   // PerpsEngine after an open: the market's funding ends with its sweep cursor.
   const perpsOpen = decodeNativePerpsState(cell(f.perpsOpen.data));
