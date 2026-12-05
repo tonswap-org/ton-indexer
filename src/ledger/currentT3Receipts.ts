@@ -79,6 +79,17 @@ export type CurrentT3ReceiptResult = {
     status: 'unavailable';
     reason: string;
 };
+/** T3HubConfig is immutable except its write-once activity relay (`activity`, set by governance T3GV action 5 after
+ * deployment, because FeeRouter's StateInit names the hub). Hub history before that binding therefore carries the same
+ * config with no relay; from the binding on, exactly the current config. Returns whether the history is now bound. */
+export function currentT3HistoricalConfig(state: { configHash: string; immutableConfigHash: string; activity: string | null },
+    current: { immutableConfigHash: string; activity: string | null }, configHash: string, bound: boolean): boolean {
+    if (state.configHash === configHash)
+        return true;
+    if (!bound && state.activity === null && current.activity !== null && state.immutableConfigHash === current.immutableConfigHash)
+        return false;
+    throw Error('historical_config_mismatch');
+}
 /** Original physical history is required. Missing external hints are recoverable
  * only when the retained records still reproduce every authenticated tree root.
  * These are current membership witnesses, never balance or payment evidence. */
@@ -107,7 +118,7 @@ export async function reconstructCurrentT3Receipts(input: {
         if (current.configHash !== binding.configHash)
             throw Error('current_config_mismatch');
         const records = Array.from({ length: 4 }, () => new Map<bigint, Cell>()), trees = Array.from({ length: 4 }, () => new SparseT3Tree());
-        let previousSeqno = 0, finalDataHash: string | null = null;
+        let previousSeqno = 0, finalDataHash: string | null = null, bound = false;
         for (let i = 0; i < nodes.length; i++) {
             await cooperate(i, input.signal);
             const n = nodes[i];
@@ -125,8 +136,7 @@ export async function reconstructCurrentT3Receipts(input: {
             previousSeqno = after.seqno;
             const state = readCurrentT3Hub(after.state.dataBoc!);
             finalDataHash = state.dataHash;
-            if (state.configHash !== binding.configHash)
-                throw Error('historical_config_mismatch');
+            bound = currentT3HistoricalConfig(state, current, binding.configHash, bound);
             const logs = n.raw.outMessages.map(t3ReceiptLog).filter((r): r is NonNullable<typeof r> => !!r);
             if (logs.length) {
                 const boundary = await currentT3HubBoundary({ stateAt: input.stateAt } as ProjectionInput, n, binding);
