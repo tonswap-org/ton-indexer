@@ -57,7 +57,8 @@ function optionsCapture(name: string) {
     shoutHash: 'ShoutOption', outperfHash: 'OutperformanceOption', t3MasterHash: 'T3Hub', t3WalletHash: 'T3Wallet' }))
     assert.equal(c.binding.options[key], snapshot.manifest.targets[role].codeHash);
   assert.equal(c.binding.proofCodeHash, snapshot.manifest.targets.T3RecoveryProof.codeHash);
-  for (const key of ['factory', 'vault', 'manager', 'governance', 'feeSink', 'treasury', 't3Root'])
+  // The capture's release is transaction-driven, so its binding names the factory's activity relay.
+  for (const key of ['factory', 'vault', 'manager', 'governance', 'feeSink', 'treasury', 't3Root', 'activityRelay'])
     c.binding.options[key] = Address.parse(c.binding.options[key]);
   return c;
 }

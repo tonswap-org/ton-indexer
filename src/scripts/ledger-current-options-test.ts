@@ -44,7 +44,8 @@ async function main() {
         for (const [key, role] of Object.entries(roles))
             assert.equal(c.binding.options[key], snapshot.manifest.targets[role].codeHash);
         assert.equal(c.binding.proofCodeHash, snapshot.manifest.targets.T3RecoveryProof.codeHash);
-        for (const k of ['factory', 'vault', 'manager', 'governance', 'feeSink', 'treasury', 't3Root'])
+        // The capture's release is transaction-driven, so its binding names the factory's activity relay.
+        for (const k of ['factory', 'vault', 'manager', 'governance', 'feeSink', 'treasury', 't3Root', 'activityRelay'])
             c.binding.options[k] = Address.parse(c.binding.options[k]);
         const op = select(c);
         assert(op, `${f.file}: original owner request must be independently discovered`);
