@@ -1,7 +1,7 @@
 /** Original sandbox facts; the source/getter adapter does not claim consensus. */
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { Cell } from '@ton/core';
 import { hashReleaseManifest } from '../config/runtimeManifest';
@@ -16,10 +16,12 @@ async function main() {
   const path = process.argv[2], output = process.argv[3], selected = process.argv[4]?.split(',').map(Number); assert(path && isAbsolute(path));
   if (selected) assert(selected.length > 0 && selected.every(n => Number.isSafeInteger(n) && n >= 0));
   const bytes = readFileSync(path), capture = JSON.parse(bytes.toString());
-  for (const artifact of Object.values(capture.artifacts) as any[]) {
-    const original = readFileSync(artifact.file); assert.equal(sha(original), artifact.bocSha256);
-    assert.equal(Cell.fromBoc(original)[0].hash().toString('hex'), artifact.codeHash);
-  }
+  // The web producer (tests/wire/nativeTwapPhysical.native.test.ts) names the contracts build it ran on.
+  const buildDir = process.env.TONSWAP_CONTRACT_BUILD_DIR; assert(buildDir && isAbsolute(buildDir), 'TONSWAP_CONTRACT_BUILD_DIR must name the capture build');
+  const build = JSON.parse(readFileSync(join(buildDir, 'manifest.json'), 'utf8'));
+  assert.equal(capture.schema, 'tonswap-order-physical-native-v2'); assert.equal(capture.buildHash, build.buildHash);
+  for (const name of ['SpotOrderFactory', 'SpotOrder', 'DlmmPool', 'T3Wallet', 'T3RecoveryProof']) assert(capture.artifacts[name], name);
+  for (const [name, artifact] of Object.entries(capture.artifacts) as [string, any][]) assert.equal(artifact.codeHash, build.targets[name]?.codeHash, name);
   const exported: unknown[] = [], originalNow = Date.now;
   try {
     for (const [index, c] of capture.cases.entries() as IterableIterator<[number, any]>) {
@@ -32,7 +34,10 @@ async function main() {
       const orderState = boundaryState(c.order, currentOrder.shardAccountBoc, 1).state;
       manifest.contracts.SpotOrderFactory = { address: c.factory, codeHash: Cell.fromBase64(factoryState.codeBoc!).hash().toString('hex') };
       manifest.templates.SpotOrder = Cell.fromBase64(orderState.codeBoc!).hash().toString('hex');
-      manifest.orderKeeper = { address: c.keeper }; manifest.manifestHash = hashReleaseManifest(manifest);
+      assert.equal(manifest.contracts.SpotOrderFactory.codeHash, capture.artifacts.SpotOrderFactory.codeHash);
+      assert.equal(manifest.templates.SpotOrder, capture.artifacts.SpotOrder.codeHash);
+      // Transaction-driven release: the case's GasVault job pokes automated orders through the factory.
+      manifest.contracts.GasVault = { ...manifest.contracts.GasVault!, address: c.gasVault }; manifest.manifestHash = hashReleaseManifest(manifest);
       const request: CurrentOrderSettlementSpotRequest = { kind: 'order-settlement', network: 'localnet', releaseId: manifest.releaseId,
         manifestHash: manifest.manifestHash, owner: c.owner, factory: c.factory, order: c.order, nonce: c.nonce,
         pool: c.pool.address, inputRoot: c.tokens[c.side].root, termsBoc: c.termsBoc,
