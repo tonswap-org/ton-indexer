@@ -114,7 +114,8 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
           type: 'object', additionalProperties: false, required: ['calls'],
           properties: { includeFundingPrices: { const: true }, calls: { type: 'array', minItems: 1, maxItems: 32, items: { oneOf: [
             { type: 'object', additionalProperties: false, required: ['kind', 'address'],
-              properties: { kind: { const: 'account' }, address: { type: 'string' } } },
+              properties: { kind: { const: 'account' }, address: { type: 'string' },
+                code: { const: 'hash', description: 'Return code_hash (lowercase hex representation hash of the code root of the same proven state) instead of code_boc.' } } },
             { type: 'object', additionalProperties: false, required: ['kind', 'address', 'method'],
               properties: { kind: { const: 'getter' }, address: { type: 'string' }, method: { type: 'string', pattern: '^[a-zA-Z0-9_]{1,64}$' },
                 stack: { type: 'array', items: { type: 'array', items: {} } } } }
@@ -139,6 +140,12 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
                 properties: { kind: { const: 'account' }, address: { type: 'string' }, balance_raw: { type: 'string', pattern: '^(0|[1-9][0-9]*)$' },
                   account_state: { type: 'string', enum: ['active', 'uninitialized', 'frozen'] },
                   code_boc: { type: ['string', 'null'] }, data_boc: { type: ['string', 'null'] },
+                  last_tx_lt: { type: ['string', 'null'] }, last_tx_hash: { type: ['string', 'null'] }, shard_block: {oneOf:[{$ref:'#/components/schemas/TonBlockId'},{type:'null'}]}, shard_utime: {type:['integer','null'],minimum:1} } },
+              { type: 'object', required: ['kind', 'address', 'balance_raw', 'account_state', 'code_hash', 'data_boc', 'last_tx_lt', 'last_tx_hash', 'shard_block', 'shard_utime'],
+                description: 'Account read with code: "hash".',
+                properties: { kind: { const: 'account' }, address: { type: 'string' }, balance_raw: { type: 'string', pattern: '^(0|[1-9][0-9]*)$' },
+                  account_state: { type: 'string', enum: ['active', 'uninitialized', 'frozen'] },
+                  code_hash: { type: ['string', 'null'], pattern: '^[0-9a-f]{64}$' }, data_boc: { type: ['string', 'null'] },
                   last_tx_lt: { type: ['string', 'null'] }, last_tx_hash: { type: ['string', 'null'] }, shard_block: {oneOf:[{$ref:'#/components/schemas/TonBlockId'},{type:'null'}]}, shard_utime: {type:['integer','null'],minimum:1} } },
               { type: 'object', required: ['kind', 'address', 'stack', 'exit_code', 'gas_used'], properties: {
                 kind: { const: 'getter' }, address: { type: 'string' }, stack: { type: 'array', items: { type: 'array', items: {} } },

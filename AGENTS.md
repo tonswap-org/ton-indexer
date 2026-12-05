@@ -77,6 +77,8 @@ schema compatibility only, never public deployment or price readiness. Current
 platform prices use only `get_pool_info` and `oracle_evidence(0)` from one native
 current-head batch. Bind exact PoolId/profile/code and all three covered TWAPs;
 retain original BOCs, require current depth/coverage flags and a 30-second head.
+The oracle served time equals the pool account's authenticated shard-block time
+at that head (never the masterchain time when the shard block is older).
 The median is whole T3 per whole token at 1e9, not an active-bin spot estimate.
 Source-qualified native snapshots use an explicitly synthetic API/network envelope
 in platform tests; they do not replace public qualification.

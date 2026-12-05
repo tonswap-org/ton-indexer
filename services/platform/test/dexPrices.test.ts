@@ -8,7 +8,7 @@ import { Address, beginCell } from '@ton/core';
 import { loadConfig } from '../src/config.js';
 import { governanceBinding } from '../src/governanceObservations.js';
 import { DexPrices, dexPoolFlags, dexTwapRatio, loadDexReleaseManifest, parseDexReleaseManifest } from '../src/dexPrices.js';
-import { ASSET, NOW, POOL, ROOT_CODE, T3, currentNativeDexManifest, dexConfig, dexFetcher, dexManifest, freshDexBody, oracleFixture, poolIdFixture, signDexManifest, type FixtureCall } from './dexFixtures.js';
+import { ASSET, NOW, POOL, POOL_CODE, ROOT_CODE, T3, currentNativeDexManifest, dexConfig, dexFetcher, dexManifest, freshDexBody, oracleFixture, poolIdFixture, signDexManifest, type FixtureCall } from './dexFixtures.js';
 
 const clock = () => new Date(NOW);
 const stack = (body: Record<string, any>, calls: FixtureCall[], method: string) => body.results[calls.findIndex(call => call.method === method)].stack;
@@ -197,6 +197,7 @@ describe('current covered DEX TWAP quote', () => {
     expect(init?.redirect).toBe('error');
     const calls = JSON.parse(String(init?.body)).calls;
     expect(calls).toHaveLength(5);
+    expect(calls.filter((call: any) => call.kind === 'account')).toEqual([T3, ASSET, POOL].map(address => ({ kind:'account', address, code:'hash' })));
     expect(calls.filter((call: any) => call.kind === 'getter')).toEqual([
       { kind:'getter', address:POOL, method:'get_pool_info', stack:[] },
       { kind:'getter', address:POOL, method:'oracle_evidence', stack:[['num','0']] },
@@ -236,8 +237,10 @@ describe('current covered DEX TWAP quote', () => {
     ['wrong result address',(b:any)=>{b.results[2].address=ASSET;},'dex_result_identity_mismatch'],
     ['missing result',(b:any)=>{b.results.pop();},'dex_result_identity_mismatch'],
     ['frozen root',(b:any)=>{b.results[1].account_state='frozen';},'dex_account_inactive'],
-    ['wrong root code',(b:any)=>{b.results[0].code_boc=beginCell().storeUint(4,8).endCell().toBoc().toString('base64');},'dex_code_hash_mismatch'],
-    ['wrong pool code',(b:any)=>{b.results[2].code_boc=ROOT_CODE.toBoc().toString('base64');},'dex_code_hash_mismatch'],
+    ['wrong root code',(b:any)=>{b.results[0].code_hash=beginCell().storeUint(4,8).endCell().hash().toString('hex');},'dex_code_hash_mismatch'],
+    ['wrong pool code',(b:any)=>{b.results[2].code_hash=ROOT_CODE.hash().toString('hex');},'dex_code_hash_mismatch'],
+    ['uppercase code hash',(b:any)=>{b.results[2].code_hash=POOL_CODE.hash().toString('hex').toUpperCase();},'dex_code_hash_mismatch'],
+    ['code BOC instead of hash',(b:any)=>{b.results[0].code_boc=ROOT_CODE.toBoc().toString('base64');delete b.results[0].code_hash;},'dex_code_hash_mismatch'],
     ['retired http source',(b:any)=>{b.readContext.source='http4';},'dex_invalid_read_context'],
     ['bad block hash',(b:any)=>{b.readContext.head.rootHashHex='invalid';},'dex_invalid_read_context'],
     ['old query',(b:any)=>{b.readContext.queriedAt-=31000;},'dex_stale_state'],
@@ -275,6 +278,25 @@ describe('current covered DEX TWAP quote', () => {
   });
   it('binds oracle served time to the exact head',async()=>{
     const response=await mutate((b,c)=>replaceOracle(b,c,{servedAt:1n,at:1n}));expect(response.quotes[0]!.issues).toEqual(['dex_oracle_head_mismatch']);
+  });
+  // The getter runs on the pool's shard state: on testnet that block is often one or two seconds older than the head.
+  const poolIndex=(c:FixtureCall[])=>c.findIndex(call=>call.kind==='account'&&call.address===POOL);
+  it('binds oracle served time to the pool shard block of that head',async()=>{
+    const head=Math.floor(NOW.getTime()/1000)-1, shard=head-2;
+    const response=await mutate((b,c)=>{b.results[poolIndex(c)].shard_utime=shard;replaceOracle(b,c,{servedAt:BigInt(shard),at:BigInt(shard)});});
+    expect(response.quotes[0]).toMatchObject({status:'available',price:'1',observedAt:new Date(head*1000).toISOString(),
+      evidence:{head:{utime:head},poolShard:{utime:shard,block:{workchain:0,seqno:100_000_000}}}});
+    const masterTime=await mutate((b,c)=>{b.results[poolIndex(c)].shard_utime=shard;});
+    expect(masterTime.quotes[0]!.issues).toEqual(['dex_oracle_head_mismatch']);
+  });
+  it.each([
+    ['missing pool shard time',(b:any,c:FixtureCall[])=>{delete b.results[poolIndex(c)].shard_utime;},'dex_invalid_read_context'],
+    ['missing pool shard block',(b:any,c:FixtureCall[])=>{b.results[poolIndex(c)].shard_block=null;},'dex_invalid_read_context'],
+    ['masterchain pool shard',(b:any,c:FixtureCall[])=>{b.results[poolIndex(c)].shard_block.workchain=-1;},'dex_invalid_read_context'],
+    ['pool shard after the head',(b:any,c:FixtureCall[])=>{b.results[poolIndex(c)].shard_utime=b.readContext.head.utime+1;},'dex_invalid_read_context'],
+    ['stale pool shard',(b:any,c:FixtureCall[])=>{const old=b.readContext.head.utime-40;b.results[poolIndex(c)].shard_utime=old;replaceOracle(b,c,{servedAt:BigInt(old),at:BigInt(old)});},'dex_stale_state'],
+  ])('fails closed for %s',async(_label,change,issue)=>{
+    const response=await mutate(change); expect(response.quotes[0]).toMatchObject({price:null,status:'unavailable',issues:[issue]});
   });
   it('rejects malformed current getter shapes and cells',async()=>{
     for(const change of [
