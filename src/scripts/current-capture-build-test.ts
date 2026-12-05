@@ -112,5 +112,18 @@ try {
   assert.deepEqual(Object.keys(assertCurrentCaptureTargets(withWallet(geometry(3,24)),['T3Wallet'])),['T3Wallet']);checks++;
   reject(()=>assertCurrentCaptureTargets(withWallet(geometry(2,24)),['T3Wallet']),/source closure/);
   reject(()=>assertCurrentCaptureTargets(withWallet(geometry(3,25)),['T3Wallet']),/source closure/);
+  // Another target that imports the geometry authenticates the wallet artifact it was derived from; a selection
+  // whose closures never import it (a producer's retained subset) does not need the wallet artifact at all.
+  const hubCode=beginCell().storeUint(6,8).endCell(),hubBoc=hubCode.toBoc({idx:false,crc32:false}),hubSource='tolk 1.5.0\nimport "@gen/t3_wallet_geometry";\nconst hub=1;\n';
+  file('contracts/t3/hub.tolk',hubSource);write(join(build,'T3Hub.boc'),hubBoc);
+  file('contracts/targets.ts',"export const DEPLOY_TARGETS = { Engine:'contracts/engine.tolk', JettonV21Wallet:'contracts/vendor/jetton-v2.1/JettonWallet.tolk', JettonV21Minter:'contracts/vendor/jetton-v2.1/JettonMinter.tolk' } as const; export const TEST_TARGETS={ T3Wallet:'contracts/t3/wallet.tolk', T3Hub:'contracts/t3/hub.tolk' } as const;");
+  const withHub=()=>{const s=withWallet(geometry(3,24)),m=clone(s.manifest);m.targets.T3Hub={source:'contracts/t3/hub.tolk',codeHash:hubCode.hash().toString('hex'),bocBytes:hubBoc.length,cells:1,bits:8,
+    inputs:sorted({'contracts/generated/t3_wallet_geometry.tolk':sha(geometry(3,24)),'contracts/t3/hub.tolk':sha(hubSource)})};return snapshot(m);};
+  assert.deepEqual(Object.keys(assertCurrentCaptureTargets(withHub(),['T3Hub'])),['T3Hub']);checks++;
+  write(join(build,'T3Wallet.boc'),beginCell().storeUint(4,8).endCell().toBoc({idx:false,crc32:false}));
+  reject(()=>assertCurrentCaptureTargets(withHub(),['T3Hub']),/T3Wallet: artifact/);
+  unlinkSync(join(build,'T3Wallet.boc'));
+  reject(()=>assertCurrentCaptureTargets(withHub(),['T3Hub']),/ENOENT/);
+  assert.deepEqual(Object.keys(assertCurrentCaptureTargets(withHub(),['Engine'])),['Engine']);checks++;
   console.log(`Current 1.5 capture verifier: ${checks} virtual opcode/vendor closure, original manifest, artifact and adversarial checks passed; synthetic verifier test only`);
 } finally {rmSync(root,{recursive:true,force:true});}
