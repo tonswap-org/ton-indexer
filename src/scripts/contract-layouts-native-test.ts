@@ -143,7 +143,7 @@ async function produce(): Promise<Fixture> {
 
 const policyText = (p: { factory: string; shoutHash: bigint; shoutDepth: number; outperfHash: bigint; outperfDepth: number } | null) =>
   p && { factory: p.factory, shoutHash: p.shoutHash.toString(), shoutDepth: p.shoutDepth, outperfHash: p.outperfHash.toString(), outperfDepth: p.outperfDepth };
-const rejects = (decode: () => unknown, why: string) => assert.throws(decode, undefined, why);
+const rejects = (decode: () => unknown, why: string) => assert.throws(decode, Error, why);
 
 function check(f: Fixture) {
   assert.equal(f.schema, 'tonswap-contract-layouts-native-v1');
