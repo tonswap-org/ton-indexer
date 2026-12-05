@@ -57,8 +57,13 @@ export type CurrentCaptureSnapshot = {
   manifest: CurrentCaptureManifest; bytes: Buffer; sha256: string; registryBytes: Buffer;
   nativeRoot: string; artifactRoot: string;
 };
+/** The toolchain of the current capture build's producers: contracts tests/helpers/captureRun.ts records it in each
+ * receipt (`runtime`) and binding (`tolkVersion`, `sandboxVersion`). A retained corpus kept on its own older build
+ * states the toolchain that produced it instead; either way the check is exact. */
+export type CaptureRuntime = { node: string; tolk: string; sandbox: string };
+export const CURRENT_CAPTURE_RUNTIME: CaptureRuntime = { node: 'v22.23.3', tolk: '1.5.0', sandbox: '0.42.0' };
 export type CurrentCaptureBinding = {
-  schema: 'tonswap-capture-build-v1'; producer: string; suite: string; tolkVersion: '1.5.0'; sandboxVersion: '0.42.0';
+  schema: 'tonswap-capture-build-v1'; producer: string; suite: string; tolkVersion: string; sandboxVersion: string;
   manifestSha256: string; buildHash: string; targets: Record<string, CaptureBoundTarget>;
   captures: Record<string, { executed: string[]; embedded: string[]; unbuiltCode: string[] }>;
 };
@@ -199,10 +204,11 @@ export function assertCurrentCaptureTargets(snapshot: CurrentCaptureSnapshot, ro
   return Object.fromEntries(roles.map(role=>[role,snapshot.manifest.targets[role]]));
 }
 const authenticated = new WeakMap<CurrentCaptureBinding,{snapshot:CurrentCaptureSnapshot; bytes:string}>();
-export function assertCurrentCaptureBinding(value:unknown,snapshot:CurrentCaptureSnapshot,expected:{producer:string;suite:string;bindingSha256:string}):CurrentCaptureBinding {
+export function assertCurrentCaptureBinding(value:unknown,snapshot:CurrentCaptureSnapshot,expected:{producer:string;suite:string;bindingSha256:string;runtime?:CaptureRuntime}):CurrentCaptureBinding {
+  const runtime=expected.runtime??CURRENT_CAPTURE_RUNTIME;
   exact(value,['schema','producer','suite','tolkVersion','sandboxVersion','manifestSha256','buildHash','targets','captures'],'Current capture binding');
   assert.equal(currentCaptureSha256(JSON.stringify(value,null,2)+'\n'),expected.bindingSha256,'Current capture differs from reviewed binding bytes');
-  assert(value.schema==='tonswap-capture-build-v1'&&value.producer===expected.producer&&value.suite===expected.suite&&value.tolkVersion==='1.5.0'&&value.sandboxVersion==='0.42.0','Current capture producer/toolchain differs');
+  assert(value.schema==='tonswap-capture-build-v1'&&value.producer===expected.producer&&value.suite===expected.suite&&value.tolkVersion===runtime.tolk&&value.sandboxVersion===runtime.sandbox,'Current capture producer/toolchain differs');
   assert.equal(value.manifestSha256,snapshot.sha256,'Current capture requires its original producer manifest');assert.equal(value.buildHash,snapshot.manifest.buildHash,'Current capture buildHash differs');
   assert(object(value.targets)&&object(value.captures)&&Object.keys(value.captures).length>0,'Current capture maps are absent');
   const covered=new Set<string>(), permitted=new Set([CAPTURE_SANDBOX_TREASURY_HASH,...Object.values(snapshot.manifest.vendor).map(v=>v.cellHash)]);
@@ -233,7 +239,7 @@ export function assertCurrentCaptureCode(role:string,boc:string|Buffer|Cell,bind
  * receipt records neither. Business state and physical cash proofs remain separate. */
 export function assertCurrentCaptureProducer(snapshot: CurrentCaptureSnapshot, options: {
   directory: string; log: Buffer; producer: string; suite: string; tests: number;
-  receiptSha256: string; bindingSha256: string;
+  receiptSha256: string; bindingSha256: string; runtime?: CaptureRuntime;
 }) {
   const directory=resolve(options.directory),receiptBytes=physical(directory,'producer-receipt.json'),bindingBytes=physical(directory,'build-binding.json');
   assert.equal(currentCaptureSha256(receiptBytes),options.receiptSha256,'Current producer receipt differs from reviewed bytes');
@@ -242,7 +248,8 @@ export function assertCurrentCaptureProducer(snapshot: CurrentCaptureSnapshot, o
   exact(receipt,['schema','producer','suite','tests','captureDirectory','exitCode','runtime','logSha256','build','compiled','artifacts'],'Current producer receipt');
   assert(receipt.schema==='tonswap-capture-producer-v1'&&receipt.producer===options.producer&&receipt.suite===options.suite&&receipt.tests===options.tests&&receipt.exitCode===0,'Current producer identity/completion differs');
   assert(typeof receipt.captureDirectory==='string'&&receipt.captureDirectory.startsWith('/'),'Current producer original directory is absent');
-  assert.deepEqual(receipt.runtime,{node:'v22.23.3',tolk:'1.5.0',sandbox:'0.42.0'},'Current producer runtime differs');
+  const runtime=options.runtime??CURRENT_CAPTURE_RUNTIME;
+  assert.deepEqual(receipt.runtime,{node:runtime.node,tolk:runtime.tolk,sandbox:runtime.sandbox},'Current producer runtime differs');
   assert.equal(receipt.logSha256,currentCaptureSha256(options.log),'Current producer log differs');
   const log=options.log.toString('utf8'),lines=log.split(/\r?\n/),escape=(s:string)=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
   assert.doesNotMatch(log,/^(?:FAIL\s|(?:Test Suites|Tests):.*(?:failed|skipped|pending|todo))/mi,'Current producer did not fully pass');

@@ -38,8 +38,10 @@ export function currentT3Fixture(name = 'case-01.json', directory = 'hub') {
     const snapshot = readCurrentCaptureManifest({ nativeRoot: join(closure, 'source'),
         manifestPath: join(closure, 'manifest.json'), artifactRoot: join(closure, 'artifacts'),
         expectedManifestSha256: '366e72a3593a321128bb6744018e51599980c9d7f40af9c063417f23d1320a4b' });
+    // current-t3 stays on its own build (366e72a3…) and the toolchain that produced it: its recovery producer,
+    // contracts tests/system/T3RecoveryCapture.spec.ts, is not in the candidate contracts, so it cannot be re-produced.
     const { binding } = assertCurrentCaptureProducer(snapshot, {
-        ...producers[directory], directory: root, log: bytes('producer.log'),
+        ...producers[directory], directory: root, log: bytes('producer.log'), runtime: { node: 'v22.23.3', tolk: '1.5.0', sandbox: '0.42.0' },
     });
     assert(Object.hasOwn(binding.captures, name), 'T3 case must belong to the authenticated original producer');
     const captured = JSON.parse(bytes(name).toString()), states = new Map<string, LedgerStateSnapshot>(), ambiguousStates = new Set<string>(), afterStates = new Set<string>();

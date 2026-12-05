@@ -58,6 +58,11 @@ try {
   reject(()=>assertCurrentCaptureCode('Engine',code.Engine,clone(binding)),/authenticated/);
   reject(()=>assertCurrentCaptureCode('Engine',code.JettonV21Wallet,authorized),/executable code/);
   authorized.targets.Engine.inputsSha256='0'.repeat(64);reject(()=>assertCurrentCaptureCode('Engine',code.Engine,authorized),/authenticated/);
+  // A retained corpus on its own older build passes only under the exact toolchain its loader states.
+  const older={node:'v22.0.0',tolk:'1.5.0',sandbox:'0.40.0'},retained=clone(binding);retained.sandboxVersion=older.sandbox;
+  const verifyAt=(b:any,runtime?:typeof older)=>assertCurrentCaptureBinding(b,valid,{producer:'fixture',suite:'tests/Fixture.spec.ts',bindingSha256:sha(JSON.stringify(b,null,2)+'\n'),runtime});
+  reject(()=>verifyAt(retained),/toolchain/);reject(()=>verifyAt(clone(binding),older),/toolchain/);
+  assert.equal(verifyAt(retained,older).sandboxVersion,older.sandbox);checks++;
   reject(()=>readCurrentCaptureManifest({nativeRoot:native,manifestPath:join(root,'manifest.json'),artifactRoot:build,expectedManifestSha256:'0'.repeat(64)}),/retained digest/);
   const badBinding=(change:(b:any)=>void,pattern:RegExp)=>{const b=clone(binding);change(b);reject(()=>verify(b),pattern);};
   badBinding(b=>b.manifestSha256='0'.repeat(64),/original producer manifest/);badBinding(b=>b.tolkVersion='1.4.2',/toolchain/);
@@ -93,7 +98,7 @@ try {
   assert.equal(producer().receipt.captureDirectory,receipt.captureDirectory);checks++;
   const badReceipt=(change:(r:any)=>void,pattern:RegExp)=>{const r=clone(receipt);change(r);reject(()=>producer(r),pattern);};
   badReceipt(r=>r.exitCode=1,/completion/);badReceipt(r=>r.tests=2,/completion/);
-  badReceipt(r=>r.runtime.tolk='1.4.2',/runtime/);badReceipt(r=>r.build.manifestSha256='0'.repeat(64),/build binding/);
+  badReceipt(r=>r.runtime.tolk='1.4.2',/runtime/);badReceipt(r=>r.runtime.sandbox='0.40.0',/runtime/);badReceipt(r=>r.build.manifestSha256='0'.repeat(64),/build binding/);
   badReceipt(r=>delete r.artifacts['case-01.json'],/capture is absent/);badReceipt(r=>delete r.compiled.Engine,/compiled target coverage/);
   badReceipt(r=>r.compiled.Engine.bocSha256='0'.repeat(64),/compiled receipt identity/);
   for(const malformed of [log.toString().replace('1 passed, 1 total','1 failed, 1 total'),log.toString().replace('Tests: 1 passed, 1 total\n',''),log.toString()+'Tests: 1 passed, 1 total\n',log.toString().replace('Time: 1.25 s','Time: incomplete')]) {
