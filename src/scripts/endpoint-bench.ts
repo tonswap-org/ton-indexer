@@ -8,6 +8,7 @@
  *   - lite queries and serial lite round trips (cold: new process head; warm: head reused),
  *   - CPU per request (process.cpuUsage, median), replayed wall time (median),
  *   - response bytes and an output digest (equal digests mean equal answers across checkouts).
+ * Scenarios: readFresh swap and DEX price batches, balances, account state, a getter, wallet history, candles.
  *
  *   record: tsx src/scripts/endpoint-bench.ts record --manifest <release manifest JSON> \
  *             --peers <absolute lite pool file> --out <answers JSON> [--owner <address>]
@@ -74,6 +75,10 @@ function scenarios(recording: Pick<Recording, 'bin' | 'owner' | 'tokens' | 'mark
     [`balances (${recording.tokens.length} tokens)`]: (s: Services) => s.balances.read(recording.owner),
     'state (pool account)': (s: Services) => s.service.getState(usdt.pool),
     'runGetMethod get_pool_info': (s: Services) => s.service.runGetMethod(usdt.pool, 'get_pool_info', []),
+    // Wallet history and candles sync the account's recent transactions into the store, then answer from it.
+    'wallet history page 1 (pool)': (s: Services) => s.service.getTransactions(usdt.pool, 1),
+    'candles 1h x168 (pool)': (s: Services) => s.service.getMarketCandles(`spot:${usdt.symbol}-T3`, usdt.pool,
+      { assetSymbol: usdt.symbol, quoteSymbol: 'T3', interval: '1h', limit: 168 }),
   } as Record<string, (s: Services) => Promise<unknown>>;
 }
 type Services = ReturnType<typeof services>;
@@ -167,8 +172,8 @@ async function replay() {
           if (iteration >= 2) samples[phase].push({ ...ReplayEngine.run, cpu: (used.user + used.system) / 1_000, wall });
           const body = JSON.stringify(result, (_key, value) => typeof value === 'bigint' ? value.toString() : value);
           bytes = Buffer.byteLength(body);
-          // The request time is the only field that differs between equal answers.
-          digest = createHash('sha256').update(JSON.stringify(result, (key, value) => key === 'queriedAt' ? undefined
+          // Request and sync times are the only fields that differ between equal answers.
+          digest = createHash('sha256').update(JSON.stringify(result, (key, value) => ['queriedAt', 'synced_at'].includes(key) ? undefined
             : typeof value === 'bigint' ? value.toString() : value)).digest('hex').slice(0, 16);
         }
       } finally { await live.source.close(); }
