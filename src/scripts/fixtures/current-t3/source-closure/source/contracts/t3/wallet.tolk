@@ -14,6 +14,8 @@ import "../shared/utils/rich_bounce";
 import "../shared/jetton/tep74_codec";
 import "../generated/op/t3";
 
+// Exact geometry of this wallet's compiled code, including the code wrapper.
+import "@gen/t3_wallet_geometry";
 fun T3WalletState.check(self,record: WalletRecord): WalletAttempt {
     val a = record.attempt.load();
     assert (!record.cancelled && a.id < self.nextId && a.terms.load().owner == self.config.load().owner) throw 844;
@@ -23,37 +25,40 @@ fun t3_wallet_destination(attempt: Cell<WalletAttempt>, cfg: WalletConfig): addr
     val terms = attempt.load().terms.load();
     return terms.burn ? cfg.master : t3_wallet_init(terms.recipient,cfg.master,cfg.proofCodeHash,contract.getCode()).calculateAddress();
 }
-fun t3_wallet_dispatch_value(attempt: Cell<WalletAttempt>,cfg: WalletConfig,coldRent: coins): coins {
+@inline_ref
+fun t3_wallet_dispatch_plan(attempt: Cell<WalletAttempt>,cfg: WalletConfig,coldRent: coins): (OutMessage, coins) {
     val terms = attempt.load().terms.load();
     val body = t3_wallet_attempt_body(attempt);
+    var value: coins; var msg: OutMessage;
     if (terms.burn) {
         // Redeem callers additionally fund the hub's exact payout quote.
-        val value = calculateGasFee(0,T3_WALLET_GAS) + t3_wallet_bounce_value() + t3_wallet_excess_fee(terms.details.load().queryId,terms.details.load().response) + 1;
-        return value + 2 * createMessage({ bounce: BounceMode.RichBounce,dest: cfg.master,value,body: body })
-            .estimateFeeWithoutSending(SEND_MODE_REGULAR);
-    }
-    val value = t3_wallet_receive_value(terms,coldRent);
-    return value + 2 * createMessage({ bounce: BounceMode.RichBounce,
-        dest: t3_wallet_init(terms.recipient,cfg.master,cfg.proofCodeHash,contract.getCode()),value,body: body })
-        .estimateFeeWithoutSending(SEND_MODE_REGULAR);
-}
-fun T3WalletState.dispatch(self,attempt: Cell<WalletAttempt>,incoming: coins,gasBudget: int) {
-    val cfg = self.config.load(); val terms = attempt.load().terms.load();
-    val (cells,bits) = t3_wallet_code_size(contract.getCode());
-    val topup = t3_wallet_reserve(incoming,t3_wallet_state_rent_for_size(self,cells,bits,false));
-    assert (incoming >= topup + calculateGasFee(0,gasBudget) + t3_wallet_dispatch_value(attempt,cfg,t3_wallet_rent_for_size(cells,bits))) throw 848;
-    contract.setData(self.toCell());
-    val body = t3_wallet_attempt_body(attempt);
-    if (terms.burn) {
-        createMessage({ bounce: BounceMode.RichBounce,dest: cfg.master,value: 0,body: body })
-            .send(SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
+        val details = terms.details.load();
+        value = calculateGasFee(0,T3_WALLET_GAS) + t3_wallet_bounce_value() + t3_wallet_excess_fee(details.queryId,details.response) + 1;
+        msg = createMessage({ bounce: BounceMode.RichBounce,dest: cfg.master,value,body });
+        return (msg, value + 2 * msg.estimateFeeWithoutSending(SEND_MODE_REGULAR));
     } else {
-        createMessage({ bounce: BounceMode.RichBounce,dest: t3_wallet_init(terms.recipient,cfg.master,cfg.proofCodeHash,contract.getCode()),value: 0,body: body })
-            .send(SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
+        value = t3_wallet_receive_value(terms,coldRent);
+        val dest = t3_wallet_init(terms.recipient,cfg.master,cfg.proofCodeHash,contract.getCode());
+        msg = createMessage({ bounce: BounceMode.RichBounce,dest,value,body });
+        // Forward prices exclude the message root. The immutable code, four
+        // cold StateInit/data cells and payload graph cover every referenced cell.
+        // Counting shared or inlined cells twice only increases this quote.
+        val (bodyCells,bodyBits,_) = body.calculateSizeStrict(65536);
+        val fwd = calculateForwardFee(0,T3_SELF_CODE_BITS + 2069 + bodyBits,T3_SELF_CODE_CELLS + 3 + bodyCells);
+        return (msg, value + 2 * fwd);
     }
 }
+@inline_ref
+fun T3WalletState.dispatch(self,attempt: Cell<WalletAttempt>,incoming: coins,gasBudget: int) {
+    val topup = t3_wallet_reserve(incoming,t3_wallet_state_rent_for_size(self,T3_SELF_CODE_CELLS,T3_SELF_CODE_BITS,false));
+    val (message,required) = t3_wallet_dispatch_plan(attempt,self.config.load(),t3_wallet_rent_for_size(T3_SELF_CODE_CELLS,T3_SELF_CODE_BITS));
+    assert (incoming >= topup + calculateGasFee(0,gasBudget) + required) throw 848;
+    contract.setData(self.toCell());
+    message.send(SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
+}
+@inline_ref
 fun t3_wallet_recovery_funding(incoming: coins,st: T3WalletState,queryId: uint64,response: address?,gasBudget: int) {
-    val topup = t3_wallet_reserve(incoming,t3_wallet_state_rent(st,contract.getCode(),false));
+    val topup = t3_wallet_reserve(incoming,t3_wallet_state_rent_for_size(st,T3_SELF_CODE_CELLS,T3_SELF_CODE_BITS,false));
     assert (incoming >= topup + calculateGasFee(0,gasBudget) + t3_wallet_excess_fee(queryId,response) + 1) throw 848;
 }
 fun t3_wallet_auth_failure(sender: address,cfg: WalletConfig,proofConfig: Cell<ProofConfig>,proofCode: cell,attempt: Cell<WalletAttempt>) {
@@ -117,7 +122,7 @@ fun onInternalMessage(in: InMessage) {
         if (terms.owner != cfg.owner && d.forwardValue > 0 && jetton_protected_payload(d.forwardPayload)) {
             st.protectedCredits += terms.amount;
         }
-        val topup = t3_wallet_reserve(in.valueCoins,t3_wallet_state_rent(st,contract.getCode(),false));
+        val topup = t3_wallet_reserve(in.valueCoins,t3_wallet_state_rent_for_size(st,T3_SELF_CODE_CELLS,T3_SELF_CODE_BITS,false));
         val receiveGas = t3_wallet_receive_gas(d); setGasLimit(receiveGas);
         var needed = calculateGasFee(0,receiveGas) + topup + t3_wallet_excess_fee(d.queryId,d.response) + 1;
         if (d.forwardValue > 0) {
@@ -200,7 +205,7 @@ get fun recovery_state(): (uint65,uint256,uint64,uint256) {
 }
 get fun recovery_value(): coins {
     val cfg = T3WalletState.fromCell(contract.getData()).config.load();
-    return t3_wallet_state_rent(T3WalletState.fromCell(contract.getData()),contract.getCode(),true) + calculateGasFee(0,T3_WALLET_GAS)
+    return t3_wallet_state_rent_for_size(T3WalletState.fromCell(contract.getData()),T3_SELF_CODE_CELLS,T3_SELF_CODE_BITS,true) + calculateGasFee(0,T3_WALLET_GAS)
         + t3_wallet_excess_fee(0,cfg.owner) + 1;
 }
 get fun accepted_transfers(): uint256 { return T3WalletState.fromCell(contract.getData()).acceptedTransfers; }
@@ -214,9 +219,9 @@ get fun outgoing_value(attempt: Cell<WalletAttempt>): coins {
         d.forwardPayload = beginCell().storeBool(true).storeRef(JettonSnapshotCredit { protectedCredits: st.protectedCredits,acceptedTransfers:st.acceptedTransfers }.toCell()).endCell();
         terms.details = d.toCell(); a.terms = terms.toCell();
     }
-    val (cells,bits) = t3_wallet_code_size(contract.getCode());
-    return t3_wallet_state_rent_for_size(st,cells,bits,true) + calculateGasFee(0,a.attempt == 0 ? t3_wallet_command_gas(d) : T3_WALLET_GAS)
-        + t3_wallet_dispatch_value(a.toCell(),cfg,t3_wallet_rent_for_size(cells,bits));
+    val (cells,bits) = (T3_SELF_CODE_CELLS,T3_SELF_CODE_BITS);
+    val (_, required) = t3_wallet_dispatch_plan(a.toCell(),cfg,t3_wallet_rent_for_size(cells,bits));
+    return t3_wallet_state_rent_for_size(st,cells,bits,true) + calculateGasFee(0,a.attempt == 0 ? t3_wallet_command_gas(d) : T3_WALLET_GAS) + required;
 }
 get fun mint_value(queryId: uint64,response: address?): coins {
     val cfg = T3WalletState.fromCell(contract.getData()).config.load();

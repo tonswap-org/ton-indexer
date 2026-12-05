@@ -10,6 +10,7 @@ import "../generated/op/t3";
 import "hub_types";
 import "wallet_budget";
 import "@stdlib/gas-payments";
+import "../shared/platform_activity";
 
 const T3_HUB_GAS = 350000;
 const T3_HUB_ADMIN_GAS = 60000;
@@ -18,13 +19,11 @@ const T3_HUB_RENT_SECONDS = 157680000;
 
 fun T3ReceiptTree.verify(self,w:T3HubWitness) {
     val key=w.record.load().key;assert(self.initialized && key<=self.lastKey) throw 1001;
-    var hash=t3_receipt_leaf(w.record);var step=w.path;var level=0;
+    val tag=t3_receipt_pair_tag();var hash=t3_receipt_leaf(w.record);var step=w.path;var level=0;var cursor=key;
     repeat(64){
-        var (s,exotic)=step.beginParseSpecial();assert(!exotic && s.remainingBitsCount()==257) throw 884;
-        val sibling=s.loadUint(256);val tail=s.loadMaybeRef();s.assertEnd();
-        assert((tail==null)==(level==63)) throw 884;
-        hash=((key>>level)&1)==0?t3_receipt_pair(hash,sibling):t3_receipt_pair(sibling,hash);
-        level+=1;if(tail!=null){step=tail!;}
+        val (sibling,tail)=t3_receipt_proof_step(step,level==63);
+        hash=(cursor&1)==0?t3_receipt_pair(tag,hash,sibling):t3_receipt_pair(tag,sibling,hash);
+        cursor>>=1;level+=1;if(tail!=null){step=tail!;}
     }
     assert(hash==self.root) throw 885;
 }
@@ -58,7 +57,8 @@ fun t3_hub_read_intent(payload:cell,burn:bool): T3HubIntent? {
 fun T3HubState.quote(self,intent:T3HubIntent,slot:int,amount:coins,staged:coins): T3MathQuote {
     val e=self.economy.load();val ledger=self.ledger.load();val st=self.math();
     if(!ledger.coreReady() || !ledger.canPay(intent.recipient)) {return t3_math_refuse(st,T3_MATH_REQUEST,0);}
-    if(intent.kind!=T3_MATH_PROPORTIONAL && (e.withdrawalsOnly || e.frozen!=0)){
+    // Supply exists only after a bound mint, so every redemption also reaches the relay.
+    if(intent.kind!=T3_MATH_PROPORTIONAL && (e.withdrawalsOnly || e.frozen!=0 || self.config.load().activity==null)){
         return t3_math_refuse(st,T3_MATH_REQUEST,0);
     }
     if((intent.kind==T3_MATH_MINT || intent.kind==T3_MATH_PAIR || intent.kind==T3_MATH_SWAP)
@@ -121,6 +121,9 @@ fun T3HubState.send_payout(self,p:T3HubPayout,domain:int,slot:int,key:uint64,onl
         ledger.sendTransfer(i as uint8,t3_hub_transfer(p,domain,slot,key,i),ledger.legValue(i as uint8,0,166,2,T3_HUB_BOUNCE_GAS),
             SEND_MODE_PAY_FEES_SEPARATELY|SEND_MODE_BOUNCE_ON_ACTION_FAIL);
     }i+=1;}
+}
+fun T3HubState.notify(self,refundTo:address) {
+    val relay=self.config.load().activity!;pool_send_activity(relay,activity_refund(refundTo,relay));
 }
 fun t3_hub_return(queryId:uint64,to:address?) {
     if(to!=null){createMessage({bounce:BounceMode.NoBounce,dest:to!,value:0,body:t3_wallet_excess_body(queryId)})

@@ -5,12 +5,24 @@ import "wallet_types";
 
 fun emptyHash(): int { return beginCell().storeUint(0,8).endCell().hash(); }
 fun pair(a: int,b: int,kind: int): int { return beginCell().storeUint(kind,8).storeUint(a,256).storeUint(b,256).endCell().hash(); }
+// Both padded branches use the same node tag at every remaining level.
+fun wallet_padded_root(hash: int, zero: int, levels: int, kind: int): int {
+    val prefix = beginCell().storeUint(kind,8);
+    var h = hash; var z = zero;
+    repeat (levels) {
+        var left = prefix; var right = prefix;
+        h = left.storeUint(h,256).storeUint(z,256).hash();
+        z = right.storeUint(z,256).storeUint(z,256).hash();
+    }
+    return h;
+}
 fun leaf(c: cell,kind: int): int { return beginCell().storeUint(kind,8).storeRef(c).endCell().hash(); }
 fun step(proof: cell,last: bool): (int,cell?) {
     var (s,exotic) = proof.beginParseSpecial(); assert (!exotic && s.remainingBitsCount() == 257) throw 841;
     val sibling = s.loadUint(256); val tail = s.loadMaybeRef(); s.assertEnd(); assert ((tail == null) == last) throw 841;
     return (sibling,tail);
 }
+@inline_ref
 fun T3WalletState.replace(mutate self,key: int,oldHash: int,newHash: int,proof: cell) {
     var difference = key ^ self.nextId; var frontierLevel = -1;
     while (difference != 0) { frontierLevel += 1; difference >>= 1; }
@@ -38,10 +50,11 @@ fun T3WalletState.append(mutate self,record: cell) {
     // Above the highest set bit, no frontier lookup or cursor branch remains.
     if (level < 64) {
         if (!stored) { self.frontier.set(level as uint8,hash as uint256); }
-        repeat (64 - level) { hash = pair(hash,zero,4); zero = pair(zero,zero,4); }
+        hash = wallet_padded_root(hash,zero,64 - level,4);
     }
     self.root = hash as uint256; self.nextId += 1;
 }
+@inline_ref
 fun T3WalletJournal.verify(self,index: int,evidence: cell,proof: cell) {
     assert (index < self.count) throw 843;
     var hash = leaf(evidence,1); var cursor = index; var node = proof; var level = 0;
@@ -64,7 +77,7 @@ fun T3WalletJournal.append(mutate self,evidence: cell) {
     // Above the highest set bit, no frontier lookup or cursor branch remains.
     if (level < 64) {
         if (!stored) { self.frontier.set(level as uint8,hash as uint256); }
-        repeat (64 - level) { hash = pair(hash,zero,2); zero = pair(zero,zero,2); }
+        hash = wallet_padded_root(hash,zero,64 - level,2);
     }
     self.root = hash as uint256; self.count += 1;
 }
