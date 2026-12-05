@@ -80,9 +80,12 @@ export const currentPerpsSlotCodec = { serialize() { fail('Read-only Perps slot'
   const slot = finish(s, { master: address(s), wallet: s.loadMaybeAddress(), walletGas: s.loadUint(32), walletGram: s.loadCoins(), optional: s.loadBit(), budget: decodeJettonWalletBudget(s.loadRef()) });
   validateJettonWalletProfile(slot); return slot;
 } };
+/** PxPeers.launchPools: the release spot pools whose markets are force-closed only for unpaid funding. Each member stores `true`. */
+const launchPoolFlag = { serialize: () => fail('Read-only Perps launch pools'), parse: (s: Slice) => finish(s, s.loadBit()) || fail('Invalid Perps launch pools') };
 export function decodeNativePerpsState(c: Cell) {
   const s = ordinary(c), governance = address(s), withdrawalsOnly = s.loadBit(), p = ordinary(s.loadRef()), j = ordinary(s.loadRef()), sweeps = s.loadRef(), b = ordinary(s.loadRef());
-  const peers = finish(p, { feeSink: address(p), riskVault: address(p), treasury: address(p), riskBucketId: p.loadUint(16) });
+  const peers = finish(p, { feeSink: address(p), riskVault: address(p), treasury: address(p), riskBucketId: p.loadUint(16),
+    launchPools: p.loadDict(Dictionary.Keys.Address(), launchPoolFlag) });
   const ledger = finish(j, { slots: j.loadDict(Dictionary.Keys.Uint(8), currentPerpsSlotCodec), owed: j.loadMaybeRef(), recovery: j.loadDict(Dictionary.Keys.Uint(8), Dictionary.Values.Cell()) });
   const counters = { nextNonce: b.loadUintBig(64), feeBps: b.loadUint(16), pendingCount: b.loadUint(16), settleCount: b.loadUint(16), positionCount: b.loadUint(8),
     marginLiability: b.loadCoins(), pendingDeposits: b.loadCoins(), feesAccrued: b.loadCoins(), lossPending: b.loadCoins(), collectedLossHeld: b.loadCoins(), nativeKept: b.loadCoins() };
@@ -99,6 +102,12 @@ export type PerpsBinding = {
   activityRelay?: Address;
   engine: Address; engineHash: string; governance: Address; feeSink: Address; treasury: Address; riskVault: Address;
   t3Root: Address; t3MasterHash: string; t3WalletHash: string; poolHash: string; markets: Map<number, Address>;
+  /** The release spot pools (manifest spotMarkets), which the engine's PxPeers.launchPools must equal. */
+  launchPools: readonly Address[];
+};
+export const perpsLaunchPoolsMatch = (state: NativePerpsState, binding: Pick<PerpsBinding, 'launchPools'>) => {
+  const pools = new Set(state.peers.launchPools.keys().map(pool => pool.toRawString()));
+  return pools.size === binding.launchPools.length && binding.launchPools.every(pool => pools.has(pool.toRawString()));
 };
 
 type FreshJettonSlot = {
