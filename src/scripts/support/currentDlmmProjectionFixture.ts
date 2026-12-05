@@ -60,7 +60,7 @@ export function currentDlmmProjectionFixture(c: {
     assert(active?.type === 'active' && active.state.data && active.state.code);
     assert.equal(active.state.code.hash().toString('hex'), t3.masterCodeHash);
     const state = readCurrentT3Hub(active.state.data);
-    const binding: LedgerT3RedemptionBinding = { network: 'localnet', hub, root: hub, governance: state.governance, hubCodeHash: t3.masterCodeHash, walletCodeHash: t3.walletCodeHash, proofCodeHash: c.binding.release.templates.T3RecoveryProof, configHash: state.configHash, reserveRoutes: [] };
+    const binding: LedgerT3RedemptionBinding = { network: 'localnet', hub, root: hub, governance: state.governance, hubCodeHash: t3.masterCodeHash, walletCodeHash: t3.walletCodeHash, proofCodeHash: c.binding.release.templates.T3RecoveryProof, configHash: state.configHash, immutableConfigHash: state.immutableConfigHash, activity: state.activity, reserveRoutes: [] };
     // Reserve routes are not used to prove these T3-to-T3 physical transfers. The
     // fixture deliberately admits no reserve-wallet or reserve-master decoder.
     for(const identity of p.wallets){if(!identity.address)continue;const token=identity.root===p.t3.root?p.t3:p.x;

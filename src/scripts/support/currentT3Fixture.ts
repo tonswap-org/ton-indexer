@@ -71,7 +71,7 @@ export function currentT3Fixture(name = 'case-01.json', directory = 'hub') {
     const state = readCurrentT3Hub(hubRows.at(-1)!.row.after.dataBoc), v21 = binding.targets.JettonV21Wallet?.codeHash;
     const stablecoinWallet = Cell.fromBoc(readFileSync(join(root, '../stablecoin/JettonWallet.code.boc')))[0];
     const stablecoinMaster = Cell.fromBoc(readFileSync(join(root, '../stablecoin/JettonMinter.code.boc')))[0];
-    const t3Binding: LedgerT3RedemptionBinding = { network: 'localnet', hub, root: hub, governance: state.governance, hubCodeHash, walletCodeHash: state.walletCodeHash, proofCodeHash: state.proofCodeHash, configHash: state.configHash,
+    const t3Binding: LedgerT3RedemptionBinding = { network: 'localnet', hub, root: hub, governance: state.governance, hubCodeHash, walletCodeHash: state.walletCodeHash, proofCodeHash: state.proofCodeHash, configHash: state.configHash, immutableConfigHash: state.immutableConfigHash, activity: state.activity,
         reserveRoutes: [0, 1, 2].map(slot => {
             const profile = state.slots.get(slot)!, policy = state.policies.get(slot)!;
             const walletStorage = policy.codeHash === v21 ? 'jetton-v21' : policy.codeHash === stablecoinWallet.hash().toString('hex') ? 'stablecoin' : null;

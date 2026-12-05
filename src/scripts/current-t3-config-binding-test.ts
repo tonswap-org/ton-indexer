@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { Address, beginCell, Cell } from '@ton/core';
 import { currentT3Fixture } from './support/currentT3Fixture';
 import { readCurrentT3Hub } from '../ledger/currentT3State';
-import { currentT3HistoricalConfig } from '../ledger/currentT3Receipts';
+import { currentT3HistoricalConfig } from '../ledger/currentT3Proof';
 import { runtimeAddress } from './fixtures/runtimeManifest';
 
 /** A release deploys T3Hub before FeeRouter (FeeRouter's StateInit names the hub), then governance binds the hub's
