@@ -1243,7 +1243,7 @@ const testClassifierIgnoresMalformedBodies = () => {
         source: `0:${'2'.repeat(64)}`,
         destination: validAddress,
         value: '1',
-        op: 0x53574150,
+        op: 0x4c515233, // LiqRemove, the one plain-message pool operation the classifier names
         body: 'not-valid-base64!',
       },
       outMessages: [
@@ -1257,9 +1257,9 @@ const testClassifierIgnoresMalformedBodies = () => {
     },
     loadOpcodes()
   );
-  assert.equal(indexed.kind, 'swap');
-  assert.equal(indexed.ui.kind, 'swap');
-  assert.equal(indexed.actions.length, 1);
+  assert.equal(indexed.kind, 'lp_withdraw');
+  assert.equal(indexed.ui.kind, 'lp_withdraw');
+  assert.deepEqual(indexed.actions, [{ kind: 'lp_withdraw', pool: validAddress, lpBurned: undefined, binId: undefined }]);
   assert.equal(indexed.ui.txId, '777:malformed-body');
 };
 
