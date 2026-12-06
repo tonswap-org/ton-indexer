@@ -1,7 +1,6 @@
 import { validJettonWalletProfile } from '../config/runtimeManifest';
 import type { Network } from '../models';
 import { canonicalLedgerAddress } from './normalize';
-import type { DlmmMarketBinding } from './marketTypes';
 
 export type LedgerOptionsCodeHashes = {
   factoryCodeHash: string;
@@ -72,20 +71,4 @@ export function validateT3RedemptionBinding(value: unknown, network: Network): L
     roots.add(r.root);vaults.add(r.vault);
   }
   return value as LedgerT3RedemptionBinding;
-}
-
-export function validateMarketBindings(values: unknown, network: Network): DlmmMarketBinding[] {
-  const keys = ['network', 'pool', 'poolCodeHash', 'walletCodeHash', 'tokenT', 'tokenX', 'tokenTCodeHash', 'tokenXCodeHash', 'router', 'routerCodeHash'];
-  const fail = () => Error('Market bindings must be an array of unique canonical pools with exactly network, pool, poolCodeHash, walletCodeHash, tokenT, tokenX, tokenTCodeHash, tokenXCodeHash, router and routerCodeHash; network must match this indexer.');
-  if (!Array.isArray(values) || values.length > 256) throw fail();
-  const seen = new Set<string>();
-  for (const value of values) {
-    if (!objectWithKeys(value, keys) || value.network !== network || !address(value.pool) || !address(value.tokenT) ||
-      !address(value.tokenX) || value.tokenT === value.tokenX || seen.has(value.pool) ||
-      !['poolCodeHash', 'walletCodeHash', 'tokenTCodeHash', 'tokenXCodeHash'].every(key => hash(value[key])) ||
-      (value.router === null) !== (value.routerCodeHash === null) ||
-      (value.router !== null && (!address(value.router) || !hash(value.routerCodeHash)))) throw fail();
-    seen.add(value.pool);
-  }
-  return values as DlmmMarketBinding[];
 }

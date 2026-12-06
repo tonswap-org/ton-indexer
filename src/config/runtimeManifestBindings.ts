@@ -5,7 +5,6 @@ import { currentDlmmMarketBindingsFromManifest, type CurrentDlmmMarketBinding } 
 import { currentLaunchpadBindingFromManifest, type CurrentLaunchpadBinding } from '../ledger/currentLaunchpadProof';
 import type { Network } from './index';
 import type { RuntimeReleaseManifest, JettonWalletBudget } from './runtimeManifest';
-import type { DlmmMarketBinding } from '../ledger/marketTypes';
 import type { LedgerOptionsCodeHashes, LedgerLaunchpadCodeHashes } from '../ledger/bindings';
 
 export type CurrentSpotMarketBinding = {
@@ -24,7 +23,6 @@ export type RuntimeManifestBindings = {
   currentMarketBindings: CurrentDlmmMarketBinding[];
   currentLaunchpadBinding: CurrentLaunchpadBinding;
   walletTemplateCodeHash: string | null;
-  dlmmRegistry?: string;
   optionFactory?: string;
   optionVault?: string;
   optionCodeHashes?: LedgerOptionsCodeHashes;
@@ -33,7 +31,6 @@ export type RuntimeManifestBindings = {
   t3Hub?: string;
   perpsEngine?: string;
   perpsEngineCodeHash?: string;
-  marketBindings: DlmmMarketBinding[];
 };
 
 /** Current discovery identities are not authorization for an older business-state decoder. */
@@ -60,7 +57,7 @@ export function deriveRuntimeManifestBindings(manifest: RuntimeReleaseManifest):
     currentDlmmBinding: currentDlmmBindingFromManifest(manifest),
     currentMarketBindings: currentDlmmMarketBindingsFromManifest(manifest),
     currentLaunchpadBinding: currentLaunchpadBindingFromManifest(manifest),
-    walletTemplateCodeHash: null, marketBindings: [], launchpadControllers: [],
+    walletTemplateCodeHash: null, launchpadControllers: [],
     t3Hub: contracts.T3Hub?.address,
     optionFactory: contracts.OptionFactory?.address, optionVault: contracts.OptionVault?.address,
     perpsEngine: contracts.PerpsEngine?.address, perpsEngineCodeHash: contracts.PerpsEngine?.codeHash,

@@ -1,6 +1,6 @@
-import { projectCurrentLaunchpad } from './currentLaunchpadProjection';
+import { projectCurrentLaunchpad, type CurrentLaunchpadLedgerOperation } from './currentLaunchpadProjection';
 import { projectCurrentProtocolObservations } from './currentProtocolEvents';
-import { currentDlmmMessage, projectCurrentDlmm } from './currentDlmmProjection';
+import { currentDlmmMessage, projectCurrentDlmm, type CurrentDlmmLedgerOperation } from './currentDlmmProjection';
 import { projectCurrentPerps, type CurrentPerpsLedgerOperation } from './currentPerpsProjection';
 import { CURRENT_OPTIONS_USER_OPS } from './currentOptions';
 import { projectCurrentOptions, type CurrentOptionLedgerOperation } from './currentOptionsProjection';
@@ -30,15 +30,9 @@ import {
   type OptionLedgerOperation,
 } from "./options";
 import { createHash } from "node:crypto";
-import { Cell } from "@ton/core";
 import type { RawMessage, RawTransaction } from "../data/dataSource";
 import type { Network } from "../models";
 import { classifyTransaction } from "../utils/txClassifier";
-import { createDlmmProofGraph } from "./dlmmProof";
-import { verifyDlmmSwapExecution } from "./dlmmSwapProof";
-import { verifyDlmmRoutedSwapExecution } from "./dlmmRoutedSwapProof";
-import { ROUTED_SWAP_INTENT, ROUTER_POOL_EXECUTE } from "./dlmmRoutedWire";
-import { routingEvidenceRefs, mapRoutingEvidence } from "./routedEvidence";
 import type { OpcodeSets } from "../utils/opcodes";
 import {
   canonicalLedgerAddress,
@@ -55,26 +49,15 @@ import type {
   LedgerRelatedAccount,
 } from "./types";
 import type { LedgerStateSnapshot } from "./archive";
-import { dlmmPendingLiquidityKey, readDlmmLiquidityState } from "./dlmmLiquidityState";
-import { projectDlmmLiquidity, verifyDlmmDeposit } from "./dlmmLiquidity";
-import type { DlmmMarketBinding, MarketNode } from "./marketTypes";
 import { matchPhysicalJettonFlow } from "./jettonFlow";
 import {
   INTERNAL,
-  NOTIFY,
-  REMOVE,
-  COLLECT,
-  COLLECT_TO,
   TOKEN_CONTROL_OPS,
-  TRANSFER,
-  WITHDRAW_COMPLETE,
   bodyCell,
   businessOpcode,
   nativeFundingRefund,
-  dlmmLiquidityNotificationCommitment,
   messageKey,
   opcode,
-  protocolForward,
   unresolvedPerpsForward,
   unresolvedLaunchpadForward,
   tokenWire,
@@ -96,12 +79,6 @@ export function chainCoversTransaction(chain: LedgerChain | undefined, tx: RawTr
 export function chainAtBoundary(chain: LedgerChain | undefined): boolean {
   return Boolean(chain && chain.historyComplete && chain.atBoundary !== false && !chain.verifiedRange);
 }
-export type LedgerPool = {
-  address: string;
-  tokenT: string;
-  tokenX: string;
-  codeHash: string;
-};
 export type ProjectionInput = {
   currentProtocolRelease?: import("../config/runtimeManifest").RuntimeReleaseManifest;
   currentDlmmBinding?: import("./currentDlmmPhysical").CurrentDlmmProofBinding;
@@ -115,8 +92,9 @@ export type ProjectionInput = {
   t3Hubs?: Map<string, LedgerT3Hub>;
   chains: Map<string, LedgerChain>;
   wallets: Map<string, LedgerAsset>;
-  pools: Map<string, LedgerPool>;
-  marketBindings?: Map<string, DlmmMarketBinding>;
+  /** Unused and always empty. Kept only because the frozen src/scripts/support
+   * fixtures still pass `pools: new Map()`; remove once they are re-recorded. */
+  pools?: ReadonlyMap<string, unknown>;
   opcodes: OpcodeSets;
   optionFactories?: Map<string, LedgerOptionFactory>;
   /** Configured controllers remain known protocol scope even when qualification fails. */
@@ -207,7 +185,7 @@ function knownCurrentPerpsMessage(message: RawMessage): boolean {
 export async function projectOwnerLedger(
   input: ProjectionInput,
 ): Promise<LedgerProjection> {
-  const { network, owner, chains, wallets, pools, opcodes } = input;
+  const { network, owner, chains, wallets, opcodes } = input;
   const owned = new Set([
     owner,
     ...[...chains.values()]
@@ -431,18 +409,9 @@ export async function projectOwnerLedger(
         touched.add(node.id);
       }
     }
-  type Operation = {
-    anchor: Node;
-    kind: "swap" | "lp_deposit" | "lp_withdraw" | "lp_fee_collect" | "dlmm_operation" | "launchpad_operation";
-    settlement?: LedgerEvent["settlement"];
-    pool?: string;
-    queryId?: string;
-    confirmed: boolean;
-    evidence: LedgerEvidenceRef[];
-    issue?: string;
-  };
   const operations: (
-    | Operation
+    | CurrentDlmmLedgerOperation
+    | CurrentLaunchpadLedgerOperation
     | CurrentOptionLedgerOperation
     | OptionLedgerOperation
     | OptionLifecycleOperation
@@ -452,376 +421,11 @@ export async function projectOwnerLedger(
     | LaunchpadParticipationOperation
   )[] = [];
   const usedFlows = new Set<string>();
-  const relatedReady = (members: Node[]) =>
-    members.every((n) => chainCoversTransaction(chains.get(n.account), n.raw));
-  const coveredEvidence = (value: LedgerEvidenceRef) => {
-    const chain = chains.get(value.account);
-    const tx = chain?.transactions.find(raw => raw.lt === value.lt && canonicalLedgerHash(raw.hash) === canonicalLedgerHash(value.hash));
-    return Boolean(tx && chainCoversTransaction(chain, tx));
-  };
   const attach = (a: Node, b: Node) => {
     merge(a, b);
     touched.add(a.id);
     touched.add(b.id);
   };
-  const flowForNotification = (node: Node) => {
-    const notification = tokenWire(node.raw.inMessage);
-    if (!notification || notification.op !== NOTIFY) return null;
-    const matches = flows.filter(
-      (flow) =>
-        flow.sourceAsset.owner === owner &&
-        flow.recipient.account === address(node.raw.inMessage?.source) &&
-        flow.wire.queryId === notification.queryId &&
-        flow.wire.amountRaw === notification.amountRaw &&
-        flow.wire.owner === notification.owner &&
-        (notification.senderWallet === undefined ||
-          notification.senderWallet === flow.source.account) &&
-        flow.wire.forward.hash().equals(notification.forward.hash()) &&
-        flow.recipient.raw.outMessages.some(
-          (_, index) => receiptFor(flow.recipient, index)?.id === node.id,
-        ),
-    );
-    return matches.length === 1 ? matches[0] : null;
-  };
-  const depositState = (pool: LedgerPool, group: Array<{node: Node; flow: Flow}>, proofNodes: MarketNode[]) => {
-    try {
-      const first = proofNodes.find(node => nodeId(node.account, node.raw) === group[0].node.id)!;
-      const identity = readDlmmLiquidityState(first.before!.state.dataBoc!).market;
-      const verified = verifyDlmmDeposit({network, pool: pool.address, poolCodeHash: pool.codeHash, walletCodeHash: identity.walletCodeHash,
-        tokenT: pool.tokenT, tokenX: pool.tokenX}, proofNodes, owner, group.map(item => ref(item.node)));
-      const contributions = verified.metadata.contributions.map(contribution => {
-        const matched = group.filter(item => item.flow.source.account === contribution.sourceWallet &&
-          item.flow.source.raw.lt === contribution.debit.lt && canonicalLedgerHash(item.flow.source.raw.hash) === contribution.debit.hash);
-        if (matched.length !== 1) throw new Error('dlmm_deposit_movement_identity_unresolved');
-        const movementId = `${matched[0].flow.id}:out`;
-        const movement = matched[0].flow.source.event?.movements.find(value => value.id === movementId);
-        if (!movement || movement.direction !== 'out' || movement.asset.id !== contribution.assetId || movement.amountRaw !== contribution.amountRaw ||
-          movement.source !== owner || movement.destination !== pool.address) throw new Error('dlmm_deposit_movement_unverified');
-        return {...contribution, movementId};
-      });
-      return {delta: BigInt(verified.amounts.mintedSharesRaw), before: verified.before, after: verified.after,
-        a: {dataHash: verified.beforeDataHash}, b: {dataHash: verified.afterDataHash}, evidence: verified.evidence,
-        metadata: {...verified.metadata, contributions}};
-    } catch { return null; }
-  };
-  const addPosition = (
-    anchor: Node,
-    pool: LedgerPool,
-    binId: number,
-    amountRaw: string,
-    direction: "in" | "out",
-    evidence: LedgerMovement["evidence"],
-  ) =>
-    anchor.event!.movements.push({
-      id: sha(
-        `${network}:${owner}:${pool.address}:${binId}:${anchor.id}:${direction}`,
-      ),
-      direction,
-      asset: {
-        kind: "lp_position",
-        id: `${network}:dlmm-position:${pool.address}:${binId}`,
-        pool: pool.address,
-        binId,
-        owner,
-        decimals: 0,
-        symbol: "DLMM shares",
-      },
-      amountRaw,
-      source: direction === "out" ? owner : pool.address,
-      destination: direction === "in" ? owner : pool.address,
-      evidence,
-    });
-  const routedCandidates = new Map<string,{operation:Operation;flow:Flow}>();
-  for(const node of nodes) {
-    const notice=tokenWire(node.raw.inMessage);
-    if(notice?.op!==NOTIFY || notice.owner!==owner || notice.forward.bits.length<32 || notice.forward.beginParse().preloadUint(32)!==ROUTED_SWAP_INTENT)continue;
-    const flow=flowForNotification(node);if(!flow)continue;
-    const operation:Operation={anchor:flow.source,kind:'swap',pool:undefined,queryId:notice.queryId,confirmed:false,evidence:uniqueRefs([ref(node),ref(flow.source),ref(flow.recipient)]),issue:'routed_swap_settlement_unconfirmed'};
-    routedCandidates.set(node.id,{operation,flow});operations.push(operation);usedFlows.add(flow.id);
-  }
-  for (const pool of pools.values()) {
-    if(input.currentDlmmBinding?.pools.some(p=>p.pool===pool.address))continue;
-    const poolNodes = nodes.filter((n) => n.account === pool.address);
-    let swapProof: ReturnType<typeof createDlmmProofGraph> | null = null;
-    const swapGraph = async () => {
-      if (swapProof) return swapProof;
-      const proofNodes: MarketNode[] = await Promise.all(nodes.map(async node => {
-        const get = async (lt?: string, hash?: string, successor?: RawTransaction) => { try { return lt && hash ? await input.stateAt(node.account, lt, hash, successor) : null; } catch { return null; } };
-        const [before, after] = await Promise.all([get(node.raw.prevTransactionLt, node.raw.prevTransactionHash, node.raw), get(node.raw.lt, node.raw.hash)]);
-        return {account: node.account, raw: node.raw, before, after};
-      }));
-      const poolState = proofNodes.find(node => node.account === pool.address && node.before?.state.dataBoc);
-      if (!poolState) throw Error('swap_archive_missing');
-      const walletCodeHash = readDlmmLiquidityState(poolState.before!.state.dataBoc!).market.walletCodeHash;
-      return swapProof = createDlmmProofGraph({network, pool: pool.address, poolCodeHash: pool.codeHash, walletCodeHash,
-        tokenT: pool.tokenT, tokenX: pool.tokenX}, proofNodes);
-    };
-    for(const node of poolNodes.filter(node=>opcode(node.raw.inMessage)===ROUTER_POOL_EXECUTE)) {
-      try {
-        const binding=input.marketBindings?.get(pool.address);
-        if(!binding || binding.network!==network || binding.poolCodeHash!==pool.codeHash || binding.tokenT!==pool.tokenT || binding.tokenX!==pool.tokenX)throw Error('routed_swap_binding_unqualified');
-        const graph=await swapGraph(),acceptance=graph.nodes.find(n=>nodeId(n.account,n.raw)===node.id)!;
-        const proof=verifyDlmmRoutedSwapExecution(binding,graph,acceptance);
-        const admission=proof.routing.routerAcceptance;
-        const pending=routedCandidates.get(`${admission.account}:${admission.lt}:${canonicalLedgerHash(admission.hash)}`);
-        if(!pending || proof.notice.owner!==owner || proof.forward.recipient!==owner || pending.operation.confirmed)continue;
-        const {flow:inputFlow,operation}=pending;
-        const terminal=proof.routing.terminalSettlement;
-        const matching=(debit:LedgerEvidenceRef,credit:LedgerEvidenceRef,amountRaw:string)=>flows.filter(flow=>flow.confirmed &&
-          flow.source.account===debit.account&&flow.source.raw.lt===debit.lt&&canonicalLedgerHash(flow.source.raw.hash)===canonicalLedgerHash(debit.hash)&&
-          flow.recipient.account===credit.account&&flow.recipient.raw.lt===credit.lt&&canonicalLedgerHash(flow.recipient.raw.hash)===canonicalLedgerHash(credit.hash)&&flow.wire.amountRaw===amountRaw);
-        const terminalFlows=matching(terminal.debit,terminal.credit,terminal.amountRaw);
-        if(terminalFlows.length!==1 || !inputFlow.confirmed || proof.paid.toString()!==inputFlow.wire.amountRaw ||
-          inputFlow.source.account!==proof.paymentSource.node.account || inputFlow.source.raw.lt!==proof.paymentSource.node.raw.lt)throw Error('routed_swap_owner_cash_unverified');
-        const evidence=uniqueRefs([ref(node),ref(inputFlow.source),ref(inputFlow.recipient),...routingEvidenceRefs(proof.routing),
-          ...proof.settlements.flatMap(s=>[s.request,s.debit,s.credit,s.acknowledged,s.walletFinalized,s.poolFinalized,...s.boundaries.map(b=>b.transaction)])]
-          .map(value=>({...value,hash:canonicalLedgerHash(value.hash)})));
-        if(!evidence.every(coveredEvidence))throw Error('routed_swap_history_incomplete');
-        for(const value of evidence) {const member=nodes.find(n=>n.account===value.account&&n.raw.lt===value.lt&&canonicalLedgerHash(n.raw.hash)===value.hash);if(member)attach(inputFlow.source,member);}
-        for(const leg of [proof.routing.inputSettlement,terminal,...proof.settlements,...(proof.routing.protocolFeeSettlement?[proof.routing.protocolFeeSettlement]:[]),...(proof.routing.directFeeSettlement?[proof.routing.directFeeSettlement]:[])])for(const flow of matching(leg.debit,leg.credit,leg.amountRaw))usedFlows.add(flow.id);
-        operation.pool=pool.address;operation.confirmed=true;operation.evidence=evidence;operation.issue=undefined;
-        operation.settlement={status:'confirmed',protocol:'dlmm',operation:'swap',pool:pool.address,queryId:proof.notice.queryId,evidence,
-          dlmmSwap:{poolCodeHash:pool.codeHash,paidInputRaw:proof.paid.toString(),consumedInputRaw:proof.consumed.toString(),returnedInputRaw:proof.returned.toString(),outputRaw:proof.output.toString(),
-            inputMovementId:`${inputFlow.id}:out`,outputMovementId:proof.output>0n?`${terminalFlows[0].id}:in`:null,refundMovementId:proof.returned>0n?`${terminalFlows[0].id}:in`:null,
-            acceptance:ref(node),finalizations:[{...terminal.routerFinalized,hash:canonicalLedgerHash(terminal.routerFinalized.hash)}],routing:mapRoutingEvidence(proof.routing,value=>({...value,hash:canonicalLedgerHash(value.hash)}))}};
-      }catch { /* Original routed funding remains an explicit incomplete swap. */ }
-    }
-    const deposits = new Map<
-      string,
-      Array<{ node: Node; flow: Flow; binId: number; queryId: string }>
-    >();
-    for (const node of poolNodes) {
-      if (!success(node.raw)) continue;
-      const notification = tokenWire(node.raw.inMessage),
-        forward = notification ? protocolForward(notification.forward) : null;
-      if (!notification || !forward) continue;
-      const inputFlow = flowForNotification(node);
-      if (!inputFlow) continue;
-      if (forward.operation === "lp_deposit") {
-        if (
-          (forward.owner ?? notification.owner) !== owner ||
-          forward.binId === undefined
-        )
-          continue;
-        const key = `${forward.queryId}:${forward.binId}`;
-        deposits.set(key, [
-          ...(deposits.get(key) ?? []),
-          {
-            node,
-            flow: inputFlow,
-            binId: forward.binId,
-            queryId: forward.queryId,
-          },
-        ]);
-        continue;
-      }
-      if (forward.owner !== owner) continue;
-      let qualified: LedgerEvent['settlement'];
-      let swapEvidence = uniqueRefs([ref(node), ref(inputFlow.source), ref(inputFlow.recipient)]);
-      try {
-        const graph = await swapGraph();
-        const acceptance = graph.nodes.find(candidate => nodeId(candidate.account, candidate.raw) === node.id)!;
-        const proof = verifyDlmmSwapExecution({network, pool: pool.address, poolCodeHash: pool.codeHash,
-          walletCodeHash: readDlmmLiquidityState(acceptance.before!.state.dataBoc!).market.walletCodeHash,
-          tokenT: pool.tokenT, tokenX: pool.tokenX}, graph, acceptance);
-        const matched = proof.settlements.map(settlement => {
-          const candidates = flows.filter(flow => flow.source.account === settlement.debit.account && flow.source.raw.lt === settlement.debit.lt &&
-            canonicalLedgerHash(flow.source.raw.hash) === canonicalLedgerHash(settlement.debit.hash) &&
-            flow.recipient.account === settlement.credit.account && flow.recipient.raw.lt === settlement.credit.lt &&
-            canonicalLedgerHash(flow.recipient.raw.hash) === canonicalLedgerHash(settlement.credit.hash) && flow.wire.amountRaw === settlement.amountRaw);
-          if (candidates.length !== 1 || !candidates[0].confirmed) throw Error('swap_physical_flow_unresolved');
-          return {settlement, flow: candidates[0]};
-        });
-        const evidence = uniqueRefs([ref(node), ref(inputFlow.source), ref(inputFlow.recipient),
-          ...proof.settlements.flatMap(value => [value.request, value.debit, value.credit, value.acknowledged, value.walletFinalized, value.poolFinalized])]
-          .map(value => ({...value, hash: canonicalLedgerHash(value.hash)})));
-        if (!inputFlow.confirmed || proof.notice.owner !== owner || proof.forward.recipient !== owner ||
-          proof.paid.toString() !== inputFlow.wire.amountRaw || !evidence.every(coveredEvidence)) throw Error('swap_history_incomplete');
-        for (const {flow} of matched) { attach(inputFlow.source, flow.recipient); usedFlows.add(flow.id); }
-        const output = matched.find(value => value.settlement.kind === 'swap_output');
-        const refund = matched.find(value => value.settlement.kind === 'unused_input_refund');
-        swapEvidence = evidence;
-        qualified = {status: 'confirmed', protocol: 'dlmm', operation: 'swap', pool: pool.address, queryId: forward.queryId, evidence,
-          dlmmSwap: {poolCodeHash: pool.codeHash, paidInputRaw: proof.paid.toString(), consumedInputRaw: proof.consumed.toString(), returnedInputRaw: proof.returned.toString(), outputRaw: proof.output.toString(),
-            inputMovementId: `${inputFlow.id}:out`, outputMovementId: output ? `${output.flow.id}:in` : null, refundMovementId: refund ? `${refund.flow.id}:in` : null,
-            acceptance: ref(node), finalizations: proof.settlements.map(value => ({...value.poolFinalized, hash: canonicalLedgerHash(value.poolFinalized.hash)}))}};
-      } catch { /* Missing archive or any unmatched cash leg keeps the original swap unresolved. */ }
-      usedFlows.add(inputFlow.id);
-      operations.push({anchor: inputFlow.source, kind: 'swap', pool: pool.address, queryId: forward.queryId,
-        confirmed: !!qualified, settlement: qualified, evidence: swapEvidence, issue: qualified ? undefined : 'swap_settlement_unconfirmed'});
-
-    }
-    const depositContributions = [...deposits.values()].flat();
-    const selectedDeposits = new Set(depositContributions.flatMap(item => [item.node.id, item.flow.source.id, item.flow.recipient.id]));
-    const depositProofNodes: MarketNode[] = depositContributions.length ? await Promise.all(nodes.map(async node => {
-      const value: MarketNode = {account: node.account, raw: node.raw};
-      if (selectedDeposits.has(node.id)) {
-        const get = async (lt?: string, hash?: string, successor?: RawTransaction) => {
-          try { return lt && hash ? await input.stateAt(node.account, lt, hash, successor) : null; } catch { return null; }
-        };
-        [value.before, value.after] = await Promise.all([
-          get(node.raw.prevTransactionLt, node.raw.prevTransactionHash, node.raw), get(node.raw.lt, node.raw.hash)]);
-      }
-      return value;
-    })) : [];
-    const depositArchives = new Map(depositProofNodes.map(node => [nodeId(node.account, node.raw), node]));
-    type DepositGroup = {group: typeof depositContributions; delta: ReturnType<typeof depositState>};
-    const depositOperations: DepositGroup[] = [];
-    for (const bucket of deposits.values()) {
-      bucket.sort((a, b) => BigInt(a.node.raw.lt) < BigInt(b.node.raw.lt) ? -1 : 1);
-      const byCommitment = new Map<string, typeof bucket>();
-      for (const item of bucket) {
-        const commitment = dlmmLiquidityNotificationCommitment(item.node.raw.inMessage);
-        if (commitment) byCommitment.set(commitment, [...(byCommitment.get(commitment) ?? []), item]);
-      }
-      const assigned = new Set<string>();
-      for (const last of bucket) {
-        if (assigned.has(last.node.id)) continue;
-        try {
-          // A business query is a reusable pending-journal slot, not an operation
-          // identity. The applying transaction commits to its exact earlier leg.
-          const before = readDlmmLiquidityState(depositArchives.get(last.node.id)!.before!.state.dataBoc!);
-          const pending = before.pending.get(dlmmPendingLiquidityKey(owner, last.binId, last.queryId));
-          if (!pending) continue;
-          const lastT = last.flow.sourceAsset.master === pool.tokenT;
-          if (!lastT && last.flow.sourceAsset.master !== pool.tokenX) continue;
-          const matches = (byCommitment.get(lastT ? pending.notificationHashX : pending.notificationHashT) ?? [])
-            .filter(first => first.flow.sourceAsset.master === (lastT ? pool.tokenX : pool.tokenT) &&
-              BigInt(first.node.raw.lt) < BigInt(last.node.raw.lt) && !assigned.has(first.node.id));
-          if (matches.length !== 1) continue;
-          const group = [matches[0], last], delta = depositState(pool, group, depositProofNodes);
-          // Never join debits on a guessed pair when archives or original
-          // contributions are missing. Each remains an unresolved contribution.
-          if (!delta || delta.delta <= 0n) continue;
-          for (const item of group) assigned.add(item.node.id);
-          depositOperations.push({group, delta});
-        } catch { /* Unavailable current-layout evidence remains unresolved. */ }
-      }
-      for (const item of bucket) if (!assigned.has(item.node.id)) depositOperations.push({group: [item], delta: null});
-    }
-    depositOperations.sort((a, b) => BigInt(a.group[0].node.raw.lt) < BigInt(b.group[0].node.raw.lt) ? -1 : 1);
-    for (const {group, delta} of depositOperations) {
-      const first = group[0], last = group[group.length - 1];
-      for (const item of group) {
-        attach(first.flow.source, item.flow.source);
-        usedFlows.add(item.flow.id);
-      }
-      const confirmed = Boolean(
-        delta &&
-          delta.delta > 0n &&
-          group.every((item) => item.flow.confirmed) &&
-          relatedReady(
-            group.flatMap((item) => [
-              item.node,
-              item.flow.source,
-              item.flow.recipient,
-            ]),
-          ),
-      );
-      if (delta && delta.delta > 0n)
-        addPosition(
-          first.flow.source,
-          pool,
-          first.binId,
-          delta.delta.toString(),
-          "in",
-          {
-            kind: "lp_position_delta",
-            stateBeforeHash: delta.a.dataHash,
-            stateAfterHash: delta.b.dataHash,
-            beforeSeqno: delta.before.seqno,
-            afterSeqno: delta.after.seqno,
-            transactions: [ref(last.node)],
-            dlmmDeposit: delta.metadata,
-          },
-        );
-      operations.push({
-        anchor: first.flow.source,
-        kind: "lp_deposit",
-        pool: pool.address,
-        queryId: first.queryId,
-        confirmed,
-        evidence: delta ? delta.evidence : uniqueRefs(
-          group.flatMap((item) => [
-            ref(item.node),
-            ref(item.flow.source),
-            ref(item.flow.recipient),
-          ]),
-        ),
-        issue: confirmed
-          ? undefined
-          : delta
-            ? "lp_deposit_settlement_unconfirmed"
-            : "lp_mint_state_unavailable",
-      });
-    }
-    const requests = poolNodes.filter(node => address(node.raw.inMessage?.source) === owner &&
-      [REMOVE, COLLECT, COLLECT_TO].includes(opcode(node.raw.inMessage) ?? node.raw.inMessage?.op ?? -1));
-    if (requests.length) {
-      // Hydrate exact pool and wallet boundaries. Durable stateAt caches these;
-      // owner native transactions remain message-origin evidence only.
-      const earliest = requests.reduce((lt, node) => BigInt(node.raw.lt) < lt ? BigInt(node.raw.lt) : lt, BigInt(requests[0].raw.lt));
-      const proofNodes: MarketNode[] = await Promise.all(nodes.map(async node => {
-        const value: MarketNode = {account: node.account, raw: node.raw};
-        if (BigInt(node.raw.lt) >= earliest && (node.account === pool.address || wallets.has(node.account))) {
-          const get = async (lt?: string, hash?: string, successor?: RawTransaction) => {
-            try { return lt && hash ? await input.stateAt(node.account, lt, hash, successor) : null; } catch { return null; }
-          };
-          [value.before, value.after] = await Promise.all([get(node.raw.prevTransactionLt, node.raw.prevTransactionHash, node.raw), get(node.raw.lt, node.raw.hash)]);
-        }
-        return value;
-      }));
-      let walletCodeHash = '0'.repeat(64);
-      for (const node of proofNodes.filter(node => requests.some(request => request.id === nodeId(node.account, node.raw)))) {
-        try {
-          if (node.before?.state.codeBoc && Cell.fromBase64(node.before.state.codeBoc).hash().toString('hex') === pool.codeHash)
-            walletCodeHash = readDlmmLiquidityState(node.before.state.dataBoc!).market.walletCodeHash;
-          if (walletCodeHash !== '0'.repeat(64)) break;
-        } catch { /* Missing historical identity remains unresolved below. */ }
-      }
-      const decoded = projectDlmmLiquidity({network, pool: pool.address, poolCodeHash: pool.codeHash, walletCodeHash, tokenT: pool.tokenT, tokenX: pool.tokenX}, proofNodes, owner);
-      const matchesRef = (node: Node, evidence: LedgerEvidenceRef) => node.account === evidence.account && node.raw.lt === evidence.lt && canonicalLedgerHash(node.raw.hash) === canonicalLedgerHash(evidence.hash);
-      for (const candidate of decoded) {
-        const start = nodes.find(node => matchesRef(node, candidate.acceptance))!;
-        const anchor = candidate.origin ? nodes.find(node => matchesRef(node, candidate.origin!) && node.event) :
-          nodes.find(node => node.event && node.account === owner && node.raw.outMessages.some((_, index) => receiptFor(node, index)?.id === start.id));
-        if (!anchor?.event) continue;
-        for (const evidence of candidate.evidence) {
-          const node = nodes.find(node => matchesRef(node, evidence));
-          if (node?.event) attach(anchor, node);
-        }
-        attach(anchor, anchor);
-        const metadata = candidate.metadata;
-        if (metadata) {
-          if (candidate.kind === 'lp_withdraw') addPosition(anchor, pool, metadata.binId, metadata.request.sharesRaw, 'out', {
-            kind: 'lp_position_delta', stateBeforeHash: metadata.stateBefore.dataHash, stateAfterHash: metadata.stateAfter.dataHash,
-            beforeSeqno: metadata.stateBefore.seqno, afterSeqno: metadata.stateAfter.seqno, transactions: [candidate.acceptance]});
-          for (const payout of metadata.payouts) {
-            if (payout.status !== 'delivered' || !payout.delivery || payout.destinationOwner !== owner) continue;
-            const matching = flows.filter(flow => matchesRef(flow.recipient, payout.delivery!) &&
-              matchesRef(flow.source, payout.deliveryEvidence!.debit) && flow.source.account === payout.sourceWallet &&
-              flow.recipient.account === payout.destinationWallet && flow.recipientAsset.owner === owner &&
-              flow.recipientAsset.master === payout.master && flow.wire.amountRaw === payout.totalRaw && flow.wire.queryId === payout.settlementId);
-            const flow = matching.length === 1 ? matching[0] : null;
-            const movement = flow?.recipient.event?.movements.find(value => value.id === `${flow.id}:in` && value.asset.id === payout.assetId && value.amountRaw === payout.totalRaw);
-            if (!flow || !movement || usedFlows.has(flow.id)) { candidate.issues.push('dlmm_liquidity_owned_receipt_unresolved'); continue; }
-            payout.movementId = movement.id;
-            movement.evidence.dlmmReceipt = {pool: pool.address, owner, recipient: metadata.recipient, binId: metadata.binId,
-              settlementId: payout.settlementId!, principalRaw: payout.principalRaw, earnedFeeRaw: payout.earnedFeeRaw, delivery: payout.delivery};
-            attach(anchor, flow.recipient); usedFlows.add(flow.id);
-            if (!flow.confirmed) candidate.issues.push('related_account_history_incomplete');
-          }
-        }
-        if (!candidate.evidence.every(coveredEvidence)) candidate.issues.push('related_account_history_incomplete');
-        for (const issue of candidate.issues) mark(anchor, issue);
-        const confirmed = Boolean(metadata && !candidate.issues.length);
-        operations.push({anchor, kind: candidate.kind, pool: pool.address, queryId: candidate.queryId ?? undefined, confirmed, evidence: candidate.evidence,
-          settlement: {status: confirmed ? 'confirmed' : 'incomplete', protocol: 'dlmm', operation: candidate.kind, pool: pool.address,
-            ...(candidate.queryId ? {queryId: candidate.queryId} : {}), evidence: candidate.evidence, ...(metadata ? {dlmmLiquidity: metadata} : {})},
-          issue: confirmed ? undefined : 'dlmm_liquidity_evidence_incomplete'});
-      }
-    }
-  }
   const optionResults = await decodeOptionPurchases(
     input,
     nodes,
@@ -975,8 +579,6 @@ export async function projectOwnerLedger(
             (op) => op.settlement?.protocol === "t3",
           ) &&
             CURRENT_T3_OPS.has(businessOpcode(msg)!)) ||
-          (groupOps.length > 0 &&
-            [REMOVE, COLLECT, COLLECT_TO, WITHDRAW_COMPLETE].includes(opcode(msg)!)) ||
           (groupOps.some((op) =>
             ["option_buy", "option_exercise", "option_refund"].includes(
               op.kind,
@@ -1017,9 +619,6 @@ export async function projectOwnerLedger(
         (flow.source.event && find(flow.source.id) === root) ||
         (flow.recipient.event && find(flow.recipient.id) === root),
     );
-    for (const flow of groupFlows)
-      if (!usedFlows.has(flow.id) && protocolForward(flow.wire.forward))
-        issues.add("protocol_identity_or_settlement_unresolved");
     const unresolvedPerps = groupFlows.some(
       (flow) =>
         !usedFlows.has(flow.id) && unresolvedPerpsForward(flow.wire.forward),
@@ -1081,17 +680,7 @@ export async function projectOwnerLedger(
     if (groupOps.length === 1) {
       const op = groupOps[0];
       merged.kind = op.kind;
-      merged.settlement =
-        "settlement" in op && op.settlement
-          ? op.settlement
-          : "pool" in op && "queryId" in op ? {
-              status: op.confirmed ? "confirmed" : "incomplete",
-              protocol: "dlmm",
-              operation: op.kind,
-              pool: op.pool,
-              queryId: op.queryId,
-              evidence: op.evidence,
-            } : undefined;
+      merged.settlement = op.settlement;
       if (op.issue) issues.add(op.issue);
     } else if (groupOps.length > 1)
       issues.add("multiple_protocol_operations_grouped");
@@ -1115,8 +704,7 @@ export async function projectOwnerLedger(
         (n) =>
           n.event!.kind === "swap" ||
           n.event!.kind === "lp_deposit" ||
-          n.event!.kind === "lp_withdraw" ||
-          [n.raw.inMessage, ...n.raw.outMessages].some(msg => [COLLECT, COLLECT_TO].includes(opcode(msg)!)),
+          n.event!.kind === "lp_withdraw",
       )
     )
       issues.add("settlement_not_decoded");

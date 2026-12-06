@@ -140,8 +140,7 @@ try {
   assert.equal(parsed.spotMarkets.find(spot => spot.assetSymbol === 'USDT')!.tokenWalletCodeHash, bound.currentSpotMarkets[0].tokenX.walletCodeHash);
   assert.equal(parsed.spotMarkets[0].quoteWalletCodeHash, fixture.templates.T3Wallet);
   assert.equal(bound.currentLedgerDecodersQualified, true, 'the qualified current product set does not enroll previous business-state decoders');
-  assert.deepEqual(bound.marketBindings, []);
-  for (const key of ['optionCodeHashes', 'launchpadCodeHashes', 't3CodeHashes', 't3RedemptionBinding'])
+  for (const key of ['optionCodeHashes', 'launchpadCodeHashes', 't3CodeHashes', 't3RedemptionBinding', 'marketBindings', 'dlmmRegistry'])
     assert.equal((bound as any)[key], undefined);
   assert.equal(bound.walletTemplateCodeHash, null, 'there is no global JTW1 wallet code');
   assert.deepEqual(JSON.parse(JSON.stringify(deriveRuntimeManifestBindings(parsed.runtime))), JSON.parse(JSON.stringify(bound)),
