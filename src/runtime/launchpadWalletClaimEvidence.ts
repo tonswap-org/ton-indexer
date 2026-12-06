@@ -50,15 +50,15 @@ export async function collectLaunchpadWalletClaimEvidence(manifest: RuntimeRelea
     if (new Set(holders.map(h => h.address)).size !== holders.length) throw new ProductEvidenceError(503, 'upstream_unavailable');
     // The initial owner TON dispatch is the emitter of a source-wallet debit.
     causal.push(await reader.exact(p.owner, p.dispatch.lt, p.dispatch.hash));
-    let remainingHistory = 10000 - PRODUCT_EVIDENCE_LIMITS.history, records = 0, failures = 0;
+    let records = 0, failures = 0;
     for (const holder of holders) {
       if (!causal.some(row => row.evidence.account === holder.address && boundaryTransaction(row).outMessages.some(message => {
         const attempt = t3Delivery(message); return attempt && !attempt.burn && attempt.owner === holder.owner && attempt.attempt === 0n;
       }))) continue;
       try {
-        const selected = await collectCurrentWalletClaimSelection({ binding, head: c.head, reader, address: holder.address, owner: holder.owner,
-          causal, historyLimit: remainingHistory, signal });
-        remainingHistory -= selected.historyRows; records += selected.claims.records.length; failures += selected.claims.failures.length;
+        const selected = await collectCurrentWalletClaimSelection({ binding, head: c.head, store, reader, address: holder.address, owner: holder.owner,
+          causal, signal });
+        records += selected.claims.records.length; failures += selected.claims.failures.length;
         response.coverage.gaps.push(...selected.gaps);
         if (records > 32 || failures > 32) { response.coverage.gaps.push({ code: 'wallet_claim_candidate_limit', account: holder.address }); break; }
         response.wallets.push({ role: holder.role, wallet: selected.wallet, claims: selected.claims });

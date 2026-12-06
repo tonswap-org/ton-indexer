@@ -10,7 +10,7 @@ import { readOwedEvidenceContext, readOwedOperationRequest } from './owedEvidenc
 import { createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
 import { collectProductPhysicalGraph, PRODUCT_EVIDENCE_LIMITS, ProductEvidenceError } from './productEvidence';
 
-export const OWED_WALLET_CLAIM_LIMITS = Object.freeze({ history: 10_000, candidates: 32, failures: 32, bytes: 8 * 1024 * 1024, newTransactions: 64 });
+export const OWED_WALLET_CLAIM_LIMITS = Object.freeze({ candidates: 32, failures: 32, bytes: 8 * 1024 * 1024, newTransactions: 64 });
 export const readOwedWalletClaimRequest = readOwedOperationRequest;
 export type CurrentOwedWalletClaimEvidence = {
   schema: 'tonswap-owed-wallet-claim-evidence-v1'; releaseId: string; manifestHash: string;
@@ -71,8 +71,8 @@ export async function collectOwedWalletClaimEvidence(manifest: RuntimeReleaseMan
       for (const shard of [tx.before, tx.after]) if (shard.account?.storage.state.type === 'active') c.readState(shard, emptyOwedArchive(), false);
     }
   } catch { response.coverage.gaps.push({ code: 'owed_holder_release_mismatch', account: p.holder }); return finish(); }
-  const selected = await collectCurrentWalletClaimSelection({ binding, head: c.head, reader, address: c.holderWallet.wallet,
-    owner: p.holder, recipient: p.owner, causal, historyLimit: limits.history - PRODUCT_EVIDENCE_LIMITS.history, signal });
+  const selected = await collectCurrentWalletClaimSelection({ binding, head: c.head, store, reader, address: c.holderWallet.wallet,
+    owner: p.holder, recipient: p.owner, causal, signal });
   response.coverage.gaps.push(...selected.gaps);
   if (selected.claims.records.length > limits.candidates || selected.claims.failures.length > limits.failures)
     response.coverage.gaps.push({ code: 'wallet_claim_candidate_limit', account: c.holderWallet.wallet });

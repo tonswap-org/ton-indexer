@@ -7,6 +7,7 @@ import { verifyOrderTransaction,type OrderTransactionEvidence } from '../orders/
 import { boundaryState } from '../runtime/physicalEvidence';
 import { spotEvidenceFixtureAdapter } from './current-spot-operation-evidence-test';
 import { collectT3OperationEvidence } from '../runtime/t3OperationEvidence';
+import { createAccountReplayIndex, shareAccountReplays } from '../runtime/accountReplayIndex';
 import { currentT3BasketFixture } from './support/currentT3BasketFixture';
 import { deriveT3RedemptionBinding } from '../ledger/runtimeT3Binding';
 import { readCurrentT3Hub } from '../ledger/currentT3State';
@@ -61,7 +62,8 @@ async function main(){
   for(const action of c.actions.filter((a:any)=>a.kind.startsWith('deposit')))assert(result.transactions.some(row=>verifyOrderTransaction(row).hash===action.ownerDispatch.hash),'original owner authority retained');
   exported.push({file,capture:c,response:result});
   const count=a.control.reads;await read();assert(a.control.reads>count,'No completed current cache');
-  a.control.missingAccount=c.request.hub;const missing=await read();assert(!missing.coverage.complete);assert.equal(missing.receipts.length,0);a.control.missingAccount='';
+  // A process that starts without the hub's retained history has no receipt replay to extend.
+  a.control.missingAccount=c.request.hub;shareAccountReplays(a.store,createAccountReplayIndex());const missing=await read();assert(!missing.coverage.complete);assert.equal(missing.receipts.length,0);a.control.missingAccount='';
   a.control.missingAccount=c.request.owner;const noOwner=await read();assert(!noOwner.coverage.complete);a.control.missingAccount='';
   const wrong=structuredClone(c.request);wrong.dispatch.hash='a'.repeat(64);const absent=await collectT3OperationEvidence(c.manifest,a.source,a.store,readT3OperationRequest(wrong,c.manifest));assert(!absent.coverage.complete);assert(absent.coverage.gaps.some(g=>g.code==='original_request_unobserved'));
   a.control.wrongCode=c.request.hub;await assert.rejects(read());a.control.wrongCode='';

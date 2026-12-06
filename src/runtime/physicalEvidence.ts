@@ -315,5 +315,24 @@ export function createPhysicalEvidenceReader(source: ChainSource, store: Physica
     const earliest = found.selected.at(-1)!;
     return boundaryAt(account, earliest, found.low, found.high);
   };
-  return { current, history, exact, consumer, sender, firstAfter };
+  /** Retained transactions of `account` after the transaction (`lt`, `hash`), or after nothing when `lt` is '0', oldest
+   * first: at most `limit`, each verified like any retained row and linked to the one before it. The page ends early at
+   * the first row that is missing or does not link, and is empty for a store without `evidenceAfter`. */
+  const retainedAfter = async (account: string, lt: string, hash: string, limit: number): Promise<PhysicalBoundary[]> => {
+    options.signal?.throwIfAborted();
+    const rows: PhysicalBoundary[] = [];
+    if (!store.evidenceAfter) return rows;
+    let previousLt = BigInt(lt), previousHash = hash, latest = 0;
+    for (const row of await store.evidenceAfter(account, lt, limit)) {
+      const evidence = transactionEvidence(row.evidence.account, row.evidence); adoptVerifiedOrderTransaction(row.evidence, evidence);
+      const boundary = { evidence, seqno: row.seqno };
+      let checked: ReturnType<typeof verify>;
+      try { checked = verify(boundary, account, row.lt, row.hash, head.seqno); } catch { break; }
+      if (checked.tx.prevTransactionLt !== previousLt || boundaryHash(checked.tx.prevTransactionHash) !== previousHash || boundary.seqno < latest) break;
+      rows.push(boundary); previousLt = checked.tx.lt; previousHash = checked.hash; latest = boundary.seqno;
+    }
+    options.signal?.throwIfAborted();
+    return rows;
+  };
+  return { current, history, exact, consumer, sender, firstAfter, retainedAfter };
 }
