@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { Address, Cell } from '@ton/core';
+import { Address, Cell, loadMessage } from '@ton/core';
 import { activeOrderAccount, orderShard, verifyOrderTransaction } from '../orders/evidence';
 import { readCurrentOwedState, owedHolderPin } from '../runtime/currentOwedState';
 import { collectOwedEvidence, collectOwedOperationEvidence, readOwedOperationRequest, readOwedEvidenceContext } from '../runtime/owedEvidence';
@@ -22,11 +22,21 @@ async function main(){
   const request={...p.scope,kind:p.kind,queryId:p.queryId,amountRaw:p.amountRaw,bodyBoc:p.bodyBoc,bodyHash:p.bodyHash,valueNano:p.valueNano,dispatch:c.dispatch},parsed=readOwedOperationRequest(request,a.manifest);
   const result=await collectOwedOperationEvidence(a.manifest,a.source,a.store,parsed);assert(result.coverage.complete,`${file}: ${JSON.stringify(result.coverage)}`);assert(result.transactions.length<=256);
   const ids=new Set(result.transactions.map(r=>{const t=verifyOrderTransaction(r);return `${r.account}:${t.tx.lt}:${t.hash}`;}));
-  // Independent permissionless MARK callers and their GRAM excess returns
-  // are retained in the corpus, but are not authority for this original claim.
-  // Require its exact owner dispatch and every holder/source/recipient token
-  // boundary, including later retry and physical credit (never just a log).
-  for(const row of c.transactions){const t=verifyOrderTransaction(row),originalOwner=row.account===p.scope.owner&&String(t.tx.lt)===c.dispatch.lt&&t.hash===c.dispatch.hash;if(originalOwner||[p.scope.holder,p.from.address,p.to.address].includes(row.account))assert(ids.has(`${row.account}:${t.tx.lt}:${t.hash}`),`${file}: original claim leg missing ${row.account}:${t.tx.lt}:${t.hash}`);}
+  // The operation proof includes the exact owner dispatch and the physical
+  // claim legs, including any successful retry and recipient credit. The
+  // permissionless MARK updates recovery state and only returns TON excess;
+  // the wallet-claim proof authenticates that state separately.
+  for (const row of c.transactions) {
+    const t = verifyOrderTransaction(row);
+    const originalOwner = row.account === p.scope.owner && String(t.tx.lt) === c.dispatch.lt && t.hash === c.dispatch.hash;
+    if (!originalOwner && ![p.scope.holder, p.from.address, p.to.address].includes(row.account)) continue;
+    const message = t.incoming && loadMessage(t.incoming.beginParse());
+    const mark = row.account === p.from.address && message?.info.type === 'internal' && !message.info.bounced
+      && message.body.bits.length >= 32 && message.body.beginParse().preloadUint(32) === 0x5433574b;
+    if (mark) continue;
+    const id = `${row.account}:${t.tx.lt}:${t.hash}`;
+    assert(ids.has(id), `${file}: original claim leg missing ${id}`);
+  }
   const original=c.transactions.find((r:any)=>r.account===p.scope.holder);assert(original);const originalTx=verifyOrderTransaction(original);a.control.missingBoundary=`${original.account}:${originalTx.tx.lt}:${originalTx.hash}`;const missing=await collectOwedOperationEvidence(a.manifest,a.source,a.store,parsed);assert.equal(missing.coverage.complete,false);a.control.missingBoundary='';
   // The direct/archive owner candidate is independently reconstructed from
   // original holder state/history. The response does not assert delivery.
