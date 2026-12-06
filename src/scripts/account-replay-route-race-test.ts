@@ -10,12 +10,18 @@ import { collectT3OperationEvidence as current } from '../runtime/t3OperationEvi
 import { MemoryReplayStore } from '../runtime/replayStore';
 import { t3OperationFixture } from './current-t3-operation-evidence-test';
 import { hubHistory } from './account-replay-scale-bench';
+import { replayBackendFromEnv } from './support/replayStoreBackends';
 
 function latch() {
   let release!: () => void;
   return { promise: new Promise<void>(resolve => { release = resolve; }), release };
 }
 async function main() {
+  const backend = await replayBackendFromEnv();
+  try { await races(backend); } finally { await backend?.close(); }
+  console.log('replay store', backend?.mode ?? 'memory');
+}
+async function races(backend: Awaited<ReturnType<typeof replayBackendFromEnv>>) {
   const f = t3OperationFixture(), request = f.makeRequest('mint'), chain = hubHistory(12), from = chain.rows.length - 8, latest = chain.rows.length;
   const original = chain.rows.length - 12;
   type Row = { lt: string; hash: string; evidence: OrderTransactionEvidence; seqno: number };
@@ -52,12 +58,16 @@ async function main() {
   Date.now = () => (f.unixTime + 12) * 1000;
   publish(from);
   const base = storeFor(), early = await collect(old, from, base); assert(JSON.parse(early).coverage.complete);
-  const db = new MemoryReplayStore(), a = storeFor(), b = storeFor();
-  shareAccountReplays(a, createAccountReplayIndex(db)); shareAccountReplays(b, createAccountReplayIndex(db));
+  const db = backend ? backend.store() : new MemoryReplayStore();
+  // Each worker has its own index (its own process); they share only the store.
+  const worker = (physical: PhysicalEvidenceStore) => {
+    const store = backend ? backend.physical(db, physical) : physical;
+    shareAccountReplays(store, createAccountReplayIndex(db)); return store;
+  };
+  const a = worker(storeFor()), b = worker(storeFor());
   const races = await Promise.all([collect(current, from, a), collect(current, from, b)]);
   assert(races.every(result => result === early));
-  const reached = latch(), resume = latch(), slow = storeFor(async () => { reached.release(); await resume.promise; });
-  shareAccountReplays(slow, createAccountReplayIndex(db));
+  const reached = latch(), resume = latch(), slow = worker(storeFor(async () => { reached.release(); await resume.promise; }));
   const inFlight = collect(current, from, slow); await reached.promise;
   publish(latest); const last = await collect(old, latest, base); assert(JSON.parse(last).coverage.complete);
   try { assert.equal(await collect(current, latest, b), last); } finally { resume.release(); }

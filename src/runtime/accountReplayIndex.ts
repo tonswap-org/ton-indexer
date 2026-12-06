@@ -14,7 +14,9 @@ export interface AccountReplay {
   checkpoint(): Buffer;
   extend(transactions: readonly RawTransaction[], stateAt: ProjectionInput['stateAt'], headSeqno: number, signal?: AbortSignal): Promise<void>;
 }
-export const ACCOUNT_REPLAY_LIMITS = Object.freeze({ walk: 32, page: 32 });
+/** Original rows one backward history page reads, which is also the forward page applied in one store transaction. */
+export const ACCOUNT_REPLAY_LIMITS = Object.freeze({ walk: 32 });
+export type AccountReplayLimits = { walk: number };
 export const ACCOUNT_REPLAY_VERSION = 'authenticated-account-replay-v1';
 export type AccountReplayIndex = ReturnType<typeof createAccountReplayIndex>;
 type Tip = { lt: string; hash: string; shard: string };
@@ -44,7 +46,8 @@ function states(account: string, rows: PhysicalBoundary[], previousSeqno: number
 /** Store transactions serialize pages across processes. No database connection is
  * held while original rows are fetched. An interrupted backwards walk or forward
  * page resumes from durable progress. Selection runs against one committed tip. */
-export function createAccountReplayIndex(store: ReplayStore = new MemoryReplayStore()) {
+export function createAccountReplayIndex(store: ReplayStore = new MemoryReplayStore(), limits: AccountReplayLimits = ACCOUNT_REPLAY_LIMITS) {
+  if (!Number.isSafeInteger(limits.walk) || limits.walk < 1 || limits.walk > ACCOUNT_REPLAY_LIMITS.walk) throw Error('Invalid replay page size');
   return {
     // Continuations use immutable append-only entries capped by the selected LT.
     // Generation changes invalidate them even if the replacement has the same cursor.
@@ -106,7 +109,7 @@ export function createAccountReplayIndex(store: ReplayStore = new MemoryReplaySt
           };
           if (!walk?.ready) {
             const from = walk?.beforeBoc ? { shardAccountBoc: walk.beforeBoc } as AccountStateResponse : current.state;
-            const page = await reader.history(account, from, ACCOUNT_REPLAY_LIMITS.walk, cursor ?
+            const page = await reader.history(account, from, limits.walk, cursor ?
               row => verifiedOrderTransaction(row.evidence).tx.prevTransactionLt <= BigInt(cursor.lt) : undefined, walk?.beforeSeqno);
             const gaps = page.gaps.filter(g => g.code !== 'archive_history_limit');
             if (page.complete && page.rows.length) {

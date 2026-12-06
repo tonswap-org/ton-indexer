@@ -8,6 +8,7 @@ import { ACCOUNT_REPLAY_LIMITS, ACCOUNT_REPLAY_VERSION, createAccountReplayIndex
 import { MemoryReplayStore, type ReplayStore } from '../runtime/replayStore';
 import { boundaryState, createPhysicalEvidenceReader, type PhysicalEvidenceStore } from '../runtime/physicalEvidence';
 import { hubHistory, memoryStore } from './account-replay-scale-bench';
+import { replayBackendFromEnv } from './support/replayStoreBackends';
 
 const reference = resolve(process.argv[2] ?? '.local/replay/base', 'src');
 function latch() {
@@ -15,6 +16,12 @@ function latch() {
   return { promise: new Promise<void>(resolve => { release = resolve; }), release };
 }
 async function main() {
+  const backend = await replayBackendFromEnv();
+  try { await scenarios(backend); } finally { await backend?.close(); }
+  console.log('replay store', backend?.mode ?? 'memory');
+}
+async function scenarios(backend: Awaited<ReturnType<typeof replayBackendFromEnv>>) {
+  const durable = () => backend ? backend.store() : new MemoryReplayStore();
   const { f, rows, utime } = hubHistory(50), { store, list, stats } = memoryStore(rows);
   const source = new Proxy({}, { get: () => () => { throw Error('Unexpected chain access'); } }) as unknown as ChainSource;
   const at = (i: number, physical = store, signal?: AbortSignal) => {
@@ -49,7 +56,8 @@ async function main() {
   const [oldReader, oldHead] = at(early), stale = await old.at(key, f.hub, original, oldReader, oldHead, () => undefined);
   const run = async (db: ReplayStore, i: number, baseline: typeof first, pause?: () => Promise<void>,
     source?: { physical?: PhysicalEvidenceStore; signal?: AbortSignal }) => {
-    const [reader, current] = at(i, source?.physical, source?.signal);
+    const physical = source?.physical ?? store;
+    const [reader, current] = at(i, backend ? backend.physical(db, physical) : physical, source?.signal);
     return createAccountReplayIndex(db).at(key, f.hub, make, reader, current, async replay => {
       replay.settle(current); if (pause) await pause();
       const values = [];
@@ -62,7 +70,7 @@ async function main() {
       return JSON.stringify(values);
     }, source?.signal);
   };
-  const db = new MemoryReplayStore(), cold = await Promise.all([run(db, early, first), run(db, early, first)]);
+  const db = durable(), cold = await Promise.all([run(db, early, first), run(db, early, first)]);
   assert.deepEqual(cold.map(v => v.replay), [first.json, first.json]);
   const entered = latch(), resume = latch();
   const earlier = run(db, early, first, async () => { entered.release(); await resume.promise; });
@@ -75,13 +83,14 @@ async function main() {
   const crash: ReplayStore = { sourceRevision: a => db.sourceRevision(a), transaction: (s, a, v, fn) => db.transaction(s, a, v, tx => fn({
     ...tx, advance: async cursor => { if (!injected) { injected = true; throw Error('before cursor advance'); } await tx.advance(cursor); },
   })) };
-  db.invalidate(f.hub);
+  backend?.alias(crash, db);
+  if (backend) await backend.replace(db, f.hub); else (db as MemoryReplayStore).invalidate(f.hub);
   assert((await run(crash, latest, last)).gaps?.length); assert(injected);
   assert.equal((await run(db, latest, last)).replay, last.json);
 
   // Stop immediately after the first backward page commits, before any decoder
   // state exists. A new worker must finish that exact target, then extend it.
-  const staging = new MemoryReplayStore(), aborted = new AbortController();
+  const staging = durable(), aborted = new AbortController();
   const interrupt: ReplayStore = { sourceRevision: a => staging.sourceRevision(a), transaction: async (s, a, v, fn) => {
     let staged = false;
     const result = await staging.transaction(s, a, v, tx => fn({ ...tx, write: async changes => {
@@ -90,6 +99,7 @@ async function main() {
     if (staged) aborted.abort(Error('stopped after backward page'));
     return result;
   } };
+  backend?.alias(interrupt, staging);
   await assert.rejects(run(interrupt, early, first, undefined, { signal: aborted.signal }), /stopped after backward page/);
   await staging.transaction(key, f.hub, ACCOUNT_REPLAY_VERSION, async tx => {
     const state = await tx.get(['walk', 'checkpoint']);
@@ -106,7 +116,7 @@ async function main() {
   const compareGap = async (physical: PhysicalEvidenceStore, current: ReturnType<typeof at>[1], gaps: unknown[]) => {
     const base = require(resolve(reference, 'runtime/accountReplayIndex')).createAccountReplayIndex();
     const a = await base.at(key, f.hub, original, at(latest, physical)[0], current, () => {});
-    const b = await createAccountReplayIndex().at(key, f.hub, make, at(latest, physical)[0], current, () => {});
+    const db = durable(), b = await createAccountReplayIndex(db).at(key, f.hub, make, at(latest, backend ? backend.physical(db, physical) : physical)[0], current, () => {});
     assert.deepEqual(a.gaps, gaps); assert.equal(JSON.stringify(b), JSON.stringify(a));
   };
   const zero = boundaryState(f.hub, list[0].evidence.beforeShardAccountBoc, list[0].seqno);

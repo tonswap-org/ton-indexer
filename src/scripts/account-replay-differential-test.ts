@@ -20,6 +20,9 @@ import { currentOwedNativeAdapter } from './support/currentOwedNativeAdapter';
 import { syntheticBlockChain } from './support/syntheticBlockChain';
 import { orderHash } from '../orders/discovery';
 import { verifyOrderTransaction } from '../orders/evidence';
+import { ACCOUNT_REPLAY_LIMITS } from '../runtime/accountReplayIndex';
+import type { PhysicalEvidenceStore } from '../runtime/physicalEvidence';
+import { embeddedReplayDatabase, nativeReplayDatabase, replayNamespace, retainedInPostgres, type ReplayDatabase } from './support/replayStoreBackends';
 
 type Runtime = (name: string) => Record<string, (...args: any[]) => any>;
 const runtime = (src: string): Runtime => name => require(join(src, 'runtime', name));
@@ -31,9 +34,27 @@ function expandOriginal(x: any, strings: string[]): any {
   return Object.hasOwn(x, 'originalString') ? strings[x.originalString] : Object.fromEntries(Object.entries(x).map(([key, value]) => [key, expandOriginal(value, strings)]));
 }
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
-const reference = runtime(resolve(process.argv[2] ?? '.local/replay/base', 'src')), current = runtime(resolve(__dirname, '..'));
+// ACCOUNT_REPLAY_STORE=native|embedded runs the current collectors on the
+// PostgreSQL replay store (native: INDEXER_TEST_DATABASE_URL). ACCOUNT_REPLAY_PAGE
+// shrinks the forward page, so every replay reopens from its stored checkpoint.
+const mode = process.env.ACCOUNT_REPLAY_STORE ?? 'memory', page = Number(process.env.ACCOUNT_REPLAY_PAGE ?? ACCOUNT_REPLAY_LIMITS.walk);
+assert(['memory', 'native', 'embedded'].includes(mode) && (mode !== 'memory' || page === ACCOUNT_REPLAY_LIMITS.walk), 'Unknown replay store mode');
+let database: ReplayDatabase | undefined, namespace = replayNamespace();
+const physical = (value: unknown): value is PhysicalEvidenceStore => !!value && typeof value === 'object'
+  && typeof (value as PhysicalEvidenceStore).evidenceBoundary === 'function' && typeof (value as PhysicalEvidenceStore).retain === 'function';
+const durable = (r: Runtime): Runtime => name => {
+  const module = r(name);
+  if (!database) return module;
+  return new Proxy(module, { get: (target, key) => {
+    const value = target[key as string];
+    if (typeof value !== 'function' || !/^collect/.test(String(key))) return value;
+    return (...args: unknown[]) => value(...args.map(arg => physical(arg) ? retainedInPostgres(arg, database!.pool, namespace, { walk: page }) : arg));
+  } });
+};
+const reference = runtime(resolve(process.argv[2] ?? '.local/replay/base', 'src')), current = durable(runtime(resolve(__dirname, '..')));
 let checks = 0;
-async function compare(name: string, collect: (r: Runtime) => Promise<unknown>, refusal = false) {
+async function compare(name: string, collect: (r: Runtime) => Promise<unknown>, refusal = false, shared?: string) {
+  namespace = shared ?? replayNamespace();
   const capture = async (r: Runtime) => {
     try { return JSON.stringify(await collect(r)); }
     catch (error) {
@@ -51,7 +72,12 @@ async function compare(name: string, collect: (r: Runtime) => Promise<unknown>, 
   checks++; console.log(name, Buffer.byteLength(old), digest(old));
 }
 async function main() {
-  const filter = process.argv[3] ?? 'all', enabled = (group: string) => filter === 'all' || filter === group;
+  if (mode !== 'memory') database = mode === 'native' ? await nativeReplayDatabase() : await embeddedReplayDatabase();
+  try { await groups(); } finally { await database?.close(); }
+  console.log('replay store', mode, 'page', page);
+}
+async function groups() {
+  const filter = process.argv[3] ?? 'all', enabled = (group: string) => filter === 'all' || filter.split(',').includes(group);
   if (enabled('hub')) {
     for (const kind of ['mint', 'redeem'] as const) await compare('hub ' + kind, async r => {
       const f = t3OperationFixture(); Date.now = () => f.unixTime * 1000;
@@ -126,14 +152,71 @@ async function main() {
       factory: c.original.factory, factoryCodeHash: c.manifest.contracts.SpotOrderFactory.codeHash, orderCodeHash: c.manifest.templates.SpotOrder };
     const rows = c.completeTransactions.map((row: any) => ({ row, t: verifyOrderTransaction(row) })).sort((a: any, b: any) => a.t.tx.lt < b.t.tx.lt ? -1 : 1);
     const scripts = [reference, current].map(r => ({ r, index: r('accountReplayIndex').createAccountReplayIndex() }));
+    const factoryHistory = replayNamespace();
     for (const [i, { row }] of rows.entries()) {
       if (![release.factory, c.original.order].includes(row.account)) continue;
       await compare('orders cut ' + i, async r => {
         const a = syntheticBlockChain({ rows: rows.slice(0, i + 1).map((e: any) => e.row), account: async () => null, getter: async () => { throw Error('unexpected getter'); } });
         r('accountReplayIndex').shareAccountReplays(a.store, scripts.find(s => s.r === r)!.index);
         return r('orderChain').collectCurrentOrders(a.source, release, a.store, { now: () => a.head.utime * 1000 });
+      }, false, factoryHistory);
+      // Kept (01e900b) against a replay seeded from genesis at this head: a
+      // fresh namespace, so nothing pruned by earlier collections is reused.
+      await compare('orders cut ' + i + ' rebuilt', async r => {
+        const a = syntheticBlockChain({ rows: rows.slice(0, i + 1).map((e: any) => e.row), account: async () => null, getter: async () => { throw Error('unexpected getter'); } });
+        r('accountReplayIndex').shareAccountReplays(a.store, r === reference ? scripts[0].index : r('accountReplayIndex').createAccountReplayIndex());
+        return r('orderChain').collectCurrentOrders(a.source, release, a.store, { now: () => a.head.utime * 1000 });
       });
     }
+  }
+  if (enabled('t3-wallet')) {
+    // Standalone wallet reconstruction (no kept replay) shares the wallet decoder.
+    // Order-wallet claims use the same reconstructCurrentT3WalletClaims.
+    const f = t3OperationFixture();
+    for (let index = 0; index < 32; index++) {
+      let request: unknown;
+      try { request = f.makeRequest('redeem', index).request; }
+      catch (error) { if (String(error).includes('No original redeem request found')) break; throw error; }
+      await compare('t3 wallet claim ' + index, async r => {
+        const g = t3OperationFixture(); Date.now = () => g.unixTime * 1000;
+        const m = r('t3WalletClaimEvidence'); return m.collectT3WalletClaimEvidence(g.manifest, g.source, g.store, m.readT3WalletClaimRequest(request, g.manifest));
+      });
+    }
+  }
+  if (enabled('boundaries')) {
+    // One kept hub replay per side answers an older boundary, extends to the
+    // newest, then meets the superseded head again.
+    const full = t3OperationFixture(), hub = full.hub;
+    const hubLts = full.rows.filter(row => row.evidence.account === hub).map(row => verifyOrderTransaction(row.evidence).tx.lt).sort((a, b) => a < b ? -1 : 1);
+    for (const kind of ['mint', 'redeem'] as const) {
+      let cut: string | undefined;
+      // The earliest prefix with a complete request leaves the most history to extend.
+      for (const lt of hubLts.slice(1)) {
+        try {
+          const early = t3OperationFixture(undefined, String(lt)); Date.now = () => early.unixTime * 1000;
+          const result = await reference('t3OperationEvidence').collectT3OperationEvidence(early.manifest, early.source, early.store, early.makeRequest(kind));
+          if (result.coverage.complete && result.receipts.length) { cut = String(lt); break; }
+        } catch { /* this prefix has no complete original request of this kind */ }
+      }
+      assert(cut, 'an older hub boundary with a complete ' + kind);
+      const indexes = new Map([reference, current].map(r => [r, r('accountReplayIndex').createAccountReplayIndex()]));
+      const history = replayNamespace();
+      for (const [label, beforeLt] of [['older', cut], ['newest', undefined], ['superseded', cut]] as const) await compare(`hub ${kind} ${label} boundary`, async r => {
+        const f = t3OperationFixture(undefined, beforeLt); Date.now = () => f.unixTime * 1000;
+        r('accountReplayIndex').shareAccountReplays(f.store, indexes.get(r)!);
+        const request = beforeLt === undefined && label === 'newest' ? f.makeRequest(kind) : t3OperationFixture(undefined, cut).makeRequest(kind);
+        return r('t3OperationEvidence').collectT3OperationEvidence(f.manifest, f.source, f.store, request);
+      }, false, history);
+    }
+    // The three Options captures in order, on one kept wallet replay per side.
+    const indexes = new Map([reference, current].map(r => [r, r('accountReplayIndex').createAccountReplayIndex()]));
+    const history = replayNamespace();
+    for (const file of ['retry-before-mark-default', 'retry-marked-default', 'retry-default', 'retry-before-mark-default']) await compare('options kept ' + file, async r => {
+      const c = JSON.parse(brotliDecompressSync(fixture('current-options-native/' + file + '.json.br')).toString());
+      const a = optionsCaptureAdapter(c); Date.now = () => c.unixTime * 1000;
+      r('accountReplayIndex').shareAccountReplays(a.store, indexes.get(r)!);
+      const m = r('optionsWalletClaimEvidence'); return m.collectOptionsWalletClaimEvidence(a.manifest, a.source, a.store, m.readOptionsWalletClaimRequest(c.request, a.manifest));
+    }, false, history);
   }
   assert(checks > 0); console.log(checks, 'full collector comparisons passed');
 }
