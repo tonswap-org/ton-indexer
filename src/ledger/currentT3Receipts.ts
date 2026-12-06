@@ -1,5 +1,5 @@
 import { Address, beginCell, Cell, storeStateInit } from '@ton/core';
-import { businessBodyCell, bodyCell } from './wire';
+import { bodyCell } from './wire';
 import type { RawTransaction } from '../data/dataSource';
 import type { LedgerStateSnapshot } from './archive';
 import type { LedgerT3RedemptionBinding } from './bindings';
@@ -312,7 +312,7 @@ export async function reconstructCurrentT3WalletClaims(input: {
                     }
                 }
                 else {
-                    const body = businessBodyCell(raw.inMessage), s = body?.beginParse(), op = s && s.remainingBits >= 32 ? s.loadUint(32) : null;
+                    const body = bodyCell(raw.inMessage), s = body && !body.isExotic ? body.beginParse() : null, op = s && s.remainingBits >= 32 ? s.loadUint(32) : null;
                     if (op !== null && [0x5433574b, 0x54335759, 0x54335758, 0x54334643].includes(op)) {
                         let payload = s!;
                         if (op === 0x54334643) {

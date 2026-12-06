@@ -10,7 +10,7 @@ import type { LedgerEvent, LedgerEvidenceRef, LedgerMovement } from './types';
 import type { RawMessage } from '../data/dataSource';
 import { POOL_OP } from './currentDlmmState';
 import { T3_WALLET_DELIVERY } from './currentT3Wire';
-import { businessOpcode, opcode } from './wire';
+import { opcode } from './wire';
 const T3_WALLET_RETRY=0x54335759,RICH_BOUNCE=0xfffffffe,PLATFORM_ACTIVITY=0x47564143,OWED_CLAIM=0x434c4d4a;
 const CURRENT_DLMM_MESSAGES=new Set<number>([...Object.values(POOL_OP),OWED_CLAIM,T3_WALLET_DELIVERY,T3_WALLET_RETRY]);
 const raw=(a?:string)=>{try{return a?Address.parse(a).toRawString():null;}catch{return null;}};
@@ -19,8 +19,8 @@ const raw=(a?:string)=>{try{return a?Address.parse(a).toRawString():null;}catch{
  * the wallet's rich bounce) whose cash the operation proof binds, and the gas-only
  * platform activity notice to the release FeeRouter. */
 export function currentDlmmMessage(message:RawMessage,binding:CurrentDlmmProofBinding):boolean{
- const op=businessOpcode(message);if(op!==null&&CURRENT_DLMM_MESSAGES.has(op))return true;
- if(message.bounced===true&&opcode(message)===RICH_BOUNCE)return true;
+ const op=opcode(message);if(op!==null&&CURRENT_DLMM_MESSAGES.has(op))return true;
+ if(message.bounced===true&&op===RICH_BOUNCE)return true;
  return op===PLATFORM_ACTIVITY&&raw(message.destination)!==null&&raw(message.destination)===binding.release.contracts.FeeRouter?.address;
 }
 export type CurrentDlmmLedgerOperation={anchor:Node;kind:'swap'|'lp_deposit'|'lp_withdraw'|'dlmm_operation';pool:string;queryId:string;confirmed:boolean;evidence:LedgerEvidenceRef[];settlement:NonNullable<LedgerEvent['settlement']>&{currentDlmm:CurrentDlmmEconomics};issue?:string};

@@ -32,7 +32,7 @@ import {
   NOTIFY,
   TRANSFER,
   opcode,
-  businessOpcode,
+  ordinaryOpcode,
   tokenWire,
 } from "./wire";
 import { readLedgerTransactionState } from "./archive";
@@ -166,7 +166,7 @@ export class LedgerGraphBuilder {
     for (const tx of chains.get(owner)!.transactions) {
       for (const msg of [tx.inMessage, ...tx.outMessages]) {
         if (!msg) continue;
-        const op = businessOpcode(msg);
+        const op = ordinaryOpcode(msg);
         if (
           op === TRANSFER &&
           addr(msg.source) === owner &&

@@ -1,5 +1,4 @@
 import { Cell } from '@ton/core';
-import { decodeNativeFundingBody } from './nativeFunding';
 
 /** Content facts only: no Cell, Buffer, message context or settlement decision. */
 export type WireBodySummary = Readonly<{
@@ -7,7 +6,6 @@ export type WireBodySummary = Readonly<{
   bits: number;
   exotic: boolean;
   opcode: number | null;
-  businessOpcode: number | null;
 }>;
 
 /** Exact encoded content is immutable; account/head/causal checks remain with callers.
@@ -36,15 +34,9 @@ export class WireBodySummaryCache {
       const roots = Cell.fromBoc(Buffer.from(body, 'base64'));
       if (roots.length !== 1) return null;
       const cell = roots[0];
-      let businessOpcode: number | null = null;
-      try {
-        const business = decodeNativeFundingBody(cell).businessBody;
-        if (business.bits.length >= 32) businessOpcode = business.beginParse().preloadUint(32);
-      } catch { /* Invalid funding remains unavailable for business decoding. */ }
       summary = Object.freeze({
         hash: cell.hash().toString('hex'), bits: cell.bits.length, exotic: cell.isExotic,
         opcode: !cell.isExotic && cell.bits.length >= 32 ? cell.beginParse().preloadUint(32) : null,
-        businessOpcode,
       });
     } catch { return null; }
     const bytes = body.length * 2;

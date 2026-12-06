@@ -1,6 +1,6 @@
 import { beginCell, Cell } from '@ton/core';
 import type { RawMessage } from '../data/dataSource';
-import { businessBodyCell } from './wire';
+import { bodyCell } from './wire';
 export const T3_WALLET_DELIVERY = 0x5433444c, T3_WALLET_BURN = 0x54335742, T3_WALLET_MINT = 0x5433574d, T3_HUB_RECEIPT = 0x5433484c, T3_HUB_PAYOUT = 0x54334850;
 export const T3_MINT = 0x54334d4e, T3_PAIR = 0x5433504d, T3_SWAP = 0x54335357, T3_REDEEM = 0x54335244;
 const slice = (c: Cell) => {
@@ -10,7 +10,7 @@ const slice = (c: Cell) => {
 };
 const parse = <T>(message: RawMessage | undefined, op: number, read: (s: ReturnType<Cell['beginParse']>) => T): T | null => {
     try {
-        const c = businessBodyCell(message);
+        const c = bodyCell(message);
         if (!c)
             return null;
         const s = slice(c);

@@ -1,6 +1,5 @@
 import { Address, Cell, Slice } from '@ton/core';
 import type { RawMessage } from '../data/dataSource';
-import { decodeNativeFundingBody, decodeNativeFundingRefund } from './nativeFunding';
 import { WireBodySummaryCache } from './wireBodySummary';
 /** TEP-74 jetton operations: transfer, internal_transfer, transfer_notification, burn, burn_notification. */
 export const TRANSFER = 0x0f8a7ea5,
@@ -44,19 +43,10 @@ export function opcode(message?: RawMessage) {
   if (summary?.exotic && summary.bits >= 32) return bodyCell(message)!.beginParse().preloadUint(32);
   return summary?.opcode ?? null;
 }
-/** Business decoding is separate from bodyCell/messageKey, which bind the complete physical wire. */
-export function businessBodyCell(message?: RawMessage): Cell | null {
-  try {
-    const original = bodyCell(message);
-    return original ? decodeNativeFundingBody(original).businessBody : null;
-  } catch { return null; }
-}
-export function businessOpcode(message?: RawMessage): number | null {
-  return bodySummary(message)?.businessOpcode ?? null;
-}
-export function nativeFundingRefund(message?: RawMessage) {
-  try { const cell = bodyCell(message); return cell ? decodeNativeFundingRefund(cell) : null; }
-  catch { return null; }
+/** The 32-bit prefix of an ordinary body; null when the body is absent, shorter
+ * than 32 bits, exotic or contradicted by message.op. Unlike opcode(), never throws. */
+export function ordinaryOpcode(message?: RawMessage): number | null {
+  return bodySummary(message)?.opcode ?? null;
 }
 const end = (s: Slice) => {
   if (s.remainingBits || s.remainingRefs) throw new Error('trailing wire data');
@@ -89,9 +79,9 @@ export type TokenWire = {
  * transfer_notification: op, query, amount, sender, Either payload;
  * burn_notification: op, query, amount, sender, response. */
 export function tokenWire(message?: RawMessage): TokenWire | null {
-  const op = businessOpcode(message);
+  const op = ordinaryOpcode(message);
   if (op === null || ![TRANSFER, INTERNAL, NOTIFY, BURN_NOTIFY].includes(op)) return null;
-  const cell = businessBodyCell(message);
+  const cell = bodyCell(message);
   if (!cell) return null;
   try {
     const s = cell.beginParse();

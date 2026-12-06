@@ -32,8 +32,6 @@ import {
   INTERNAL,
   TOKEN_CONTROL_OPS,
   bodyCell,
-  businessOpcode,
-  nativeFundingRefund,
   messageKey,
   opcode,
   unresolvedPerpsForward,
@@ -134,7 +132,7 @@ const currentPerpsMessages = new Set<number>([
   0x434c4d4a, // independently verified aggregate owed claim
 ]);
 function knownCurrentPerpsMessage(message: RawMessage): boolean {
-  if (currentPerpsMessages.has(businessOpcode(message)!)) return true;
+  if (currentPerpsMessages.has(opcode(message)!)) return true;
   // A failed delivery can be followed by a separately proved successful retry.
   // Recognize only its full current VM bounce, never a prefix or foreign body.
   try {
@@ -462,10 +460,9 @@ export async function projectOwnerLedger(
           !msg.destination ||
           msg.value === undefined ||
           [null, 0].includes(opcode(msg)) ||
-          TOKEN_CONTROL_OPS.has(businessOpcode(msg)!) ||
-          nativeFundingRefund(msg) !== null ||
+          TOKEN_CONTROL_OPS.has(opcode(msg)!) ||
           (groupOps.some(op => op.kind === 'option_operation') &&
-            (CURRENT_OPTIONS_USER_OPS.has(businessOpcode(msg)!) || CURRENT_T3_OPS.has(businessOpcode(msg)!) || (msg.bounced === true && opcode(msg) === 0xfffffffe))) ||
+            (CURRENT_OPTIONS_USER_OPS.has(opcode(msg)!) || CURRENT_T3_OPS.has(opcode(msg)!) || (msg.bounced === true && opcode(msg) === 0xfffffffe))) ||
           (groupOps.some((op) => op.settlement?.currentPerps) &&
             knownCurrentPerpsMessage(msg)) ||
           (input.currentDlmmBinding !== undefined && groupOps.some((op) => op.settlement?.currentDlmm) &&
@@ -473,7 +470,7 @@ export async function projectOwnerLedger(
           (groupOps.some(
             (op) => op.settlement?.protocol === "t3",
           ) &&
-            CURRENT_T3_OPS.has(businessOpcode(msg)!)),
+            CURRENT_T3_OPS.has(opcode(msg)!)),
       ),
     );
     const issues = new Set(

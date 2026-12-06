@@ -4,7 +4,7 @@ import { decodeOriginalTransaction } from '../data/transactionEvidence';
 import type { LedgerStateSnapshot } from './archive';
 import type { Node, ProjectionInput } from './project';
 import { canonicalLedgerHash } from './normalize';
-import { businessBodyCell } from './wire';
+import { bodyCell } from './wire';
 import { readCurrentT3Hub, readCurrentT3Wallet } from './currentT3State';
 import { t3Leaf, t3PathRoot, type t3Receipt } from './currentT3Wire';
 import type { LedgerT3RedemptionBinding } from './bindings';
@@ -155,7 +155,7 @@ export function currentT3ReceiptCommitted(receipt: ReturnType<typeof t3Receipt>,
             return false;
         if (receipt.key === after.lastKey && after.lastLeaf === BigInt('0x' + t3Leaf(receipt.cell).toString('hex')) && after.frontier && t3PathRoot(receipt.key, receipt.cell, after.frontier, true) === after.root)
             return true;
-        const input = businessBodyCell(node.raw.inMessage);
+        const input = bodyCell(node.raw.inMessage);
         if (!input)
             return false;
         const seen = new Set<string>(), queue = [input];

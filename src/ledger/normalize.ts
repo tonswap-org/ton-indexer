@@ -1,4 +1,4 @@
-import { Address, Cell } from '@ton/core';
+import { Address, Cell, type Slice } from '@ton/core';
 import { createHash } from 'node:crypto';
 import type { AccountStateResponse, RawMessage, RawTransaction, TransactionCursor } from '../data/dataSource';
 import { assertAccountTransactionPointer, hasEmptyAccountHistory } from '../data/accountState';
@@ -6,7 +6,6 @@ import type { Network } from '../models';
 import type { OpcodeSets } from '../utils/opcodes';
 import { classifyTransaction } from '../utils/txClassifier';
 import type { LedgerAsset, LedgerEvent, LedgerMovement } from './types';
-import { decodeNativeFundingBody } from './nativeFunding';
 
 export const canonicalLedgerAddress = (value: string) =>
   Address.parse(value).toRawString();
@@ -133,21 +132,18 @@ export async function normalizeLedgerEvent(
       if (msg.op && msg.op !== 0) issues.add('message_body_missing');
       continue;
     }
-    let cell: Cell;
+    let cell: Cell, body: Slice;
     try {
       const cells = Cell.fromBoc(Buffer.from(msg.body, 'base64'));
       if (cells.length !== 1) throw new Error('one root required');
       cell = cells[0];
-      if (msg.op !== undefined && cell.bits.length >= 32 && cell.beginParse().preloadUint(32) !== msg.op)
+      body = cell.beginParse();
+      if (msg.op !== undefined && body.remainingBits >= 32 && body.preloadUint(32) !== msg.op)
         throw new Error('Message opcode contradicts original body');
     } catch {
       issues.add('message_body_invalid');
       continue;
     }
-    let business: Cell;
-    try { business = decodeNativeFundingBody(cell).businessBody; }
-    catch { issues.add('native_funding_invalid'); continue; }
-    const body = business.beginParse();
     if (body.remainingBits < 32) continue;
     const opcode = body.loadUint(32);
     // A transfer request/burn instruction is not a settled token movement.

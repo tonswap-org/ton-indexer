@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { Address, beginCell, Cell } from '@ton/core';
 import type { RawMessage } from '../data/dataSource';
-import { NATIVE_FUNDING } from '../ledger/nativeFunding';
-import { bodyCell, businessBodyCell, businessOpcode, messageKey, NOTIFY, opcode, tokenWire } from '../ledger/wire';
+import { bodyCell, messageKey, NOTIFY, opcode, ordinaryOpcode, tokenWire } from '../ledger/wire';
 import { WireBodySummaryCache } from '../ledger/wireBodySummary';
 
 const source = `0:${'1'.repeat(64)}`, destination = `0:${'2'.repeat(64)}`;
@@ -22,13 +21,13 @@ check('repeated identity, opcode and non-token checks decode exact content once'
   countParses(count => {
     for (let index = 0; index < 12; index++) {
       assert.equal(opcode(raw), 0x12345678);
-      assert.equal(businessOpcode(raw), 0x12345678);
+      assert.equal(ordinaryOpcode(raw), 0x12345678);
       assert.equal(messageKey(raw), `${source}:${destination}:127:${value.hash().toString('hex')}`);
       assert.equal(tokenWire(raw), null);
     }
     assert.equal(count(), 1);
     assert.equal(opcode({ ...raw, op: 0x11111111 }), null);
-    assert.equal(businessOpcode({ ...raw, op: 0x11111111 }), null);
+    assert.equal(ordinaryOpcode({ ...raw, op: 0x11111111 }), null);
     assert.equal(messageKey({ ...raw, op: 0x11111111 }), null);
     assert.equal(messageKey({ ...raw, createdLt: '0127' }), null);
     assert.equal(messageKey({ ...raw, source: 'invalid' }), null);
@@ -45,17 +44,15 @@ check('repeated identity, opcode and non-token checks decode exact content once'
 
 check('returned Cell hash and bit buffers cannot poison cached identities or future decoding', () => {
   const value = cell(0x23456789), raw = message(value), key = messageKey(raw);
-  for (const read of [bodyCell, businessBodyCell]) {
-    const first = read(raw)!;
-    assert.notEqual(first, read(raw), 'Mutable graphs are never reused');
-    first.hash().fill(0);
-    first.bits.subbuffer(0, 32)!.fill(0);
-    assert.equal(messageKey(raw), key);
-    assert.equal(opcode(raw), 0x23456789);
-    assert.equal(businessOpcode(raw), 0x23456789);
-    assert.equal(read(raw)!.hash().toString('hex'), value.hash().toString('hex'));
-    assert.equal(read(raw)!.beginParse().preloadUint(32), 0x23456789);
-  }
+  const first = bodyCell(raw)!;
+  assert.notEqual(first, bodyCell(raw), 'Mutable graphs are never reused');
+  first.hash().fill(0);
+  first.bits.subbuffer(0, 32)!.fill(0);
+  assert.equal(messageKey(raw), key);
+  assert.equal(opcode(raw), 0x23456789);
+  assert.equal(ordinaryOpcode(raw), 0x23456789);
+  assert.equal(bodyCell(raw)!.hash().toString('hex'), value.hash().toString('hex'));
+  assert.equal(bodyCell(raw)!.beginParse().preloadUint(32), 0x23456789);
 });
 
 check('LRU eviction bounds entry count and exact encoded source bytes', () => {
@@ -103,31 +100,13 @@ check('valid token payloads remain independent fresh Cell graphs', () => {
   assert.equal(messageKey(raw), key);
 });
 
-check('funding envelope identity remains physical and malformed business envelopes stay rejected', () => {
-  const business = cell(NOTIFY);
-  const wrap = (correlation: number) => beginCell().storeUint(NATIVE_FUNDING, 32).storeUint(correlation, 64)
-    .storeUint(0, 8).storeUint(0, 32).storeAddress(Address.parse(source)).storeRef(business).endCell();
-  const a = message(wrap(1)), b = message(wrap(2));
-  assert.equal(opcode(a), NATIVE_FUNDING);
-  assert.equal(businessOpcode(a), NOTIFY);
-  assert.equal(businessOpcode(b), NOTIFY);
-  assert.notEqual(messageKey(a), messageKey(b));
-  assert.equal(businessOpcode({ ...a, op: NOTIFY }), null);
-  const trailing = beginCell().storeSlice(wrap(1).beginParse()).storeBit(true).endCell();
-  const bad = message(trailing);
-  assert.equal(opcode(bad), NATIVE_FUNDING, 'Outer evidence still exists');
-  assert.equal(businessOpcode(bad), null);
-  assert.equal(tokenWire(bad), null);
-  assert.equal(businessOpcode(message(cell(NATIVE_FUNDING))), null);
-});
-
 check('malformed, multi-root, short and exotic bodies retain their original boundaries', () => {
   const multi = Buffer.from('b5ee9c7201010202000c0001000800000001000800000002', 'hex');
   assert.equal(Cell.fromBoc(multi).length, 2);
   for (const body of ['invalid', multi.toString('base64')]) {
     const raw = { source, destination, createdLt: '127', body };
     assert.equal(bodyCell(raw), null); assert.equal(opcode(raw), null);
-    assert.equal(businessOpcode(raw), null); assert.equal(messageKey(raw), null); assert.equal(tokenWire(raw), null);
+    assert.equal(ordinaryOpcode(raw), null); assert.equal(messageKey(raw), null); assert.equal(tokenWire(raw), null);
   }
   const short = { ...message(beginCell().storeUint(7, 3).endCell()), op: 123 };
   assert(bodyCell(short)); assert(messageKey(short)); assert.equal(opcode(short), null);
@@ -135,8 +114,8 @@ check('malformed, multi-root, short and exotic bodies retain their original boun
   const raw = message(exotic);
   assert(bodyCell(raw)); assert(messageKey(raw));
   assert.throws(() => opcode(raw), /Exotic/);
-  assert.equal(businessOpcode(raw), null); assert.equal(tokenWire(raw), null);
+  assert.equal(ordinaryOpcode(raw), null); assert.equal(tokenWire(raw), null);
   assert.equal(messageKey({ ...raw, op: 2 }), null);
   assert.equal(opcode({ ...raw, op: 2 }), null);
 });
-console.log('6 bounded wire summary checks passed');
+console.log('5 bounded wire summary checks passed');
