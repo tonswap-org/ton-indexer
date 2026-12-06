@@ -10,25 +10,6 @@ const evidenceRef = {
     utime: { type: "integer" },
   },
 };
-const routedBoundary = {
-  type: "object", additionalProperties: false,
-  required: ["transaction","beforeSeqno","afterSeqno","beforeDataHash","beforeAccountState","afterDataHash","codeHash"],
-  properties: {transaction:evidenceRef,beforeSeqno:{type:"integer",minimum:0},afterSeqno:{type:"integer",minimum:0},beforeDataHash:{type:["string","null"]},beforeAccountState:{enum:["active","uninitialized"]},afterDataHash:{type:"string"},codeHash:{type:"string"}},
-};
-const routedSettlement = (finalizer: "routerFinalized" | "poolFinalized") => ({
-  type: "object", additionalProperties:false,
-  required:["settlementId","kind","amountRaw","sourceWallet","destinationWallet","destinationOwner","requestBodyHash","requestBodyBoc","request","debit","credit","acknowledged","walletFinalized",finalizer,"boundaries"],
-  properties:{settlementId:rawAmount,kind:{type:"integer"},amountRaw:rawAmount,
-    ...Object.fromEntries(["sourceWallet","destinationWallet","destinationOwner","requestBodyHash","requestBodyBoc"].map(key=>[key,{type:"string"}])),
-    ...Object.fromEntries(["request","debit","credit","acknowledged","walletFinalized",finalizer].map(key=>[key,evidenceRef])),boundaries:{type:"array",minItems:1,items:routedBoundary}},
-});
-const routedSwapEvidence = {
-  type:"object",additionalProperties:false,
-  required:["router","businessId","requestHash","completionHash","routerAcceptance","completion","completionAcknowledged","inputSettlement","terminalSettlement","protocolFeeSettlement","directFeeSettlement","boundaries"],
-  properties:{router:{type:"string"},businessId:rawAmount,requestHash:{type:"string"},completionHash:{type:"string"},routerAcceptance:evidenceRef,completion:evidenceRef,completionAcknowledged:evidenceRef,
-    inputSettlement:routedSettlement("routerFinalized"),terminalSettlement:routedSettlement("routerFinalized"),protocolFeeSettlement:{anyOf:[{type:"null"},routedSettlement("poolFinalized")]},directFeeSettlement:{anyOf:[{type:"null"},routedSettlement("routerFinalized")]},boundaries:{type:"array",minItems:1,items:routedBoundary}},
-  description:"Qualified current Router custody: original payer funding, input wallet finalization, physical pool output and protocol fee, RPSC/RPCA completion, and independent final beneficiary settlement. The protocol fee is not counted as another user payment.",
-};
 const signedRaw = { type: "string", pattern: "^-?(0|[1-9][0-9]*)$" };
 const hash256 = { type: "string", pattern: "^[0-9a-f]{64}$" };
 const nullableHash256 = { ...hash256, type: ["string", "null"] };
@@ -201,76 +182,6 @@ const t3RecoveryBoundary = (state: object) => ({
     },
   },
 });
-const dlmmReceipt = {
-  type: "object", required: ["pool", "owner", "recipient", "binId", "settlementId", "principalRaw", "earnedFeeRaw", "delivery"],
-  description: "Components of exactly one physical receipt. Neither component is an additional cash movement or a country tax classification.",
-  properties: {pool: {type: "string"}, owner: {type: "string"}, recipient: {type: "string"}, binId: {type: "integer"},
-    settlementId: rawAmount, principalRaw: rawAmount, earnedFeeRaw: rawAmount, delivery: evidenceRef},
-};
-const dlmmBoundary = {
-  type: "object", required: ["transaction", "beforeSeqno", "afterSeqno", "beforeDataHash", "beforeAccountState", "afterDataHash", "codeHash"],
-  properties: {transaction: evidenceRef, beforeSeqno: {type: "integer", minimum: 0}, afterSeqno: {type: "integer", minimum: 0},
-    beforeDataHash: {type: ["string", "null"]}, beforeAccountState: {type: "string", enum: ["active", "uninitialized"]},
-    afterDataHash: {type: "string"}, codeHash: {type: "string", pattern: "^[0-9a-f]{64}$"}},
-};
-const dlmmSettlement = {
-  type: "object", required: ["settlementId", "kind", "amountRaw", "sourceWallet", "destinationWallet", "destinationOwner", "requestBodyHash", "requestBodyBoc",
-    "request", "debit", "credit", "acknowledged", "walletFinalized", "poolFinalized", "boundaries"],
-  properties: {settlementId: rawAmount, kind: {type: "integer"}, amountRaw: rawAmount,
-    ...Object.fromEntries(["sourceWallet", "destinationWallet", "destinationOwner", "requestBodyHash", "requestBodyBoc"].map(key => [key, {type: "string"}])),
-    ...Object.fromEntries(["request", "debit", "credit", "acknowledged", "walletFinalized", "poolFinalized"].map(key => [key, evidenceRef])),
-    boundaries: {type: "array", items: dlmmBoundary}},
-};
-const dlmmDelivery = {...dlmmSettlement,
-  required: dlmmSettlement.required.filter(key => !["acknowledged", "walletFinalized", "poolFinalized"].includes(key)),
-  properties: Object.fromEntries(Object.entries(dlmmSettlement.properties).filter(([key]) => !["acknowledged", "walletFinalized", "poolFinalized"].includes(key))),
-};
-const dlmmStateEvidence = {type: "object", required: ["seqno", "dataHash", "transaction"], properties: {
-  seqno: {type: "integer", minimum: 0}, dataHash: {type: "string", pattern: "^[0-9a-f]{64}$"}, transaction: evidenceRef}};
-const dlmmDeposit = {
-  type: "object", additionalProperties: false,
-  required: ["network", "pool", "poolCodeHash", "walletCodeHash", "owner", "binId", "queryId", "sharesBeforeRaw", "sharesAfterRaw", "mintedSharesRaw", "minSharesRaw", "stateBefore", "stateAfter", "contributions"],
-  description: "Original funded provision to an internal DLMM position. Exact contributions bind existing physical movement IDs and qualified state boundaries. No tax ownership, legal date, basis, token precision or fiat valuation is inferred.",
-  properties: {
-    network: {type: "string", enum: ["mainnet", "testnet", "localnet"]},
-    ...Object.fromEntries(["pool", "owner"].map(key => [key, {type: "string"}])),
-    poolCodeHash: hash256, walletCodeHash: hash256, binId: {type: "integer"},
-    ...Object.fromEntries(["queryId", "sharesBeforeRaw", "sharesAfterRaw", "mintedSharesRaw", "minSharesRaw"].map(key => [key, rawAmount])),
-    stateBefore: dlmmStateEvidence, stateAfter: dlmmStateEvidence,
-    contributions: {type: "array", minItems: 2, maxItems: 2, items: {
-      type: "object", additionalProperties: false,
-      required: ["tokenSide", "assetId", "master", "amountRaw", "movementId", "sourceWallet", "destinationWallet", "transferQueryId", "minSharesRaw", "forwardTonRaw", "requestBodyHash", "notificationBodyHash", "origin", "debit", "credit", "acceptance", "boundaries"],
-      properties: {
-        tokenSide: {type: "integer", enum: [0, 1]},
-        ...Object.fromEntries(["assetId", "master", "movementId", "sourceWallet", "destinationWallet"].map(key => [key, {type: "string"}])),
-        ...Object.fromEntries(["amountRaw", "transferQueryId", "minSharesRaw", "forwardTonRaw"].map(key => [key, rawAmount])),
-        requestBodyHash: hash256, notificationBodyHash: hash256,
-        ...Object.fromEntries(["origin", "debit", "credit", "acceptance"].map(key => [key, evidenceRef])),
-        boundaries: {type: "array", minItems: 3, maxItems: 3, items: dlmmBoundary},
-      },
-    }},
-  },
-};
-const dlmmLiquidity = {
-  type: "object", required: ["pool", "poolCodeHash", "walletCodeHash", "owner", "recipient", "binId", "request", "stateBefore", "stateAfter", "sharesBeforeRaw", "sharesAfterRaw", "economics", "payouts"],
-  description: "Current qualified DLMM principal and accrued fee allocation. Collections use proportional requested shares without burning them. A collection is identified by its original transaction, never the shared business query zero. Payouts to another owner carry no invented owned movement. Incomplete evidence remains provisional.",
-  properties: {
-    ...Object.fromEntries(["pool", "poolCodeHash", "walletCodeHash", "owner", "recipient"].map(key => [key, {type: "string"}])), binId: {type: "integer"},
-    request: {type: "object", required: ["opcode", "sharesRaw", "bodyHash", "transaction"], properties: {
-      opcode: {type: "integer", enum: [0x44524d56, 0x44434c4d, 0x44434c54]}, sharesRaw: rawAmount, bodyHash: {type: "string"}, transaction: evidenceRef}},
-    stateBefore: dlmmStateEvidence, stateAfter: dlmmStateEvidence, sharesBeforeRaw: rawAmount, sharesAfterRaw: rawAmount,
-    economics: {type: "object", required: ["principalTRaw", "principalXRaw", "earnedFeeTRaw", "earnedFeeXRaw", "totalTRaw", "totalXRaw"],
-      properties: Object.fromEntries(["principalTRaw", "principalXRaw", "earnedFeeTRaw", "earnedFeeXRaw", "totalTRaw", "totalXRaw"].map(key => [key, rawAmount]))},
-    payouts: {type: "array", minItems: 2, maxItems: 2, items: {type: "object", required: ["tokenSide", "assetId", "master", "sourceWallet", "destinationOwner", "destinationWallet", "settlementId", "totalRaw", "principalRaw", "earnedFeeRaw", "movementId", "delivery", "status", "finalization"], properties: {
-      tokenSide: {type: "integer", enum: [0, 1]},
-      ...Object.fromEntries(["assetId", "master", "sourceWallet", "destinationOwner", "destinationWallet"].map(key => [key, {type: "string"}])),
-      settlementId: {type: ["string", "null"], pattern: "^(0|[1-9][0-9]*)$"}, totalRaw: rawAmount, principalRaw: rawAmount, earnedFeeRaw: rawAmount,
-      movementId: {type: ["string", "null"]}, delivery: {anyOf: [evidenceRef, {type: "null"}]}, status: {type: "string", enum: ["none", "delivered", "unresolved"]},
-      finalization: {type: "string", enum: ["none", "confirmed", "unresolved"]}, deliveryEvidence: dlmmDelivery, settlementEvidence: dlmmSettlement,
-    }}},
-  },
-};
-
 export const ledgerSchemas = {
   LedgerReadiness: {
     type: 'object', additionalProperties: false,
@@ -288,9 +199,6 @@ export const ledgerSchemas = {
       checkedAt: { type: 'string', format: 'date-time' },
     },
   },
-  DlmmDepositMetadata: dlmmDeposit,
-  DlmmLiquidityReceipt: dlmmReceipt,
-  DlmmLiquidityMetadata: dlmmLiquidity,
   LedgerAsset: {
     type: "object",
     required: ["kind", "id"],
@@ -390,8 +298,6 @@ export const ledgerSchemas = {
               "perps_payout",
             ],
           },
-          dlmmReceipt: { $ref: "#/components/schemas/DlmmLiquidityReceipt" },
-          dlmmDeposit: { $ref: "#/components/schemas/DlmmDepositMetadata" },
           messageIndex: { type: "integer" },
           opcode: { type: "integer" },
           bodyHash: { type: "string" },
@@ -518,7 +424,6 @@ export const ledgerSchemas = {
               "swap",
               "lp_deposit",
               "lp_withdraw",
-              "lp_fee_collect",
               "transfer",
               "option_operation",
               "option_buy",
@@ -529,20 +434,6 @@ export const ledgerSchemas = {
               "perps_operation",
             ],
           },
-          dlmmSwap: {
-            type: "object", additionalProperties: false,
-            required: ["poolCodeHash", "paidInputRaw", "consumedInputRaw", "returnedInputRaw", "outputRaw", "inputMovementId", "outputMovementId", "refundMovementId", "acceptance", "finalizations"],
-            properties: {
-              poolCodeHash: {type: "string", pattern: "^[a-f0-9]{64}$", description: "Pool code cell hash authenticated at the exact execution and settlement state boundaries."},
-              paidInputRaw: rawAmount, consumedInputRaw: rawAmount, returnedInputRaw: rawAmount, outputRaw: rawAmount,
-              inputMovementId: {type: "string"}, outputMovementId: {type: ["string", "null"]}, refundMovementId: {type: ["string", "null"]},
-              acceptance: {$ref: "#/components/schemas/LedgerEvidenceRef"},
-              routing: routedSwapEvidence,
-              finalizations: {type: "array", minItems: 1, maxItems: 2, items: {$ref: "#/components/schemas/LedgerEvidenceRef"}},
-            },
-            description: "Exact historical swap conservation and independent physical finalization: paid input equals consumed plus returned input. Zero output is a fully returned request, not a trade.",
-          },
-          dlmmLiquidity: { $ref: "#/components/schemas/DlmmLiquidityMetadata" },
           currentOptions: {
             type: "object", additionalProperties: false,
             description: "Current native Options economics from original authenticated owner dispatch and factory/vault/child boundaries. Right retirement, protocol accounting and physical T3 delivery are independent facts. Cash entries annotate the same LedgerMovement values and must never be added to them. aggregateOwed identifies a combined claim without inventing its original economic source. Missing evidence or the bounded proof limit remains incomplete.",

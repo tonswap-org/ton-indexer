@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { Address, beginCell, Cell } from '@ton/core';
 import type { RawMessage } from '../data/dataSource';
 import { NATIVE_FUNDING } from '../ledger/nativeFunding';
-import { bodyCell, businessBodyCell, businessOpcode, dlmmLiquidityNotificationCommitment, messageKey, NOTIFY, opcode, tokenWire } from '../ledger/wire';
+import { bodyCell, businessBodyCell, businessOpcode, messageKey, NOTIFY, opcode, tokenWire } from '../ledger/wire';
 import { WireBodySummaryCache } from '../ledger/wireBodySummary';
 
 const source = `0:${'1'.repeat(64)}`, destination = `0:${'2'.repeat(64)}`;
@@ -119,15 +119,6 @@ check('funding envelope identity remains physical and malformed business envelop
   assert.equal(businessOpcode(bad), null);
   assert.equal(tokenWire(bad), null);
   assert.equal(businessOpcode(message(cell(NATIVE_FUNDING))), null);
-  const notification = message(business);
-  const expected = beginCell().storeUint(0x444c5246, 32).storeAddress(Address.parse(destination))
-    .storeAddress(Address.parse(source)).storeUint(127, 64).storeBuffer(business.hash()).endCell().hash().toString('hex');
-  countParses(count => {
-    assert.equal(dlmmLiquidityNotificationCommitment(notification), expected);
-    assert.equal(dlmmLiquidityNotificationCommitment(notification), expected);
-    assert.equal(count(), 1, 'Commitment does not reparse the same original body for each check');
-  });
-  assert.equal(dlmmLiquidityNotificationCommitment({ ...notification, bounced: true }), null);
 });
 
 check('malformed, multi-root, short and exotic bodies retain their original boundaries', () => {

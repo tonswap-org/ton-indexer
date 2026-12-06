@@ -1,4 +1,4 @@
-import { Address, Cell, Slice, beginCell } from '@ton/core';
+import { Address, Cell, Slice } from '@ton/core';
 import type { RawMessage } from '../data/dataSource';
 import { decodeNativeFundingBody, decodeNativeFundingRefund } from './nativeFunding';
 import { WireBodySummaryCache } from './wireBodySummary';
@@ -8,12 +8,6 @@ export const TRANSFER = 0x0f8a7ea5,
   NOTIFY = 0x7362d09c,
   BURN = 0x595f07bc,
   BURN_NOTIFY = 0x7bdd97de;
-export const SWAP = 0x53574150,
-  ADD = 0x444c4144,
-  REMOVE = 0x44524d56,
-  COLLECT = 0x44434c4d,
-  COLLECT_TO = 0x44434c54,
-  WITHDRAW_COMPLETE = 0x4457434d;
 export const TOKEN_CONTROL_OPS = new Set([
   TRANSFER,
   INTERNAL,
@@ -201,14 +195,6 @@ export function tokenWire(message?: RawMessage): TokenWire | null {
   }
   return a ?? b;
 }
-export type ProtocolForward = {
-  operation: 'swap' | 'lp_deposit';
-  queryId: string;
-  owner: string | null;
-  binId?: number;
-  minOutRaw?: string;
-  minSharesRaw?: string;
-};
 /** Known perps funding envelopes are product intents, not proof of position acceptance.
  * Decode only the family boundary here; engine rejection/refund remains unresolved. */
 export function unresolvedPerpsForward(cell: Cell): boolean {
@@ -226,83 +212,6 @@ export function unresolvedLaunchpadForward(cell: Cell): boolean {
       cell.beginParse().preloadUint(32),
     );
 }
-export function protocolForward(cell: Cell): ProtocolForward | null {
-  try {
-    const s = cell.beginParse();
-    const op = s.loadUint(32);
-    if (op !== SWAP && op !== ADD) return null;
-    const queryId = s.loadUintBig(64).toString(),
-      owner = s.loadMaybeAddress()?.toRawString() ?? null;
-    if (op === ADD) {
-      const binId = s.loadInt(32);
-      const minSharesRaw = s.loadUintBig(256).toString();
-      end(s);
-      return { operation: 'lp_deposit', queryId, owner, binId, minSharesRaw };
-    }
-    const minOutRaw = s.loadCoins().toString(),
-      direction = s.loadUint(8);
-    if (direction !== 0 && direction !== 1) return null;
-    // The full swap envelope is checked again by the existing durable settlement resolver.
-    return { operation: 'swap', queryId, owner, minOutRaw };
-  } catch {
-    return null;
-  }
-}
-export function withdrawalRequest(message?: RawMessage) {
-  try {
-    const cell = bodyCell(message);
-    if (!cell) return null;
-    const s = cell.beginParse();
-    if (s.loadUint(32) !== REMOVE) return null;
-    const queryId = s.loadUintBig(64).toString(),
-      binId = s.loadInt(32),
-      shares = s.loadUintBig(256).toString(),
-      recipient = s.loadAddress().toRawString();
-    end(s);
-    if (queryId === '0' || shares === '0') return null;
-    return { queryId, binId, shares, recipient };
-  } catch {
-    return null;
-  }
-}
-/** A collection's shares select a proportion of accrued fees; they are not burned.
- * Its settlement journal uses query zero, so only the original transaction
- * identity can correlate separate collection requests. */
-export function collectionRequest(message?: RawMessage) {
-  try {
-    const cell = bodyCell(message);
-    if (!cell || !message?.source) return null;
-    const s = cell.beginParse(), op = s.loadUint(32);
-    if (op !== COLLECT && op !== COLLECT_TO) return null;
-    const binId = s.loadInt(32), shares = s.loadUintBig(256).toString();
-    const recipient = op === COLLECT_TO ? s.loadAddress().toRawString() : Address.parse(message.source).toRawString();
-    end(s);
-    return shares === '0' ? null : { binId, shares, recipient };
-  } catch { return null; }
-}
-export function withdrawalReceipt(message?: RawMessage) {
-  try {
-    const cell = bodyCell(message);
-    if (!cell) return null;
-    const s = cell.beginParse();
-    if (s.loadUint(32) !== WITHDRAW_COMPLETE) return null;
-    const queryId = s.loadUintBig(64).toString(),
-      binId = s.loadInt(32),
-      shares = s.loadUintBig(256).toString();
-    const actors = s.loadRef().beginParse(),
-      amounts = s.loadRef().beginParse();
-    const owner = actors.loadAddress().toRawString(),
-      recipient = actors.loadAddress().toRawString(),
-      amountT = amounts.loadCoins().toString(),
-      amountX = amounts.loadCoins().toString();
-    end(s);
-    end(actors);
-    end(amounts);
-    return { queryId, binId, shares, owner, recipient, amountT, amountX };
-  } catch {
-    return null;
-  }
-}
 /** Account-owned created_lt plus exact body and endpoint identity disambiguate replayed requests. */
 export function messageKey(message?: RawMessage): string | null {
   const summary = bodySummary(message);
@@ -318,17 +227,4 @@ export function messageKey(message?: RawMessage): string | null {
   } catch {
     return null;
   }
-}
-
-/** Current DLRF contribution commitment. Creation LT distinguishes repeated
- * identical payment bodies; pool and pool wallet bind the incoming envelope.
- * These fields must come from the independently qualified physical chain. */
-export function dlmmLiquidityNotificationCommitment(message?: RawMessage): string | null {
-  if (!messageKey(message) || opcode(message) !== NOTIFY || message?.bounced || !message?.createdLt || BigInt(message.createdLt) <= 0n) return null;
-  try {
-    return beginCell().storeUint(0x444c5246, 32)
-      .storeAddress(Address.parse(message.destination!)).storeAddress(Address.parse(message.source!))
-      .storeUint(BigInt(message.createdLt), 64).storeUint(BigInt('0x' + bodySummary(message)!.hash), 256)
-      .endCell().hash().toString('hex');
-  } catch { return null; }
 }

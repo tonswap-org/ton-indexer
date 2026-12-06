@@ -32,50 +32,6 @@ export type LedgerEvidenceRef = {
   hash: string;
   utime: number;
 };
-/** Verified original provision to an internal DLMM position. This proves
- * physical funding and shares, not beneficial ownership, a legal tax date,
- * contractual-right value or token precision. */
-export type DlmmDepositMetadata = {
-  network: Network; pool: string; poolCodeHash: string; walletCodeHash: string;
-  owner: string; binId: number; queryId: string;
-  sharesBeforeRaw: string; sharesAfterRaw: string; mintedSharesRaw: string; minSharesRaw: string;
-  stateBefore: { seqno: number; dataHash: string; transaction: LedgerEvidenceRef };
-  stateAfter: { seqno: number; dataHash: string; transaction: LedgerEvidenceRef };
-  contributions: {
-    tokenSide: 0 | 1; assetId: string; master: string; amountRaw: string;
-    movementId: string; sourceWallet: string; destinationWallet: string;
-    transferQueryId: string; minSharesRaw: string; forwardTonRaw: string;
-    requestBodyHash: string; notificationBodyHash: string;
-    origin: LedgerEvidenceRef; debit: LedgerEvidenceRef; credit: LedgerEvidenceRef; acceptance: LedgerEvidenceRef;
-    boundaries: import('./marketTypes').MarketBoundaryEvidence[];
-  }[];
-};
-/** Protocol amounts are components of one physical payout, never extra cash
- * movements or an automatic country income classification. */
-export type DlmmLiquidityReceipt = {
-  pool: string; owner: string; recipient: string; binId: number;
-  settlementId: string; principalRaw: string; earnedFeeRaw: string;
-  delivery: LedgerEvidenceRef;
-};
-export type DlmmLiquidityMetadata = {
-  pool: string; poolCodeHash: string; walletCodeHash: string;
-  owner: string; recipient: string; binId: number;
-  request: { opcode: number; sharesRaw: string; bodyHash: string; transaction: LedgerEvidenceRef };
-  stateBefore: { seqno: number; dataHash: string; transaction: LedgerEvidenceRef };
-  stateAfter: { seqno: number; dataHash: string; transaction: LedgerEvidenceRef };
-  sharesBeforeRaw: string; sharesAfterRaw: string;
-  economics: { principalTRaw: string; principalXRaw: string; earnedFeeTRaw: string; earnedFeeXRaw: string; totalTRaw: string; totalXRaw: string };
-  payouts: {
-    tokenSide: 0 | 1; assetId: string; master: string; sourceWallet: string;
-    destinationOwner: string; destinationWallet: string; settlementId: string | null;
-    totalRaw: string; principalRaw: string; earnedFeeRaw: string;
-    movementId: string | null; delivery: LedgerEvidenceRef | null;
-    status: "none" | "delivered" | "unresolved";
-    finalization: "none" | "confirmed" | "unresolved";
-    deliveryEvidence?: import("./dlmmProof").DlmmDeliveryEvidence;
-    settlementEvidence?: import("./dlmmProof").DlmmSettlementEvidence;
-  }[];
-};
 export type LedgerRelatedAccount = {
   account: string;
   headLt?: string | null;
@@ -118,8 +74,6 @@ export type LedgerMovement = {
   source?: string;
   destination?: string;
   evidence: {
-    dlmmDeposit?: DlmmDepositMetadata;
-    dlmmReceipt?: DlmmLiquidityReceipt;
     optionPosition?: {
       factory: string;
       factoryCodeHash: string;
@@ -191,7 +145,6 @@ export type LedgerEvent = {
   status: "success" | "failed" | "pending";
   kind:
     | TxKind
-    | "lp_fee_collect"
     | "option_operation"
     | "option_buy"
     | "option_exercise"
@@ -217,7 +170,6 @@ export type LedgerEvent = {
       | "swap"
       | "lp_deposit"
       | "lp_withdraw"
-      | "lp_fee_collect"
       | "transfer"
       | "option_operation"
       | "option_buy"
@@ -230,14 +182,6 @@ export type LedgerEvent = {
       | "launchpad_operation"
       | "launchpad_refund"
       | "launchpad_participation";
-    dlmmSwap?: {
-      poolCodeHash: string;
-      paidInputRaw: string; consumedInputRaw: string; returnedInputRaw: string; outputRaw: string;
-      inputMovementId: string; outputMovementId: string | null; refundMovementId: string | null;
-      acceptance: LedgerEvidenceRef; finalizations: LedgerEvidenceRef[];
-      routing?: import("./marketTypes").MarketRoutingEvidence;
-    };
-    dlmmLiquidity?: DlmmLiquidityMetadata;
     launchpad?: import("./launchpad").LaunchpadRefundMetadata;
     launchpadParticipation?: import("./launchpadContributions").LaunchpadParticipationMetadata;
     currentPerps?: import("./currentPerps").CurrentPerpsEconomics;
