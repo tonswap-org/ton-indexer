@@ -214,5 +214,5 @@ export function decodeOrderState(data: Cell): OrderState {
 
 export function matchesOrderFactoryIdentity(data: Cell, expected: ReturnType<typeof decodeOrderFactoryData>) {
   const state = decodeOrderFactoryData(data);
-  return state.activity === expected.activity && state.salt === expected.salt && state.code.equals(expected.code);
+  return state.salt === expected.salt && state.code.equals(expected.code);
 }
