@@ -46,7 +46,7 @@ function snapshotDigest(snapshot: Omit<OpenOrderSnapshot, 'snapshotId'>): string
  * last transaction so a caller can tell a delivery still in flight from one already consumed. A child whose immutable
  * identity or terms differ from the factory's creations is refused. */
 export function currentOrder(release: OrderRelease, creations: readonly OrderCreation[], account: CurrentOrderAccount):
-  { kind: 'open'; item: OpenOrderItem } | { kind: 'ended' } | { kind: 'uninitialized'; lastTxLt: bigint } {
+  { kind: 'open'; item: Omit<OpenOrderItem, 'creations'> } | { kind: 'ended' } | { kind: 'uninitialized'; lastTxLt: bigint } {
   const first = creations[0];
   requireOrder(first && creations.every(c => c.address === account.address && c.owner === first.owner && c.nonce === first.nonce), 'creation identity mismatch');
   const shard = orderShard(account.shardAccountBoc, account.address).shard, type = shard.account?.storage.state.type;
@@ -63,7 +63,6 @@ export function currentOrder(release: OrderRelease, creations: readonly OrderCre
     terms: termJson(creation), creationLt: creation.factoryLt, creationTxHash: creation.factoryHash,
     creation: { factoryLt: creation.factoryLt, factoryHash: creation.factoryHash, messageHash: creation.messageHash },
     observed: { lastTxLt: shard.lastTransactionLt.toString(), lastTxHash: shard.lastTransactionHash.toString(16).padStart(64, '0') },
-    creations: creations.map(c => ({ factoryLt: c.factoryLt, factoryHash: c.factoryHash })),
     stage: state.state === 1 ? 'ACTIVE' : 'EXECUTING', executedSlices: state.executedSlices, execId: state.execId, lastExecutedAt: state.lastExecutedAt, attemptAt: state.attemptAt,
     cancelRequested: state.cancelRequested, refundSeen: state.refundSeen, refundKind: state.refundKind, refusal: state.refusal,
     inputWallet: address(state.inputWallet), keeper: address(state.keeper), prevKeeper: address(state.prevKeeper),

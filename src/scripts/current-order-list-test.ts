@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import type { ChainSource } from '../data/dataSource';
-import { orderHash, type OrderCreation, type OrderRelease } from '../orders/discovery';
+import { factoryOrderCreation, orderHash, type OrderCreation, type OrderRelease } from '../orders/discovery';
 import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { decodeOrderState } from '../orders/state';
 import { collectCurrentOrders, OrderFactoryReplay } from '../runtime/orderChain';
@@ -73,6 +73,10 @@ async function duplicateCreationPages() {
     assert.equal(remaining.position, position);
     assert.deepEqual(await match(remaining, a), ['2501', '4999']);
     assert.deepEqual(sizes, [1, 1, 1, 1]);
+    const references = await OrderFactoryReplay.creationReferences(page, remaining);
+    assert.equal(references.length, 5000, 'publish prior and pending factory attempts through the selected head');
+    assert.deepEqual(references[0], { factoryLt: '1', factoryHash: a });
+    assert.deepEqual(references.at(-1), { factoryLt: '5000', factoryHash: a });
     assert.deepEqual((await OrderFactoryReplay.creations(page, pending, replayId(4997), 32)).map(c => c.factoryLt), ['4998', '4999', '5000']);
     await OrderFactoryReplay.forget(page, remaining, replayId(5000)); await page.flush();
     assert.equal(page.get('pending/' + position), null);
@@ -123,6 +127,12 @@ async function main() {
         assert.equal(item.owner, state.owner.toRawString()); assert.equal(item.nonce, state.nonce.toString()); assert.equal(item.termsHash, state.termsHash);
         assert.equal(item.stage, state.state === 1 ? 'ACTIVE' : 'EXECUTING');
         assert(BigInt(item.creationLt) >= BigInt(snapshot.coverage.fromLt!) && BigInt(item.creationLt) <= BigInt(snapshot.coverage.toLt));
+        const original = factoryRows.flatMap(row => {
+          const creation = factoryOrderCreation(release, row, 0);
+          return creation?.address === item.address ? [{ factoryLt: creation.factoryLt, factoryHash: creation.factoryHash }] : [];
+        });
+        assert.deepEqual(item.creations, original,
+          'the public history retains every original creation through the publication head');
       }
       // The kept replay walks back only to its last factory row: the new factory rows are the only archive reads,
       // besides the lookup of where a pending creation's initialization went (the factory row and the child's row).

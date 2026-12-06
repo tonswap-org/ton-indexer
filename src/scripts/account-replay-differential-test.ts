@@ -1,6 +1,8 @@
 /** Compare the complete serialized collector results to the actual 01e900b
  * modules. Pass a local git archive of that revision (only src is needed).
- * The same recorded originals and frozen head are supplied independently. */
+ * The orders API gained creation history after that baseline, so compare its
+ * current contract across replay stores and across incremental and rebuilt state.
+ * Each path receives the same recorded originals and frozen head independently. */
 import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
@@ -51,9 +53,10 @@ const durable = (r: Runtime): Runtime => name => {
     return (...args: unknown[]) => value(...args.map(arg => physical(arg) ? retainedInPostgres(arg, database!.pool, namespace, { walk: page }) : arg));
   } });
 };
-const reference = runtime(resolve(process.argv[2] ?? '.local/replay/base', 'src')), current = durable(runtime(resolve(__dirname, '..')));
+const reference = runtime(resolve(process.argv[2] ?? '.local/replay/base', 'src'));
+const memory = runtime(resolve(__dirname, '..')), current = durable(memory);
 let checks = 0;
-async function compare(name: string, collect: (r: Runtime) => Promise<unknown>, refusal = false, shared?: string) {
+async function compare(name: string, collect: (r: Runtime) => Promise<unknown>, refusal = false, shared?: string, baseline = reference) {
   namespace = shared ?? replayNamespace();
   const capture = async (r: Runtime) => {
     try { return JSON.stringify(await collect(r)); }
@@ -66,10 +69,11 @@ async function compare(name: string, collect: (r: Runtime) => Promise<unknown>, 
       return JSON.stringify({ error: error.message, status: (error as { status?: number }).status });
     }
   };
-  const old = await capture(reference), next = await capture(current);
+  const old = await capture(baseline), next = await capture(current);
   assert.equal(digest(next), digest(old), name + ' full response bytes');
   assert(Buffer.from(old).equals(Buffer.from(next)), name);
   checks++; console.log(name, Buffer.byteLength(old), digest(old));
+  return next;
 }
 async function main() {
   if (mode !== 'memory') database = mode === 'native' ? await nativeReplayDatabase() : await embeddedReplayDatabase();
@@ -151,22 +155,19 @@ async function groups() {
     const c = expandOriginal(pooled.cases.at(-1).original, pooled.strings), release = { releaseId: c.manifest.releaseId, manifestHash: orderHash(c.manifest), network: 'ton:localnet',
       factory: c.original.factory, factoryCodeHash: c.manifest.contracts.SpotOrderFactory.codeHash, orderCodeHash: c.manifest.templates.SpotOrder };
     const rows = c.completeTransactions.map((row: any) => ({ row, t: verifyOrderTransaction(row) })).sort((a: any, b: any) => a.t.tx.lt < b.t.tx.lt ? -1 : 1);
-    const scripts = [reference, current].map(r => ({ r, index: r('accountReplayIndex').createAccountReplayIndex() }));
+    const indexes = new Map([memory, current].map(r => [r, r('accountReplayIndex').createAccountReplayIndex()]));
     const factoryHistory = replayNamespace();
     for (const [i, { row }] of rows.entries()) {
       if (![release.factory, c.original.order].includes(row.account)) continue;
-      await compare('orders cut ' + i, async r => {
-        const a = syntheticBlockChain({ rows: rows.slice(0, i + 1).map((e: any) => e.row), account: async () => null, getter: async () => { throw Error('unexpected getter'); } });
-        r('accountReplayIndex').shareAccountReplays(a.store, scripts.find(s => s.r === r)!.index);
+      const collect = (rebuild: boolean) => async (r: Runtime) => {
+        const a = syntheticBlockChain({ rows: rows.slice(0, i + 1).map((e: any) => e.row), account: async () => null,
+          getter: async () => { throw Error('unexpected getter'); } });
+        r('accountReplayIndex').shareAccountReplays(a.store, rebuild ? r('accountReplayIndex').createAccountReplayIndex() : indexes.get(r));
         return r('orderChain').collectCurrentOrders(a.source, release, a.store, { now: () => a.head.utime * 1000 });
-      }, false, factoryHistory);
-      // Kept (01e900b) against a replay seeded from genesis at this head: a
-      // fresh namespace, so nothing pruned by earlier collections is reused.
-      await compare('orders cut ' + i + ' rebuilt', async r => {
-        const a = syntheticBlockChain({ rows: rows.slice(0, i + 1).map((e: any) => e.row), account: async () => null, getter: async () => { throw Error('unexpected getter'); } });
-        r('accountReplayIndex').shareAccountReplays(a.store, r === reference ? scripts[0].index : r('accountReplayIndex').createAccountReplayIndex());
-        return r('orderChain').collectCurrentOrders(a.source, release, a.store, { now: () => a.head.utime * 1000 });
-      });
+      };
+      const incremental = await compare('orders cut ' + i, collect(false), false, factoryHistory, memory);
+      const rebuilt = await compare('orders cut ' + i + ' rebuilt', collect(true), false, undefined, memory);
+      assert.equal(digest(incremental), digest(rebuilt), 'incremental and rebuilt order snapshot at cut ' + i);
     }
   }
   if (enabled('t3-wallet')) {

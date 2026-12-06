@@ -106,6 +106,20 @@ export class OrderFactoryReplay implements AccountReplay {
     return (await page.range(prefix, prefix + after, limit)).filter(r => r.key <= prefix + child.last)
       .map(r => readCreation(child, r.key.slice(prefix.length), r.value));
   }
+  static async creationReferences(page: ReplayPage, child: PendingChild, signal?: AbortSignal): Promise<OpenOrderItem['creations']> {
+    const references: OpenOrderItem['creations'] = [];
+    // Include earlier, retired attempts as well. Their factory rows remain
+    // immutable and can be consumed by an independent settlement proof.
+    let after = replayId(0);
+    while (after < child.last) {
+      signal?.throwIfAborted();
+      const rows = await this.creations(page, child, after, CREATION_PAGE);
+      if (!rows.length) throw Error('Pending order creation is missing');
+      for (const { factoryLt, factoryHash } of rows) references.push({ factoryLt, factoryHash });
+      after = replayId(rows.at(-1)!.factoryLt);
+    }
+    return references;
+  }
   static async candidates(page: ReplayPage, child: PendingChild, terms: string | null) {
     const first = (await this.creations(page, child, child.after, 1))[0];
     if (!first || child.mixedIdentity) throw Error('Order creation identity mismatch');
@@ -186,7 +200,11 @@ export async function collectCurrentOrders(source: ChainSource, release: OrderRe
       const terms = active && (active.state === 1 || active.state === 2) ? active.termsHash : null;
       const candidates = await view(page => OrderFactoryReplay.candidates(page, child, terms));
       const found = currentOrder(release, candidates, account);
-      if (found.kind === 'open') { orders.push(found.item); return; }
+      if (found.kind === 'open') {
+        const creations = await view(page => OrderFactoryReplay.creationReferences(page, child, signal));
+        orders.push({ ...found.item, creations });
+        return;
+      }
       if (found.kind === 'ended') { await retire(child, child.last); return; }
       // Stop at the first pending initialization. A confirmed prefix can be
       // retired immediately even if the request is cancelled in a later page.
