@@ -289,6 +289,9 @@ CREATE TABLE IF NOT EXISTS current_account_replays (
   decoder_version text NOT NULL,
   source_revision uuid NOT NULL,
   active boolean NOT NULL DEFAULT true,
+  -- Refreshed at most hourly by a transaction that selects the head. A head of
+  -- another decoder is collected only after a day unused (rollback window).
+  used_at timestamptz NOT NULL DEFAULT now(),
   last_lt numeric(20,0),
   last_hash text,
   last_seqno bigint,

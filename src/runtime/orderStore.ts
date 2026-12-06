@@ -26,9 +26,11 @@ export interface OrderStore {
  * immutable original transaction boundaries are reused across current reads. */
 export class PostgresOrderStore implements OrderStore {
   readonly replayStore: ReplayStore;
+  /** The same store, with its garbage collection for the runtime. */
+  readonly replays: PostgresReplayStore;
   private bytewiseLtOrder?: boolean;
   constructor(private pool: LedgerSqlPool, private release: OrderRelease) {
-    this.replayStore = new PostgresReplayStore(pool, release.manifestHash);
+    this.replayStore = this.replays = new PostgresReplayStore(pool, release.manifestHash);
   }
   async evidence(account: string, lt: string, hash: string): Promise<OrderTransactionEvidence | null> {
     return (await this.evidenceBoundary(account, lt, hash))?.evidence ?? null;
