@@ -64,6 +64,7 @@ import { readSpotOperationRequest, SpotEvidenceError } from '../runtime/spotOper
 import { createGovernanceSnapshotReader } from '../runtime/governanceSnapshot';
 import { currentJettonConfigPrices } from '../data/configPrices';
 import { assertFreshHeadTime } from '../data/freshHead';
+import { registerServerTiming, serverTiming } from './serverTiming';
 
 const BALANCE_STREAM_MAX_ADDRESSES = 8;
 const GET_METHOD_MAX_STACK_ITEMS = 16;
@@ -303,6 +304,7 @@ export const registerRoutes = (
 ) => {
   installErrorHandlers(app);
   installReleaseIdentity(app, config.network, registryMetadata);
+  registerServerTiming(app);
   const network = config.network;
   if (network !== 'mainnet' && network !== 'testnet' && network !== 'localnet') {
     throw new Error('Routes require an explicit mainnet, testnet, or localnet network.');
@@ -500,7 +502,10 @@ export const registerRoutes = (
     if (!nativeRuntime || !runtime.orders?.launchpadSales) return sendError(reply, 503, 'upstream_unavailable', 'Current Launchpad discovery is unavailable.');
     try {
       const parsed = readLaunchpadSalesRequest(request.query, nativeRuntime);
-      return await runtime.orders.launchpadSales(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
+      const started = performance.now();
+      const evidence = await runtime.orders.launchpadSales(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
+      serverTiming(reply, 'evidence', performance.now() - started);
+      return evidence;
     } catch (error) {
       if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
       runtime.logger?.warn('current Launchpad discovery unavailable', { error: errorDiagnostic(error) });
@@ -1008,8 +1013,9 @@ export const registerRoutes = (
       const address = readString(call?.address);
       if (!call || !address || !isValidAddress(address))
         return sendError(reply, 400, 'invalid_fresh_read', 'Invalid fresh read address.');
-      if (call.kind === 'account' && Object.keys(call).every(key => ['kind', 'address'].includes(key))) {
-        calls.push({ kind: 'account', address: Address.parse(address).toRawString() });
+      if (call.kind === 'account' && Object.keys(call).every(key => ['kind', 'address', 'code'].includes(key))
+        && (!('code' in call) || call.code === 'hash')) {
+        calls.push({ kind: 'account', address: Address.parse(address).toRawString(), ...(call.code === 'hash' ? { code: 'hash' as const } : {}) });
       } else if (call.kind === 'getter' && Object.keys(call).every(key => ['kind', 'address', 'method', 'stack'].includes(key))) {
         const method = readString(call.method);
         if (!method || !/^[a-zA-Z0-9_]{1,64}$/.test(method) || isRetiredPerpsGetter(method))
@@ -1027,7 +1033,9 @@ export const registerRoutes = (
     const startedAt = Date.now();
     try {
       const signal = requestDeadline(request, ROUTE_DEADLINE_MS.fresh);
+      const readStarted = performance.now();
       const response = await service.readFresh(calls, { signal });
+      serverTiming(reply, 'read', performance.now() - readStarted);
       const release = { releaseId: manifest.releaseId, manifestHash: manifest.manifestHash };
       if (body.includeFundingPrices === true) {
         if (!runtime.source) throw new ChainReadError('upstream_unavailable');
@@ -1144,62 +1152,6 @@ export const registerRoutes = (
           requestDeadline(request, ROUTE_DEADLINE_MS.snapshot));
       } catch (error) {
         return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'governance snapshot request failed' });
-      }
-    }
-  );
-
-  app.post(
-    '/api/indexer/v1/dlmm/pools/snapshot',
-    {
-      schema: {
-        body: {
-          type: 'object',
-          properties: {
-            t3Root: { type: 'string' },
-            dlmmRegistry: { type: ['string', 'null'] },
-            dlmmFactory: { type: ['string', 'null'] },
-            tokens: { type: 'array', items: { type: 'string' } }
-          },
-          required: ['t3Root', 'tokens']
-        }
-      }
-    },
-    async (request, reply) => {
-      const body = request.body as any;
-      const t3Root = typeof body?.t3Root === 'string' ? body.t3Root.trim() : '';
-      if (!t3Root || !isValidAddress(t3Root)) {
-        return sendError(reply, 400, 'invalid_address', 'invalid t3Root address');
-      }
-      const registry = typeof body?.dlmmRegistry === 'string' ? body.dlmmRegistry.trim() : null;
-      if (registry && !isValidAddress(registry)) {
-        return sendError(reply, 400, 'invalid_address', 'invalid dlmmRegistry address');
-      }
-      const factory = typeof body?.dlmmFactory === 'string' ? body.dlmmFactory.trim() : null;
-      if (factory && !isValidAddress(factory)) {
-        return sendError(reply, 400, 'invalid_address', 'invalid dlmmFactory address');
-      }
-      const tokens = Array.isArray(body?.tokens) ? body.tokens : [];
-      if (!tokens.length) {
-        return sendError(reply, 400, 'bad_request', 'tokens array is required');
-      }
-      if (tokens.length > 64) {
-        return sendError(reply, 400, 'bad_request', 'too many tokens');
-      }
-      for (const token of tokens) {
-        const value = typeof token === 'string' ? token.trim() : '';
-        if (!value || !isValidAddress(value)) {
-          return sendError(reply, 400, 'invalid_address', 'invalid token address');
-        }
-      }
-      try {
-        return await service.getDlmmPoolsSnapshot({
-          t3Root,
-          dlmmRegistry: registry,
-          dlmmFactory: factory,
-          tokens
-        }, { signal: requestDeadline(request, ROUTE_DEADLINE_MS.snapshot) });
-      } catch (error) {
-        return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'DLMM pools snapshot request failed' });
       }
     }
   );
@@ -1334,6 +1286,10 @@ export const registerRoutes = (
       if (!assetSymbol || !quoteSymbol || assetSymbol === quoteSymbol) {
         return sendError(reply, 400, 'bad_request', 'asset_symbol and quote_symbol must be distinct');
       }
+      // Candles come from DLMM pool executions, which are always quoted in T3.
+      if (quoteSymbol !== 'T3') {
+        return sendError(reply, 400, 'bad_request', 'quote_symbol must be T3');
+      }
       const canonicalMarket =
         canonicalCandleMarkets.length > 0
           ? canonicalCandleMarkets.find((market) => market.marketKey === marketKey)
@@ -1394,8 +1350,6 @@ export const registerRoutes = (
           canonicalMarket?.marketKey ?? marketKey,
           canonicalMarket?.marketAddress ?? query.market_address,
           {
-          assetSymbol: canonicalMarket?.assetSymbol ?? assetSymbol,
-          quoteSymbol: canonicalMarket?.quoteSymbol ?? quoteSymbol,
           assetDecimals: canonicalMarket?.assetDecimals ?? assetDecimals ?? undefined,
           quoteDecimals: canonicalMarket?.quoteDecimals ?? quoteDecimals ?? undefined,
           interval: query.interval,

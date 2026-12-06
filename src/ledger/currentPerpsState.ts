@@ -47,15 +47,14 @@ export const nativePerpsPositionKey = (owner: Address, id: number) => BigInt('0x
 export function decodeNativePerpsPosition(c: Cell, positionKey?: bigint) {
   const s = ordinary(c), gen = s.loadUintBig(64), size = s.loadIntBig(128), margin = s.loadCoins(),
     entryNotional = s.loadCoins(), lastFundingIndex = s.loadIntBig(128), p = ordinary(s.loadRef());
-  if (s.remainingBits) {
-    const holder = s.loadMaybeRef();
-    if (!holder && size !== 0n) fail('Live Perps position lacks its holder');
-    if (holder) {
-      const identity = ordinary(holder);
-      const key = nativePerpsPositionKey(address(identity), identity.loadUint(32));
-      identity.endParse();
-      if (positionKey !== undefined && positionKey !== key) fail('Perps holder differs from its position key');
-    }
+  // PxPosition.holder is Cell<PxHolder>?: always stored, and present while the position is live.
+  const holder = s.loadMaybeRef();
+  if (!holder && size !== 0n) fail('Live Perps position lacks its holder');
+  if (holder) {
+    const identity = ordinary(holder);
+    const key = nativePerpsPositionKey(address(identity), identity.loadUint(32));
+    identity.endParse();
+    if (positionKey !== undefined && positionKey !== key) fail('Perps holder differs from its position key');
   }
   return finish(s, { gen, size, margin, entryNotional, lastFundingIndex,
     counterparty: finish(p, { reserved: p.loadCoins(), pendingFunding: p.loadCoins(), collectedLoss: p.loadCoins(), remainingEntitlement: p.loadCoins() }) });
@@ -69,7 +68,7 @@ export function decodeNativePerpsMarket(c: Cell) {
     || params.impactBeta < 0n || params.impactBeta > 10_000n || params.maxLeverageBps < 1 || params.maxLeverageBps > 10_000
     || params.maintenanceBps < 1 || params.maintenanceBps > 20_000 || params.fundingCapBps < 1 || params.fundingCapBps > 1000) fail('Invalid current Perps market parameters');
   return finish(s, { pool, params, totals: finish(t, { longOi: t.loadCoins(), shortOi: t.loadCoins(), pending: t.loadCoins() }),
-    funding: finish(f, { index: f.loadIntBig(128), remainder: f.loadIntBig(64), rate: f.loadIntBig(64), accruedAt: f.loadUintBig(64), observedAt: f.loadUintBig(64), validUntil: f.loadUintBig(64), ...(f.remainingBits===256?{sweepCursor:f.loadUintBig(256)}:{}) }) });
+    funding: finish(f, { index: f.loadIntBig(128), remainder: f.loadIntBig(64), rate: f.loadIntBig(64), accruedAt: f.loadUintBig(64), observedAt: f.loadUintBig(64), validUntil: f.loadUintBig(64), sweepCursor: f.loadUintBig(256) }) });
 }
 export function decodeNativePerpsPending(c: Cell) {
   const s = ordinary(c), entry = { owner: address(s), marketId: s.loadUint(32), queryId: s.loadUintBig(64), nonce: s.loadUintBig(64),
@@ -80,9 +79,12 @@ export const currentPerpsSlotCodec = { serialize() { fail('Read-only Perps slot'
   const slot = finish(s, { master: address(s), wallet: s.loadMaybeAddress(), walletGas: s.loadUint(32), walletGram: s.loadCoins(), optional: s.loadBit(), budget: decodeJettonWalletBudget(s.loadRef()) });
   validateJettonWalletProfile(slot); return slot;
 } };
+/** PxPeers.launchPools: the release spot pools whose markets are force-closed only for unpaid funding. Each member stores `true`. */
+const launchPoolFlag = { serialize: () => fail('Read-only Perps launch pools'), parse: (s: Slice) => finish(s, s.loadBit()) || fail('Invalid Perps launch pools') };
 export function decodeNativePerpsState(c: Cell) {
   const s = ordinary(c), governance = address(s), withdrawalsOnly = s.loadBit(), p = ordinary(s.loadRef()), j = ordinary(s.loadRef()), sweeps = s.loadRef(), b = ordinary(s.loadRef());
-  const peers = finish(p, { feeSink: address(p), riskVault: address(p), treasury: address(p), riskBucketId: p.loadUint(16) });
+  const peers = finish(p, { feeSink: address(p), riskVault: address(p), treasury: address(p), riskBucketId: p.loadUint(16),
+    launchPools: p.loadDict(Dictionary.Keys.Address(), launchPoolFlag) });
   const ledger = finish(j, { slots: j.loadDict(Dictionary.Keys.Uint(8), currentPerpsSlotCodec), owed: j.loadMaybeRef(), recovery: j.loadDict(Dictionary.Keys.Uint(8), Dictionary.Values.Cell()) });
   const counters = { nextNonce: b.loadUintBig(64), feeBps: b.loadUint(16), pendingCount: b.loadUint(16), settleCount: b.loadUint(16), positionCount: b.loadUint(8),
     marginLiability: b.loadCoins(), pendingDeposits: b.loadCoins(), feesAccrued: b.loadCoins(), lossPending: b.loadCoins(), collectedLossHeld: b.loadCoins(), nativeKept: b.loadCoins() };
@@ -99,6 +101,12 @@ export type PerpsBinding = {
   activityRelay?: Address;
   engine: Address; engineHash: string; governance: Address; feeSink: Address; treasury: Address; riskVault: Address;
   t3Root: Address; t3MasterHash: string; t3WalletHash: string; poolHash: string; markets: Map<number, Address>;
+  /** The release spot pools (manifest spotMarkets), which the engine's PxPeers.launchPools must equal. */
+  launchPools: readonly Address[];
+};
+export const perpsLaunchPoolsMatch = (state: NativePerpsState, binding: Pick<PerpsBinding, 'launchPools'>) => {
+  const pools = new Set(state.peers.launchPools.keys().map(pool => pool.toRawString()));
+  return pools.size === binding.launchPools.length && binding.launchPools.every(pool => pools.has(pool.toRawString()));
 };
 
 type FreshJettonSlot = {

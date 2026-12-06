@@ -34,18 +34,30 @@ const addr = (s?: string) => {
     }
 };
 const ref = (n: Node): LedgerEvidenceRef => ({ account: n.account, lt: n.raw.lt, hash: canonicalLedgerHash(n.raw.hash), utime: n.raw.utime });
+/** Each physical transaction once, in first-seen order. */
+const distinct = (ns: Node[]) => [...new Map(ns.map(n => [n.id, n])).values()];
 const ok = (n: Node) => n.raw.success && n.raw.status !== 'failed' && !n.raw.inMessage?.bounced;
 const zero = () => ['0', '0', '0'];
+type T3WalletDebit = NonNullable<Awaited<ReturnType<typeof currentT3WalletDelta>>>;
 export async function decodeT3(input: ProjectionInput, nodes: Node[], flows: Flow[], receiptFor: (n: Node, i: number) => Node | null, attach: (a: Node, b: Node) => void) {
     const operations: T3LedgerOperation[] = [], usedFlows = new Set<string>(), credited = new Set<string>();
     for (const hub of input.t3Hubs?.values() ?? []) {
         const binding = hub.redemptionBinding;
+        // The owner's T3 debit is the wallet transaction that dispatched the
+        // original (attempt 0) transfer or burn. Like every token debit it names
+        // that transaction's outgoing message index; every path records it alike.
+        const debitOwner = (source: Node, messageIndex: number, attempt: ReturnType<typeof w.t3Attempt>, debit: T3WalletDebit) => {
+            const id = `${source.id}:${attempt.burn ? 't3-burn' : 't3-transfer-out'}`;
+            if (!source.event || source.event.movements.some(m => m.id === id))
+                return;
+            source.event.movements.push({ id, direction: 'out', ...(attempt.burn ? { purpose: 't3_burn' as const } : {}), asset: input.wallets.get(source.account) ?? { kind: 'jetton', id: `${input.network}:jetton:${hub.root}`, master: hub.root, wallet: source.account, owner: attempt.owner, decimals: 9, symbol: 'T3' }, amountRaw: String(attempt.amount), source: attempt.owner, destination: attempt.burn ? hub.address : attempt.recipient, evidence: { kind: attempt.burn ? 't3_burn' : 'jetton_internal_transfer', messageIndex, bodyHash: bodyCell(source.raw.inMessage)?.hash().toString('hex'), stateBeforeHash: debit.beforeState?.dataHash, stateAfterHash: debit.afterState.dataHash, beforeSeqno: debit.before.seqno, afterSeqno: debit.after.seqno, transactions: [ref(source)] } });
+        };
         // A dispatch debits the original wallet even if the destination later
         // rejects it. Recovery and delivery do not erase or repeat that debit.
         for (const source of nodes) {
             if (!source.event || !ok(source))
                 continue;
-            for (const message of source.raw.outMessages) {
+            for (const [index, message] of source.raw.outMessages.entries()) {
                 const attempt = w.t3Delivery(message) ?? w.t3Burn(message);
                 if (!attempt || attempt.owner !== input.owner || attempt.attempt !== 0n || attempt.originLt !== BigInt(source.raw.lt))
                     continue;
@@ -55,10 +67,7 @@ export async function decodeT3(input: ProjectionInput, nodes: Node[], flows: Flo
                 const code = Cell.fromBase64(debit.after.state.codeBoc!);
                 if (source.account !== currentT3WalletAddress(Address.parse(attempt.owner), Address.parse(hub.address), binding.proofCodeHash, code))
                     continue;
-                const id = `${source.id}:${attempt.burn ? 't3-burn' : 't3-transfer-out'}`;
-                if (source.event.movements.some(m => m.id === id))
-                    continue;
-                source.event.movements.push({ id, direction: 'out', ...(attempt.burn ? { purpose: 't3_burn' as const } : {}), asset: input.wallets.get(source.account) ?? { kind: 'jetton', id: `${input.network}:jetton:${hub.root}`, master: hub.root, wallet: source.account, owner: attempt.owner, decimals: 9, symbol: 'T3' }, amountRaw: String(attempt.amount), source: attempt.owner, destination: attempt.burn ? hub.address : attempt.recipient, evidence: { kind: attempt.burn ? 't3_burn' : 'jetton_internal_transfer', bodyHash: bodyCell(source.raw.inMessage)?.hash().toString('hex'), stateBeforeHash: debit.beforeState?.dataHash, stateAfterHash: debit.afterState.dataHash, beforeSeqno: debit.before.seqno, afterSeqno: debit.after.seqno, transactions: [ref(source)] } });
+                debitOwner(source, index, attempt, debit);
             }
         }
         // Updates replace one receipt identity; they are not new economic operations.
@@ -152,7 +161,9 @@ export async function decodeT3(input: ProjectionInput, nodes: Node[], flows: Flo
                         if (r.recipient === input.owner && credit.event && !credited.has(credit.id)) {
                             credited.add(credit.id);
                             anchor ??= credit;
-                            credit.event.movements.push({ id: `${credit.id}:t3-mint-credit`, direction: 'in', purpose: 't3_mint', asset: input.wallets.get(wallet) ?? { kind: 'jetton', id: `${input.network}:jetton:${hub.root}`, master: hub.root, wallet, owner: r.recipient, decimals: 9, symbol: 'T3' }, amountRaw: String(r.amount), source: hub.address, destination: r.recipient, evidence: { ...evidence, bodyHash: bodyCell(credit.raw.inMessage)!.hash().toString('hex'), transactions: ns.map(ref) } });
+                            // The hub transaction that commits the receipt can also receive the
+                            // notification and dispatch the mint: it is one reference.
+                            credit.event.movements.push({ id: `${credit.id}:t3-mint-credit`, direction: 'in', purpose: 't3_mint', asset: input.wallets.get(wallet) ?? { kind: 'jetton', id: `${input.network}:jetton:${hub.root}`, master: hub.root, wallet, owner: r.recipient, decimals: 9, symbol: 'T3' }, amountRaw: String(r.amount), source: hub.address, destination: r.recipient, evidence: { ...evidence, bodyHash: bodyCell(credit.raw.inMessage)!.hash().toString('hex'), transactions: distinct(ns).map(ref) } });
                         }
                     }
             }
@@ -170,15 +181,17 @@ export async function decodeT3(input: ProjectionInput, nodes: Node[], flows: Flo
                     if (wallet.account !== expected || !await currentT3WalletDelta(input, wallet, binding, a.owner, a.attempt === 0n ? -a.amount : 0n) || burnBoundary.beforeState.supply - burnBoundary.afterState.supply !== a.amount)
                         continue;
                     const original = nodes.find(n => n.account === wallet.account && n.raw.lt === String(a.originLt));
-                    if (!original || !original.raw.outMessages.some(m => { const first = w.t3Burn(m); return first && first.id === a.id && first.originLt === a.originLt && first.attempt === 0n && w.t3SameRequest(first, a); }) || !await currentT3WalletDelta(input, original, binding, a.owner, -a.amount))
+                    const firstIndex = original ? original.raw.outMessages.findIndex(m => { const first = w.t3Burn(m); return first && first.id === a.id && first.originLt === a.originLt && first.attempt === 0n && w.t3SameRequest(first, a); }) : -1;
+                    const debit = original && firstIndex >= 0 ? await currentT3WalletDelta(input, original, binding, a.owner, -a.amount) : null;
+                    if (!original || !debit)
                         continue;
                     requestBodyHash = bodyCell(original.raw.inMessage)?.hash().toString('hex') ?? null;
                     sourceWallet = original.account;
                     burned = true;
                     ns.push(original, wallet, burnNode);
                     anchor = original;
-                    if (original.event && a.owner === input.owner && !original.event.movements.some(m => m.id === `${original.id}:t3-burn`))
-                        original.event.movements.push({ id: `${original.id}:t3-burn`, direction: 'out', purpose: 't3_burn', asset: input.wallets.get(original.account)!, amountRaw: String(a.amount), source: a.owner, destination: hub.address, evidence: { ...evidence, transactions: ns.map(ref) } });
+                    if (a.owner === input.owner)
+                        debitOwner(original, firstIndex, w.t3Burn(original.raw.outMessages[firstIndex])!, debit);
                 }
             }
             const payout = receipt.payout;
@@ -271,24 +284,21 @@ export async function decodeT3(input: ProjectionInput, nodes: Node[], flows: Flo
                 if (source.account !== currentT3WalletAddress(Address.parse(attempt.owner), Address.parse(hub.address), binding.proofCodeHash, code) || recipient.account !== currentT3WalletAddress(Address.parse(attempt.recipient), Address.parse(hub.address), binding.proofCodeHash, code))
                     continue;
                 const original = nodes.find(n => n.account === source.account && n.raw.lt === String(attempt.originLt));
-                const initial = original?.raw.outMessages.map(w.t3Delivery).find(a => a && a.id === attempt.id && a.originLt === attempt.originLt && a.attempt === 0n && w.t3SameRequest(a, attempt));
-                const debit = original && initial ? await currentT3WalletDelta(input, original, binding, attempt.owner, -attempt.amount) : null;
-                if (!debit)
+                const initialIndex = original ? original.raw.outMessages.findIndex(m => { const a = w.t3Delivery(m); return a && a.id === attempt.id && a.originLt === attempt.originLt && a.attempt === 0n && w.t3SameRequest(a, attempt); }) : -1;
+                const debit = original && initialIndex >= 0 ? await currentT3WalletDelta(input, original, binding, attempt.owner, -attempt.amount) : null;
+                if (!original || !debit)
                     continue;
                 if (attempt.attempt > 0n && !await currentT3WalletDelta(input, source, binding, attempt.owner, 0n))
                     continue;
-                const related = [...new Map([original!, source, recipient].map(n => [n.id, n])).values()], refs = related.map(ref), anchor = attempt.owner === input.owner ? original! : recipient;
+                const related = distinct([original, source, recipient]), refs = related.map(ref), anchor = attempt.owner === input.owner ? original : recipient;
                 if (!anchor.event)
                     continue;
-                const asset = (wallet: string, owner: string) => input.wallets.get(wallet) ?? { kind: 'jetton' as const, id: `${input.network}:jetton:${hub.root}`, master: hub.root, wallet, owner, symbol: 'T3', decimals: 9 };
-                for (const [n, direction, owner, delta] of [[original!, 'out', attempt.owner, debit], [recipient, 'in', attempt.recipient, credit]] as const) {
-                    if (owner !== input.owner || !n.event)
-                        continue;
-                    const id = `${n.id}:t3-transfer-${direction}`;
-                    if (n.event.movements.some(m => m.id === id))
-                        continue;
-                    n.event.movements.push({ id, direction, asset: asset(n.account, owner), amountRaw: String(attempt.amount), source: attempt.owner, destination: attempt.recipient, evidence: { kind: 'jetton_internal_transfer', opcode: w.T3_WALLET_DELIVERY, bodyHash: bodyCell(recipient.raw.inMessage)!.hash().toString('hex'), stateBeforeHash: delta.before.state.dataBoc ? Cell.fromBase64(delta.before.state.dataBoc).hash().toString('hex') : undefined, stateAfterHash: delta.afterState.dataHash, beforeSeqno: delta.before.seqno, afterSeqno: delta.after.seqno, transactions: refs } });
-                }
+                if (attempt.owner === input.owner)
+                    debitOwner(original, initialIndex, w.t3Delivery(original.raw.outMessages[initialIndex])!, debit);
+                // A credit is identified by its receiving wallet transaction; the
+                // sender's original and retry transactions are its provenance.
+                if (attempt.recipient === input.owner && recipient.event && !recipient.event.movements.some(m => m.id === `${recipient.id}:t3-transfer-in`))
+                    recipient.event.movements.push({ id: `${recipient.id}:t3-transfer-in`, direction: 'in', asset: input.wallets.get(recipient.account) ?? { kind: 'jetton', id: `${input.network}:jetton:${hub.root}`, master: hub.root, wallet: recipient.account, owner: attempt.recipient, symbol: 'T3', decimals: 9 }, amountRaw: String(attempt.amount), source: attempt.owner, destination: attempt.recipient, evidence: { kind: 'jetton_internal_transfer', opcode: w.T3_WALLET_DELIVERY, bodyHash: bodyCell(recipient.raw.inMessage)!.hash().toString('hex'), stateBeforeHash: credit.before.state.dataBoc ? Cell.fromBase64(credit.before.state.dataBoc).hash().toString('hex') : undefined, stateAfterHash: credit.afterState.dataHash, beforeSeqno: credit.before.seqno, afterSeqno: credit.after.seqno, transactions: refs } });
                 for (const n of related)
                     attach(anchor, n);
                 const confirmed = related.every(n => chainCoversTransaction(input.chains.get(n.account), n.raw));

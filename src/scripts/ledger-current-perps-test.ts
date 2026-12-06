@@ -9,8 +9,9 @@ import { decodeCurrentPerpsOperations } from '../ledger/currentPerps';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 export function perpsCaptureBinding(c: any): NativePerpsProofBinding {
  const a=(v:any)=>typeof v==='string'?Address.parse(v):new Address(v.workChain,Buffer.from(v.hash.data));
- const b={...c.binding};for(const key of ['engine','governance','feeSink','treasury','riskVault','t3Root'])b[key]=a(b[key]);
+ const b={...c.binding};for(const key of ['engine','governance','feeSink','treasury','riskVault','t3Root','activityRelay'])if(b[key]!==undefined)b[key]=a(b[key]);
  b.markets=new Map(b.markets.map(([id,v]:[number,unknown])=>[id,a(v)]));
+ if(!Array.isArray(b.launchPools))throw Error('Perps capture predates PxPeers.launchPools; capture it again from the current contracts');b.launchPools=b.launchPools.map(a);
  const m=runtimeManifestFixture();return{perps:b,network:c.request.network,releaseId:c.request.releaseId,manifestHash:c.request.manifestHash,riskVaultHash:m.contracts.RiskVault!.codeHash,proofCodeHash:m.templates.T3RecoveryProof};
 }
 async function main(){

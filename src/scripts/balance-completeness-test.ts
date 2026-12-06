@@ -14,11 +14,11 @@ const boc = (cell:Cell)=>cell.toBoc().toString('base64');
 const addresses = roots.map((_, index)=>`0:${String(index+5).repeat(64)}`);
 const blockTime = Math.floor(Date.now() / 1000);
 const head = fixtureHead(100, blockTime), next = fixtureHead(101, blockTime + 1);
-let unavailable=true, nativeFailure=false, batches=0, getters=0;
+let unavailable=true, nativeFailure=false, ownerReads=0, getters=0;
 const pinned=(options?:ReadOptions)=>{assert(options?.at);assert(options.signal);return options.at;};
 const state=async(address:string,options?:ReadOptions):Promise<AccountStateResponse>=>{
   const at=pinned(options);
-  if(address===owner.toRawString()) {if(nativeFailure)throw new ChainReadError('upstream_unavailable');return {balance:'5011771086',accountState:'active'};}
+  if(address===owner.toRawString()) {ownerReads++;if(nativeFailure)throw new ChainReadError('upstream_unavailable');return {balance:'5011771086',accountState:'active'};}
   if(roots.some(root=>root.master===address)) return {balance:'0',accountState:'active',codeBoc:boc(rootCode)};
   const index=addresses.indexOf(address);assert(index>=0);
   if(index===1)return {balance:'0',accountState:'uninitialized'};
@@ -33,10 +33,7 @@ const source=fakeChainSource({head:async()=>head,getAccountState:state,
     if(method==='get_wallet_address')return {exitCode:0,stack:[addressItem(addresses[roots.findIndex(root=>root.master===address)])]};
     assert.equal(method,'get_wallet_data');const index=addresses.indexOf(address);assert(index>=0);
     return {exitCode:0,stack:[{type:'int',value:BigInt(at.seqno)*(index===0?1000n:1n)},addressItem(owner.toRawString()),
-      addressItem(roots[index].master),{type:'cell',cell:walletCode}] as TupleItem[]};},
-  read:async(calls,options)=>{batches++;const at=pinned(options);return {head:at,results:await Promise.all(calls.map(async call=>{
-    assert.equal(call.kind,'account');return {kind:'account' as const,address:call.address,state:await state(call.address,options)};
-  }))};}});
+      addressItem(roots[index].master),{type:'cell',cell:walletCode}] as TupleItem[]};}});
 async function main(){
   const reader=createJettonWalletReader({source,tokens:roots.map(root=>({...root,masterCodeHash:rootCode.hash().toString('hex'),walletCodeHash:walletCode.hash().toString('hex')}))});
   const service=new BalanceService({head: async () => head, reader,roots,network:'testnet'});
@@ -46,12 +43,12 @@ async function main(){
     {kind:'jetton',symbol:'T3',root:roots[0].master,wallet:addresses[0],status:'ok',balance_raw:'100000',decimals:9},
     {kind:'jetton',symbol:'USDC',root:roots[1].master,wallet:addresses[1],status:'not_deployed',balance_raw:'0',decimals:6},
     {kind:'jetton',symbol:'USDT',root:roots[2].master,wallet:addresses[2],status:'unavailable',balance_raw:null,decimals:6,reason:'timeout'}]});
-  unavailable=false;batches=0;getters=0;
+  unavailable=false;ownerReads=0;getters=0;
   const reads=await Promise.all(Array.from({length:10},()=>service.read(owner.toRawString(),{at:next})));
-  assert.equal(batches,1,'one warm batch shared by ten concurrent readers');assert.equal(getters,8,'three root and address getters plus two active wallet getters share one current read');assert(reads.every(value=>value.complete&&value.head_seqno===101));
+  assert.equal(ownerReads,1,'one warm read shared by ten concurrent readers');assert.equal(getters,8,'three root and address getters plus two active wallet getters share one current read');assert(reads.every(value=>value.complete&&value.head_seqno===101));
   assert.deepEqual(reads[0].assets.map(row=>row.balance_raw),['5011771086','101000','0','101']);
   reads[0].assets[0].balance_raw='1';assert.equal(reads[1].assets[0].balance_raw,'5011771086','one caller cannot mutate another answer');
-  await service.read(owner.toRawString(),{at:next});assert.equal(batches,2,'no completed balance cache, even at the same head');
+  await service.read(owner.toRawString(),{at:next});assert.equal(ownerReads,2,'no completed balance cache, even at the same head');
   nativeFailure=true;await assert.rejects(service.read(owner.toRawString(),{at:next}),error=>error instanceof ChainReadError&&error.code==='upstream_unavailable');nativeFailure=false;
   const cancelled=new AbortController();cancelled.abort(new DOMException('timeout','TimeoutError'));
   await assert.rejects(service.read(owner.toRawString(),{at:head,signal:cancelled.signal}),error=>error instanceof ChainReadError&&error.code==='upstream_timeout');

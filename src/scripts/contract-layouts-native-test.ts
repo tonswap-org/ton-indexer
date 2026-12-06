@@ -1,0 +1,435 @@
+/** Storage the sibling contracts write, decoded by the indexer's readers: DLMM oracle rings (with history,
+ * pending and captured marks, the option policy and a split oldest bucket), pool and factory storage
+ * (treasury seed lock, seed pools), PerpsEngine launch pools, owed archive appends, and the swap requests a pool
+ * executes (SWP3 and BuybackExecutor's BBSW), and the Governance and RiskVault owed holders whose storage ends with
+ * the release-bound activity relay (none, the release FeeRouter, another address), and T3Hub states around its
+ * write-once activity relay binding, with a reserve deposit registered before the binding.
+ *
+ * The cells come from the contracts' own code (ObsRingHarness, JettonSlotHarness) and wrapper serializers at
+ * `contractsCommit`, retained in fixtures/contract-layouts-native.json.gz so the ordinary gate needs no sibling.
+ *   tsx src/scripts/contract-layouts-native-test.ts            decode the retained cells
+ *   tsx src/scripts/contract-layouts-native-test.ts --verify   rebuild them from ../tonswap_tolk and require equal bytes
+ *   tsx src/scripts/contract-layouts-native-test.ts --refresh  rewrite the fixture from ../tonswap_tolk (built, clean)
+ */
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join, resolve } from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import { Address, beginCell, Cell, Dictionary } from '@ton/core';
+import { decodeBuybackSwap, decodeObsRing, decodeSwap, factoryPoolSeedLocked, DLMM_POOL_SEED_LOCK, readCurrentDlmmPool, readCurrentPoolFactory } from '../ledger/currentDlmmState';
+import { currentMarketSwap } from '../ledger/currentDlmmMarketProjection';
+import { decodeNativePerpsMarket, decodeNativePerpsPosition, decodeNativePerpsState, nativePerpsPositionKey, perpsLaunchPoolsMatch } from '../ledger/currentPerpsState';
+import { readCurrentPerpsEngine } from '../runtime/perpsEvidenceState';
+import { emptyOwedArchive, readCurrentOwedState, readOwedArchive, verifyOwedArchiveAppend } from '../runtime/currentOwedState';
+import { readGovernanceStorage } from '../utils/governanceStorage';
+import { readCurrentT3Hub } from '../ledger/currentT3State';
+import { currentT3BoundaryConfig } from '../ledger/currentT3Proof';
+import { CurrentOwedArchiveTree } from '../runtime/launchpadOwedArchiveEvidence';
+import { readLaunchChild, readLaunchSaleConfig } from '../runtime/launchpadEvidenceState';
+import { runtimeManifestFixture } from './fixtures/runtimeManifest';
+
+type Policy = { factory: string; shoutHash: string; shoutDepth: number; outperfHash: string; outperfDepth: number };
+type RingCase = { name: string; boc: string; count: number; curValue: number; curHealthy: boolean; splitOldest: boolean;
+  slots: [number, { cumV: string; cumH: string; priorRun: number; mask: number; lanes: string }][]; pending: string[]; marks: string[]; policy: Policy | null };
+type Relay = 'none' | 'feeRouter' | 'other';
+type Fixture = {
+  schema: 'tonswap-contract-layouts-native-v1'; contractsCommit: string;
+  rings: RingCase[];
+  pools: { name: string; boc: string; address: string; flags: number; policy: Policy | null; ring: string }[];
+  factories: { name: string; boc: string; seedPools: { usdt: string; usdc: string } | null; policy: Policy | null; seeded: string[]; unseeded: string[] }[];
+  perps: { name: string; boc: string; launchPools: string[] }[];
+  owed: { holder: string; slot: number; appends: { owner: string; amount: string; before: string | null; after: string }[] };
+  holders: { role: 'Governance' | 'RiskVault'; relay: Relay; boc: string }[];
+  t3Hub: { relay: string; deployed: string; preBinding: string; bound: string; afterBinding: string };
+  perpsOpen: { owner: string; data: string };
+  saleChild: string;
+  swaps: { name: string; boc: string; buyback: boolean; minOut: string; deadline: number; recipient: string; refundTo: string; notifyOrigin: boolean;
+    fwdGram: string; refundFwdGram: string; fwdPayload: string | null }[];
+};
+const fixturePath = join(__dirname, 'fixtures/contract-layouts-native.json.gz');
+const tolk = resolve(process.env.TONSWAP_TOLK_DIR ?? join(__dirname, '../../../tonswap_tolk'));
+const boc = (c: { toBoc(): Buffer }) => c.toBoc().toString('base64');
+const cell = (b64: string) => { const roots = Cell.fromBoc(Buffer.from(b64, 'base64')); assert.equal(roots.length, 1); return roots[0]; };
+const hex = (c: { hash(): Buffer }) => BigInt('0x' + c.hash().toString('hex')).toString();
+
+/** Builds every case from the contracts checkout; requires its build and in-process harness compiles. */
+async function produce(): Promise<Fixture> {
+  const commit = execFileSync('git', ['-C', tolk, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  const dirty = execFileSync('git', ['-C', tolk, 'status', '--porcelain', '--', 'contracts', 'wrappers'], { encoding: 'utf8' }).trim();
+  assert.equal(dirty, '', 'The contracts checkout must be clean');
+  const need = createRequire(join(tolk, 'package.json'));
+  const core = need('@ton/core'), { Blockchain } = need('@ton/sandbox');
+  const { compile } = need('./tests/helpers/compile');
+  const { ObsRingHarness } = need('./wrappers/ObsRingHarness');
+  const oracle = need('./wrappers/utils/oracleEvidence'), { worstCaseRing } = need('./wrappers/ObsRingHarness');
+  const { poolInitialData, poolIdToCell } = need('./wrappers/DlmmPool'), { poolFactoryInitialData, optionMarkPolicy } = need('./wrappers/DlmmPoolFactory');
+  const { perpsEngineConfigToCell, perpsLaunchPools } = need('./wrappers/PerpsEngine');
+  const { JettonSlotHarness } = need('./wrappers/JettonSlotHarness'), { owedArchiveToCell } = need('./wrappers/jettonSlots');
+  const { standardJettonWalletProfile } = need('./wrappers/jettonWalletBudget'), { deployJettonV21 } = need('./tests/fixtures/jettonV21');
+  const { encodeSwap, encodeBuybackSwap } = need('./wrappers/utils/swapPayload');
+  const { governanceStateToCell, emptyGovernanceProps, emptyGovernanceStake, governancePolicyNode } = need('./wrappers/utils/governanceBook');
+  const { jettonLedgerConfigToCell } = need('./wrappers/jettonSlots'), { riskVaultConfigToCell } = need('./wrappers/RiskVault');
+  const { createT3HubWorld } = need('./tests/fixtures/t3Hub'), { t3HubActivityBody, t3HubIntent } = need('./wrappers/T3Hub'), { OP } = need('./wrappers/generated/opcodes');
+  const built = (name: string) => core.Cell.fromBoc(readFileSync(join(tolk, 'build', `${name}.boc`)))[0];
+  const addr = (byte: number) => new core.Address(0, Buffer.alloc(32, byte));
+  const chain = await Blockchain.create(); chain.now = 1_800_000_000;
+  const admin = await chain.treasury('layout-admin'), peer = await chain.treasury('layout-peer');
+
+  const harness = chain.openContract(ObsRingHarness.createFromConfig(await compile('ObsRingHarness')));
+  await harness.sendDeploy(admin.getSender(), core.toNano('1'));
+  const marksOf = async (ring: any) => {
+    const stack = (await chain.runGetMethod(harness.address, 'marks', [{ type: 'cell', cell: ring }])).stackReader;
+    const inline = { serialize() { throw Error('read only'); }, parse(s: any) { s.skip(s.remainingBits); return null; } };
+    const keys = (c: any) => c ? core.Dictionary.loadDirect(core.Dictionary.Keys.BigUint(256), inline, c).keys().map(String) : [];
+    stack.readNumber(); return { pending: keys(stack.readCellOpt()), marks: keys(stack.readCellOpt()) };
+  };
+  const policyOf = (p: any): Policy | null => {
+    if (!p) return null;
+    const s = p.beginParse(), v = { factory: s.loadAddress().toRawString(), shoutHash: s.loadUintBig(256).toString(), shoutDepth: s.loadUint(16), outperfHash: s.loadUintBig(256).toString(), outperfDepth: s.loadUint(16) };
+    s.endParse(); return v;
+  };
+  const ringCase = async (name: string, ring: any, policy: any): Promise<RingCase> => {
+    const r = oracle.ringFromCell(ring), m = await marksOf(ring);
+    return { name, boc: boc(ring), count: r.count, curValue: r.curValue, curHealthy: r.curHealthy, splitOldest: r.splitOldest,
+      slots: [...r.slots].map(([k, s]: [number, any]) => [k, { cumV: s.cumV.toString(), cumH: s.cumH.toString(), priorRun: s.priorRun, mask: s.mask, lanes: s.lanes.toString() }]),
+      pending: m.pending, marks: m.marks, policy: policyOf(policy) };
+  };
+  const policy = optionMarkPolicy(addr(21), built('ShoutOption'), built('OutperformanceOption'));
+  const empty = await harness.getEmptyRing();
+  assert(empty.equals(oracle.emptyRingCell()), 'empty_ring() equals the wrapper empty ring');
+  // Forty-eight writes: same-bucket updates, adjacent buckets, long gaps, outages and recoveries.
+  let ts = 1_800_000_000;
+  const writes = Array.from({ length: 48 }, (_, i) => ({ ts: ts += i % 5 === 0 ? 400 : 3 + (i * 7) % 13, value: 1000 + ((i * 37) % 23) - 11, healthy: i % 7 !== 3 }));
+  const history = await harness.getTouchMany(empty, writes), last = writes[writes.length - 1].ts;
+  let marked = history;
+  const owner = 0x1234_5678_9abc_def0_1234_5678_9abc_def0_1234_5678_9abc_def0_1234_5678_9abc_def0n;
+  for (const [i, at] of [last - 100, last - 60, last - 20, last + 500].entries()) marked = await harness.getMark(marked, at, owner - BigInt(i) * (1n << 40n));
+  for (const ts of [last + 10, last + 30]) marked = (await harness.getTouch(marked, { ts, value: 990, healthy: true })).ring;
+  const withPolicy = await harness.getTouchMany(oracle.emptyRingCell(policy), writes.slice(0, 9));
+  const full = worstCaseRing(1500);
+  const evicted = (await harness.getTouch(oracle.ringToCell(full.ring), { ts: full.newest * 8, value: 1501, healthy: true })).ring;
+  const rings = [await ringCase('empty', empty, null), await ringCase('history', history, null), await ringCase('marks', marked, null),
+    await ringCase('policy', withPolicy, policy), await ringCase('evicted', evicted, null)];
+  assert.deepEqual(rings.map(r => [r.count > 0, r.pending.length, r.marks.length, r.splitOldest]),
+    [[false, 0, 0, false], [true, 0, 0, false], [true, 2, 2, false], [true, 0, 0, false], [true, 0, 0, true]], 'every ring branch is covered');
+  assert.equal(rings[4].count, oracle.OBS_CAPACITY);
+
+  const t3Wallet = standardJettonWalletProfile(30000), budget = standardJettonWalletProfile(40000).budget;
+  const id = (xMaster: any) => ({ xMaster, binSpacing: 10, feePips: 3000, xDecimals: 6, walletGasX: 40000, walletGramX: 0n, walletBudgetX: budget });
+  const [usdt, usdc, project] = [id(addr(31)), id(addr(32)), id(addr(33))];
+  const identity = (x: any, lockTreasurySeed: boolean, optionPolicy?: any) => ({ lockTreasurySeed, optionPolicy, factory: addr(11), feeSink: addr(12), treasury: addr(13), t3Master: addr(14), t3Wallet, id: x });
+  const poolCase = (name: string, data: any, address: any, optionPolicy: any) => ({ name, boc: boc(data), address: address.toRawString(), flags: data.beginParse().loadUint(8), policy: policyOf(optionPolicy), ring: boc(data.refs[2]) });
+  // The oracle reference of a pool with activity is the contracts' ring: the initial pool with `marks` in its place.
+  const reserve = poolInitialData(identity(usdt, true, policy)), active = poolInitialData(identity(project, false));
+  const activeRing = core.beginCell().storeBits(active.beginParse().loadBits(active.bits.length));
+  active.refs.forEach((r: any, i: number) => activeRing.storeRef(i === 2 ? marked : r));
+  const pools = [poolCase('reserve-seed-locked', reserve, addr(41), policy), poolCase('project-with-ring', activeRing.endCell(), addr(42), null)];
+
+  const poolCode = built('DlmmPool');
+  const factoryConfig = { governance: addr(1), feeSink: addr(12), treasury: addr(13), t3Master: addr(14), t3Wallet, blockedX: addr(15), poolCode };
+  const factories = [
+    { name: 'release', boc: boc(poolFactoryInitialData({ ...factoryConfig, optionPolicy: policy, seedPools: { usdt, usdc } })),
+      seedPools: { usdt: hex(poolIdToCell(usdt)), usdc: hex(poolIdToCell(usdc)) }, policy: policyOf(policy),
+      seeded: [boc(poolIdToCell(usdt)), boc(poolIdToCell(usdc))], unseeded: [boc(poolIdToCell(project))] },
+    { name: 'plain', boc: boc(poolFactoryInitialData({ ...factoryConfig, blockedX: null })), seedPools: null, policy: null,
+      seeded: [], unseeded: [boc(poolIdToCell(usdt))] },
+  ];
+
+  const perpsConfig = (launchPools: any[]) => perpsEngineConfigToCell({ launchPools, governance: addr(1), feeSink: addr(12), riskVault: addr(16), treasury: addr(13),
+    t3: { slot: 0, master: addr(14), ...t3Wallet }, feeBps: 30 });
+  const perps = [[], [addr(41)], [addr(41), addr(42), addr(43)]].map((pools, i) => {
+    const data = perpsConfig(pools);
+    return { name: `launch-pools-${pools.length}`, boc: boc(data), launchPools: perpsLaunchPools(data).map((a: any) => a.toRawString()) };
+  });
+
+  // A direct cap of one owner: every later credit to another owner appends one archived leaf.
+  const jetton = await deployJettonV21(chain, admin);
+  const holder = chain.openContract(JettonSlotHarness.createFromConfig({ admin: admin.address, peer: peer.address,
+    slots: [{ ...t3Wallet, slot: 0, master: jetton.minter.address }], owedCap: 1 }, await compile('JettonSlotHarness')));
+  await holder.sendDeploy(admin.getSender(), core.toNano('10'));
+  await holder.sendDiscoverWallets(peer.getSender(), await holder.getMinDiscover());
+  const archive = async () => { const a = (await holder.getLedger()).owed.get(0)?.archive; return a ? boc(owedArchiveToCell(a)) : null; };
+  await holder.sendOwedCredit(admin.getSender(), core.toNano('1'), 0, addr(50), 1n);
+  const appends: Fixture['owed']['appends'] = [];
+  for (let i = 0; i < 17; i++) {
+    const before = await archive(), to = addr(51 + i % 3), amount = BigInt(2 + i);
+    await holder.sendOwedCredit(admin.getSender(), core.toNano('1'), 0, to, amount);
+    appends.push({ owner: to.toRawString(), amount: amount.toString(), before, after: (await archive())! });
+  }
+  // Swap requests as the wrappers encode them; a buyback order is shaped as BuybackExecutor sends it.
+  const order = (fwdPayload: any) => ({ minOut: 987654321n, deadline: 1_800_000_120, recipient: addr(61), refundTo: addr(62), notifyOrigin: false,
+    fwdGram: 20_000_000n, refundFwdGram: 3_000_000n, fwdPayload });
+  const swaps = ([['swap', false, null], ['buyback', true, null], ['buyback-payload', true, core.beginCell().storeUint(7, 32).endCell()]] as const)
+    .map(([name, buyback, payload]) => {
+      const o = order(payload), c = buyback ? encodeBuybackSwap(o) : encodeSwap(o);
+      return { name, boc: boc(c), buyback, minOut: o.minOut.toString(), deadline: o.deadline, recipient: o.recipient.toRawString(), refundTo: o.refundTo.toRawString(),
+        notifyOrigin: o.notifyOrigin, fwdGram: o.fwdGram.toString(), refundFwdGram: o.refundFwdGram.toString(), fwdPayload: payload && boc(payload) };
+    });
+  // Owed holders of the manifest fixture's release, written by the wrappers' storage serializers.
+  const m = runtimeManifestFixture(), at = (role: keyof typeof m.contracts) => core.Address.parse(m.contracts[role]!.address);
+  const relays: [Relay, any][] = [['none', undefined], ['feeRouter', at('FeeRouter')], ['other', addr(71)]];
+  const governanceHolder = (activityRelay: any) => governanceStateToCell({ phase: 1, bootstrap: null, bootstrapDeadline: 2_592_000, salt: 7n, handoffBucket: 0,
+    jetton: jettonLedgerConfigToCell([{ slot: 0, master: at('TSMinter'), ...t3Wallet }]), sweeps: core.beginCell().storeUint(0, 256).storeDict(null).endCell(),
+    treasury: at('Treasury'), activityRelay, ts: { merkleClaim: at('MerkleClaim'), genesisTotal: 1_000_000n, supplyBase: 1_000n },
+    policy: core.Dictionary.empty(core.Dictionary.Keys.BigUint(256), governancePolicyNode), policyCount: 0, stake: emptyGovernanceStake(), props: emptyGovernanceProps() });
+  const riskHolder = (activityRelay: any) => riskVaultConfigToCell({ governance: at('Governance'), treasury: at('Treasury'), t3Master: at('T3Hub'), t3Wallet, activityRelay });
+  const holders = ([['Governance', governanceHolder], ['RiskVault', riskHolder]] as const)
+    .flatMap(([role, build]) => relays.map(([relay, address]) => ({ role, relay, boc: boc(build(address)) })));
+  // A hub deployed without its relay (as a release deploys T3Hub before FeeRouter) registers a reserve deposit as a
+  // pending receipt even though it refuses the mint, then governance binds the relay once (T3GV action 5).
+  const w = await createT3HubWorld('default', undefined, {}, null);
+  const hubData = async () => { const s = (await w.chain.getContract(w.hub.address)).accountState; assert(s?.type === 'active'); return boc(s.state.data); };
+  const deployed = await hubData();
+  await w.deposit(0, 1_000_000n, t3HubIntent('mint', w.owner.address), core.toNano('1'));
+  assert.equal(w.records[0].size, 1, 'the deposit before the binding is a receipt');
+  const preBinding = await hubData(), relay = (await w.chain.treasury('t3-activity-relay')).address;
+  await w.hub.send(w.issuer.getSender(), await w.hub.getMinValue(OP.T3_GOV), t3HubActivityBody(relay));
+  const bound = await hubData();
+  await w.deposit(0, 1_000_000n, t3HubIntent('mint', w.owner.address));
+  assert.equal(w.records[0].size, 2, 'the deposit after the binding is a receipt');
+  const t3Hub = { relay: relay.toRawString(), deployed, preBinding, bound, afterBinding: await hubData() };
+  // PerpsEngine storage after an open position, written by the engine itself.
+  const { createPerpsWorld } = need('./tests/fixtures/perpsFresh'), pw = await createPerpsWorld('default');
+  await pw.deposit({ kind: 'open', marketId: 1, deadline: pw.chain.now! + 600, size: core.toNano('5'), limit: core.toNano('1'), leverage: 10000 });
+  const engine = (await pw.chain.getContract(pw.perps.address)).accountState; assert(engine?.type === 'active');
+  const perpsOpen = { owner: pw.owner.address.toRawString(), data: boc(engine.state.data) };
+  // A sale SaleFactory created: the child storage with the config the factory writes.
+  const { launchpadFixture } = need('./tests/fixtures/launchpad'), lf = await launchpadFixture({});
+  const sale = (await lf.chain.getContract(lf.sale.address)).accountState; assert(sale?.type === 'active');
+  const saleChild = boc(sale.state.data);
+  return { schema: 'tonswap-contract-layouts-native-v1', contractsCommit: commit, rings, pools, factories, perps,
+    owed: { holder: holder.address.toRawString(), slot: 0, appends }, holders, t3Hub, perpsOpen, saleChild, swaps };
+}
+
+const policyText = (p: { factory: string; shoutHash: bigint; shoutDepth: number; outperfHash: bigint; outperfDepth: number } | null) =>
+  p && { factory: p.factory, shoutHash: p.shoutHash.toString(), shoutDepth: p.shoutDepth, outperfHash: p.outperfHash.toString(), outperfDepth: p.outperfDepth };
+const rejects = (decode: () => unknown, why: string) => assert.throws(decode, Error, why);
+/** A release manifest naming the engine's own peers, with the given spot pools. */
+function engineManifest(state: ReturnType<typeof decodeNativePerpsState>, spotPools: string[]) {
+  const base = runtimeManifestFixture(), role = (key: 'Governance' | 'FeeRouter' | 'RiskVault' | 'Treasury' | 'T3Hub', a: Address) => ({ ...base.contracts[key]!, address: a.toRawString() });
+  return { ...base, spotMarkets: spotPools.map((pool, i) => ({ ...base.spotMarkets[i % base.spotMarkets.length]!, pool })),
+    contracts: { ...base.contracts, Governance: role('Governance', state.governance), FeeRouter: role('FeeRouter', state.peers.feeSink),
+      RiskVault: role('RiskVault', state.peers.riskVault), Treasury: role('Treasury', state.peers.treasury), T3Hub: role('T3Hub', state.ledger.slots.get(0)!.master) } };
+}
+
+function check(f: Fixture) {
+  assert.equal(f.schema, 'tonswap-contract-layouts-native-v1');
+  let checks = 0;
+  for (const r of f.rings) {
+    const c = cell(r.boc), ring = decodeObsRing(c);
+    assert.deepEqual({ count: ring.count, curValue: ring.curValue, curHealthy: ring.curHealthy }, { count: r.count, curValue: r.curValue, curHealthy: r.curHealthy }, r.name);
+    assert.deepEqual(ring.history.map(b => [b.key, { cumV: b.slot.cumV.toString(), cumH: b.slot.cumH.toString(), priorRun: b.slot.priorRun, mask: b.slot.mask, lanes: b.slot.lanes.toString() }]), r.slots, r.name);
+    assert.deepEqual(ring.pending.keys().map(String).sort(), [...r.pending].sort(), r.name);
+    assert.deepEqual(ring.marks.keys().map(String).sort(), [...r.marks].sort(), r.name);
+    assert.equal(ring.markCount, r.pending.length + r.marks.length);
+    assert.deepEqual(policyText(ring.policy), r.policy, r.name);
+    checks++;
+  }
+  // Each ring layout rule rejects a cell that breaks only that rule.
+  const marks = cell(f.rings.find(r => r.name === 'marks')!.boc), history = cell(f.rings.find(r => r.name === 'history')!.boc);
+  const withHeader = (c: Cell, edit: (s: ReturnType<Cell['beginParse']>, b: ReturnType<typeof beginCell>) => void) => {
+    const s = c.beginParse(), b = beginCell(); edit(s, b); b.storeSlice(s); return b.endCell();
+  };
+  rejects(() => decodeObsRing(withHeader(history, (s, b) => b.storeUint(s.loadUint(16) + 1, 16))), 'count above the buckets held');
+  rejects(() => decodeObsRing(withHeader(history, (s, b) => b.storeUint(s.loadUint(16) - 1, 16))), 'count below the buckets held');
+  const tail = (c: Cell) => { const s = c.beginParse(); s.skip(16 + 32 + 1); const h = s.loadMaybeRef(); return { h, s }; };
+  const { h: markHistory, s: markTail } = tail(marks), markCount = markTail.loadUint(16), pending = markTail.loadMaybeRef(), captured = markTail.loadMaybeRef();
+  markTail.endParse();
+  const rebuild = (count: number, p: Cell | null, m: Cell | null, extra?: (b: ReturnType<typeof beginCell>) => void) => {
+    const s = marks.beginParse(), b = beginCell().storeUint(s.loadUint(16), 16).storeInt(s.loadInt(32), 32).storeBit(s.loadBit()).storeMaybeRef(markHistory)
+      .storeUint(count, 16).storeMaybeRef(p).storeMaybeRef(m); extra?.(b); return b.endCell();
+  };
+  assert.equal(decodeObsRing(rebuild(markCount, pending, captured)).markCount, markCount);
+  rejects(() => decodeObsRing(rebuild(markCount + 1, pending, captured)), 'mark count above the marks held');
+  rejects(() => decodeObsRing(rebuild(markCount - 1, pending, captured)), 'mark count below the marks held');
+  const pendingDict = Dictionary.loadDirect(Dictionary.Keys.BigUint(256), Dictionary.Values.Bool(), pending!);
+  const capturedKey = Dictionary.loadDirect(Dictionary.Keys.BigUint(256), { serialize() {}, parse(s) { s.skip(s.remainingBits); return 0; } }, captured!).keys()[0];
+  const overlap = Dictionary.empty(Dictionary.Keys.BigUint(256), Dictionary.Values.Bool()); for (const [k, v] of pendingDict) overlap.set(k, v); overlap.set(capturedKey, true);
+  rejects(() => decodeObsRing(rebuild(markCount + 1, beginCell().storeDictDirect(overlap).endCell(), captured)), 'a key both pending and captured');
+  const unset = Dictionary.empty(Dictionary.Keys.BigUint(256), Dictionary.Values.Bool()); for (const [k] of pendingDict) unset.set(k, false);
+  rejects(() => decodeObsRing(rebuild(markCount, beginCell().storeDictDirect(unset).endCell(), captured)), 'a pending flag that is not true');
+  rejects(() => decodeObsRing(rebuild(markCount, pending, captured, b => b.storeBit(false))), 'trailing ring bits');
+  const policyCase = f.rings.find(r => r.name === 'policy')!, policyCell = cell(policyCase.boc).refs.at(-1)!;
+  rejects(() => decodeObsRing(rebuild(markCount, pending, captured, b => b.storeRef(beginCell().storeSlice(policyCell.beginParse()).storeBit(true).endCell()))), 'a policy with trailing bits');
+  rejects(() => decodeObsRing(rebuild(markCount, pending, captured, b => b.storeRef(policyCell).storeRef(policyCell))), 'two policy references');
+  // A history whose last bucket precedes its oldest one.
+  const bucket = (key: number) => beginCell().storeUint(key, 32).storeInt(0, 64).storeUint(0, 40).storeInt(-1, 33).storeUint(0, 8).storeUint(0, 256);
+  const disordered = beginCell().storeMaybeRef(bucket(9).endCell()).storeDict(null).storeBit(false).storeBuilder(bucket(5)).endCell();
+  rejects(() => decodeObsRing(beginCell().storeUint(2, 16).storeInt(0, 32).storeBit(false).storeMaybeRef(disordered).storeUint(0, 16).storeDict(null).storeDict(null).endCell()), 'buckets out of order');
+  const ordered = beginCell().storeMaybeRef(bucket(5).endCell()).storeDict(null).storeBit(false).storeBuilder(bucket(9)).endCell();
+  assert.deepEqual(decodeObsRing(beginCell().storeUint(2, 16).storeInt(0, 32).storeBit(false).storeMaybeRef(ordered).storeUint(0, 16).storeDict(null).storeDict(null).endCell()).history.map(b => b.key), [5, 9]);
+  checks += 10;
+
+  for (const p of f.pools) {
+    const state = readCurrentDlmmPool(cell(p.boc), p.address);
+    assert.equal(state.flags, p.flags, p.name);
+    assert.deepEqual(policyText(state.oracle.policy), p.policy, p.name);
+    assert.equal(state.oracle.count, decodeObsRing(cell(p.ring)).count, p.name);
+    checks++;
+  }
+  assert.equal(f.pools[0].flags, DLMM_POOL_SEED_LOCK, 'the reserve pool StateInit locks its treasury seed');
+  assert(f.pools[1].flags === 0 && decodeObsRing(cell(f.pools[1].ring)).marks.size > 0);
+
+  for (const x of f.factories) {
+    const factory = readCurrentPoolFactory(cell(x.boc));
+    assert.deepEqual(factory.seedPools && { usdt: factory.seedPools.usdt.toString(), usdc: factory.seedPools.usdc.toString() }, x.seedPools, x.name);
+    assert.deepEqual(policyText(factory.optionPolicy), x.policy, x.name);
+    for (const id of x.seeded) assert.equal(factoryPoolSeedLocked(factory, cell(id)), true, x.name);
+    for (const id of x.unseeded) assert.equal(factoryPoolSeedLocked(factory, cell(id)), false, x.name);
+    const s = cell(x.boc).beginParse(), refs = cell(x.boc).refs;
+    rejects(() => readCurrentPoolFactory(beginCell().storeSlice(s).storeBit(false).endCell()), 'factory trailing bits');
+    if (factory.seedPools) {
+      const short = beginCell().storeUint(factory.seedPools.usdt, 256).endCell(), data = cell(x.boc), b = beginCell().storeBits(data.beginParse().loadBits(data.bits.length));
+      refs.forEach((r, i) => b.storeRef(i === refs.length - 1 ? short : r));
+      rejects(() => readCurrentPoolFactory(b.endCell()), 'a seed pools cell without the USDC id');
+    }
+    checks++;
+  }
+
+  for (const p of f.perps) {
+    const state = decodeNativePerpsState(cell(p.boc)), pools = p.launchPools.map(a => Address.parse(a));
+    assert.deepEqual(state.peers.launchPools.keys().map(a => a.toRawString()).sort(), [...p.launchPools].sort(), p.name);
+    assert.equal(perpsLaunchPoolsMatch(state, { launchPools: pools }), true, p.name);
+    assert.equal(perpsLaunchPoolsMatch(state, { launchPools: [...pools, Address.parse(`0:${'ee'.repeat(32)}`)] }), false, p.name);
+    if (pools.length) assert.equal(perpsLaunchPoolsMatch(state, { launchPools: pools.slice(1) }), false, p.name);
+    // The operation evidence reader binds the same set to the manifest's spot pools.
+    readCurrentPerpsEngine(cell(p.boc), engineManifest(state, p.launchPools));
+    rejects(() => readCurrentPerpsEngine(cell(p.boc), engineManifest(state, [...p.launchPools, `0:${'ee'.repeat(32)}`])), `${p.name}: manifest spot pool outside the launch pools`);
+    if (pools.length) rejects(() => readCurrentPerpsEngine(cell(p.boc), engineManifest(state, p.launchPools.slice(1))), `${p.name}: launch pool outside the manifest spot pools`);
+    checks++;
+  }
+  const engine = cell(f.perps.at(-1)!.boc), peers = engine.refs[0].beginParse();
+  const peerAddresses = [peers.loadAddress(), peers.loadAddress(), peers.loadAddress()], bucketId = peers.loadUint(16), launch = peers.loadDict(Dictionary.Keys.Address(), Dictionary.Values.Bool());
+  launch.set(launch.keys()[0], false);
+  const peersWith = (pools: typeof launch) => { const b = beginCell(); for (const a of peerAddresses) b.storeAddress(a); return b.storeUint(bucketId, 16).storeDict(pools).endCell(); };
+  const engineWith = (peerCell: Cell) => { const b = beginCell().storeBits(engine.beginParse().loadBits(engine.bits.length)); engine.refs.forEach((r, i) => b.storeRef(i === 0 ? peerCell : r)); return b.endCell(); };
+  rejects(() => decodeNativePerpsState(engineWith(peersWith(launch))), 'a launch pool stored false');
+  const withoutPools = beginCell(); for (const a of peerAddresses) withoutPools.storeAddress(a);
+  const noLaunchPools = withoutPools.storeUint(bucketId, 16).endCell(), manifest = engineManifest(decodeNativePerpsState(engine), f.perps.at(-1)!.launchPools);
+  rejects(() => decodeNativePerpsState(engineWith(noLaunchPools)), 'peers without the launch pools map');
+  rejects(() => readCurrentPerpsEngine(engineWith(peersWith(launch)), manifest), 'operation evidence: a launch pool stored false');
+  rejects(() => readCurrentPerpsEngine(engineWith(noLaunchPools), manifest), 'operation evidence: peers without the launch pools map');
+  checks += 4;
+
+  // Each append, including the frontier reset at every power-of-two count, replays from the original root and frontier.
+  const { holder, slot, appends } = f.owed, tree = new CurrentOwedArchiveTree(holder, slot);
+  assert(appends.length >= 16);
+  for (const [i, a] of appends.entries()) {
+    const before = a.before ? readOwedArchive(cell(a.before)) : emptyOwedArchive(), after = readOwedArchive(cell(a.after)), amount = BigInt(a.amount), count = i + 1;
+    assert.equal(before.count, BigInt(i)); assert.equal(after.count, BigInt(count));
+    if ((count & (count - 1)) === 0) assert.deepEqual([...after.frontier.keys()], [Math.log2(count)], `frontier reset at ${count}`);
+    assert.equal(verifyOwedArchiveAppend(before, after, holder, slot, a.owner, amount), true);
+    rejects(() => verifyOwedArchiveAppend(before, after, holder, slot, a.owner, amount + 1n), 'another amount');
+    if (before.frontier.size) {
+      const stale = { ...after, frontier: new Map([...before.frontier, ...after.frontier]) };
+      if (stale.frontier.size !== after.frontier.size) rejects(() => verifyOwedArchiveAppend(before, stale, holder, slot, a.owner, amount), 'a frontier kept across a reset');
+    }
+    tree.append(BigInt(i), a.owner, amount);
+    assert.equal(tree.root, after.root);
+    assert.deepEqual([...tree.frontier].sort(([x], [y]) => x - y), [...after.frontier].sort(([x], [y]) => x - y));
+    checks += 3;
+  }
+
+  // A v1 release reads only the unbound holder, a v2 release only the holder bound to its FeeRouter.
+  const v1 = runtimeManifestFixture(), v2 = runtimeManifestFixture({ schema: 'tonswap-release-v2' });
+  assert.deepEqual(f.holders.map(h => `${h.role}:${h.relay}`), ['Governance', 'RiskVault'].flatMap(r => ['none', 'feeRouter', 'other'].map(x => `${r}:${x}`)));
+  for (const h of f.holders) {
+    const data = cell(h.boc), read = (m: typeof v1) => readCurrentOwedState(data, h.role, m, m.contracts[h.role]!.address);
+    const master = (h.role === 'Governance' ? v1.contracts.TSMinter : v1.contracts.T3Hub)!.address;
+    for (const [m, accepts] of [[v1, h.relay === 'none'], [v2, h.relay === 'feeRouter']] as const) {
+      if (accepts) assert.equal(read(m).slots.get(0)?.master, master, `${h.role} ${h.relay}`);
+      else rejects(() => read(m), `${h.role} ${h.relay} under ${m.schema}`);
+      checks++;
+    }
+    if (h.role === 'Governance') {
+      const relay = readGovernanceStorage(data).activityRelay?.toRawString() ?? null;
+      assert.equal(relay, { none: null, feeRouter: v1.contracts.FeeRouter!.address, other: `0:${'47'.repeat(32)}` }[h.relay], `Governance storage reader: ${h.relay}`); checks++;
+    }
+    if (h.relay === 'feeRouter') {
+      // Nothing may follow the relay.
+      const extended = h.role === 'RiskVault' ? beginCell().storeSlice(data.beginParse()).storeBit(false).endCell() : (() => {
+        const b = beginCell().storeBits(data.beginParse().loadBits(data.bits.length));
+        data.refs.forEach((r, i) => b.storeRef(i === 0 ? beginCell().storeSlice(r.beginParse()).storeBit(false).endCell() : r)); return b.endCell(); })();
+      rejects(() => readCurrentOwedState(extended, h.role, v2, v2.contracts[h.role]!.address), `${h.role}: a bit after the relay`); checks++;
+    }
+  }
+
+  // T3Hub history around the write-once relay: every state keeps the immutable config; the relay appears once.
+  const [deployed, preBinding, bound, afterBinding] = (['deployed', 'preBinding', 'bound', 'afterBinding'] as const).map(k => readCurrentT3Hub(cell(f.t3Hub[k])));
+  assert.deepEqual([deployed, preBinding, bound, afterBinding].map(s => s.activity), [null, null, f.t3Hub.relay, f.t3Hub.relay]);
+  assert.equal(new Set([deployed, preBinding, bound, afterBinding].map(s => s.immutableConfigHash)).size, 1);
+  assert.notEqual(preBinding.configHash, afterBinding.configHash, 'the receipt before the binding carries another config hash');
+  const binding = (s: typeof bound) => ({ configHash: s.configHash, immutableConfigHash: s.immutableConfigHash, activity: s.activity });
+  const current = binding(afterBinding);
+  // A bound hub: the pre-binding receipt, the binding itself and later receipts are all current history.
+  for (const [a, z] of [[deployed, preBinding], [preBinding, bound], [bound, afterBinding]]) { currentT3BoundaryConfig(a, z, current); checks++; }
+  rejects(() => currentT3BoundaryConfig(bound, preBinding, current), 'a relay that unbinds');
+  rejects(() => currentT3BoundaryConfig(bound, afterBinding, { ...current, configHash: '00'.repeat(32), activity: `0:${'ee'.repeat(32)}` }), 'another relay');
+  // An unbound hub knows only its own config.
+  currentT3BoundaryConfig(deployed, preBinding, binding(preBinding));
+  rejects(() => currentT3BoundaryConfig(preBinding, bound, binding(preBinding)), 'a relay the current hub does not have');
+  checks += 4;
+
+  // PerpsEngine after an open: the market's funding ends with its sweep cursor.
+  const perpsOpen = decodeNativePerpsState(cell(f.perpsOpen.data));
+  assert.equal(perpsOpen.book.positions.size, 1, 'the open position is held');
+  assert.equal(typeof perpsOpen.book.markets.get(1)?.funding.sweepCursor, 'bigint'); checks++;
+  const marketCell = cell(f.perpsOpen.data).refs[3].refs[0].beginParse().loadDict(Dictionary.Keys.Uint(32), Dictionary.Values.Cell()).get(1)!;
+  const replaceRef = (c: Cell, index: number, ref: Cell) => { const b = beginCell().storeBits(c.bits); c.refs.forEach((r, i) => b.storeRef(i === index ? ref : r)); return b.endCell(); };
+  const funding = marketCell.refs[2], withoutSweep = replaceRef(marketCell, 2, beginCell().storeBits(funding.bits.substring(0, funding.bits.length - 256)).endCell());
+  assert.equal(decodeNativePerpsMarket(marketCell).funding.sweepCursor, perpsOpen.book.markets.get(1)!.funding.sweepCursor);
+  rejects(() => decodeNativePerpsMarket(withoutSweep), 'Perps funding without its sweep cursor'); checks++;
+  // Operation evidence reads the same engine storage: the open engine binds, the same engine with that market does not.
+  const openCell = cell(f.perpsOpen.data), openBook = openCell.refs[3], venue = openBook.refs[0].beginParse();
+  const openMarkets = venue.loadDict(Dictionary.Keys.Uint(32), Dictionary.Values.Cell()); openMarkets.set(1, withoutSweep);
+  const openWithoutSweep = replaceRef(openCell, 3, replaceRef(openBook, 0, beginCell().storeDict(openMarkets).storeSlice(venue).endCell()));
+  const openBase = engineManifest(perpsOpen, perpsOpen.peers.launchPools.keys().map(a => a.toRawString()));
+  const openManifest = { ...openBase, perpsMarkets: [{ ...openBase.perpsMarkets[0]!, marketId: 1, pool: decodeNativePerpsMarket(marketCell).pool.toRawString() }] };
+  assert.equal(readCurrentPerpsEngine(openCell, openManifest).pools.size, 1);
+  rejects(() => readCurrentPerpsEngine(openWithoutSweep, openManifest), 'operation evidence: Perps funding without its sweep cursor'); checks++;
+  // The position stores its holder field (Cell<PxHolder>?); a position cell without the field is not engine storage.
+  const positionKey = nativePerpsPositionKey(Address.parse(f.perpsOpen.owner), 1), positionCell = perpsOpen.book.positions.get(positionKey)!;
+  assert.notEqual(decodeNativePerpsPosition(positionCell, positionKey).size, 0n);
+  assert(positionCell.bits.at(positionCell.bits.length - 1) && positionCell.refs.length === 2, 'the open position holds its holder');
+  const withoutHolder = beginCell().storeBits(positionCell.bits.substring(0, positionCell.bits.length - 1)).storeRef(positionCell.refs[0]).endCell();
+  rejects(() => decodeNativePerpsPosition(withoutHolder, positionKey), 'Perps position without its holder field'); checks++;
+
+  // The sale config ends with its settlement reserve; a config ending before it is not one the factory writes.
+  const saleConfig = readLaunchChild(cell(f.saleChild)).config!;
+  assert.equal(typeof readLaunchSaleConfig(saleConfig).reserve, 'bigint'); checks++;
+  const withoutReserve = beginCell().storeBits(saleConfig.bits.substring(0, 16)); saleConfig.refs.forEach(r => withoutReserve.storeRef(r));
+  const saleConfigWithoutReserve = withoutReserve.endCell();
+  rejects(() => readLaunchSaleConfig(saleConfigWithoutReserve), 'sale config without its settlement reserve'); checks++;
+
+  // Pools execute SWP3 and BuybackExecutor's BBSW alike, so market history reads both.
+  assert.deepEqual(f.swaps.map(x => x.buyback), [false, true, true]);
+  for (const x of f.swaps) {
+    const c = cell(x.boc), read = currentMarketSwap(c);
+    assert(read, x.name);
+    assert.equal(read.buyback, x.buyback, x.name);
+    const w = read.swap;
+    assert.deepEqual({ minOut: w.minOut.toString(), deadline: w.deadline, recipient: w.recipient.toRawString(), refundTo: w.refundTo.toRawString(), notifyOrigin: w.notifyOrigin,
+      fwdGram: w.fwdGram.toString(), refundFwdGram: w.refundFwdGram.toString(), fwdPayload: w.fwdPayload && boc(w.fwdPayload) },
+      { minOut: x.minOut, deadline: x.deadline, recipient: x.recipient, refundTo: x.refundTo, notifyOrigin: x.notifyOrigin, fwdGram: x.fwdGram, refundFwdGram: x.refundFwdGram, fwdPayload: x.fwdPayload }, x.name);
+    assert.equal((x.buyback ? decodeSwap(c) : decodeBuybackSwap(c)), null, `${x.name}: read under the other tag`);
+    assert.equal(currentMarketSwap(beginCell().storeSlice(c.beginParse()).storeBit(false).endCell()), null, `${x.name}: trailing bit`);
+    checks++;
+  }
+  const buyback = cell(f.swaps[1].boc), inner = buyback.beginParse(); inner.skip(32);
+  assert.equal(currentMarketSwap(beginCell().storeUint(0x42425357, 32).endCell()), null, 'a BBSW tag without an order');
+  assert.equal(currentMarketSwap(beginCell().storeUint(0x42425357, 32).storeUint(0x42425357, 32).storeSlice(inner).endCell()), null, 'a BBSW inside a BBSW');
+  assert.equal(currentMarketSwap(beginCell().storeUint(0x42425358, 32).storeSlice(inner).endCell()), null, 'another tag');
+  checks += 3;
+  return checks;
+}
+
+async function main() {
+  const mode = process.argv[2];
+  if (mode === '--refresh') writeFileSync(fixturePath, gzipSync(JSON.stringify(await produce())));
+  const fixture: Fixture = JSON.parse(gunzipSync(readFileSync(fixturePath)).toString());
+  if (mode === '--verify') assert.deepEqual(await produce(), fixture, 'retained cells differ from the contracts checkout');
+  console.log(`Contract layout checks passed (${check(fixture)}) for contracts ${fixture.contractsCommit}`);
+}
+main().catch(error => { console.error(error); process.exit(1); });

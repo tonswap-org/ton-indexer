@@ -20,6 +20,7 @@ import { readAccountAnchor, blockHeaderTime } from './accountAnchor';
 import { emptyHistoricalShardAccount } from './accountState';
 import { executeFreshCalls, freshMasterchainBlock,
   FreshReadUnavailableError, type FreshReadCall } from './freshRead';
+import { serializeFreshBoc } from './freshBocValidation';
 import { errorDiagnostic, type Logger } from '../utils/logger';
 import { Functions } from 'ton-lite-client/dist/schema';
 import { Network } from '../models';
@@ -219,6 +220,18 @@ export class LiteClientDataSource implements ChainSource {
     );
   }
 
+  /** One original `liteServer.getAccountState` answer, unparsed. Every caller authenticates these bytes itself
+   * (`provenShardAccount`, `readAccountAnchor`); the SDK's `getAccountStateRaw` additionally parsed the whole
+   * account and shard state for summary fields nothing here reads, about as much CPU as the proof checks. */
+  private async accountStateAnswer(account: Address, block: LiteBlockId) {
+    const res = await this.queryLite(() => this.client.engine.query(Functions.liteServer_getAccountState, {
+      kind: 'liteServer.getAccountState',
+      id: { kind: 'tonNode.blockIdExt', seqno: block.seqno, shard: block.shard, workchain: block.workchain, rootHash: block.rootHash, fileHash: block.fileHash },
+      account: { kind: 'liteServer.accountId', workchain: account.workChain, id: account.hash },
+    }));
+    return { block: res.id, shardBlock: res.shardblk, shardProof: res.shardProof, proof: res.proof, raw: res.state };
+  }
+
   private async getMasterchainConfigProof(block: {
     seqno: number;
     workchain: number;
@@ -290,7 +303,7 @@ export class LiteClientDataSource implements ChainSource {
       return this.ensure().withOptions({ signal, awaitSeqno: head.seqno }, async () => {
         const selected = await this.lookupMasterchainBlock(head.seqno);
         assertBlockId(selected.id, liteBlock(head), 'Recovery selected masterchain block');
-        const state = await this.call(client => client.getAccountStateRaw(parsed, liteBlock(head)));
+        const state = await this.accountStateAnswer(parsed, liteBlock(head));
         const exact = provenShardAccount(state, head, parsed);
         if (!exact) throw new Error('Recovery account is absent.');
         const id = state.shardBlock;
@@ -377,7 +390,7 @@ export class LiteClientDataSource implements ChainSource {
     const beforeBlock = beforeHeader.id;
     const [beforeHeaderRoot] = proofRoots(beforeHeader.headerProof, 1);
     const beforeHead = { ...freshMasterchainBlock(beforeBlock), utime: blockHeaderTime(beforeHeaderRoot, beforeBlock) };
-    const before = await this.call((client) => client.getAccountStateRaw(parsed, beforeBlock));
+    const before = await this.accountStateAnswer(parsed, beforeBlock);
     const original = provenShardAccount(before, beforeHead, parsed);
     // An absent dictionary entry has no serialized ShardAccount to preserve.
     // Only authenticated absence permits the canonical empty genesis boundary.
@@ -389,7 +402,7 @@ export class LiteClientDataSource implements ChainSource {
     const containingHeader = await this.lookupMasterchainBlock(containingSeqno);
     const [containingRoot] = proofRoots(containingHeader.headerProof, 1);
     const containingHead = { ...freshMasterchainBlock(containingHeader.id), utime: blockHeaderTime(containingRoot, containingHeader.id) };
-    const containing = await this.call(client => client.getAccountStateRaw(parsed, containingHeader.id));
+    const containing = await this.accountStateAnswer(parsed, containingHeader.id);
     provenShardAccount(containing, containingHead, parsed);
     const hash = /^[0-9a-f]{64}$/i.test(cursor.hash)
       ? Buffer.from(cursor.hash, 'hex') : Buffer.from(cursor.hash, 'base64');
@@ -440,10 +453,14 @@ export class LiteClientDataSource implements ChainSource {
 
   private async readAccountStateAtBlock(address: string, block: LiteBlockId, head: ChainHead): Promise<AccountStateResponse> {
     const parsed = Address.parse(address);
-    const state = await this.call(client => client.getAccountStateRaw(parsed, block));
+    const state = await this.accountStateAnswer(parsed, block);
     assertBlockId(state.block, block, 'Account masterchain block');
-    const anchor = await readAccountAnchor(state, head, shard => this.client.getBlockHeader(shard), address);
-    const exact = provenShardAccount(state, head, parsed);
+    // The block/state proof is parsed once: it proves both the account's time and its state.
+    let proofCells: Cell[] | undefined;
+    try { proofCells = state.proof.length ? Cell.fromBoc(state.proof) : undefined; }
+    catch (cause) { throw new ChainReadError('upstream_unavailable', { cause }); }
+    const anchor = await readAccountAnchor(state, head, shard => this.client.getBlockHeader(shard), address, proofCells);
+    const exact = provenShardAccount(state, head, parsed, proofCells);
     const proven = exact ? loadShardAccount(exact.beginParse()) : null;
     const lastTx = proven ? { lt: proven.lastTransactionLt, hash: proven.lastTransactionHash } : null;
     if (lastTx && (lastTx.lt === 0n) !== (lastTx.hash === 0n)) throw new Error('Invalid proven account transaction pointer.');
@@ -460,17 +477,21 @@ export class LiteClientDataSource implements ChainSource {
     const activeState = storageType === 'active' && storageState ? storageState.state : null;
     const codeCell = activeState?.code ?? null;
     const dataCell = activeState?.data ?? null;
+    let shardAccountBoc: string | undefined;
     return {
       anchor,
       sourceMasterchain: Object.freeze({ ...head }),
       balance: account?.storage.balance.coins.toString() ?? '0',
-      shardAccountBoc: exact?.toBoc().toString('base64'),
+      // Serialized on first use, once: current-read batches return code and data, never the whole ShardAccount,
+      // which is about as large as both together.
+      get shardAccountBoc() { return exact ? shardAccountBoc ??= exact.toBoc().toString('base64') : undefined; },
       ...(exact === null ? { provenAbsent: true as const } : {}),
       lastTxLt: lastTx?.lt?.toString(),
       lastTxHash: lastTx ? bigintToBuffer(lastTx.hash).toString('base64') : undefined,
       accountState,
-      codeBoc: codeCell ? Buffer.from(codeCell.toBoc()).toString('base64') : null,
-      dataBoc: dataCell ? Buffer.from(dataCell.toBoc()).toString('base64') : null
+      codeBoc: codeCell ? serializeFreshBoc(codeCell) : null,
+      codeHash: codeCell ? codeCell.hash().toString('hex') : null,
+      dataBoc: dataCell ? serializeFreshBoc(dataCell) : null
     };
   }
 

@@ -39,9 +39,11 @@ export function verifyLaunchpadRecoveredOwed(holder: string, slot: number, benef
   let node = hash(beginCell().storeUint(1, 8).storeAddress(Address.parse(holder)).storeUint(slot, 8).storeUint(a.count, 64).storeAddress(owner).storeUint(amount, 120).endCell());
   for (let level = 0; level < 64; level++) {
     if ((a.count >> BigInt(level)) & 1n) { const sibling = frontier.get(level); need(sibling !== undefined); node = pair(sibling, node); }
-    else { if (!stored) { frontier.set(level, node); stored = true; } node = pair(node, zero); }
+    else { if (!stored) { if (!(a.count >> BigInt(level))) frontier.clear(); frontier.set(level, node); stored = true; } node = pair(node, zero); }
     zero = pair(zero, zero);
   }
+  // A count that becomes a power of two keeps only the merged subtree (owed_archive.tolk append).
+  if (!stored) frontier.clear();
   need(node === z.root && sameFrontier(z.frontier, frontier));
 }
 

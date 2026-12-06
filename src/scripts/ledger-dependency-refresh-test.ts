@@ -114,7 +114,7 @@ export async function cycleHarness(nativeUrl?: string) {
       };
     }
     return { ...f.input, chains, t3Hubs: controls.bindingFailed === 'hub' || controls.skipMint ? new Map() : f.input.t3Hubs, stateAt,
-      optionFactories: new Map(), launchpadSales: new Map(), launchpadControllers: [], optionControllers: [], perpsEngines: new Map(), marketBindings: new Map(),
+      optionControllers: [],
       checkedAt: new Date().toISOString(), boundary: cycle.boundary, pendingAccounts,
       bindings: publicationBindings, issues: pendingAccounts.length ? ['related_account_refresh_pending'] : [] } as Awaited<ReturnType<typeof originalBuild>>;
   };

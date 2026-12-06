@@ -3,10 +3,20 @@ import { Address, beginCell, Cell } from '@ton/core';
 import { currentT3Fixture, currentT3MintFixture } from './support/currentT3Fixture';
 import { currentT3HubBoundary, currentT3ReceiptCommitted, currentT3WalletDelta } from '../ledger/currentT3Proof';
 import { t3ReceiptLog, t3PathRoot, t3Attempt, t3SameRequest } from '../ledger/currentT3Wire';
-import { currentT3ReceiptWitness, reconstructCurrentT3Receipts, reconstructCurrentT3WalletClaims } from '../ledger/currentT3Receipts';
+import { CurrentT3ReceiptReplay, currentT3ReceiptWitness, reconstructCurrentT3WalletClaims } from '../ledger/currentT3Receipts';
 import { projectOwnerLedger, type Node, type ProjectionInput } from '../ledger/project';
 import { readCurrentT3Wallet } from '../ledger/currentT3State';
 import { bodyCell, tokenWire } from '../ledger/wire';
+import { assertPhysicalMovementEvidence } from './support/ledgerMovementEvidence';
+import type { LedgerT3RedemptionBinding } from '../ledger/bindings';
+import type { LedgerStateSnapshot } from '../ledger/archive';
+import type { RawTransaction } from '../data/dataSource';
+/** The hub's receipt replay over a complete history, settled at its current state. */
+async function replayReceipts(input: { binding: LedgerT3RedemptionBinding; transactions: RawTransaction[]; currentState: LedgerStateSnapshot; stateAt: ProjectionInput['stateAt']; signal?: AbortSignal }) {
+    const replay = new CurrentT3ReceiptReplay(input.binding);
+    await replay.extend(input.transactions, input.stateAt, input.currentState.seqno, input.signal);
+    return { replay, hub: replay.settle(input.currentState) };
+}
 async function main() {
     let commitments = 0, negative = 0;
     for (const name of ['case-01.json', 'case-02.json']) {
@@ -31,8 +41,7 @@ async function main() {
         }
         const last = f.hubRows.at(-1)!, currentState = await f.stateAt(f.hub, last.raw.lt, last.raw.hash);
         assert(currentState);
-        const history = await reconstructCurrentT3Receipts({ binding: f.binding, transactions: f.hubRows.map((r: any) => r.raw), currentState, stateAt: f.stateAt });
-        assert.deepEqual(history, { status: 'unavailable', reason: 'history_start_missing' });
+        await assert.rejects(replayReceipts({ binding: f.binding, transactions: f.hubRows.map((r: any) => r.raw), currentState, stateAt: f.stateAt }), /history_start_missing/);
         negative++;
     }
     const entries = new Map([1n, 8n, 99n].map(key => [key, beginCell().storeUint(key, 64).storeRef(beginCell().storeUint(key, 64).endCell()).endCell()]));
@@ -58,22 +67,29 @@ async function main() {
             let reads = 0;
             const controller = new AbortController();
             setImmediate(() => controller.abort());
-            await assert.rejects(reconstructCurrentT3Receipts({ ...source, signal: controller.signal, stateAt: async (a, l, h) => { reads++; return f.stateAt(a, l, h); } }), { name: 'AbortError' });
+            await assert.rejects(replayReceipts({ ...source, signal: controller.signal, stateAt: async (a, l, h) => { reads++; return f.stateAt(a, l, h); } }), { name: 'AbortError' });
             assert.equal(reads, 0, 'cancellation during cooperative yield precedes archive work');
         }
-        const receipts = await reconstructCurrentT3Receipts(source);
-        assert.equal(receipts.status, 'ok', JSON.stringify(receipts));
-        if (receipts.status === 'ok')
-            for (const tree of receipts.trees) {
-                hubTrees++;
-                for (const candidate of tree.records) {
-                    const witness = Cell.fromBase64(candidate.witnessBoc).beginParse(), record = witness.loadRef(), proof = witness.loadRef();
-                    witness.endParse();
-                    assert.equal(t3PathRoot(BigInt(candidate.key), record, proof).toString(16).padStart(64, '0'), tree.root);
-                }
+        const { replay, hub } = await replayReceipts(source);
+        for (let slot = 0; slot < 4; slot++) {
+            hubTrees++;
+            for (const candidate of replay.candidates(slot)) {
+                const witness = Cell.fromBase64(candidate.witnessBoc).beginParse(), record = witness.loadRef(), proof = witness.loadRef();
+                witness.endParse();
+                assert.equal(t3PathRoot(BigInt(candidate.key), record, proof), hub.trees[slot].root);
             }
-        assert.equal((await reconstructCurrentT3Receipts({ ...source, transactions: source.transactions.filter((_: any, i: number) => i !== 1) })).status, 'unavailable');
-        assert.equal((await reconstructCurrentT3Receipts({ ...source, currentState: { ...currentState, seqno: -1 } })).status, 'unavailable');
+        }
+        // Resumed in two parts, the replay reaches the same trees.
+        const split = Math.floor(source.transactions.length / 2), resumed = new CurrentT3ReceiptReplay(f.binding);
+        await resumed.extend(source.transactions.slice(0, split), f.stateAt, currentState.seqno);
+        await assert.rejects(resumed.extend(source.transactions.slice(split + 1), f.stateAt, currentState.seqno), /history_gap/, 'a resumed replay refuses a skipped transaction');
+        const again = new CurrentT3ReceiptReplay(f.binding);
+        await again.extend(source.transactions.slice(0, split), f.stateAt, currentState.seqno);
+        await again.extend(source.transactions.slice(split), f.stateAt, currentState.seqno);
+        again.settle(currentState);
+        for (let slot = 0; slot < 4; slot++) assert.deepEqual(again.candidates(slot), replay.candidates(slot));
+        await assert.rejects(replayReceipts({ ...source, transactions: source.transactions.filter((_: any, i: number) => i !== 1) }));
+        await assert.rejects(replayReceipts({ ...source, currentState: { ...currentState, seqno: -1 } }));
         const walletAccounts = new Set<string>(f.rows.filter((r: any) => r.row.after.codeBoc && Cell.fromBase64(r.row.after.codeBoc).hash().toString('hex') === f.binding.walletCodeHash).map((r: any) => r.account));
         for (const wallet of walletAccounts) {
             const rows = f.rows.filter((r: any) => r.account === wallet), last = rows.at(-1)!, state = readCurrentT3Wallet(last.row.after.dataBoc);
@@ -126,8 +142,10 @@ async function main() {
     assert.equal(nativeTransactions, 806);
     assert.equal(injectedWalletGaps, 2);
     assert(failureWitnesses > 0, 'original native traces exercise failure-journal proof paths');
+    let t3Debits = 0;
     for (let index = 3; index <= 6; index++) {
         const f = currentT3MintFixture(`case-0${index}.json`), projection = await projectOwnerLedger(f.input), settled = projection.events.filter(e => e.settlement?.protocol === 't3' && e.settlement.status === 'confirmed');
+        t3Debits += assertPhysicalMovementEvidence(`case-0${index}.json`, f.input, projection.events).t3Debits;
         if (index <= 4) {
             const redeemed = settled.filter(e => e.settlement?.t3?.stage === 'redeemed');
             assert.equal(redeemed.length, 1);
@@ -143,6 +161,11 @@ async function main() {
         }
     }
     const f = currentT3MintFixture(), projected = await projectOwnerLedger(f.input), settled = projected.events.filter(e => e.settlement?.protocol === 't3' && e.settlement.status === 'confirmed');
+    // A plain send, the redeemed burn and the later cancelled burn: each debit
+    // names its original outgoing message; mint credits name each transaction once.
+    const evidence = assertPhysicalMovementEvidence('case-01.json', f.input, projected.events);
+    assert.equal(evidence.t3Debits, 3);
+    t3Debits += evidence.t3Debits;
     assert.equal(settled.filter(e => e.settlement?.t3?.stage === 'minted').length, 2, 'pair and direct mint remain separate operations');
     for (const event of settled.filter(e => e.settlement?.t3?.receipt?.slot !== 3 && e.settlement?.t3?.receipt)) {
         const receipt = event.settlement!.t3!.receipt!, request = receipt.request;
@@ -169,7 +192,7 @@ async function main() {
     const missingArchive = currentT3MintFixture(), stateAt = missingArchive.input.stateAt;
     missingArchive.input.stateAt = async (a, l, h) => a === missingArchive.config.vaults[0] ? null : stateAt(a, l, h);
     assert(!(await projectOwnerLedger(missingArchive.input)).events.some(e => e.settlement?.t3?.stage === 'minted' && e.settlement.status === 'confirmed'), 'missing reserve boundary cannot certify collateral');
-    console.log(`current T3 native: ${nativeTransactions} original transactions, ${hubTrees} reconstructed hub trees, ${walletHistories} wallet histories, ${failureWitnesses} independent failure witnesses, ${injectedWalletGaps} explicit injected-state gaps; physical mint/pair/transfer/redeem/refund/cancel and negative evidence checks passed`);
+    console.log(`current T3 native: ${nativeTransactions} original transactions, ${hubTrees} reconstructed hub trees, ${walletHistories} wallet histories, ${failureWitnesses} independent failure witnesses, ${injectedWalletGaps} explicit injected-state gaps, ${t3Debits} T3 debits bound to their original outgoing message; physical mint/pair/transfer/redeem/refund/cancel and negative evidence checks passed`);
     console.log(`current T3: ${commitments} authenticated G14 receipt commitments, ${negative} negative boundaries, sparse witness/update checks passed; exact original 1.5 source/artifact closure and both producer receipts/logs verified; historical TypeScript producer/compiler-binary locks are not claimed`);
 }
 void main().catch(e => { console.error(e); process.exitCode = 1; });

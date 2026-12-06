@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { Cell } from '@ton/core';
 import { hashReleaseManifest } from '../config/runtimeManifest';
 import { boundaryState } from '../runtime/physicalEvidence';
-import { collectSpotOperationEvidence } from '../runtime/spotOperationEvidence';
+import { collectSpotOperationEvidence, spotEvidenceTransactions } from '../runtime/spotOperationEvidence';
 import { readSpotOperationRequest, type CurrentOrderSettlementSpotRequest } from '../runtime/spotOperationRequest';
 import { verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { originalOrderCreations, scopedSpotEvidenceManifest, spotEvidenceFixtureAdapter } from './current-spot-operation-evidence-test';
@@ -40,15 +40,16 @@ async function main() {
       Date.now = () => c.now * 1000;
       const parsed = readSpotOperationRequest(request, manifest), a = spotEvidenceFixtureAdapter(manifest, c.currentAccounts, rows, c.now, c.getters);
       const response = await collectSpotOperationEvidence(manifest, a.source, a.store, parsed);
+      const responseRows = spotEvidenceTransactions(response);
       assert.equal(response.coverage.complete, true, `${index} ${c.scenario}: ${JSON.stringify(response.coverage)}`);
       assert.equal(response.request.kind, 'order-settlement'); assert('absentAccounts' in response);
-      assert(response.transactions.length <= 256 && response.accounts.length <= 16 && Buffer.byteLength(JSON.stringify(response)) <= 8 * 1024 * 1024);
-      response.transactions.forEach(verifyOrderTransaction);
+      assert(responseRows.length <= 256 && response.accounts.length <= 16 && Buffer.byteLength(JSON.stringify(response)) <= 8 * 1024 * 1024);
+      responseRows.forEach(verifyOrderTransaction);
       assert(response.absentAccounts.every(address => !response.accounts.some(row => row.address === address)));
       if (c.scenario === 'unfunded-cancel') {
         assert.equal(request.funding, null);
         assert(response.absentAccounts.includes(c.wallets.orderPay));
-        assert(!response.transactions.some(row => row.account === c.wallets.orderPay), 'absence does not invent a failed wallet transaction');
+        assert(!responseRows.some(row => row.account === c.wallets.orderPay), 'absence does not invent a failed wallet transaction');
         a.control.unprovenAbsence = c.wallets.orderPay;
         const missingAbsence = await collectSpotOperationEvidence(manifest, a.source, a.store, parsed);
         assert(!missingAbsence.coverage.complete && missingAbsence.coverage.gaps.some(g => g.code === 'current_wallet_absence_unproven'));
@@ -72,7 +73,7 @@ async function main() {
       a.control.missingAccount = '';
       exported.push({ index, scenario: c.scenario, side: c.side, slices: c.slices, request, manifest, response,
         expected: { initialOwnerBalances: c.initialOwnerBalances, finalOwnerBalances: c.finalOwnerBalances, state: c.state } });
-      console.log(index, c.side, c.scenario, c.slices, response.transactions.length, response.absentAccounts.length);
+      console.log(index, c.side, c.scenario, c.slices, responseRows.length, response.absentAccounts.length);
     }
     if (selected) assert.equal(exported.length, new Set(selected).size, 'every requested original case must exist');
     if (output) { assert(isAbsolute(output)); writeFileSync(output, JSON.stringify({ schema: 'tonswap-native-order-collector-test-v1',

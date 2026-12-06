@@ -120,7 +120,8 @@ export async function readPoolEvidenceContext(manifest: RuntimeReleaseManifest, 
     const s=await source.getAccountState(w.wallet,{at:head,signal});
     if(isProvenAbsentWallet(s,head))absent.add(w.wallet);
   }));
-  return {head,market,identityManifest,t3:tokens[0]!,x:tokens[1]!,poolWallets,ownerWallet,ownerWallets,absent,pins:new Map([[request.pool,manifest.templates.DlmmPool]]),completeAccounts:[request.pool,...poolWallets.map(w=>w.wallet).filter(w=>!absent.has(w)),...(request.sourceWallet?[request.sourceWallet]:[])]};
+  return {head,market,identityManifest,t3:tokens[0]!,x:tokens[1]!,poolWallets,ownerWallet,ownerWallets,absent,pins:new Map([[request.pool,manifest.templates.DlmmPool]]),products:[request.pool,...poolWallets.map(w=>w.wallet)],
+    includeAccounts:ownerWallets.map(w=>w.wallet).filter(w=>!absent.has(w))};
 }
 function verifyHistoricalPoolIdentity(graph: ProductPhysicalGraph, manifest: RuntimeReleaseManifest, context: Awaited<ReturnType<typeof readPoolEvidenceContext>>) {
   const pool = context.market.pool;
@@ -165,9 +166,8 @@ export async function collectPoolExecutionEvidence(manifest: RuntimeReleaseManif
 }
 
 export async function collectPoolOperationEvidence(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore, parsed: ReturnType<typeof readPoolOperationRequest>, signal?: AbortSignal): Promise<CurrentPoolOperationEvidence> {
-  const {request}=parsed,context=await readPoolEvidenceContext(manifest,source,parsed,signal),{head,pins,completeAccounts}=context;
-  const graph=await collectProductPhysicalGraph(source,store,head,{activity:{manifest,sources:[request.pool]},owner:request.owner,target:parsed.target,body:parsed.body,dispatch:request.dispatch,pins,completeAccounts,
-    includeAccounts:context.ownerWallets.map(w=>w.wallet).filter(w=>!context.absent.has(w))},signal);
+  const {request}=parsed,context=await readPoolEvidenceContext(manifest,source,parsed,signal),{head,pins,products,includeAccounts}=context;
+  const graph=await collectProductPhysicalGraph(source,store,head,{activity:{manifest,sources:[request.pool]},owner:request.owner,target:parsed.target,body:parsed.body,dispatch:request.dispatch,pins,products,includeAccounts},signal);
   verifyHistoricalPoolIdentity(graph, manifest, context);
   signal?.throwIfAborted();assertFreshHeadTime(head.utime);
   return boundProductResponse<CurrentPoolOperationEvidence>({schema:'tonswap-pool-operation-evidence-v1',releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,asOf:{masterchainSeqno:head.seqno,unixTime:head.utime,blockRootHash:head.rootHashHex},request:{kind:request.kind,owner:request.owner,bodyHash:request.bodyHash},...graph},request.pool);

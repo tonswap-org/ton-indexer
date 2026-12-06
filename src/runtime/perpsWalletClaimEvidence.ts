@@ -19,14 +19,14 @@ export async function collectPerpsWalletClaimEvidence(manifest: RuntimeReleaseMa
   const response: CurrentPerpsWalletClaimEvidence = { schema: 'tonswap-perps-wallet-claim-evidence-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
     asOf: { masterchainSeqno: c.head.seqno, unixTime: c.head.utime, blockRootHash: c.head.rootHashHex }, request: { kind: p.kind, owner: p.owner, bodyHash: p.bodyHash }, coverage: { complete: false, gaps: [] }, wallets: [] };
   const graph = await collectProductPhysicalGraph(source, store, c.head, { owner: p.owner, target: p.sourceWallet ?? p.engine, body: parsed.body, dispatch: p.dispatch,
-    pins: c.pins, completeAccounts: c.completeAccounts, allowFrozenPins: c.allowFrozenPins, reader: c.reader, onCausal: row => causal.push(row) }, signal);
+    pins: c.pins, historyOnlyAccounts: c.historyOnlyAccounts, allowFrozenPins: c.allowFrozenPins, reader: c.reader, onCausal: row => causal.push(row) }, signal);
   verifyPerpsEvidenceHistory(manifest, c, graph.transactions);
   response.coverage.gaps.push(...graph.coverage.gaps);
   const binding = { hub: c.t3.root, walletCodeHash: manifest.templates.T3Wallet, proofCodeHash: manifest.templates.T3RecoveryProof };
   if (c.t3.masterCodeHash !== manifest.contracts.T3Hub!.codeHash || c.t3.walletCodeHash !== binding.walletCodeHash) throw new ProductEvidenceError(503, 'upstream_unavailable');
   if (graph.coverage.complete) {
     causal.push(await c.reader.exact(p.owner, p.dispatch.lt, p.dispatch.hash));
-    let historyLeft = 10000 - PRODUCT_EVIDENCE_LIMITS.history, records = 0, failures = 0;
+    let records = 0, failures = 0;
     for (const holder of c.wallets) {
       const recipient = holder.role === 'owner' ? p.engine : p.owner;
       if (holder.role === 'owner' && p.sourceWallet !== holder.address) continue;
@@ -35,9 +35,9 @@ export async function collectPerpsWalletClaimEvidence(manifest: RuntimeReleaseMa
         const attempt = t3Delivery(message); return attempt && !attempt.burn && attempt.owner === holder.owner && attempt.recipient === recipient && attempt.attempt === 0n;
       }))) continue;
       try {
-        const selected = await collectCurrentWalletClaimSelection({ binding, head: c.head, reader: c.reader, address: holder.address, owner: holder.owner, recipient,
-          causal, historyLimit: historyLeft, signal });
-        historyLeft -= selected.historyRows; response.coverage.gaps.push(...selected.gaps);
+        const selected = await collectCurrentWalletClaimSelection({ binding, head: c.head, store, reader: c.reader, address: holder.address, owner: holder.owner, recipient,
+          causal, signal });
+        response.coverage.gaps.push(...selected.gaps);
         records += selected.claims.records.length; failures += selected.claims.failures.length;
         if (records > 32 || failures > 32) { response.coverage.gaps.push({ code: 'wallet_claim_candidate_limit', account: holder.address }); break; }
         response.wallets.push({ role: holder.role, wallet: selected.wallet, claims: selected.claims });

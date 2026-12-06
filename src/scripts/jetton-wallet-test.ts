@@ -18,11 +18,11 @@ const addr = (address: string): TupleItem => ({ type: 'slice', cell: beginCell()
 const rootStack = (code: Cell): TupleItem[] => [{ type: 'int', value: 100n }, { type: 'int', value: -1n },
   { type: 'null' }, { type: 'cell', cell: beginCell().storeUint(0, 8).storeBit(false).endCell() }, { type: 'cell', cell: code }];
 let head = fixtureHead(100, 1_700_000_000);
-let batchCount = 0, getters: string[] = [], timeout = true, mismatch = false, rootMismatch = false;
+let accountReads: string[] = [], getters: string[] = [], timeout = true, mismatch = false, rootMismatch = false;
 let rootFailure = true, ownerFailure = false, wrongOwner = false, wrongRoot = false, wrongGetterCode = false;
 const checked = (options?: ReadOptions) => assert.deepEqual(options?.at, head, 'every account and getter read uses the selected head');
 const state = async (address: string, options?: ReadOptions): Promise<AccountStateResponse> => {
-  checked(options);
+  checked(options); accountReads.push(address);
   if (address === owner.toRawString()) {
     if (ownerFailure) throw new ChainReadError('upstream_unavailable');
     return { accountState: 'uninitialized', balance: '123456' };
@@ -37,17 +37,7 @@ const state = async (address: string, options?: ReadOptions): Promise<AccountSta
     dataBoc: boc(beginCell().storeUint(0xfeed, 16).endCell()), // Storage layout is intentionally not JTW1.
     lastTxLt: '1000', lastTxHash: '1'.repeat(64) };
 };
-const source = fakeChainSource({
-  head: async () => head,
-  getAccountState: state,
-  read: async (calls, options) => {
-    batchCount++; checked(options);
-    return { head, results: await Promise.all(calls.map(async call => {
-      assert.equal(call.kind, 'account');
-      return { kind: 'account' as const, address: call.address, state: await state(call.address, options) };
-    })) };
-  },
-  runGetMethod: async (address, method, args = [], options) => {
+const getter = async (address: string, method: string, args: TupleItem[] = [], options?: ReadOptions): Promise<{ exitCode: number; stack: TupleItem[] }> => {
     checked(options); getters.push(`${address}:${method}`);
     if (method === 'get_jetton_data') {
       const index = roots.indexOf(address); assert(index >= 0);
@@ -65,8 +55,30 @@ const source = fakeChainSource({
     return { exitCode: 0, stack: [{ type: 'int', value: BigInt(head.seqno + index) },
       addr(wrongOwner ? raw(15) : owner.toRawString()), addr(wrongRoot ? roots[(index + 1) % roots.length] : roots[index]),
       { type: 'cell', cell: wrongGetterCode ? masters[0] : codes[index % 3] }] };
-  },
-});
+};
+const source = fakeChainSource({ head: async () => head, getAccountState: state, runGetMethod: getter });
+
+/** Every token's chain runs beside the others and beside the owner account: the reads take three round
+ * trips (root, its getters and the owner; then the wallet account; then the wallet getter) for any number
+ * of tokens. Each round answers every query outstanding at that moment. */
+async function roundTrips() {
+  const outstanding: Array<() => void> = [];
+  const held = <T>(read: () => Promise<T>) => new Promise<void>(release => outstanding.push(release)).then(read);
+  const gated = fakeChainSource({ head: async () => head,
+    getAccountState: (address, options) => held(() => state(address, options)),
+    runGetMethod: (address, method, args, options) => held(() => getter(address, method, args, options)) });
+  let settled = false;
+  const reading = createJettonWalletReader({ source: gated, tokens }).wallets(roots.slice(0, 3), owner.toRawString(), { at: head });
+  void reading.finally(() => { settled = true; });
+  const rounds: number[] = [];
+  while (!settled) {
+    await new Promise(resolve => setImmediate(resolve));
+    const round = outstanding.splice(0);
+    if (round.length) { rounds.push(round.length); round.forEach(release => release()); }
+  }
+  assert.deepEqual((await reading).rows.map(row => row.status), ['ok', 'not_deployed', 'ok']);
+  assert.deepEqual(rounds, [3 * 3 + 1, 3, 2], 'three round trips: root account, get_jetton_data, get_wallet_address and the owner; wallet accounts; deployed wallet getters');
+}
 
 async function main() {
   const reader = createJettonWalletReader({ source, tokens });
@@ -76,9 +88,10 @@ async function main() {
   assert.equal(first.rows[0].status === 'ok' && first.rows[0].balanceRaw, '100');
   assert.equal(first.rows[1].status === 'not_deployed' && first.rows[1].balanceRaw, '0');
   assert.equal(first.rows[2].status === 'unavailable' && first.rows[2].reason, 'timeout');
-  timeout = false; getters = []; batchCount = 0; head = fixtureHead(101, 1_700_000_001);
+  timeout = false; getters = []; accountReads = []; head = fixtureHead(101, 1_700_000_001);
   const next = await reader.wallets(roots.slice(0, 3), owner.toRawString());
-  assert.equal(batchCount, 1, 'one owner/wallet batch at the new head');
+  assert.equal(accountReads.filter(address => address === owner.toRawString()).length, 1, 'one owner read at the new head');
+  assert.deepEqual(accountReads.filter(address => addresses.includes(address)).sort(), addresses.slice(0, 3).sort(), 'one read per resolved wallet');
   assert.equal(getters.filter(name => name.endsWith(':get_jetton_data')).length, 3);
   assert.equal(getters.filter(name => name.endsWith(':get_wallet_address')).length, 3);
   assert.equal(getters.filter(name => name.endsWith(':get_wallet_data')).length, 2);
@@ -122,6 +135,7 @@ async function main() {
   const partialReader = createJettonWalletReader({ source, tokens: [{ ...tokens[0], walletCodeHash: codes[0].hash().toString('hex') }] });
   assert.equal((await partialReader.wallet(roots[0], owner.toRawString())).status, 'unavailable', 'a declared Merkle hash is not executable code');
   await assert.rejects(partialReader.identity(roots[0], owner.toRawString())); codes[0] = ordinary;
-  console.log('Per-token master and wallet qualification, current TEP-74 getters, same-head batches, partial failures and no completed caches passed.');
+  await roundTrips();
+  console.log('Per-token master and wallet qualification, current TEP-74 getters, same-head reads three round trips deep, partial failures and no completed caches passed.');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

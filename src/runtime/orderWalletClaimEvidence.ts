@@ -116,15 +116,17 @@ export async function collectOrderWalletClaimEvidence(manifest: RuntimeReleaseMa
   });
   if (!child) { gaps.push({ code: 'original_initialization_unobserved', account: request.order }); return finish(); }
   const emits = (row: PhysicalBoundary) => [...tx(row).outgoing.values()].some(message => sameMessage(message, tx(child).incoming!));
-  const retained = new Set(request.creations.map(c => `${c.lt}:${c.hash}`)); let foundInitialization = false;
-  const factoryHistory = await history(request.factory, factoryState, row => {
-    const original = tx(row); retained.delete(`${original.tx.lt}:${original.hash}`);
-    foundInitialization ||= emits(row); return foundInitialization && retained.size === 0;
-  }), origin = factoryHistory.rows.find(emits);
-  gaps.push(...factoryHistory.gaps);
-  if (!origin || !factoryHistory.complete) { gaps.push({ code: 'original_creation_unobserved', account: request.factory }); return finish(); }
+  // The shared factory is read at the blocks of this order's own transactions, never walked from the head.
+  let origin: PhysicalBoundary | undefined;
+  try { origin = await reader.sender(request.factory, child); } catch (error) { if (signal?.aborted) throw error; }
+  if (!origin || !emits(origin)) { gaps.push({ code: 'original_creation_unobserved', account: request.factory }); return finish(); }
+  const creations = new Map<string, PhysicalBoundary>();
+  for (const attempt of request.creations) {
+    try { creations.set(`${attempt.lt}:${attempt.hash}`, await reader.exact(request.factory, attempt.lt, attempt.hash)); }
+    catch (error) { if (signal?.aborted) throw error; }
+  }
   for (const [index, attempt] of request.creations.entries()) {
-    const row = factoryHistory.rows.find(row => tx(row).tx.lt.toString() === attempt.lt && tx(row).hash === attempt.hash);
+    const row = creations.get(`${attempt.lt}:${attempt.hash}`);
     const input = row && tx(row).tx.inMessage;
     try {
       if (!row || input?.info.type !== 'internal' || input.info.bounced || input.info.src.toRawString() !== request.owner

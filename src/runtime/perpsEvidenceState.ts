@@ -22,10 +22,14 @@ function managed(cell: Cell, manifest: RuntimeReleaseManifest) {
  * from these original transport boundaries, never by the current state alone. */
 export function readCurrentPerpsEngine(data: Cell, manifest: RuntimeReleaseManifest) {
   const s = slice(data), governance = address(s); s.loadBit(); const p = slice(s.loadRef());
-  const fee = address(p), risk = address(p), treasury = address(p), bucket = p.loadUint(16); p.endParse();
+  const fee = address(p), risk = address(p), treasury = address(p), bucket = p.loadUint(16);
+  // PxPeers.launchPools: each member stores true, and the set is the release spot pools.
+  const launchPools = p.loadDict(Dictionary.Keys.Address(), readonly(q => { const member = q.loadBit(); q.endParse(); perpsCheck(member); return member; })); p.endParse();
+  const spotPools = new Set(manifest.spotMarkets.map(market => market.pool));
   const slot = managed(s.loadRef(), manifest); slice(s.loadRef()); const b = slice(s.loadRef()); s.endParse();
   perpsCheck(governance === manifest.contracts.Governance?.address && fee === manifest.contracts.FeeRouter?.address
-    && risk === manifest.contracts.RiskVault?.address && treasury === manifest.contracts.Treasury?.address && bucket === 1);
+    && risk === manifest.contracts.RiskVault?.address && treasury === manifest.contracts.Treasury?.address && bucket === 1
+    && launchPools.size === spotPools.size && launchPools.keys().every(pool => spotPools.has(pool.toRawString())));
   b.loadUintBig(64); const feeBps = b.loadUint(16), pendingCount = b.loadUint(16), settleCount = b.loadUint(16), positionCount = b.loadUint(8);
   for (let i = 0; i < 6; i++) b.loadCoins();
   const v = slice(b.loadRef()), markets = v.loadDict(Dictionary.Keys.Uint(32), Dictionary.Values.Cell());
@@ -37,7 +41,8 @@ export function readCurrentPerpsEngine(data: Cell, manifest: RuntimeReleaseManif
   for (const [id, cell] of markets) {
     const m = slice(cell), pool = address(m), params = slice(m.loadRef()), totals = slice(m.loadRef()), funding = slice(m.loadRef()); m.endParse();
     const depth = params.loadCoins(), oiCap = params.loadCoins(), alpha = params.loadIntBig(128), beta = params.loadIntBig(128), leverage = params.loadUint(32), maintenance = params.loadUint(32), fundingCap = params.loadUint(32); params.endParse();
-    for (let i = 0; i < 3; i++) totals.loadCoins(); totals.endParse(); funding.loadIntBig(128); funding.loadIntBig(64); funding.loadIntBig(64); for (let i = 0; i < 3; i++) funding.loadUintBig(64); if (funding.remainingBits === 256) funding.loadUintBig(256); funding.endParse();
+    // PxFunding: index, remainder, rate, accrued/observed/valid-until times, then the sweep cursor it always stores.
+    for (let i = 0; i < 3; i++) totals.loadCoins(); totals.endParse(); funding.loadIntBig(128); funding.loadIntBig(64); funding.loadIntBig(64); for (let i = 0; i < 3; i++) funding.loadUintBig(64); funding.loadUintBig(256); funding.endParse();
     perpsCheck(id >= 1 && id <= 4 && manifest.perpsMarkets.find(m => m.marketId === id)?.pool === pool && depth > 0n && oiCap <= 22500000000n
       && alpha >= 0n && alpha <= 10000n && beta >= 0n && beta <= 10000n && leverage >= 1 && leverage <= 10000 && maintenance >= 1 && maintenance <= 20000 && fundingCap >= 1 && fundingCap <= 1000);
     cap += oiCap; pools.set(id, pool);

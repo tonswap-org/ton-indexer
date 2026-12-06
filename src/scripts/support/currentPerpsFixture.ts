@@ -59,7 +59,7 @@ export function currentPerpsProjectionFixture(c: {
     assert(active?.type === 'active' && active.state.data && active.state.code);
     assert.equal(active.state.code.hash().toString('hex'), c.binding.perps.t3MasterHash);
     const state = readCurrentT3Hub(active.state.data);
-    const binding: LedgerT3RedemptionBinding = { network: 'localnet', hub, root: hub, governance: state.governance, hubCodeHash: c.binding.perps.t3MasterHash, walletCodeHash: c.binding.perps.t3WalletHash, proofCodeHash: c.binding.proofCodeHash, configHash: state.configHash, reserveRoutes: [] };
+    const binding: LedgerT3RedemptionBinding = { network: 'localnet', hub, root: hub, governance: state.governance, hubCodeHash: c.binding.perps.t3MasterHash, walletCodeHash: c.binding.perps.t3WalletHash, proofCodeHash: c.binding.proofCodeHash, configHash: state.configHash, immutableConfigHash: state.immutableConfigHash, activity: state.activity, reserveRoutes: [] };
     // Reserve routes are not used to prove these T3-to-T3 physical transfers. The
     // fixture deliberately admits no reserve-wallet or reserve-master decoder.
     const config = { address: hub, root: hub, codeHash: binding.hubCodeHash, redemptionBinding: binding, reserveRoots: [], vaults: [] };
@@ -72,7 +72,9 @@ export async function currentPerpsGraphFixture(input: ProjectionInput, override:
     const { LedgerGraphBuilder } = await import('../../ledger/graph.js');
     const { fakeChainSource } = await import('./fakeChainSource.js');
     const { fixtureHead } = await import('./chainFixture.js');
-    const boundary = fixtureHead(1), signal = new AbortController().signal;
+    // The boundary head is the capture's own: no original transaction can be later than the head it is read at.
+    const latest = Math.max(...[...input.chains.values()].flatMap(chain => chain.transactions.map(tx => tx.utime)));
+    const boundary = fixtureHead(1, latest), signal = new AbortController().signal;
     const source = fakeChainSource({ getAccountState: async (account, options) => {
             assert.deepEqual(options?.at, boundary);
             assert.equal(options?.signal, signal);

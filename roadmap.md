@@ -108,15 +108,15 @@ identity. The current fixture producer is
 `T3_WEB_FIXTURES_DIR=../tonswap_web/tests/fixtures npx tsx src/scripts/ledger-t3-test.ts`;
 it writes only the mint/redemption fixtures and preserves frozen old receipts.
 
-### First-release native funding evidence (2026-09-18)
+### Native message bodies and fees (2026-09-18)
 
-Managed control/settlement branches use current CNFW funding contexts and CNRF
-actual native returns. Decode business data separately from complete outer wire
-identity; exact messages, original BOCs, qualified historical code/state and
-physical wallet balance transitions remain mandatory for product settlement.
+The ledger reads every message body as its business body, and token receipts are
+TEP-74 transfer notifications and internal transfers. Exact messages, original
+BOCs, qualified historical code/state and physical wallet balance transitions
+remain mandatory for product settlement.
 Current TVM12+ `extra_flags` is metadata even where an SDK/provider calls its
 serialized field `ihrFee`/`ihr_fee`. It must never be added to native expenses.
-The native funding and native terminal tests cover this boundary. Full current
+The native terminal tests cover this boundary. Full current
 Perps/RiskVault journal decoder integration and new deployment qualification
 remain open until their exact sources and original state captures close.
 

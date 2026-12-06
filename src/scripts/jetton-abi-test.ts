@@ -270,7 +270,9 @@ const main = async () => {
     readAccountCode: async () => walletCode
   });
   assert.equal(legacyAddressOnly, null);
-  assert.deepEqual(legacyAddressCalls, ['get_jetton_data', 'get_wallet_address']);
+  // The wallet address getter is asked beside the root qualification (one round trip) and used only once
+  // the root qualified, so it is the first call.
+  assert.deepEqual(legacyAddressCalls, ['get_wallet_address', 'get_jetton_data']);
   assert.ok(legacyAddressOnlyResults.wallet_address);
   assert.ok(legacyAddressOnlyResults.wallet_data);
 
@@ -291,8 +293,8 @@ const main = async () => {
   });
   assert.equal(legacyWalletOnly, null);
   assert.deepEqual(legacyWalletCalls, [
-    'get_jetton_data',
     'get_wallet_address',
+    'get_jetton_data',
     'get_wallet_data'
   ]);
   assert.ok(legacyWalletOnlyResults.wallet_data);

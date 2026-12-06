@@ -47,7 +47,7 @@ export function readLaunchChild(data:Cell){
   managed.loadMaybeRef();managed.loadDict(Dictionary.Keys.Uint(8),Dictionary.Values.Cell());managed.endParse();const book=s.loadRef();s.endParse();return{id,config,slots,book};
 }
 export function readLaunchSaleConfig(config:Cell){
-  const c=slice(config),feeBps=c.loadUint(16),p=slice(c.loadRef()),fee=addr(p),lp=addr(p),vesting=p.loadMaybeAddress();p.endParse();const terms=readLaunchTerms(c.loadRef());const reserve=c.remainingBits?c.loadCoins():null;c.endParse();
+  const c=slice(config),feeBps=c.loadUint(16),p=slice(c.loadRef()),fee=addr(p),lp=addr(p),vesting=p.loadMaybeAddress();p.endParse();const terms=readLaunchTerms(c.loadRef());const reserve=c.loadCoins();c.endParse();
   launchCheck(feeBps<=500&&(!vesting||vesting.workChain===0));return{fee,lp,vesting:vesting?.toRawString()??null,terms,reserve};
 }
 

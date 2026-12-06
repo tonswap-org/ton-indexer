@@ -46,8 +46,8 @@ export async function collectCurrentPerpsRange(input:{network:Network;owner:stri
   const wallet=readCurrentT3Wallet(await pinned(selected[index],p.t3WalletHash));if(wallet.owner!==party||wallet.master!==root||wallet.proofCodeHash!==b.proofCodeHash)throw Error('perps_range_wallet_identity_unverified');
  }
  for(const pool of oraclePools)activeOrderAccount(await original(pool),p.poolHash);
- const redemptionBinding={network,hub:root,root,governance:hub.governance,hubCodeHash:p.t3MasterHash,walletCodeHash:p.t3WalletHash,proofCodeHash:b.proofCodeHash,configHash:hub.configHash,reserveRoutes:[]};
- const projection=await projectOwnerLedger({network,owner,opcodes:input.opcodes,chains,wallets,pools:new Map(),stateAt,currentPerpsBinding:b,t3Hubs:new Map([[root,{address:root,root,codeHash:p.t3MasterHash,redemptionBinding,reserveRoots:[],vaults:[]}]])});
+ const redemptionBinding={network,hub:root,root,governance:hub.governance,hubCodeHash:p.t3MasterHash,walletCodeHash:p.t3WalletHash,proofCodeHash:b.proofCodeHash,configHash:hub.configHash,immutableConfigHash:hub.immutableConfigHash,activity:hub.activity,reserveRoutes:[]};
+ const projection=await projectOwnerLedger({network,owner,opcodes:input.opcodes,chains,wallets,stateAt,currentPerpsBinding:b,t3Hubs:new Map([[root,{address:root,root,codeHash:p.t3MasterHash,redemptionBinding,reserveRoots:[],vaults:[]}]])});
  projection.events=projection.events.filter(e=>e.kind==='perps_operation'||e.settlement?.protocol==='perps').sort((a,b)=>BigInt(a.lt)===BigInt(b.lt)?b.hash.localeCompare(a.hash):BigInt(a.lt)>BigInt(b.lt)?-1:1);
  return{projection,oraclePools,protocolPeers,chains:[...chains.values()]};
 }

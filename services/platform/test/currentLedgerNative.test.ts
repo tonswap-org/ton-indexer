@@ -144,6 +144,16 @@ describe('current native ledger platform consumption', () => {
     }
   });
 
+  it('refuses a current DLMM record whose credit buckets do not follow its T3 root', () => {
+    const original = samples.find(s => s.event.settlement?.currentDlmm && s.event.settlement.status === 'confirmed' &&
+      s.event.settlement.currentDlmm.paidOutT3Raw !== s.event.settlement.currentDlmm.paidOutXRaw)?.event;
+    expect(original).toBeDefined();
+    expect(ledgerNotification(original!)).not.toBeNull();
+    const exchanged = structuredClone(original!), d = exchanged.settlement!.currentDlmm!;
+    [d.paidOutT3Raw, d.paidOutXRaw] = [d.paidOutXRaw, d.paidOutT3Raw];
+    expect(ledgerNotification(exchanged)).toBeNull();
+  });
+
   it('does not call accounting allocations or owed recovery additional income', () => {
     const events = samples.filter(s => s.event.settlement?.currentOptions?.aggregateOwed && s.event.settlement.status === 'confirmed');
     expect(events.length).toBeGreaterThan(0);

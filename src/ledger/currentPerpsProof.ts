@@ -1,5 +1,5 @@
 import { Address, beginCell, Cell, Dictionary, contractAddress } from '@ton/core';
-import { currentPerpsSlotCodec, decodeNativePerpsState, decodeNativePerpsPosition, decodeNativePerpsPending, nativePerpsPositionKey, decodeNativePerpsTrade, type PerpsBinding } from './currentPerpsState';
+import { currentPerpsSlotCodec, decodeNativePerpsState, decodeNativePerpsPosition, decodeNativePerpsPending, nativePerpsPositionKey, decodeNativePerpsTrade, perpsLaunchPoolsMatch, type PerpsBinding } from './currentPerpsState';
 import { activeOrderAccount, orderCell as currentT3Cell, verifyOrderTransaction, type OrderTransactionEvidence as CurrentT3TransactionEvidence } from '../orders/evidence';
 import { canonicalPhysicalMessage } from '../runtime/physicalEvidence';
 import { readCurrentT3Wallet } from './currentT3State';
@@ -64,7 +64,7 @@ export function currentPerpsEngineBoundary(t:CurrentT3Transaction,b:NativePerpsP
 const engineStateCache=new WeakMap<Cell,ReturnType<typeof decodeNativePerpsState>>();
 export function readBoundCurrentPerpsEngine(data:Cell,b:NativePerpsProofBinding){
  let s=engineStateCache.get(data);if(!s){s=decodeNativePerpsState(data);engineStateCache.set(data,s);}const p=b.perps;
- check(s.governance.equals(p.governance)&&s.peers.feeSink.equals(p.feeSink)&&s.peers.treasury.equals(p.treasury)&&s.peers.riskVault.equals(p.riskVault)&&s.peers.riskBucketId===1&&s.ledger.slots.size===1&&s.ledger.slots.get(0)?.master.equals(p.t3Root),'engine peers');
+ check(s.governance.equals(p.governance)&&s.peers.feeSink.equals(p.feeSink)&&s.peers.treasury.equals(p.treasury)&&s.peers.riskVault.equals(p.riskVault)&&s.peers.riskBucketId===1&&perpsLaunchPoolsMatch(s,p)&&s.ledger.slots.size===1&&s.ledger.slots.get(0)?.master.equals(p.t3Root),'engine peers');
  for(const [id,m]of s.book.markets)check(p.markets.get(id)?.equals(m.pool),'market pin');return s;
 }
 const cellCodec={serialize(){throw Error('read only');},parse(s:any){return s.loadRef() as Cell;}};
@@ -252,7 +252,7 @@ export function currentPerpsBindingFromManifest(m: import('../config/runtimeMani
  check(t && t.root===hub.address.toRawString() && t.masterCodeHash===hub.hash && t.walletCodeHash===m.templates.T3Wallet,'T3 manifest identity');
  return {network:m.network.slice(4),releaseId:m.releaseId,manifestHash:m.manifestHash,riskVaultHash:r.hash,proofCodeHash:m.templates.T3RecoveryProof,
   perps:{activityRelay:m.schema==='tonswap-release-v2'?pin('FeeRouter').address:undefined,engine:e.address,engineHash:e.hash,governance:pin('Governance').address,feeSink:pin('FeeRouter').address,treasury:pin('Treasury').address,riskVault:r.address,
-   t3Root:hub.address,t3MasterHash:hub.hash,t3WalletHash:t.walletCodeHash,poolHash:m.templates.DlmmPool,markets:new Map(m.perpsMarkets.map(p=>[p.marketId,Address.parse(p.pool)]))}};
+   t3Root:hub.address,t3MasterHash:hub.hash,t3WalletHash:t.walletCodeHash,poolHash:m.templates.DlmmPool,markets:new Map(m.perpsMarkets.map(p=>[p.marketId,Address.parse(p.pool)])),launchPools:m.spotMarkets.map(s=>Address.parse(s.pool))}};
 }
 
 export { paid as proveCurrentPerpsPayment, payoutTarget as currentPerpsPayoutTarget, decodeSpotTokenTransfer as decodeCurrentPerpsTransfer, verifyCurrentT3MessageLink as currentPerpsMessageLink, reached as currentPerpsDescendants, settlement as currentPerpsSettlement, rvSettle as currentPerpsRiskSettlement };

@@ -90,6 +90,8 @@ export async function createServer(config: Config, db: Database, dependencies: S
   };
   app.addHook('onSend', async (_request, reply, payload) => {
     if (releaseHash) reply.header('X-Tonswap-Release', releaseHash);
+    // In-process time, so a client can separate this service (and its indexer read) from CDN and tunnel transport.
+    reply.header('Server-Timing', `app;dur=${reply.elapsedTime.toFixed(1)}`);
     reply.header('X-Content-Type-Options', 'nosniff'); reply.header('Referrer-Policy', 'no-referrer');
     reply.header('Cache-Control', 'no-store');
     if (config.cookieSecure) reply.header('Strict-Transport-Security', 'max-age=31536000');

@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { Address, beginCell } from '@ton/core';
 import { loadConfig } from '../src/config.js';
 import { governanceBinding } from '../src/governanceObservations.js';
-import { DexPrices, dexTwapRatio, loadDexReleaseManifest, parseDexReleaseManifest } from '../src/dexPrices.js';
-import { ASSET, NOW, POOL, ROOT_CODE, T3, currentNativeDexManifest, dexConfig, dexFetcher, dexManifest, freshDexBody, oracleFixture, poolIdFixture, signDexManifest, type FixtureCall } from './dexFixtures.js';
+import { DexPrices, dexPoolFlags, dexTwapRatio, loadDexReleaseManifest, parseDexReleaseManifest } from '../src/dexPrices.js';
+import { ASSET, NOW, POOL, POOL_CODE, ROOT_CODE, T3, currentNativeDexManifest, dexConfig, dexFetcher, dexManifest, freshDexBody, oracleFixture, poolIdFixture, signDexManifest, type FixtureCall } from './dexFixtures.js';
 
 const clock = () => new Date(NOW);
 const stack = (body: Record<string, any>, calls: FixtureCall[], method: string) => body.results[calls.findIndex(call => call.method === method)].stack;
@@ -134,6 +134,46 @@ describe('release-bound DEX configuration', () => {
   });
 });
 
+describe('optional SCCP release binding', () => {
+  const binding = () => ({
+    network: 'ton_testnet', networkTag: 0x45, domain: 6, routeId: 'taira_ton_testnet_xor',
+    toriiUrl: '/api/taira', connectToriiUrl: 'https://taira.sora.org',
+    tairaNetworkId: `hash:${'4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D9'}1#ABCD`,
+    consensusInstance: 'b2e4'.padStart(64, '0'), minter: `0:${'4'.repeat(63)}0`,
+    feeLimit: { assetDefinitionId: '5ZQwxKZd6jDcAFWr2sNRkBGqV7Kzp', maxAmount: '0.5' },
+  });
+  const withBinding = (change: (b: any, m: any) => void = () => {}) => {
+    const manifest = dexManifest(); manifest.sccp = binding(); change(manifest.sccp, manifest); return signDexManifest(manifest);
+  };
+  it('accepts the binding of the release network profile as part of the hashed manifest', () => {
+    expect(parseDexReleaseManifest(withBinding()).manifestHash).toBe(withBinding().manifestHash);
+    const tampered = withBinding(); tampered.sccp.minter = `0:${'4'.repeat(63)}1`;
+    expect(() => parseDexReleaseManifest(tampered)).toThrow('manifestHash');
+  });
+  it.each([
+    ['another network profile', (b: any) => { b.network = 'ton_mainnet'; b.networkTag = 0x44; b.domain = 4; b.routeId = 'taira_ton_xor'; }],
+    ['wrong domain', (b: any) => { b.domain = 4; }],
+    ['Taira tag', (b: any) => { b.networkTag = 0x40; }],
+    ['insecure Torii', (b: any) => { b.toriiUrl = 'http://taira.sora.org'; }],
+    ['dot-segment Torii path', (b: any) => { b.toriiUrl = '/api/../taira'; }],
+    ['connect URL with a path', (b: any) => { b.connectToriiUrl = 'https://taira.sora.org/v1'; }],
+    ['short network id', (b: any) => { b.tairaNetworkId = 'hash:4978D0BD#ABCD'; }],
+    ['zero consensus instance', (b: any) => { b.consensusInstance = '0'.repeat(64); }],
+    ['zero minter', (b: any) => { b.minter = `0:${'0'.repeat(64)}`; }],
+    ['zero fee limit', (b: any) => { b.feeLimit.maxAmount = '0'; }],
+    ['incomplete fee limit', (b: any) => { b.feeLimit = { maxAmount: '1' }; }],
+    ['unknown field', (b: any) => { b.extra = true; }],
+    ['minter aliasing a TONSwap contract', (b: any, m: any) => { b.minter = m.contracts.Governance.address; }],
+    ['minter aliasing a pool', (b: any, m: any) => { b.minter = m.spotMarkets[0].pool; }],
+  ])('rejects %s even with a recomputed hash', (_label, change) => {
+    expect(() => parseDexReleaseManifest(withBinding(change))).toThrow();
+  });
+});
+describe('release pool flags', () => {
+  it('requires the seed lock exactly on the USDT and USDC reserve pools', () => {
+    expect(['spot:USDT-T3', 'spot:USDC-T3', 'spot:TS-T3', 'spot:KUSD-T3', 'spot:USDTX-T3'].map(dexPoolFlags)).toEqual([5, 5, 1, 1, 1]);
+  });
+});
 describe('covered T3 TWAP arithmetic', () => {
   it('uses whole-token E9 prices directly without inversion or token precision scaling', () => {
     expect(dexTwapRatio(2_000_000_000n)).toEqual({ numerator: '2', denominator: '1', price: '2' });
@@ -157,6 +197,7 @@ describe('current covered DEX TWAP quote', () => {
     expect(init?.redirect).toBe('error');
     const calls = JSON.parse(String(init?.body)).calls;
     expect(calls).toHaveLength(5);
+    expect(calls.filter((call: any) => call.kind === 'account')).toEqual([T3, ASSET, POOL].map(address => ({ kind:'account', address, code:'hash' })));
     expect(calls.filter((call: any) => call.kind === 'getter')).toEqual([
       { kind:'getter', address:POOL, method:'get_pool_info', stack:[] },
       { kind:'getter', address:POOL, method:'oracle_evidence', stack:[['num','0']] },
@@ -164,7 +205,7 @@ describe('current covered DEX TWAP quote', () => {
     expect(response.quotes[0]).toMatchObject({ assetId:ASSET, price:'1', observedAt:'2026-10-09T06:59:59.000Z', status:'available', stale:false,
       evidence:{ method:'pool_twap_median_v1', precision:'indicative_display', source:'ton-indexer/lite',
         exactRatio:{numerator:'1',denominator:'1'}, oracle:{evidenceBoc:oracleFixture(),windowsSeconds:[300,1800,7200],medianPriceE9:'1000000000'},
-        pool:{ idBoc:poolIdFixture(),ready:true,flags:1,activeBin:0 }, head:{utime:Math.floor(NOW.getTime()/1000)-1} } });
+        pool:{ idBoc:poolIdFixture(),ready:true,flags:5,activeBin:0 }, head:{utime:Math.floor(NOW.getTime()/1000)-1} } });
     for (const retired of ['q64','lastMarketObservationAt','executableDepthT3Raw','executableDepthAssetRaw','perpsOracleSafetyAvailable'])
       expect(response.quotes[0]!.evidence).not.toHaveProperty(retired);
   });
@@ -196,8 +237,10 @@ describe('current covered DEX TWAP quote', () => {
     ['wrong result address',(b:any)=>{b.results[2].address=ASSET;},'dex_result_identity_mismatch'],
     ['missing result',(b:any)=>{b.results.pop();},'dex_result_identity_mismatch'],
     ['frozen root',(b:any)=>{b.results[1].account_state='frozen';},'dex_account_inactive'],
-    ['wrong root code',(b:any)=>{b.results[0].code_boc=beginCell().storeUint(4,8).endCell().toBoc().toString('base64');},'dex_code_hash_mismatch'],
-    ['wrong pool code',(b:any)=>{b.results[2].code_boc=ROOT_CODE.toBoc().toString('base64');},'dex_code_hash_mismatch'],
+    ['wrong root code',(b:any)=>{b.results[0].code_hash=beginCell().storeUint(4,8).endCell().hash().toString('hex');},'dex_code_hash_mismatch'],
+    ['wrong pool code',(b:any)=>{b.results[2].code_hash=ROOT_CODE.hash().toString('hex');},'dex_code_hash_mismatch'],
+    ['uppercase code hash',(b:any)=>{b.results[2].code_hash=POOL_CODE.hash().toString('hex').toUpperCase();},'dex_code_hash_mismatch'],
+    ['code BOC instead of hash',(b:any)=>{b.results[0].code_boc=ROOT_CODE.toBoc().toString('base64');delete b.results[0].code_hash;},'dex_code_hash_mismatch'],
     ['retired http source',(b:any)=>{b.readContext.source='http4';},'dex_invalid_read_context'],
     ['bad block hash',(b:any)=>{b.readContext.head.rootHashHex='invalid';},'dex_invalid_read_context'],
     ['old query',(b:any)=>{b.readContext.queriedAt-=31000;},'dex_stale_state'],
@@ -220,7 +263,7 @@ describe('current covered DEX TWAP quote', () => {
     expect(response.quotes[0]!.issues).toEqual(['dex_pool_binding_mismatch']);
   });
   it.each([
-    ['paused',5,'3','dex_pool_unavailable'],['unknown flags',5,'5','dex_pool_unavailable'],['not ready',6,'0','dex_pool_unavailable'],
+    ['paused',5,'7','dex_pool_unavailable'],['reserve pool without its seed lock',5,'1','dex_pool_unavailable'],['unknown flags',5,'13','dex_pool_unavailable'],['not ready',6,'0','dex_pool_unavailable'],
     ['invalid TVM bool',6,'1','dex_integer_out_of_range'],['active bin overflow',7,'2147483648','dex_integer_out_of_range'],
     ['negative reserve',8,'-1','dex_integer_out_of_range'],['reserve overflow',9,(1n<<120n).toString(),'dex_integer_out_of_range'],
   ])('rejects pool %s',async(_label,index,value,issue)=>{
@@ -235,6 +278,25 @@ describe('current covered DEX TWAP quote', () => {
   });
   it('binds oracle served time to the exact head',async()=>{
     const response=await mutate((b,c)=>replaceOracle(b,c,{servedAt:1n,at:1n}));expect(response.quotes[0]!.issues).toEqual(['dex_oracle_head_mismatch']);
+  });
+  // The getter runs on the pool's shard state: on testnet that block is often one or two seconds older than the head.
+  const poolIndex=(c:FixtureCall[])=>c.findIndex(call=>call.kind==='account'&&call.address===POOL);
+  it('binds oracle served time to the pool shard block of that head',async()=>{
+    const head=Math.floor(NOW.getTime()/1000)-1, shard=head-2;
+    const response=await mutate((b,c)=>{b.results[poolIndex(c)].shard_utime=shard;replaceOracle(b,c,{servedAt:BigInt(shard),at:BigInt(shard)});});
+    expect(response.quotes[0]).toMatchObject({status:'available',price:'1',observedAt:new Date(head*1000).toISOString(),
+      evidence:{head:{utime:head},poolShard:{utime:shard,block:{workchain:0,seqno:100_000_000}}}});
+    const masterTime=await mutate((b,c)=>{b.results[poolIndex(c)].shard_utime=shard;});
+    expect(masterTime.quotes[0]!.issues).toEqual(['dex_oracle_head_mismatch']);
+  });
+  it.each([
+    ['missing pool shard time',(b:any,c:FixtureCall[])=>{delete b.results[poolIndex(c)].shard_utime;},'dex_invalid_read_context'],
+    ['missing pool shard block',(b:any,c:FixtureCall[])=>{b.results[poolIndex(c)].shard_block=null;},'dex_invalid_read_context'],
+    ['masterchain pool shard',(b:any,c:FixtureCall[])=>{b.results[poolIndex(c)].shard_block.workchain=-1;},'dex_invalid_read_context'],
+    ['pool shard after the head',(b:any,c:FixtureCall[])=>{b.results[poolIndex(c)].shard_utime=b.readContext.head.utime+1;},'dex_invalid_read_context'],
+    ['stale pool shard',(b:any,c:FixtureCall[])=>{const old=b.readContext.head.utime-40;b.results[poolIndex(c)].shard_utime=old;replaceOracle(b,c,{servedAt:BigInt(old),at:BigInt(old)});},'dex_stale_state'],
+  ])('fails closed for %s',async(_label,change,issue)=>{
+    const response=await mutate(change); expect(response.quotes[0]).toMatchObject({price:null,status:'unavailable',issues:[issue]});
   });
   it('rejects malformed current getter shapes and cells',async()=>{
     for(const change of [

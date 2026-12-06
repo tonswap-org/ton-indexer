@@ -59,7 +59,7 @@ export async function collectLaunchpadTokenEvidence(manifest: RuntimeReleaseMani
   const identity = await wallets.identity(p.root, p.owner, { at: head, signal });
   requireProduct(identity.wallet === p.wallet);
   const graph = await collectProductPhysicalGraph(source, store, head, { owner: p.owner, target: p.root, body: parsed.body, dispatch: p.dispatch,
-    pins: new Map([[p.root, p.masterCodeHash]]), completeAccounts: [p.root, p.wallet], reader }, signal);
+    pins: new Map([[p.root, p.masterCodeHash]]), products: [p.root], includeAccounts: [p.wallet], reader }, signal);
   // A refused mint may leave the canonical wallet uninitialized or frozen.
   // Every original active wallet boundary still has the exact installed code
   // and owner/master identity; current inactivity cannot invent a credit.

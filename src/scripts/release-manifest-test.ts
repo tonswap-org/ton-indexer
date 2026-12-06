@@ -53,7 +53,7 @@ try {
   assert.equal(nativeBindings.jettonRoots[0].walletCodeHash, native.runtime.templates.T3Wallet);
   assert.equal(nativeBindings.perpsEngine, native.runtime.contracts.PerpsEngine!.address);
   assert.equal(nativeBindings.currentLedgerDecodersQualified, true);
-  assert.equal(nativeBindings.optionCodeHashes, undefined);
+  assert.equal('optionCodeHashes' in nativeBindings, false);
   assert.equal(nativeBindings.currentOptionsBinding.options.factory.toRawString(), native.runtime.contracts.OptionFactory!.address);
   assert.equal(nativeBindings.currentOptionsBinding.options.vaultHash, native.runtime.contracts.OptionVault!.codeHash);
   assert.equal(nativeBindings.currentOptionsBinding.proofCodeHash, native.runtime.templates.T3RecoveryProof);
@@ -140,8 +140,7 @@ try {
   assert.equal(parsed.spotMarkets.find(spot => spot.assetSymbol === 'USDT')!.tokenWalletCodeHash, bound.currentSpotMarkets[0].tokenX.walletCodeHash);
   assert.equal(parsed.spotMarkets[0].quoteWalletCodeHash, fixture.templates.T3Wallet);
   assert.equal(bound.currentLedgerDecodersQualified, true, 'the qualified current product set does not enroll previous business-state decoders');
-  assert.deepEqual(bound.marketBindings, []);
-  for (const key of ['optionCodeHashes', 'launchpadCodeHashes', 't3CodeHashes', 't3RedemptionBinding'])
+  for (const key of ['optionCodeHashes', 'launchpadCodeHashes', 't3CodeHashes', 't3RedemptionBinding', 'marketBindings', 'dlmmRegistry'])
     assert.equal((bound as any)[key], undefined);
   assert.equal(bound.walletTemplateCodeHash, null, 'there is no global JTW1 wallet code');
   assert.deepEqual(JSON.parse(JSON.stringify(deriveRuntimeManifestBindings(parsed.runtime))), JSON.parse(JSON.stringify(bound)),

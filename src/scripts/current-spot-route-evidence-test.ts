@@ -169,7 +169,8 @@ async function main() {
         }
       }
       const emptyBytes = Buffer.byteLength(JSON.stringify({ ...response, transactions: [] }));
-      for (const budget of [{ historyTransactions: 1 }, { returnedTransactions: 1 }, { messageEdges: 1 }, { responseBytes: emptyBytes + 512 }]) {
+      // A route reads no account history (every hop is reached at its own block), so only these budgets bound it.
+      for (const budget of [{ returnedTransactions: 1 }, { messageEdges: 1 }, { responseBytes: emptyBytes + 512 }]) {
         const limited = await collectSpotRouteEvidence(a.manifest, a.source, a.store, parsed, undefined, budget);
         assert(!limited.coverage.complete && limited.coverage.gaps.length > 0, 'limits cannot return truncated-complete evidence');
         if ('responseBytes' in budget) assert(Buffer.byteLength(JSON.stringify(limited)) <= budget.responseBytes!);

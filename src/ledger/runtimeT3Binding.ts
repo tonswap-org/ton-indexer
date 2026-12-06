@@ -58,5 +58,6 @@ export async function deriveT3RedemptionBinding(manifest: RuntimeReleaseManifest
             scale: policy.scale, lockExit: policy.lockExit, balanceExit: policy.balanceExit, profile });
     }
     return validateT3RedemptionBinding({ network: manifest.network.slice(4), hub: hub.address, root: hub.address, governance: parsed.governance, hubCodeHash: hub.codeHash,
-        walletCodeHash: parsed.walletCodeHash, proofCodeHash: parsed.proofCodeHash, configHash: parsed.configHash, reserveRoutes }, manifest.network.slice(4) as LedgerT3RedemptionBinding['network']);
+        walletCodeHash: parsed.walletCodeHash, proofCodeHash: parsed.proofCodeHash, configHash: parsed.configHash,
+        immutableConfigHash: parsed.immutableConfigHash, activity: parsed.activity, reserveRoutes }, manifest.network.slice(4) as LedgerT3RedemptionBinding['network']);
 }

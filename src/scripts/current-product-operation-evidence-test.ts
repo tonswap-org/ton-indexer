@@ -89,10 +89,10 @@ async function main() {
       const manifest=scopedSpotEvidenceManifest(c.pool.address,c.pool.dataBoc,c.tokens),a=spotEvidenceFixtureAdapter(manifest,c.currentAccounts,rows,c.now,c.getters),body=Cell.fromBase64(c.funding.bodyBoc);
       const dispatch=rows.find(row=>row.account===c.owner&&[...verifyOrderTransaction(row).outgoing.values()].some(raw=>{const m=loadMessage(raw.beginParse());return m.info.type==='internal'&&m.info.dest.toRawString()===c.funding.sourceWallet&&m.body.equals(body);}));assert(dispatch);
       const t=verifyOrderTransaction(dispatch),wire=[...t.outgoing.values()].map(raw=>loadMessage(raw.beginParse())).find(m=>m.info.type==='internal'&&m.info.dest.toRawString()===c.funding.sourceWallet&&m.body.equals(body))!;assert(wire.info.type==='internal');
-      const input={owner:c.owner,target:c.funding.sourceWallet,body,dispatch:{lt:String(t.tx.lt),hash:t.hash,valueNano:String(wire.info.value.coins)},pins:new Map<string,string>(),completeAccounts:[c.funding.sourceWallet]};
+      const input={owner:c.owner,target:c.funding.sourceWallet,body,dispatch:{lt:String(t.tx.lt),hash:t.hash,valueNano:String(wire.info.value.coins)},pins:new Map<string,string>(),includeAccounts:[c.funding.sourceWallet]};
       const causal:OrderTransactionEvidence[]=[];
       const graph=await collectProductPhysicalGraph(a.source,a.store,a.head,{...input,onCausal:row=>causal.push(row.evidence)});assert(graph.coverage.complete,JSON.stringify(graph.coverage));assert(graph.transactions.length>=3);graph.transactions.forEach(verifyOrderTransaction);
-      assert(causal.length>0&&causal.length<graph.transactions.length,'seed history is not causal request authority');
+      assert(causal.length>0&&causal.length<graph.transactions.length,'the owner dispatch and wallet interval are not causal request authority');
       assert(!causal.some(row=>row.transactionBoc===dispatch.transactionBoc),'owner dispatch precedes target causal graph');
       const wrong=await collectProductPhysicalGraph(a.source,a.store,a.head,{...input,dispatch:{...input.dispatch,hash:'0'.repeat(64)}});assert(!wrong.coverage.complete);
       const mismatched=await collectProductPhysicalGraph(a.source,a.store,a.head,{...input,body:Cell.EMPTY});assert(!mismatched.coverage.complete);

@@ -1,8 +1,9 @@
 
 import assert from 'node:assert/strict';
-import { Address, beginCell } from '@ton/core';
+import { Address, beginCell, Cell } from '@ton/core';
 import {RawTransaction} from '../data/dataSource';
 import { evaluateTransactionStatus } from '../data/transactionEvidence';
+import { encodeSwap, nativeLiqAddBody, nativeLiqRemoveBody } from '../ledger/currentDlmmState';
 import { loadOpcodes } from '../utils/opcodes';
 import { classifyTransaction, refreshStoredTransfer } from '../utils/txClassifier';
 
@@ -22,88 +23,40 @@ const makeRawTransaction = (overrides: Partial<RawTransaction>): RawTransaction 
   ...overrides,
 });
 
-const testDlmmForwardLayout = () => {
+// TEP-74 transfer_notification: query_id, amount, sender, forward_payload (Either Cell ^Cell).
+const notification = (sender: Address, amount: bigint, forward: Cell) => beginCell()
+  .storeUint(0x7362d09c, 32).storeUint(9n, 64).storeCoins(amount).storeAddress(sender).storeBit(true).storeRef(forward)
+  .endCell().toBoc({ idx: false }).toString('base64');
+const poolNotified = (body: string) => classifyTransaction(pool.toRawString(), makeRawTransaction({
+  inMessage: { source: counterparty.toString(), destination: pool.toString(), value: '1', op: 0x7362d09c, body },
+}), opcodes);
+
+const testDepositNotificationLayout = () => {
   const owner = Address.parseRaw(`0:${'4'.repeat(64)}`);
-  const senderWallet = Address.parseRaw(`0:${'5'.repeat(64)}`);
-  const forwardPayload = beginCell()
-    .storeUint(0x444c4144, 32)
-    .storeUint(42n, 64)
-    .storeAddress(owner)
-    .storeInt(-7, 32)
-    .storeUint(123n, 256)
-    .endCell();
-  const notificationBody = beginCell()
-    .storeUint(0x7362d09c, 32)
-    .storeUint(9n, 64)
-    .storeCoins(555n)
-    .storeAddress(owner)
-    .storeAddress(senderWallet)
-    .storeCoins(0n)
-    .storeRef(forwardPayload)
-    .endCell()
-    .toBoc({ idx: false })
-    .toString('base64');
+  const payer = Address.parseRaw(`0:${'5'.repeat(64)}`);
+  const deposit = (indexed: ReturnType<typeof poolNotified>) => {
+    assert.equal(indexed.kind, 'lp_deposit');
+    const action = indexed.actions[0];
+    assert.equal(action?.kind, 'lp_deposit');
+    return action?.kind === 'lp_deposit' ? action : assert.fail('deposit action');
+  };
+  const add = nativeLiqAddBody(owner.toRawString(), -7, 555n, 123n);
+  const direct = deposit(poolNotified(notification(owner, 555n, add)));
+  assert.deepEqual([direct.amountA, direct.binId, direct.minLpOut], ['555', -7, '123']);
+  assert.ok(direct.owner && Address.parse(direct.owner).equals(owner));
+  assert.ok(direct.pool && Address.parse(direct.pool).equals(pool));
 
-  const indexed = classifyTransaction(
-    pool.toRawString(),
-    makeRawTransaction({
-      inMessage: {
-        source: senderWallet.toString(),
-        destination: pool.toString(),
-        value: '1',
-        op: 0x7362d09c,
-        body: notificationBody,
-      },
-    }),
-    opcodes
-  );
+  // A seed deposit (LiqSeedAdd: payer, retain, ^LiqAdd) credits the wrapped LiqAdd's owner, not its payer.
+  const seed = beginCell().storeUint(0x4c515341, 32).storeAddress(payer).storeBit(false).storeRef(add).endCell();
+  const seeded = deposit(poolNotified(notification(payer, 555n, seed)));
+  assert.deepEqual([seeded.binId, seeded.minLpOut], [-7, '123']);
+  assert.ok(seeded.owner && Address.parse(seeded.owner).equals(owner));
 
-  assert.equal(indexed.kind, 'lp_deposit');
-  const action = indexed.actions[0];
-  assert.equal(action?.kind, 'lp_deposit');
-  if (action?.kind === 'lp_deposit') {
-    assert.equal(action.amountA, '555');
-    assert.equal(action.binId, -7);
-    assert.equal(action.minLpOut, '123');
-    assert.ok(action.owner && Address.parse(action.owner).equals(owner));
-  }
-
-  const fallbackForwardPayload = beginCell()
-    .storeUint(0x444c4144, 32)
-    .storeUint(43n, 64)
-    .storeAddress(null)
-    .storeInt(-8, 32)
-    .storeUint(124n, 256)
-    .endCell();
-  const fallbackNotificationBody = beginCell()
-    .storeUint(0x7362d09c, 32)
-    .storeUint(10n, 64)
-    .storeCoins(556n)
-    .storeAddress(owner)
-    .storeAddress(senderWallet)
-    .storeCoins(0n)
-    .storeRef(fallbackForwardPayload)
-    .endCell()
-    .toBoc({ idx: false })
-    .toString('base64');
-  const fallbackIndexed = classifyTransaction(
-    pool.toRawString(),
-    makeRawTransaction({
-      inMessage: {
-        source: senderWallet.toString(),
-        destination: pool.toString(),
-        value: '1',
-        op: 0x7362d09c,
-        body: fallbackNotificationBody,
-      },
-    }),
-    opcodes
-  );
-  const fallbackAction = fallbackIndexed.actions[0];
-  assert.equal(fallbackAction?.kind, 'lp_deposit');
-  if (fallbackAction?.kind === 'lp_deposit') {
-    assert.ok(fallbackAction.owner && Address.parse(fallbackAction.owner).equals(owner));
-  }
+  // A LiqAdd the pool would refuse still names its sender, without inventing a bin.
+  const twoRows = beginCell().storeUint(0x4c514133, 32).storeAddress(owner).storeBit(true).storeUint(2, 3).storeRef(add.refs[0]).endCell();
+  const refused = deposit(poolNotified(notification(payer, 556n, twoRows)));
+  assert.deepEqual([refused.amountA, refused.binId, refused.minLpOut], ['556', undefined, undefined]);
+  assert.ok(refused.owner && Address.parse(refused.owner).equals(payer));
 };
 
 const testCanonicalTransferDirection = () => {
@@ -228,47 +181,22 @@ const testDirectActionsUseMatchedMessagePool = () => {
         { source: account.toString(), destination: pool.toString(), value: '1', op, body },
       ],
     });
-  const assertPool = (transaction: RawTransaction, expectedKind: string) => {
-    const indexed = classifyTransaction(account.toRawString(), transaction, opcodes);
-    assert.equal(indexed.kind, expectedKind);
-    const action = indexed.actions[0];
-    assert.ok(
-      action && 'pool' in action && action.pool && Address.parse(action.pool).equals(pool),
-      `${expectedKind} should use the matched message destination as its pool`
-    );
-  };
+  const boc = (cell: Cell) => cell.toBoc({ idx: false }).toString('base64');
 
-  const swapBody = beginCell()
-    .storeUint(0x53574150, 32)
-    .storeUint(7n, 64)
-    .storeUint(1, 8)
-    .storeCoins(100n)
-    .storeCoins(90n)
-    .endCell()
-    .toBoc({ idx: false })
-    .toString('base64');
-  assertPool(directTransaction(0x53574150, swapBody), 'swap');
+  const withdrawal = classifyTransaction(account.toRawString(),
+    directTransaction(0x4c515233, boc(nativeLiqRemoveBody(account.toRawString(), [{ binId: -3, shares: 44n }], 7n, 1_800_000_000, 0n, 0n))), opcodes);
+  assert.equal(withdrawal.kind, 'lp_withdraw');
+  assert.deepEqual(withdrawal.actions, [{ kind: 'lp_withdraw', pool: pool.toString({ urlSafe: true, bounceable: true }), lpBurned: '44', binId: -3 }]);
 
-  const depositBody = beginCell()
-    .storeUint(0x44414444, 32)
-    .storeInt(-2, 32)
-    .storeUint(11n, 128)
-    .storeUint(22n, 128)
-    .endCell()
-    .toBoc({ idx: false })
-    .toString('base64');
-  assertPool(directTransaction(0x44414444, depositBody), 'lp_deposit');
-
-  const withdrawBody = beginCell()
-    .storeUint(0x44524d56, 32)
-    .storeUint(7n,64)
-    .storeInt(-3, 32)
-    .storeUint(44n, 256)
-    .storeAddress(account)
-    .endCell()
-    .toBoc({ idx: false })
-    .toString('base64');
-  assertPool(directTransaction(0x44524d56, withdrawBody), 'lp_withdraw');
+  // A pool takes swaps and deposits only as a jetton notification's forward payload: as a plain message
+  // the same request is an ordinary contract call.
+  const swap = encodeSwap({ minOut: 90n, deadline: 1_800_000_000, recipient: account, refundTo: account, notifyOrigin: false,
+    fwdGram: 0n, refundFwdGram: 0n, fwdPayload: null });
+  for (const [op, body] of [[0x53575033, swap], [0x4c514133, nativeLiqAddBody(account.toRawString(), -2, 11n, 1n)]] as const) {
+    const plain = classifyTransaction(account.toRawString(), directTransaction(op, boc(body)), opcodes);
+    assert.equal(plain.kind, 'contract_call');
+    assert.deepEqual(plain.actions, [{ kind: 'contract_call', contract: pool.toString(), op }]);
+  }
 };
 
 const testFinalizedStorageStatus = () => {
@@ -284,7 +212,7 @@ const testFinalizedStorageStatus = () => {
 };
 
 const run = async () => {
-  testDlmmForwardLayout();
+  testDepositNotificationLayout();
   testCanonicalTransferDirection();
   testNativePaymentActions();
   testUndecodedJettonAmount();

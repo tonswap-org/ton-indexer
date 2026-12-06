@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { currentLaunchpadCaptures } from './support/currentLaunchpadCaptures';
 import { currentLaunchpadProjectionFixture } from './support/currentLaunchpadFixture';
+import { assertPhysicalMovementEvidence } from './support/ledgerMovementEvidence';
 import { discoverCurrentLaunchpad, discoverCurrentLaunchpadSupplies } from '../ledger/currentLaunchpadDiscovery';
 import { currentLaunchpadBindingFromManifest, launchpadChild, maybe, raw, receives, tokenTransfer, verifyLaunchpadTransaction } from '../ledger/currentLaunchpadProof';
 import { decodeCurrentLaunchpadOperations } from '../ledger/currentLaunchpad';
@@ -85,6 +86,15 @@ async function main() {
     checks += await positiveGraph(capture, owner);
     console.log(`${file}: actual graph qualified from exact native current account/getter observations`);
     if (!file.startsWith('complete/0-')) continue;
+    // Discovery can leave the sale's and vesting vault's token wallets unresolved.
+    // The product proof then projects the owner's supply debits itself; each still
+    // names the outgoing internal transfer that carried it.
+    const unresolved = currentLaunchpadProjectionFixture({ binding, request: { owner }, completeTransactions: originals });
+    for (const [wallet, asset] of [...unresolved.wallets]) if (asset.owner !== owner && asset.master !== binding.manifest.contracts.T3Hub!.address) unresolved.wallets.delete(wallet);
+    const unresolvedEvents = (await projectOwnerLedger(unresolved)).events;
+    const supplyDebits = unresolvedEvents.filter(e => e.settlement?.status === 'confirmed').flatMap(e => e.movements.filter(m => m.direction === 'out' && m.id.includes(':current-launchpad-cash:')));
+    assert.equal(supplyDebits.length, supplies.length, 'every original supply is a confirmed product-proved debit');
+    assertPhysicalMovementEvidence(`${file}: unresolved counterparty wallets`, unresolved, unresolvedEvents); checks += 2;
     const targets = [...new Set(supplies.map(s => s.transfer.owner))];
     const selected = await discoverCurrentLaunchpadSupplies([...targets, owner], binding, read, 256);
     assert.deepEqual(new Set(selected), new Set(targets), 'generic owner recipient is not admitted as a product');

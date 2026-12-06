@@ -41,7 +41,8 @@ export function directSpotOperationRequestFixture(reverse = false) {
   const body = transferCell(fields);
   const request: CurrentDirectSpotRequest = { kind: 'direct', network: 'testnet', releaseId: manifest.releaseId,
     manifestHash: manifest.manifestHash, owner, pool: market.pool, payRoot: reverse ? paired.root : t3.root,
-    receiveRoot: reverse ? t3.root : paired.root, sourceWallet: runtimeAddress(701), valueNano: '1000', ...encoded(body) };
+    receiveRoot: reverse ? t3.root : paired.root, sourceWallet: runtimeAddress(701), valueNano: '1000',
+    dispatch: { lt: '100', hash: 'a'.repeat(64) }, ...encoded(body) };
   return { request, manifest, market, body, fields };
 }
 

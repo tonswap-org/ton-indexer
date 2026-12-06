@@ -19,15 +19,24 @@ const cash = z.object({
   debitTransaction: hash, creditTransaction: hash, wallet: address, otherOwner: address,
 }).strict();
 const outcome = z.enum(['unresolved', 'accepted', 'delivered', 'refunded']);
+const routeHop = z.object({
+  pool: address, side: z.union([z.literal(0), z.literal(1)]), poolTransactionHash: hash, status: z.enum(['executed', 'refunded', 'owed']),
+  reason: z.number().int().min(0).max(255), amountInRaw: uint, amountOutRaw: uint, grossFeeT3Raw: uint, protocolFeeT3Raw: uint,
+}).strict();
+const route = z.object({
+  coordinator: address, pool2: address, outputRoot: address, minIntermediateRaw: uint, minOutRaw: uint,
+  stage: z.enum(['pending', 'delivered', 'first-refunded', 'second-refunded']), hops: z.array(routeHop).max(2),
+}).strict();
 export const currentDlmmSchema = z.object({
   ...common, kind: z.enum(['add', 'farm-create', 'farm-action', 'remove', 'owed', 'swap', 'order']), outcome,
-  pool: address, side: z.union([z.literal(0), z.literal(1)]), paidInRaw: uint,
+  pool: address, t3Root: address, side: z.union([z.literal(0), z.literal(1)]), paidInRaw: uint,
   paidOutT3Raw: uint, paidOutXRaw: uint, pendingOutT3Raw: uint, pendingOutXRaw: uint,
   grossFeeT3Raw: uint, protocolFeeT3Raw: uint, lpFeeT3Raw: uint, farmId: uint.nullable(),
   shares: z.array(shares).max(1000),
   cash: z.array(cash.extend({ root: address, originTransaction: hash }).strict()).max(1000),
   order: z.object({ address, nonce: uint, fundedInRaw: uint, consumedInRaw: uint, receivedOutRaw: uint,
     refundedInRaw: uint, executedSlices: z.number().int().nonnegative(), closeReason: z.number().int().nonnegative() }).strict().optional(),
+  route: route.optional(),
 }).strict();
 const position = z.object({
   generation: uint, sizeRaw: int, marginRaw: uint, entryNotionalRaw: uint, lastFundingIndexRaw: int,
@@ -62,6 +71,8 @@ export const currentLaunchpadSchema = z.object({
   feeAllocatedRaw: uint, lpFundingAllocatedRaw: uint, creatorProceedsAllocatedRaw: uint,
   recoveredAccountingRaw: uint, owedRetiredRaw: uint, recoveryBeneficiary: address.nullable(),
   lpShares: z.array(shares.extend({ owner: address, pool: address }).strict()).max(1000),
+  lpSeed: z.object({ beneficiary: address, unlockAt: z.number().int().nonnegative(), side: z.union([z.literal(0), z.literal(1)]),
+    amountRaw: uint, reserveBeforeRaw: uint, reserveAfterDispatchRaw: uint }).strict().optional(),
   paidIn: tokenAmounts, paidOut: tokenAmounts, pendingOut: tokenAmounts,
   cash: z.array(z.object({ root: address, from: address, to: address, amountRaw: uint,
     debitTransaction: hash, creditTransaction: hash, sourceWallet: address, targetWallet: address }).strict()).max(1000),

@@ -199,6 +199,9 @@ export type AccountStateResponse = {
   lastTxHash?: string;
   accountState?: 'active' | 'uninitialized' | 'frozen' | null;
   codeBoc?: string | null;
+  /** Representation hash (lowercase hex) of the code root `codeBoc` carries, taken from the same proven
+   * account state; null when the account has no code. */
+  codeHash?: string | null;
   dataBoc?: string | null;
   /** Exact final transaction boundary retained by authenticated historical replay. */
   replayBoundary?: Readonly<{

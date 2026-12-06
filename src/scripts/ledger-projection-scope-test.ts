@@ -18,7 +18,7 @@ const asset = (wallet: string, owner: string, controller?: string): LedgerAsset 
 });
 const input = (account = owner): ProjectionInput => ({
   network: "mainnet", owner: account, chains: new Map([[account, chain(account, "owner")]]),
-  wallets: new Map(), pools: new Map(), opcodes: loadOpcodes(), stateAt: async () => null,
+  wallets: new Map(), opcodes: loadOpcodes(), stateAt: async () => null,
 });
 const nativeFlow = (source: string, destination: string): [RawTransaction, RawTransaction] => {
   const message: RawMessage = { source, destination, value: "1000", op: 0,

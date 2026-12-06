@@ -1,4 +1,4 @@
-import { DEX_PRICE_MAX_AGE_MS, DEX_PRICE_FUTURE_SKEW_MS, decodeDexOracle } from './dexPrices.js';
+import { DEX_PRICE_MAX_AGE_MS, DEX_PRICE_FUTURE_SKEW_MS, decodeDexOracle, dexPoolFlags } from './dexPrices.js';
 import { Decimal } from './decimal.js';
 import { alertAssetKey } from './alertAssets.js';
 import type { AlertAsset, AlertQuote, AlertQuoteSource, PriceRuleMonitoring } from './types.js';
@@ -38,7 +38,7 @@ export function assessPriceObservation(asset: AlertAsset, kind: 'percent' | 'tar
     positiveInteger(ratio.numerator) && positiveInteger(ratio.denominator) && positiveInteger(oracle.medianPriceE9) &&
     typeof oracle.evidenceBoc === 'string' && JSON.stringify(oracle.windowsSeconds) === '[300,1800,7200]' &&
     typeof pool.idBoc === 'string' && [pool.factory,pool.feeSink,pool.treasury,pool.t3Master].every(address) &&
-    pool.t3Master === expectedQuoteAssetId && pool.flags === 1 && pool.ready === true &&
+    pool.t3Master === expectedQuoteAssetId && pool.flags === dexPoolFlags(String(evidence.marketKey)) && pool.ready === true &&
     Number.isSafeInteger(pool.activeBin) && Number(pool.activeBin) >= -2147483648 && Number(pool.activeBin) <= 2147483647 &&
     head.workchain === -1 && head.shard === '-9223372036854775808' && Number.isSafeInteger(head.seqno) && Number(head.seqno) > 0 &&
     Number.isSafeInteger(head.utime) && Number(head.utime) > 0 && Number(head.utime) <= 0xffffffff &&

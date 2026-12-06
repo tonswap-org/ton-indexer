@@ -9,7 +9,7 @@ import { activeOrderAccount, orderShard, verifyOrderTransaction } from '../order
 import { publicPoolIdentity, verifyPoolEvidenceIdentity } from './poolOperationEvidence';
 import { assertPoolIdentity } from './spotOperationEvidence';
 import type { PhysicalEvidenceStore } from './physicalEvidence';
-import { boundProductResponse, collectProductPhysicalGraph, isProvenAbsentWallet, productAddress, productCell, productDispatch, productUint, ProductEvidenceError, requireProduct, type ProductDispatch, type ProductPhysicalGraph } from './productEvidence';
+import { boundProductResponse, collectProductPhysicalGraph, productAddress, productCell, productDispatch, productUint, ProductEvidenceError, requireProduct, type ProductDispatch, type ProductPhysicalGraph } from './productEvidence';
 import { launchAddress, launchCheck, readLaunchChild, readLaunchFactory, readLaunchSaleConfig, readLaunchTerms, readLaunchpadProjectToken, type LaunchIdentity } from './launchpadEvidenceState';
 const kinds=['create','contribute','supply','vest-supply','claim','finalize','cancel','discover','lp-seed','lp-release','vest-claim','vest-return','owed','wallet-mark','wallet-retry','holder-claim','archive-claim'] as const;
 export type LaunchpadAsset={root:string;masterCodeHash:string;walletCodeHash:string;amountRaw:string;recipient:string};
@@ -82,14 +82,14 @@ export async function readLaunchpadEvidenceContext(manifest:RuntimeReleaseManife
   else if(['lp-seed','lp-release'].includes(p.kind))requireProduct(targetRole===1);
   else if(['vest-supply','vest-claim','vest-return'].includes(p.kind))requireProduct(targetRole===2);
   else requireProduct(targetRole!==undefined);
-  const pins=new Map([[p.factory,manifest.contracts.SaleFactory!.codeHash],...children.map(c=>[c.address,c.hash] as [string,string])]),completeAccounts=[p.factory];
+  const pins=new Map([[p.factory,manifest.contracts.SaleFactory!.codeHash],...children.map(c=>[c.address,c.hash] as [string,string])]),products=[p.factory],ownerAccounts:string[]=[];
   let terms=parsed.terms;const loaded=new Map<number,ReturnType<typeof readLaunchChild>>();
   for(const c of children){
     if(c.role===2&&terms&&!terms.vesting&&targetRole!==2)continue;
     const state=await source.getAccountState(c.address,{at:head,signal});
     if(state.accountState!=='active'){launchCheck(p.kind==='create'||c.role===2&&targetRole!==2);continue;}
     launchCheck(state.shardAccountBoc);const child=readLaunchChild(activeOrderAccount(orderShard(state.shardAccountBoc,c.address).shard,c.hash).data);
-    launchCheck(child.id.factory===p.factory&&child.id.creator===p.creator&&child.id.nonce===BigInt(p.nonce)&&child.id.model===p.model&&child.id.role===c.role);loaded.set(c.role,child);completeAccounts.push(c.address);
+    launchCheck(child.id.factory===p.factory&&child.id.creator===p.creator&&child.id.nonce===BigInt(p.nonce)&&child.id.model===p.model&&child.id.role===c.role);loaded.set(c.role,child);products.push(c.address);
     if(c.role===0&&child.config){const sale=readLaunchSaleConfig(child.config);launchCheck(sale.fee===manifest.contracts.FeeRouter?.address&&sale.lp===children[1].address&&sale.vesting===(sale.terms.vesting?children[2].address:null));if(terms)launchCheck(terms.cell.equals(sale.terms.cell));terms=sale.terms;}
   }
   launchCheck(terms);if(p.tokenRoot!==null)requireProduct(p.tokenRoot===manifest.contracts.T3Hub!.address||p.tokenRoot===terms.project);
@@ -98,32 +98,20 @@ export async function readLaunchpadEvidenceContext(manifest:RuntimeReleaseManife
   const tokenPins=[t3,project];for(const a of p.assets){const pin=tokenPins.find(t=>t.root===a.root);requireProduct(pin&&a.masterCodeHash===pin.masterCodeHash&&a.walletCodeHash===pin.walletCodeHash);}
   for(const [role,child] of loaded)if(child.config){const expected=role===2?[project.root]:[t3.root,project.root];launchCheck(child.slots.size===expected.length&&expected.every((root,slot)=>child.slots.get(slot)?.master===root));}
   const wallets=createJettonWalletReader({source,tokens:tokenPins.map(t=>({master:t.root,masterCodeHash:t.masterCodeHash,walletCodeHash:t.walletCodeHash}))});
-  if(p.sourceWallet!==null){const recovery=p.kind==='wallet-mark'||p.kind==='wallet-retry',expectedRoot=p.kind==='contribute'||recovery?t3.root:project.root;requireProduct(p.tokenRoot===expectedRoot);const origin=await wallets.identity(expectedRoot,recovery?p.target:p.owner,{at:head,signal});requireProduct(origin.wallet===p.sourceWallet);completeAccounts.push(origin.wallet);}
+  if(p.sourceWallet!==null){const recovery=p.kind==='wallet-mark'||p.kind==='wallet-retry',expectedRoot=p.kind==='contribute'||recovery?t3.root:project.root;requireProduct(p.tokenRoot===expectedRoot);const origin=await wallets.identity(expectedRoot,recovery?p.target:p.owner,{at:head,signal});requireProduct(origin.wallet===p.sourceWallet);(recovery?products:ownerAccounts).push(origin.wallet);}
   // Request asset pins are checked against the installed release families and
   // canonical same-head masters; they never enroll a business decoder.
   for(const root of new Set(p.assets.map(a=>a.root)))await wallets.identity(root,p.owner,{at:head,signal});
   for(const [role,child] of loaded)for(const slot of child.slots.values())if(slot.wallet){const actual=await wallets.identity(slot.master,children[role].address,{at:head,signal});launchCheck(actual.wallet===slot.wallet);}
   if(parsed.owedSlot!==null){const slot=loaded.get(targetRole!)?.slots.get(parsed.owedSlot);launchCheck(slot&&p.assets.some(a=>a.root===slot.master&&a.recipient===p.owner));}
-  return{head,request:p,factory,children,targetRole,pins,completeAccounts,terms,loaded,t3,project,wallets};
+  for(const [,child] of loaded)for(const slot of child.slots.values())if(slot.wallet)products.push(slot.wallet);
+  return{head,request:p,factory,children,targetRole,pins,products,ownerAccounts,terms,loaded,t3,project,wallets};
 }
-/** Only these canonical wallets can be unrelated to the requested transfer.
- * Actual causal destinations and the request's asset wallets remain mandatory. */
-export function canOmitAbsentLaunchpadWallet(kind: CurrentLaunchpadEvidenceRequest['kind'], master: string, t3Root: string): boolean {
-  return kind === 'discover' || (kind === 'supply' && master === t3Root);
-}
-
 export async function collectLaunchpadOperationEvidence(manifest:RuntimeReleaseManifest,source:ChainSource,store:PhysicalEvidenceStore,parsed:ReturnType<typeof readLaunchpadOperationRequest>,signal?:AbortSignal):Promise<CurrentLaunchpadOperationEvidence>{
-  const context=await readLaunchpadEvidenceContext(manifest,source,parsed,signal),{head,request:p,pins,completeAccounts}=context;
-  const includeAccounts=new Set<string>();
-  if(context.targetRole!==undefined){
-    const slots=[...context.loaded.get(context.targetRole)?.slots.values()??[]];
-    await Promise.all(slots.map(async slot=>{
-      if(!slot.wallet)return;
-      if(canOmitAbsentLaunchpadWallet(p.kind,slot.master,context.t3.root)
-        && isProvenAbsentWallet(await source.getAccountState(slot.wallet,{at:head,signal}),head))return;
-      includeAccounts.add(slot.wallet);
-    }));
-  }
+  const context=await readLaunchpadEvidenceContext(manifest,source,parsed,signal),{head,request:p,pins}=context;
+  // The owner's own wallets are read back to the dispatch; the sale, its children and wallets, and the pool are
+  // shared and are found at the blocks that hold the operation's rows.
+  const includeAccounts=new Set<string>(context.ownerAccounts),products=[...context.products];
   for(const asset of p.assets){const identity=await context.wallets.identity(asset.root,asset.recipient,{at:head,signal});includeAccounts.add(identity.wallet);}
   let poolContext:{pool:string;identityManifest:RuntimeReleaseManifest;market:RuntimeReleaseManifest['spotMarkets'][number];poolWallets:readonly{root:string;wallet:string}[]}|null=null;
   if(p.kind==='lp-seed'||p.kind==='lp-release'){
@@ -142,10 +130,10 @@ export async function collectLaunchpadOperationEvidence(manifest:RuntimeReleaseM
       await assertPoolIdentity(identity.identityManifest,source,head,identity.market,signal);
       const poolWallets=await Promise.all([context.t3.root,context.project.root].map(root=>context.wallets.identity(root,address,{at:head,signal})));
       poolContext={pool:address,...identity,poolWallets};verifyPoolEvidenceIdentity(account.data,identity.identityManifest,poolContext,true);
-      includeAccounts.add(address);pins.set(address,manifest.templates.DlmmPool);
+      products.push(address,...poolWallets.map(w=>w.wallet));pins.set(address,manifest.templates.DlmmPool);
     }
   }
-  const graph=await collectProductPhysicalGraph(source,store,head,{activity:{manifest,sources:poolContext?[p.sale,poolContext.pool]:[p.sale]},owner:p.owner,target:parsed.dispatchTarget,body:parsed.body,dispatch:p.dispatch,pins,completeAccounts,includeAccounts:[...includeAccounts]},signal);
+  const graph=await collectProductPhysicalGraph(source,store,head,{activity:{manifest,sources:poolContext?[p.sale,poolContext.pool]:[p.sale]},owner:p.owner,target:parsed.dispatchTarget,body:parsed.body,dispatch:p.dispatch,pins,products,includeAccounts:[...includeAccounts]},signal);
   if(poolContext)for(const row of graph.transactions)if(row.account===poolContext.pool)for(const shard of [verifyOrderTransaction(row).before,verifyOrderTransaction(row).after])if(shard.account?.storage.state.type==='active')verifyPoolEvidenceIdentity(activeOrderAccount(shard,manifest.templates.DlmmPool).data,poolContext.identityManifest,poolContext);
   assertFreshHeadTime(head.utime);signal?.throwIfAborted();return boundProductResponse<CurrentLaunchpadOperationEvidence>({schema:'tonswap-launchpad-operation-evidence-v1',releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,
     asOf:{masterchainSeqno:head.seqno,unixTime:head.utime,blockRootHash:head.rootHashHex},request:{kind:p.kind,owner:p.owner,bodyHash:p.bodyHash},...graph},p.factory);

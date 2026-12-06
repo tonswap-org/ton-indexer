@@ -1,24 +1,25 @@
 import { Address, beginCell } from '@ton/core';
 import type { ChainHead } from '../data/dataSource';
-import { reconstructCurrentT3WalletClaims, type CurrentT3WalletClaim, type CurrentT3WalletClaimsResult } from '../ledger/currentT3Receipts';
+import { CurrentT3WalletReplay, type CurrentT3WalletClaim, type CurrentT3WalletClaimsResult } from '../ledger/currentT3Receipts';
 import { currentT3WalletAddress, readCurrentT3Wallet } from '../ledger/currentT3State';
-import { canonicalLedgerHash } from '../ledger/normalize';
 import { t3Attempt, t3Delivery } from '../ledger/currentT3Wire';
 import { activeOrderAccount, orderCell, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
-import { boundaryState, boundaryTransaction, canonicalPhysicalMessage, type createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalGap } from './physicalEvidence';
+import { boundaryTransaction, canonicalPhysicalMessage, type createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
+import { accountReplays } from './accountReplayIndex';
 import { ProductEvidenceError } from './productEvidence';
 export type SelectedCurrentWalletClaims = Omit<Extract<CurrentT3WalletClaimsResult, { status: 'ok' }>, 'status' | 'wallet' | 'owner' | 'records'> & {
   records: Array<CurrentT3WalletClaim & { transferTransaction: OrderTransactionEvidence }>;
 };
-export type CurrentWalletClaimSelection = { wallet: { address: string; codeBoc: string; dataBoc: string }; claims: SelectedCurrentWalletClaims; gaps: PhysicalGap[]; historyRows: number };
+export type CurrentWalletClaimSelection = { wallet: { address: string; codeBoc: string; dataBoc: string }; claims: SelectedCurrentWalletClaims; gaps: PhysicalGap[] };
 const unavailable = () => new ProductEvidenceError(503, 'upstream_unavailable');
-/** Reconstruct one current sparse tree from complete original history, then
- * select only original causal non-burn debits with immutable recipients/terms.
- * Callers own the aggregate graph/history/candidate/response budgets. */
+/** The wallet's current record tree from its replay kept for this store, which a
+ * request extends by the wallet's transactions since the previous request; then
+ * only original causal non-burn debits with immutable recipients/terms are selected.
+ * Callers own the aggregate graph/candidate/response budgets. */
 export async function collectCurrentWalletClaimSelection(input: {
   binding: { hub: string; walletCodeHash: string; proofCodeHash: string }; head: ChainHead;
-  reader: ReturnType<typeof createPhysicalEvidenceReader>; address: string; owner: string; recipient?: string;
-  causal: readonly PhysicalBoundary[]; historyLimit: number; signal?: AbortSignal;
+  store: PhysicalEvidenceStore; reader: ReturnType<typeof createPhysicalEvidenceReader>; address: string; owner: string; recipient?: string;
+  causal: readonly PhysicalBoundary[]; signal?: AbortSignal;
 }): Promise<CurrentWalletClaimSelection> {
   const { binding, reader, head, owner, address, signal } = input; signal?.throwIfAborted();
   const currentState = await reader.current(address), active = activeOrderAccount(orderShard(currentState.shardAccountBoc!, address).shard, binding.walletCodeHash);
@@ -27,20 +28,14 @@ export async function collectCurrentWalletClaimSelection(input: {
     || currentT3WalletAddress(Address.parse(owner), Address.parse(binding.hub), binding.proofCodeHash, active.code) !== address) throw unavailable();
   const hex = (n: bigint) => n.toString(16).padStart(64, '0');
   const result: CurrentWalletClaimSelection = { wallet: { address, codeBoc: active.code.toBoc().toString('base64'), dataBoc: active.data.toBoc().toString('base64') },
-    claims: { root: hex(current.root), count: String(current.nextId), records: [], failureRoot: hex(current.failureRoot), failureCount: String(current.failureCount), failures: [] }, gaps: [], historyRows: 0 };
-  if (input.historyLimit <= 0) { result.gaps.push({ code: 'wallet_history_limit', account: address }); return result; }
-  const history = await reader.history(address, currentState, input.historyLimit); result.historyRows = history.rows.length; result.gaps.push(...history.gaps);
-  if (!history.complete) { result.gaps.push({ code: 'wallet_history_incomplete', account: address }); return result; }
-  const states = new Map<string, ReturnType<typeof boundaryState>>(), key = (account: string, lt: string, hash: string) => `${account}:${lt}:${canonicalLedgerHash(hash)}`;
-  for (const row of history.rows) for (const boc of [row.evidence.beforeShardAccountBoc, row.evidence.afterShardAccountBoc]) {
-    const state = boundaryState(address, boc, row.seqno), k = key(address, state.state.lastTxLt!, state.state.lastTxHash!), prior = states.get(k);
-    if (prior && prior.state.shardAccountBoc !== state.state.shardAccountBoc) throw unavailable();
-    if (!prior || state.seqno < prior.seqno) states.set(k, state);
-  }
-  const claims = await reconstructCurrentT3WalletClaims({ binding, wallet: address, owner, transactions: history.rows.map(boundaryTransaction),
-    currentState: { seqno: head.seqno, state: currentState }, stateAt: async (account, lt, hash) => states.get(key(account, lt, hash)) ?? null,
-    maxTransactions: input.historyLimit, signal });
-  if (claims.status !== 'ok') { result.gaps.push({ code: 'wallet_claim_history_unavailable', account: address }); return result; }
+    claims: { root: hex(current.root), count: String(current.nextId), records: [], failureRoot: hex(current.failureRoot), failureCount: String(current.failureCount), failures: [] }, gaps: [] };
+  const at = { seqno: head.seqno, state: currentState };
+  const indexed = await accountReplays(input.store).at(`t3-wallet|${address}|${owner}|${binding.hub}|${binding.walletCodeHash}|${binding.proofCodeHash}`, address,
+    () => new CurrentT3WalletReplay(binding, address, owner), reader, at, replay => replay.settle(at), signal);
+  if (!indexed.replay) { result.gaps.push(...indexed.gaps, { code: 'wallet_claim_history_unavailable', account: address }); return result; }
+  // Only claimable debits of this owner get a witness: failed, or journaled as failed, and not cancelled.
+  const claims = indexed.replay.claims((record, journaled) => !record.burn && record.owner === owner && !record.cancelled && (record.failed || journaled)
+    && (input.recipient === undefined || record.recipient === input.recipient));
   const checked = new Map<PhysicalBoundary, ReturnType<typeof verifyOrderTransaction>>();
   const tx = (r: PhysicalBoundary) => { let v = checked.get(r); if (!v) { v = verifyOrderTransaction(r.evidence); checked.set(r, v); } return v; };
   const records: SelectedCurrentWalletClaims['records'] = [];

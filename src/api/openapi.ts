@@ -114,7 +114,8 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
           type: 'object', additionalProperties: false, required: ['calls'],
           properties: { includeFundingPrices: { const: true }, calls: { type: 'array', minItems: 1, maxItems: 32, items: { oneOf: [
             { type: 'object', additionalProperties: false, required: ['kind', 'address'],
-              properties: { kind: { const: 'account' }, address: { type: 'string' } } },
+              properties: { kind: { const: 'account' }, address: { type: 'string' },
+                code: { const: 'hash', description: 'Return code_hash (lowercase hex representation hash of the code root of the same proven state) instead of code_boc.' } } },
             { type: 'object', additionalProperties: false, required: ['kind', 'address', 'method'],
               properties: { kind: { const: 'getter' }, address: { type: 'string' }, method: { type: 'string', pattern: '^[a-zA-Z0-9_]{1,64}$' },
                 stack: { type: 'array', items: { type: 'array', items: {} } } } }
@@ -140,6 +141,12 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
                   account_state: { type: 'string', enum: ['active', 'uninitialized', 'frozen'] },
                   code_boc: { type: ['string', 'null'] }, data_boc: { type: ['string', 'null'] },
                   last_tx_lt: { type: ['string', 'null'] }, last_tx_hash: { type: ['string', 'null'] }, shard_block: {oneOf:[{$ref:'#/components/schemas/TonBlockId'},{type:'null'}]}, shard_utime: {type:['integer','null'],minimum:1} } },
+              { type: 'object', required: ['kind', 'address', 'balance_raw', 'account_state', 'code_hash', 'data_boc', 'last_tx_lt', 'last_tx_hash', 'shard_block', 'shard_utime'],
+                description: 'Account read with code: "hash".',
+                properties: { kind: { const: 'account' }, address: { type: 'string' }, balance_raw: { type: 'string', pattern: '^(0|[1-9][0-9]*)$' },
+                  account_state: { type: 'string', enum: ['active', 'uninitialized', 'frozen'] },
+                  code_hash: { type: ['string', 'null'], pattern: '^[0-9a-f]{64}$' }, data_boc: { type: ['string', 'null'] },
+                  last_tx_lt: { type: ['string', 'null'] }, last_tx_hash: { type: ['string', 'null'] }, shard_block: {oneOf:[{$ref:'#/components/schemas/TonBlockId'},{type:'null'}]}, shard_utime: {type:['integer','null'],minimum:1} } },
               { type: 'object', required: ['kind', 'address', 'stack', 'exit_code', 'gas_used'], properties: {
                 kind: { const: 'getter' }, address: { type: 'string' }, stack: { type: 'array', items: { type: 'array', items: {} } },
                 exit_code: { type: 'integer' }, gas_used: { type: 'null' } } }
@@ -163,51 +170,6 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
             stack: { type: 'array', items: { type: 'array', items: {} } },
           },
           required: ['exit_code', 'gas_used', 'stack'],
-        },
-        DlmmPoolsSnapshotRequest: {
-          type: 'object',
-          properties: {
-            t3Root: { type: 'string' },
-            dlmmRegistry: { type: ['string', 'null'] },
-            dlmmFactory: { type: ['string', 'null'] },
-            tokens: { type: 'array', items: { type: 'string' } },
-          },
-          required: ['t3Root', 'tokens'],
-        },
-        DlmmPoolsSnapshotResponse: {
-          type: 'object',
-          properties: {
-            t3Root: { type: 'string' },
-            registry: { type: ['string', 'null'] },
-            factory: { type: ['string', 'null'] },
-            pools: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  token: { type: 'string' },
-                  pool: { type: ['string', 'null'] },
-                  kind: { type: ['integer', 'null'] },
-                  status: { type: ['integer', 'null'] },
-                  activeBinId: { type: ['integer', 'null'] },
-                  walletCodeHash: { type: ['string', 'null'] },
-                  binReserves: {
-                    type: ['object', 'null'],
-                    properties: {
-                      reserveT: { type: ['string', 'null'] },
-                      reserveX: { type: ['string', 'null'] }
-                    },
-                    additionalProperties: false
-                  }
-                },
-                required: ['token', 'pool', 'kind', 'status', 'activeBinId', 'walletCodeHash', 'binReserves'],
-                additionalProperties: false
-              }
-            },
-            network: { type: 'string' },
-            updated_at: { type: 'integer' },
-          },
-          required: ['t3Root', 'pools', 'network', 'updated_at'],
         },
         AssetBalanceResponse: {
           oneOf: [
@@ -522,29 +484,6 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
             200: {
               description: 'Run get method response',
               content: { 'application/json': { schema: { $ref: '#/components/schemas/RunGetMethodResponse' } } },
-            },
-            400: {
-              description: 'Bad request',
-              content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
-            },
-          },
-        },
-      },
-      '/api/indexer/v1/dlmm/pools/snapshot': {
-        post: {
-          summary: 'DLMM pools snapshot',
-          requestBody: {
-            required: true,
-            content: {
-              'application/json': { schema: { $ref: '#/components/schemas/DlmmPoolsSnapshotRequest' } },
-            },
-          },
-          responses: {
-            200: {
-              description: 'DLMM pools snapshot response',
-              content: {
-                'application/json': { schema: { $ref: '#/components/schemas/DlmmPoolsSnapshotResponse' } },
-              },
             },
             400: {
               description: 'Bad request',

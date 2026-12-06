@@ -8,6 +8,7 @@ import { hashReleaseManifest } from '../config/releaseManifest';
 import { readCurrentT3Hub, readCurrentT3Wallet } from '../ledger/currentT3State';
 import { readT3OperationRequest, type CurrentT3Request } from '../runtime/t3OperationRequest';
 import { collectT3OperationEvidence } from '../runtime/t3OperationEvidence';
+import { createAccountReplayIndex, shareAccountReplays } from '../runtime/accountReplayIndex';
 import { collectT3WalletClaimEvidence, readT3WalletClaimRequest } from '../runtime/t3WalletClaimEvidence';
 import { t3PathRoot } from '../ledger/currentT3Wire';
 import { boundaryState, createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore } from '../runtime/physicalEvidence';
@@ -188,8 +189,9 @@ async function main() {
       exported.push({ walletClaimRequest: next.request, walletClaimResponse: result, burnTransaction: origins.length === 1 ? origins[0].evidence : null });
       console.log('wallet-claim', index, result.claims.records.map(record => ({ id: record.id, failed: record.failed, cancelled: record.cancelled, attempt: record.attempt })), result.claims.failures.length);
     }
-    missingHubHistory = true; const missing = await collectT3OperationEvidence(manifest, source, store, makeRequest('mint'));
-    assert.equal(missing.coverage.complete, false); assert(missing.coverage.gaps.some(gap => gap.code === 'hub_history_incomplete')); assert.equal(missing.receipts.length, 0);
+    // A process that starts without the hub's retained history has no receipt replay to extend.
+    missingHubHistory = true; shareAccountReplays(store, createAccountReplayIndex()); const missing = await collectT3OperationEvidence(manifest, source, store, makeRequest('mint'));
+    assert.equal(missing.coverage.complete, false); assert(missing.coverage.gaps.some(gap => gap.code === 'replay_history_incomplete')); assert.equal(missing.receipts.length, 0);
     missingHubHistory = false; corruptCurrent = true; await assert.rejects(collectT3OperationEvidence(manifest, source, store, makeRequest('mint')));
     if (process.argv[3]) {
       assert(isAbsolute(process.argv[3])); writeFileSync(process.argv[3], JSON.stringify({ schema: 'tonswap-t3-collector-test-v1',

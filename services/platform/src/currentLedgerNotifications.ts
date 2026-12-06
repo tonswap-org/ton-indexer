@@ -12,6 +12,9 @@ const hex = (hash: string) => Buffer.from(hash, 'base64').toString('hex');
 const positive = (value: string | null | undefined) => value != null && BigInt(value) > 0n;
 const total = (legs: readonly Cash[], direction: Cash['direction']) =>
   legs.filter(leg => leg.direction === direction).reduce((n, leg) => n + BigInt(leg.amountRaw), 0n);
+/** Owner credits of the pool's T3 (t3: true) or of its other token. */
+const credited = (legs: readonly Cash[], t3Root: string, t3: boolean) =>
+  total(legs.filter(leg => (leg.root === t3Root) === t3), 'in');
 function refsBound(movement: Movement, settlement: Settlement) {
   return !!movement.evidence?.transactions?.length && movement.evidence.transactions.every(ref =>
     settlement.evidence.some(s => s.account === ref.account && s.lt === ref.lt && s.hash === ref.hash && s.utime === ref.utime));
@@ -118,7 +121,7 @@ export function currentLedgerNotification(event: LedgerEvent, common: Common): N
     const d = s.currentDlmm;
     if (s.protocol !== 'dlmm' || s.pool !== d.pool || !refs.some(ref => ref.account === d.pool) || d.pendingOutT3Raw !== '0' || d.pendingOutXRaw !== '0' ||
       !cashBound(event, d.requestBodyHash, d.cash) || total(d.cash, 'out') !== BigInt(d.paidInRaw) ||
-      total(d.cash, 'in') !== BigInt(d.paidOutT3Raw) + BigInt(d.paidOutXRaw) ||
+      credited(d.cash, d.t3Root, true) !== BigInt(d.paidOutT3Raw) || credited(d.cash, d.t3Root, false) !== BigInt(d.paidOutXRaw) ||
       BigInt(d.grossFeeT3Raw) !== BigInt(d.protocolFeeT3Raw) + BigInt(d.lpFeeT3Raw)) return null;
     for (const share of d.shares) {
       const delta = BigInt(share.deltaRaw);
@@ -128,7 +131,8 @@ export function currentLedgerNotification(event: LedgerEvent, common: Common): N
         BigInt(m.amountRaw) === (delta > 0n ? delta : -delta) && m.evidence?.kind === 'lp_position_delta' &&
         m.evidence.requestBodyHash === d.requestBodyHash && refsBound(m, s))) return null;
     }
-    title = d.outcome === 'refunded' ? 'Pool refund confirmed' : d.aggregateOwed ? 'Pool recovery confirmed' :
+    title = d.route?.stage === 'second-refunded' ? 'Route stopped at the second pool: T3 returned' :
+      d.route?.stage === 'first-refunded' ? 'Route refunded' : d.outcome === 'refunded' ? 'Pool refund confirmed' : d.aggregateOwed ? 'Pool recovery confirmed' :
       ({ add: 'Liquidity deposit confirmed', remove: 'Liquidity withdrawal confirmed', swap: 'Swap confirmed',
         order: 'Order settlement confirmed', 'farm-create': 'Farm funding confirmed', 'farm-action': 'Farm operation confirmed', owed: 'Pool recovery confirmed' })[d.kind];
     body = d.cash.some(leg => leg.direction === 'in') ? 'The recorded token outputs were credited to your wallet.' :

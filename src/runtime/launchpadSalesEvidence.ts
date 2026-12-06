@@ -1,7 +1,7 @@
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainSource } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
-import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
+import { activeOrderAccount, orderShard, verifiedOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { boundaryHash, boundaryState, createPhysicalEvidenceReader, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
 import { PRODUCT_EVIDENCE_LIMITS, ProductEvidenceError, productAddress, productUint, requireProduct } from './productEvidence';
 import { launchCheck, readLaunchFactory } from './launchpadEvidenceState';
@@ -60,7 +60,7 @@ export async function collectLaunchpadSalesEvidence(manifest: RuntimeReleaseMani
   if (initial.lastTransactionLt === 0n && initial.lastTransactionHash !== 0n) throw new ProductEvidenceError(503, 'upstream_unavailable');
   for (const row of page.rows) {
     try {
-      const checked = verifyOrderTransaction(row.evidence);
+      const checked = verifiedOrderTransaction(row.evidence);
       for (const shard of [checked.before, checked.after]) if (shard.account?.storage.state.type === 'active')
         readLaunchFactory(activeOrderAccount(shard, pin).data, manifest);
       if (checked.tx.prevTransactionLt === 0n && checked.tx.prevTransactionHash !== 0n) throw Error('Invalid history end');

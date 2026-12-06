@@ -20,6 +20,7 @@ describe('public DEX pricing routes', () => {
       for (const route of ['/v1/prices', '/v1/dex-prices']) {
         const result = await injectRelease(app, { url: `${route}?network=testnet&assets=${encodeURIComponent(ASSET + ',native')}` });
         expect(result.statusCode).toBe(200);
+        expect(result.headers['server-timing']).toMatch(/^app;dur=\d+\.\d$/);
         expect(result.json()).toMatchObject({ network: 'testnet', currency: 'T3', quoteAssetId: T3,
           quotes: [{ assetId: ASSET, price: '1', source: 'tonswap-dex', stale: false, change24h: null },
             { assetId: 'native', price: null, status: 'unavailable' }] });

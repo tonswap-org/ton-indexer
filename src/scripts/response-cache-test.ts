@@ -269,22 +269,6 @@ const run = async () => {
     },
   ]);
 
-  const original = store.get(addr)!.txs.find((tx) => tx.lt === '12')!;
-  store.setBalance(addr, { ...updatedState, lastTxLt: '14', lastTxHash: txHash(14), updatedAt: Date.now() });
-  store.addTransactions(addr, [{
-    ...original, lt: '14', hash: txHash(14), prevTransactionLt: '13', prevTransactionHash: txHash(13), utime: 102,
-    actions: [{ kind: 'swap', tokenIn: { kind: 'ton' }, tokenOut: { kind: 'jetton', master: addr, symbol: 'T3' },
-      amountIn: '1000000000', amountOut: '2000000000' }],
-    ui: { ...original.ui, txId: '14:native-swap', utime: 102, detail: { kind: 'swap' } },
-  }]);
-  const nativeCandles = await service.getMarketCandles('spot:GRAM-T3', addr, {
-    assetSymbol: 'GRAM', quoteSymbol: 'T3', assetDecimals: 9, quoteDecimals: 9, fromUtime: 102,
-  });
-  assert.equal(nativeCandles.market_key, 'spot:GRAM-T3');
-  assert.equal(nativeCandles.candle_count, 1);
-  assert.equal(nativeCandles.candles[0]?.close, 2);
-  assert.deepEqual(nativeCandles.candles[0]?.sourceTxIds, ['14:native-swap']);
-
   console.log('response cache ok');
 };
 
