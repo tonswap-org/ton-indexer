@@ -214,7 +214,10 @@ export function decodeCurrentOptionsOperations(owner: string, b: NativeOptionPro
             }
             else if (request.kind === 'fund' && proof.status === 'delivered')
                 result.writerBackingRaw = request.amountRaw;
-            if (proof.status === 'refunded') {
+            // A refund the vault kept as the owner's owed balance returns no cash here; the owner's owed claim pays it.
+            if (proof.status === 'refunded' && proof.owed)
+                result.aggregateOwed = true;
+            else if (proof.status === 'refunded') {
                 result.paidOutRaw = proof.amountRaw;
                 credited(end, 'in');
             }

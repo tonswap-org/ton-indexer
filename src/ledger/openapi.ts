@@ -434,7 +434,7 @@ export const ledgerSchemas = {
           currentLaunchpad: currentLaunchpadEconomics,
           currentOptions: {
             type: "object", additionalProperties: false,
-            description: "Current native Options economics from original authenticated owner dispatch and factory/vault/child boundaries. Right retirement, protocol accounting and physical T3 delivery are independent facts. Cash entries annotate the same LedgerMovement values and must never be added to them. aggregateOwed identifies a combined claim without inventing its original economic source. Missing evidence or the bounded proof limit remains incomplete.",
+            description: "Current native Options economics from original authenticated owner dispatch and factory/vault/child boundaries. Right retirement, protocol accounting and physical T3 delivery are independent facts. Cash entries annotate the same LedgerMovement values and must never be added to them. aggregateOwed identifies a combined claim without inventing its original economic source; on a refunded buy or fund with paidOutRaw 0 it means the vault kept the refund as the owner's owed balance, which a later owed claim pays. Missing evidence or the bounded proof limit remains incomplete.",
             required: ["kind","outcome","factory","vault","owner","seriesId","positionId","queryId","requestBodyHash","dispatch","amountRequestedRaw","premiumNetRaw","protocolFeeRaw","writerBackingRaw","writerPremiumRaw","rightAcquiredRaw","rightRetiredRaw","paidInRaw","paidOutRaw","pendingOutRaw","aggregateOwed","cash","evidenceHashes"],
             properties: {
               kind: {type:"string",enum:["buy","fund","withdraw","payout","owed"]},
