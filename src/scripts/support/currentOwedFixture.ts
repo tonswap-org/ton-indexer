@@ -8,8 +8,8 @@ import { assertCurrentCaptureTargets, readCurrentCaptureManifest } from '../curr
 
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const root = join(__dirname, '../fixtures/current-owed');
-const sourceHash = 'f735914748f3b3bbf385ab75fed874d67aa866931c1bb3e92156b7a495068c6b';
-const originalsHash = '3a1e29485b3a00d71d4a4bd4bdea05870e8a36038c878a032928470a1def27f4';
+const sourceHash = 'c60fade6b8fd07bed294b3988de23e0725148aea67e57a2e729bb1af212aa6ff';
+const originalsHash = '95a7b37235a6cd9f332878e37e10302bf0c4abbb762ab32a9e183bf824f27ff1';
 
 /** The full immutable producer source, original worker, compiler inputs,
  * artifacts, receipt, log and all sixteen captures remain in the two archives.
@@ -52,7 +52,7 @@ export function currentOwedFixture() {
     const nativeRoot = join(cache, 'source/contracts');
     const snapshot = readCurrentCaptureManifest({ nativeRoot, artifactRoot: join(nativeRoot, 'build'),
       manifestPath: join(nativeRoot, 'build/manifest.json'),
-      expectedManifestSha256: '9d56c4bf5045e35207f01061f34f26eef6253fdc0b3a619d78cc21249bd319f5' });
+      expectedManifestSha256: '6bb464a564e249395aa511787607592de529f260bd6e36c18a774eed2d273d7a' });
     assert.equal(Object.keys(snapshot.manifest.targets).length, 59);
     targets = assertCurrentCaptureTargets(snapshot, Object.keys(snapshot.manifest.targets)); buildHash = snapshot.manifest.buildHash;
   } finally { rmSync(cache, { recursive: true, force: true }); }

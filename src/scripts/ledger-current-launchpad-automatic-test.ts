@@ -12,7 +12,7 @@ import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { OrderTransactionEvidence } from '../orders/evidence';
 
 const original=brotliDecompressSync(readFileSync(join(__dirname,'fixtures/current-launchpad-lp-v2/ordinary.json.br')));
-assert.equal(createHash('sha256').update(original).digest('hex'),'f916777f0acb4f3904d03c6e215fc77190305f383d1b338410f7330e927dbb39');
+assert.equal(createHash('sha256').update(original).digest('hex'),'8fde36352e4cbb43018bbc5c16e5a613a781ac95b44b66bec07a85303dffa98a');
 const snapshot=JSON.parse(original.toString()) as {schema:string;accounts:Record<string,string>;records:OrderTransactionEvidence[]};
 assert.equal(snapshot.schema,'tonswap.native-lp-seed.v1');
 const a=snapshot.accounts,ev=snapshot.records,txs=ev.map(verifyLaunchpadTransaction);

@@ -1,6 +1,7 @@
 tolk 1.5.0
 
 import "./pool_storage";
+import "@stdlib/tvm-dicts";
 
 // A bounded collision bucket caps the number of owner-prefix forks paid by any write. The first
 // owner and first position are inline; farm fractions add at most one cell per position.
@@ -11,8 +12,7 @@ fun pool_owner_key(owner: address): uint128 {
 fun pool_owner_empty(): PoolOwnerPositions {
     return { firstBin: 0, first: { shares: 0, farmId: 0, accSnap: 0, rewardCarry: null }, more: [] };
 }
-fun pool_positions_load(index: map<uint128, PoolPositionBucket>, owner: address): (bool, PoolOwnerPositions) {
-    val found = index.get(pool_owner_key(owner));
+fun pool_positions_load(found: MapLookupResult<PoolPositionBucket>, owner: address): (bool, PoolOwnerPositions) {
     if (!found.isFound) { return (true, pool_owner_empty()); }
     val bucket = found.loadValue();
     if (bucket.owner == owner) { return (true, bucket.positions); }
@@ -21,11 +21,11 @@ fun pool_positions_load(index: map<uint128, PoolPositionBucket>, owner: address)
     return (bucket.otherCount < POOL_POSITION_BUCKET_OWNERS - 1, pool_owner_empty());
 }
 fun pool_positions_owner(index: map<uint128, PoolPositionBucket>, owner: address): PoolOwnerPositions {
-    val (_, positions) = pool_positions_load(index, owner);
+    val (_, positions) = pool_positions_load(index.get(pool_owner_key(owner)), owner);
     return positions;
 }
-fun pool_positions_store(mutate index: map<uint128, PoolPositionBucket>, owner: address, positions: PoolOwnerPositions): bool {
-    val key = pool_owner_key(owner); val found = index.get(key);
+fun pool_positions_store(mutate index: map<uint128, PoolPositionBucket>, key: uint128, found: MapLookupResult<PoolPositionBucket>,
+    owner: address, positions: PoolOwnerPositions): bool {
     if (!found.isFound) {
         if (positions.first.shares > 0) { index.set(key, { owner, positions, otherCount: 0, others: [] }); }
         return true;
@@ -40,14 +40,14 @@ fun pool_positions_store(mutate index: map<uint128, PoolPositionBucket>, owner: 
             bucket.others.delete(bucket.owner); bucket.otherCount -= 1;
         }
     } else if (positions.first.shares == 0) {
-        if (!bucket.others.exists(owner)) { return true; }
-        bucket.others.delete(owner); bucket.otherCount -= 1;
+        if (!bucket.others.delete(owner)) { return true; }
+        bucket.otherCount -= 1;
     } else {
-        if (!bucket.others.exists(owner)) {
+        val previous = bucket.others.setAndGetPrevious(owner, positions);
+        if (!previous.isFound) {
             if (bucket.otherCount >= POOL_POSITION_BUCKET_OWNERS - 1) { return false; }
             bucket.otherCount += 1;
         }
-        bucket.others.set(owner, positions);
     }
     index.set(key, bucket); return true;
 }
@@ -64,7 +64,9 @@ fun PoolOwnerPositions.put(mutate self, binId: int32, position: PoolPosition) {
 fun PoolOwnerPositions.remove(mutate self, binId: int32) {
     if (self.first.shares == 0) { return; }
     if (self.firstBin != binId) { self.more.delete(binId); return; }
-    val next = self.more.findFirst();
-    if (!next.isFound) { self = pool_owner_empty(); return; }
-    self.firstBin = next.getKey(); self.first = next.loadValue(); self.more.delete(self.firstBin);
+    var tree = self.more.toLowLevelDict();
+    val (key, value, found) = tree.iDictDeleteFirstAndGet(32);
+    if (!found) { self = pool_owner_empty(); return; }
+    self.firstBin = key! as int32; self.first = PoolPosition.fromSlice(value!);
+    self.more = createMapFromLowLevelDict<int32, PoolPosition>(tree);
 }

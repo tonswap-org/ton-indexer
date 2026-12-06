@@ -7,7 +7,7 @@ import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 import { decodeCurrentLaunchpadOperations } from '../ledger/currentLaunchpad';
 import { currentLaunchpadBindingFromManifest, verifyLaunchpadTransaction } from '../ledger/currentLaunchpadProof';
 const bytes = readFileSync(join(__dirname, 'fixtures/current-launchpad-native/archive-business-originals.json.gz'));
-assert.equal(sha(bytes), '3abd6ed45b048e6b9472edda21e2a196d165762b61d9015e2d590cd11cf664b5');
+assert.equal(sha(bytes), '53fcfd17d6ef723b99cbda840bd7547f1636efda24d4085fce7bc017e0960994');
 const corpus = JSON.parse(gunzipSync(bytes).toString()); assert.equal(corpus.schema, 'tonswap-launchpad-archive-business-originals-v1');
 let checks = 0;
 for (const c of corpus.cases) {

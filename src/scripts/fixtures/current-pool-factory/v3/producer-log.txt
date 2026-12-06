@@ -1,9 +1,13 @@
 
- RUN  v4.1.11 /Users/mtakemiya/dev/tonswap/.work/fresh-consumer-20261014/tonswap_web
+ RUN  v5.0.5 /Users/takemiyamakoto/.tonswap/ws/prod-20261206/corpora/tonswap_web
 
+ ✓ tests/wire/parity.liquidity.test.ts (14 tests | 12 skipped) 50310ms
+   ✓ current native liquidity and farming (14)
+     ✓ executes a canonical public pool for an outside-manifest V21 token (default) 26355ms
+     ✓ executes a canonical public pool for an outside-manifest V21 token (x6) 23953ms
 
  Test Files  1 passed (1)
       Tests  2 passed | 12 skipped (14)
-   Start at  13:58:56
-   Duration  20.71s (transform 1.66s, setup 211ms, import 1.42s, tests 18.73s, environment 1ms)
+   Start at  17:16:59
+   Duration  53.79s (tests 95%, transform 4%, import 1%)
 

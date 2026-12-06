@@ -10,11 +10,11 @@ async function main() {
  try {
   for(const [name, fee] of [['case-01.json','default'],['case-02.json','x6']] as const) {
    const config=releaseTestConfig(fee), bc=await Blockchain.create({config,executor:native});
-   const capture=JSON.parse(fs.readFileSync(`.local/state/governance-v1/${name}`,'utf8'));
+   const capture=JSON.parse(fs.readFileSync(`${process.env.TONSWAP_GOVERNANCE_PROBE_CAPTURES}/${name}`,'utf8'));
    const seen=new Set<string>(); let savedParams=false;
    for(const row of capture.transactions) {
     const shard=loadShardAccount(Cell.fromBase64(row.after.originalShardAccount).beginParse());
-    if(shard.account?.storage.state.type!=='active'||shard.account.storage.state.state.code?.hash().toString('hex')!=='066334981f9f2a287abcf4e640832d0d136311ec2daffb82900c0f48d3cc7226')continue;
+    if(shard.account?.storage.state.type!=='active'||shard.account.storage.state.state.code?.hash().toString('hex')!==process.env.TONSWAP_GOVERNANCE_CODE_HASH)continue;
     const state=governanceStateFromCell(shard.account.storage.state.state.data!), address=Address.parse(row.account);
     await bc.setShardAccount(address,shard);bc.now=row.utime;
     if(!savedParams) {
@@ -32,7 +32,7 @@ async function main() {
    }
   }
   if(native.transactions()!==0)throw Error('Getter probe executed a transaction');
-  fs.writeFileSync('.local/state/governance-getters.json',JSON.stringify({schema:'tonswap-governance-native-getters-v1',node:process.version,transactions:0,rows},null,2)+'\n',{flag:'wx'});
+  fs.writeFileSync(process.env.TONSWAP_GOVERNANCE_PROBE_OUTPUT!,JSON.stringify({schema:'tonswap-governance-native-getters-v1',node:process.version,transactions:0,rows},null,2)+'\n',{flag:'wx'});
   console.log(`Native getter probe passed: ${rows.length} original-state rows, zero transactions`);
  } finally {await native.close();}
 }

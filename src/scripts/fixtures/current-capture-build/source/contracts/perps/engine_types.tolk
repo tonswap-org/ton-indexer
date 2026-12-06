@@ -37,7 +37,11 @@ struct PxFunding {
     accruedAt: uint64;
     observedAt: uint64;
     validUntil: uint64;
+    // Next position key the activity sweep evaluates for this market; it wraps.
+    sweepFrom: uint256;
 }
+// The key is a hash; activity-driven liquidation needs the owner and market back.
+struct PxHolder { owner: address; marketId: uint32 }
 struct PxPosition {
     gen: uint64;
     size: int128;
@@ -45,6 +49,7 @@ struct PxPosition {
     entryNotional: coins;
     lastFundingIndex: int128;
     counterparty: Cell<CounterpartyPosition>;
+    holder: Cell<PxHolder>?;
 }
 struct PxPlan {
     status: int;
@@ -60,7 +65,7 @@ struct PxPlan {
 }
 fun px_empty_position(): PxPosition {
     return { gen: 0, size: 0, margin: 0, entryNotional: 0, lastFundingIndex: 0,
-        counterparty: CounterpartyPosition { reserved: 0, pendingFunding: 0, collectedLoss: 0, remainingEntitlement: 0 }.toCell() };
+        counterparty: CounterpartyPosition { reserved: 0, pendingFunding: 0, collectedLoss: 0, remainingEntitlement: 0 }.toCell(), holder: null };
 }
 fun px_refuse(p: PxPosition, status: int): PxPlan {
     return { status, position: p, fee: 0, payout: 0, lpPayout: 0, loss: 0,

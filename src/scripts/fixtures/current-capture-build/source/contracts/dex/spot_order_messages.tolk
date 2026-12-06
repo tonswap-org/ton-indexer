@@ -2,6 +2,7 @@ tolk 1.5.0
 
 import "@stdlib/gas-payments";
 import "@gen/op/orders";
+import "../shared/platform_activity";
 import "../shared/jetton/jetton_quotes";
 import "../shared/jetton/tep74_codec";
 import "../shared/dex/swap_payload";
@@ -36,6 +37,27 @@ const ERR_ORDER_SLOT = 1244;
 const ERR_ORDER_GAP = 1245;
 const ERR_ORDER_FORWARD = 1246;
 const ERR_ORDER_TERMS = 1247;
+const ERR_ORDER_QUEUE = 1248;
+// Transaction-driven execution. Allowances keep at least 20% above the measured paths, with queue
+// operations at the 65-node depth bound of a 64-bit dictionary key.
+const ORDER_POKE_GAS = 60000;
+const ORDER_FACTORY_DUE_GAS = 110000;
+const ORDER_FACTORY_TICK_GAS = 20000;
+const ORDER_FACTORY_POKE_GAS = 110000;
+// Row insertion inside an automated creation, beyond ORDER_CREATE_GAS.
+const ORDER_FACTORY_ENROLL_GAS = 60000;
+// Unmeasured tail of one poke iteration: message build and send.
+const ORDER_TICK_SEND_GAS = 3000;
+const ORDER_TICK_BATCH = 2;
+// About two cells per row; this keeps the factory well inside the 65,536-cell account limit.
+const ORDER_QUEUE_MAX = 16384;
+const ORDER_POKE_LEASE = 600;
+const ORDER_AUTO_RETRY = 300;
+const ORDER_AUTO_BACKOFF_MAX = 8;
+// A row lives at most from creation through the latest start and longest lifetime.
+const ORDER_ENTRY_SECONDS = 10368000;
+const ORDER_ENTRY_BITS = 700;
+const ORDER_ENTRY_CELLS = 3;
 
 struct OrderNums {
     amountIn: coins;
@@ -66,19 +88,40 @@ struct OrderBody {
     refundKind: uint2;
     // 0 none, 1 REFUND, 2 INPUT_OWED.
     refusal: uint2;
+    // Factory row key dueAt:32|seq:32, set at creation and on each reported move; 0 when the order has no row.
+    queuedKey: uint64;
+    // Consecutive refused automated attempts; each doubles the automated retry gap.
+    misses: uint4;
     peers: Cell<OrderPeers>;
     terms: Cell<OrderTerms>;
 }
 struct OrderStorage { factory: address; owner: address; nonce: uint64; body: Cell<OrderBody>? }
-struct OrderFactoryStorage { orderCode: cell; salt: uint64 }
+// Rows are keyed dueAt:32|seq:32 and hold the order address hash. The factory assigns seq once per
+// enrollment, so an order cannot choose a key and the dictionary depth stays within 65 nodes.
+struct OrderFactoryStorage { orderCode: cell; salt: uint64; count: uint16; seq: uint32; queue: map<uint64, uint256>; relay: RemainingBitsAndRefs }
 struct (0x4f435254) CreateOrder { queryId: uint64; nonce: uint64; terms: Cell<OrderTerms> }
-struct (0x4f494e49) OrderInit { queryId: uint64; terms: Cell<OrderTerms> }
+// key is the row the factory created for an automated order, or 0 when it had no capacity.
+struct (0x4f494e49) OrderInit { queryId: uint64; key: uint64; terms: Cell<OrderTerms> }
 struct (0x4f455845) ExecuteSlice { queryId: uint64; forwardGram: coins }
 struct (0x4f434e4c) CancelOrder { queryId: uint64 }
 struct (0x4f434c53) CloseExpired { queryId: uint64 }
 struct (0x4f574452) WithdrawJetton { queryId: uint64; wallet: address; amount: coins; recovery: cell? }
 struct (0x4f4b5044) KeeperPaid { execId: uint32; status: uint8; tip: coins }
 struct (0x4f434c44) OrderClosed { reason: uint8; executedSlices: uint8; refund: coins; away: coins }
+// GasVault rows send `op tick` with empty arguments.
+struct (0x4f41544b) OrderTick { tick: uint64 }
+// cost is the payer's measured spend for this poke: its share of the tick, transport and the attached value.
+struct (0x4f504f4b) OrderPoke { queryId: uint64; key: uint64; cost: coins; payer: address }
+// Keys precede addresses so a 256-bit bounce still names the row. paid is the order's own repayment.
+// The child supplies its immutable identity. The factory authenticates the child and selects the relay.
+struct (0x4f464143) OrderFundingActivity { owner: address; nonce: uint64 }
+fun order_factory_notice_value(): coins { return calculateGasFee(BASECHAIN, ORDER_CREATE_GAS) + activity_pool_cost(); }
+fun order_funding_notice_value(): coins {
+    return calculateGasFee(BASECHAIN, ORDER_CREDIT_GAS) + activity_forward_fee() + order_factory_notice_value();
+}
+
+struct (0x4f445545) OrderDue { queryId: uint64; was: uint64; next: uint32; paid: coins; payer: address; owner: address; nonce: uint64 }
+struct (0x4f52454e) OrderRearm { queryId: uint64 }
 
 @inline
 fun order_slice(amountIn: coins, slices: int, done: int): coins {
@@ -102,16 +145,43 @@ fun order_control_value(): coins { return calculateGasFee(BASECHAIN,ORDER_CONTRO
 fun order_close_reward(): coins {
     return max(ORDER_MIN_TIP,calculateGasFee(BASECHAIN,ORDER_CLOSE_REWARD_GAS) + 3*calculateForwardFee(BASECHAIN,2000,4));
 }
-fun order_close_balance(n: OrderNums,b: OrderBody,peers: OrderPeers): coins {
+fun order_poke_forward(): coins { return calculateForwardFee(BASECHAIN,1000,1); }
+fun order_queued(key: int): bool { return key!=0; }
+fun order_seq(key: int): int { return key&0xffffffff; }
+fun order_due_forward(): coins { return calculateForwardFee(BASECHAIN,1000,2); }
+fun order_return_forward(): coins { return calculateForwardFee(BASECHAIN,700,1); }
+fun order_due_value(): coins { return order_due_forward()+calculateGasFee(BASECHAIN,ORDER_FACTORY_DUE_GAS)+order_return_forward(); }
+// Attached to each poke: the order handler and the factory's due round trip back to the payer.
+fun order_poke_value(): coins { return calculateGasFee(BASECHAIN,ORDER_POKE_GAS)+order_due_value(); }
+// Upper bound of a payer's measured poke cost; an automated order must hold it to be poked.
+fun order_poke_charge(): coins { return order_poke_value()+calculateGasFee(BASECHAIN,ORDER_FACTORY_POKE_GAS)+order_poke_forward(); }
+fun order_tick_value(pokes: int): coins {
+    return calculateGasFee(BASECHAIN,ORDER_FACTORY_TICK_GAS+pokes*ORDER_FACTORY_POKE_GAS)+pokes*(order_poke_forward()+order_poke_value())+order_return_forward();
+}
+// Prepaid factory rent for one queue row; the factory retains it at creation.
+fun order_enroll_fee(): coins { return calculateStorageFee(BASECHAIN,ORDER_ENTRY_SECONDS,ORDER_ENTRY_BITS,ORDER_ENTRY_CELLS); }
+fun order_auto(n: OrderNums,factory: address): bool { return n.executor!=null && n.executor!.bitsEqual(factory); }
+// Gross native value one automated attempt must hold; unused transport returns to the order.
+fun order_auto_dispatch(n: OrderNums): coins { return order_leg(n,order_forward_floor(n),972,1,ORDER_BOUNCE_GAS)+order_exec_fee(); }
+// Row rent and insertion, the closing dequeue, one poke, one reserved final poke and one gross attempt.
+fun order_auto_reserve(n: OrderNums): coins {
+    return order_enroll_fee()+calculateGasFee(BASECHAIN,ORDER_FACTORY_ENROLL_GAS)+order_due_value()+2*order_poke_charge()+order_auto_dispatch(n);
+}
+// What closing itself needs: the input refund leg, retained reserve and its envelopes.
+fun order_refund_need(n: OrderNums,b: OrderBody): coins {
     val away=b.state==ORDER_EXECUTING && !b.refundSeen?order_slice(n.amountIn,n.slices,b.executedSlices):(0 as coins);
     val refund=n.amountIn-order_sold(n.amountIn,n.slices,b.executedSlices)-away;
-    val leg=refund>0 && peers.inputWallet!=null?order_leg(n,0,0,0,ORDER_CLOSED_BOUNCE_GAS):(0 as coins);
-    return order_close_reward()+leg+ORDER_CLOSED_RESERVE+2*calculateForwardFee(BASECHAIN,2000,4);
+    val leg=refund>0?order_leg(n,0,0,0,ORDER_CLOSED_BOUNCE_GAS):(0 as coins);
+    return leg+ORDER_CLOSED_RESERVE+2*calculateForwardFee(BASECHAIN,2000,4);
 }
-fun order_bond(n: OrderNums): coins {
+fun order_close_balance(n: OrderNums,b: OrderBody): coins {
+    return order_close_reward()+order_refund_need(n,b)+(order_queued(b.queuedKey)?order_due_value():(0 as coins));
+}
+fun order_bond(n: OrderNums,auto: bool): coins {
     // Expiry leaves at least one unearned slice tip; final success cannot also expire.
-    return (n.slices-1)*n.tipPerSlice + max(n.tipPerSlice,order_close_reward()) + ORDER_CLOSED_RESERVE + ORDER_RENT_RESERVE
+    val bond=(n.slices-1)*n.tipPerSlice + max(n.tipPerSlice,order_close_reward()) + ORDER_CLOSED_RESERVE + ORDER_RENT_RESERVE
         + jetton_discover_value(n.walletGram) + 2*order_leg(n,0,0,0,ORDER_CLOSED_BOUNCE_GAS) + calculateGasFee(BASECHAIN,ORDER_INIT_GAS);
+    return auto?bond+order_auto_reserve(n):bond;
 }
 fun order_initial(factory: address, owner: address, nonce: uint64): cell { return OrderStorage { factory,owner,nonce,body:null }.toCell(); }
 fun order_validate(terms: Cell<OrderTerms>, owner: address): OrderTerms {

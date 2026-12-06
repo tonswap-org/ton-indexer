@@ -156,8 +156,11 @@ fun jetton_sweep_probe_bounce(ledger: JettonLedger, sender: address, bouncedBody
         claimReceipt: false, payloadTag: 0, payload: null, exitCode: rich.exitCode, bouncedByPhase: rich.bouncedByPhase, originalLt: rich_bounce_original_lt(rich.originalInfo) };
 }
 
-fun JettonSweeps.onBounce(mutate self, ledger: JettonLedger, sender: address, bouncedBody: slice): SweepBounce {
+fun JettonSweeps.onBounce(mutate self, ledger: JettonLedger, sender: address, bouncedBody: slice, skipIdleSlot: bool = false): SweepBounce {
     var b = ledger.onBounce(sender, bouncedBody);
+    // A ledger-accepted transfer has an external destination. Only the
+    // fallback decoder can recognize a self-probe, including a cancelled one.
+    if (skipIdleSlot && b.kind != 0 && self.busy == 0) { return { probe: false, dirty: false, b }; }
     if (b.kind == 0) { b = jetton_sweep_probe_bounce(ledger, sender, bouncedBody); }
     if (b.kind == 0) { return { probe: false, dirty: false, b }; }
     var s = self.get(b.slot);

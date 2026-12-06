@@ -18,17 +18,17 @@ import { assertCurrentCaptureProducer, readCurrentCaptureManifest } from '../cur
 const sha = (v: Buffer) => createHash('sha256').update(v).digest('hex');
 const producers = {
     hub: { producer: 'hub', suite: 'tests/system/ReleaseUserSmoke.spec.ts', tests: 2,
-        receiptSha256: 'fc376b01738a097c93c46ac8e9d07ae72f854202666a2fa615cff428a845d4d9',
-        bindingSha256: 'f3e8c0fb861f7bd26a1d312f09520f368832f2cc7ece05be86c6b53fabfd5047' },
+        receiptSha256: '0577c184c6cfca85241ae6afd87899b68cb3fa7ffa5f98a111130b8c323ff99a',
+        bindingSha256: '2038b4079f1ed6f5d100f86084da506e040f78d6eb9c5e83b360b046d2bc0633' },
     recovery: { producer: 't3Recovery', suite: 'tests/system/T3RecoveryCapture.spec.ts', tests: 6,
-        receiptSha256: '55a4b5751ec4678b98b0496307a2afb1d395fea000d5a4906533ef20f8689ecb',
-        bindingSha256: '3fb7cbb55ea61aa1b90ccee0f83af1244b4ca67d4444e23cd5a0e147dc7105e3' },
+        receiptSha256: 'd2972101ed8aed151a5d5c3c042aa717dd80de3b7845cf22d854dcb49228207e',
+        bindingSha256: 'c8936458ad5e5fa9042f9f389ddd3f42db69b27ffdb6c96ff27b815285991efc' },
 } as const;
 export function currentT3Fixture(name = 'case-01.json', directory = 'hub') {
     assert(directory === 'hub' || directory === 'recovery', 'Unknown current T3 producer');
     const root = join(__dirname, '../fixtures/current-t3', directory), bytes = (name: string) => readFileSync(join(root, name));
     const closure = join(root, '../source-closure'), inventoryBytes = readFileSync(join(closure, 'inventory.json'));
-    assert.equal(sha(inventoryBytes), '0e7c13946d20c5043803957af54952c304e63fb63ac0d2d7567fbe43fcd9f17b');
+    assert.equal(sha(inventoryBytes), '6724df1803f4110099359f0e4b1ae1632b430d5459f2859f633f6baa13135a1a');
     const inventory = JSON.parse(inventoryBytes.toString());
     for (const entry of inventory.files) {
         const original = readFileSync(join(closure, entry.file));
@@ -37,7 +37,7 @@ export function currentT3Fixture(name = 'case-01.json', directory = 'hub') {
     }
     const snapshot = readCurrentCaptureManifest({ nativeRoot: join(closure, 'source'),
         manifestPath: join(closure, 'manifest.json'), artifactRoot: join(closure, 'artifacts'),
-        expectedManifestSha256: '533799a0d5f09dfd757faabd056ad8ce044d5440cca0cbb8693acf5b7f794c0a' });
+        expectedManifestSha256: '6bb464a564e249395aa511787607592de529f260bd6e36c18a774eed2d273d7a' });
     const { binding } = assertCurrentCaptureProducer(snapshot, { ...producers[directory], directory: root, log: bytes('producer.log') });
     assert(Object.hasOwn(binding.captures, name), 'T3 case must belong to the authenticated original producer');
     const captured = JSON.parse(bytes(name).toString()), states = new Map<string, LedgerStateSnapshot>(), ambiguousStates = new Set<string>(), afterStates = new Set<string>();

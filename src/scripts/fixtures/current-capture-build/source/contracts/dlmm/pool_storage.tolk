@@ -29,16 +29,18 @@ struct PoolStorage {
     jet: Cell<PoolJet>; amm: Cell<PoolAmm>; oracle: cell; cold: Cell<PoolCold>;
 }
 
-fun pool_initial_data(factory: address, feeSink: address, treasury: address, t3Master: address, t3WalletGas: uint32, t3WalletGram: coins, t3WalletBudget: Cell<JettonWalletBudget>, id: PoolId): cell {
+const POOL_TREASURY_SEED_LOCK = 4;
+
+fun pool_initial_data(factory: address, feeSink: address, treasury: address, t3Master: address, t3WalletGas: uint32, t3WalletGram: coins, t3WalletBudget: Cell<JettonWalletBudget>, id: PoolId, optionPolicy: slice, lockSeed: bool): cell {
     var slots: map<uint8, JettonSlot> = [];
     slots.set(0, { master: t3Master, wallet: null, walletGas: t3WalletGas, walletGram: t3WalletGram, optional: false, budget: t3WalletBudget });
     slots.set(1, { master: id.xMaster, wallet: null, walletGas: id.walletGasX, walletGram: id.walletGramX, optional: true, budget: id.walletBudgetX });
     return PoolStorage {
-        flags: 0, binSpacing: id.binSpacing, feePips: id.feePips, xDecimals: id.xDecimals, activeBin: 0,
+        flags: lockSeed ? POOL_TREASURY_SEED_LOCK : 0, binSpacing: id.binSpacing, feePips: id.feePips, xDecimals: id.xDecimals, activeBin: 0,
         protocolFeesT3: 0, binCount: 0, positionCount: 0, campaignCount: 0,
         jet: PoolJet { ledger: { slots, owed: [] }, sweeps: { busy: 0, slots: [] },
             recovery: t3WalletBudget.load().creditProtection ? PoolCreditRecovery { handled: 0,pending: 0,tree: null,dispatched: 0,restored: 0 }.toCell() : null }.toCell(),
-        amm: PoolAmm { reserveT: 0, reserveX: 0, bins: [] }.toCell(), oracle: obs_ring_empty_cell(),
+        amm: PoolAmm { reserveT: 0, reserveX: 0, bins: [] }.toCell(), oracle: obs_ring_initial(optionPolicy),
         cold: PoolCold { factory, feeSink, treasury, positions: [],
             farming: PoolFarming { nextId: 1, escrowT: 0, escrowX: 0, campaigns: [] }.toCell() }.toCell(),
     }.toCell();

@@ -6,6 +6,7 @@ import "../shared/oracle/verdict";
 
 fun of_ceil_bps(amount: coins,bps: int): coins { return (amount*bps+9999)/10000; }
 fun of_utilisation(locked: coins,funded: coins): int { return funded>0?min(locked*10000/funded,10000):(locked>0?10000:0); }
+@inline
 fun of_bump(policy: FactoryPolicy,utilisation: int): bool {
     if(policy.bumpActive && utilisation<=policy.bumpDeactivate){return false;}
     if(!policy.bumpActive && utilisation>=policy.bumpActivate){return true;}

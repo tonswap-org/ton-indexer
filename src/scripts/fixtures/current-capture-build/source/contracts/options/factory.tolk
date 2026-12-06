@@ -11,6 +11,7 @@ import "./factory_types";
 import "./factory_math";
 import "./factory_budget";
 import "./child_types";
+import "../shared/platform_activity";
 import "../shared/utils/error_codes";
 
 fun of_reserve(value: coins,keep: coins) {
@@ -28,27 +29,87 @@ fun of_commit(dest: address,id: uint64,kind: uint8,seriesId: uint64,net: coins,f
 }
 fun of_reject(dest: address,id: uint64,reason: int) {of_send(dest,OvReject{intentId:id,reason:reason as uint16}.toCell());}
 fun of_child(code: cell,id: uint64): AutoDeployAddress {
-    val data=ChildStorage{factory:contract.getAddress(),seriesId:id,terms:null,
-        oracle:ChildOracle{initial0:0,initial1:0,strike:0,answered0:false,medium0:0,long0:0,
-            answered1:false,medium1:0,long1:0,state:0,window:0,decidedAt:0}.toCell(),
-        positionCount:0,openNotional:0,positions:createEmptyMap()}.toCell();
+    val data=option_initial_child_data(contract.getAddress(),id);
     return {stateInit:{code,data}};
 }
-fun of_child_config(msg: OsCreate): cell {
+fun of_child_config(msg: OsCreate, activity: slice): cell {
     val p=msg.pools.load();
     if(msg.kind==OPTION_KIND_SHOUT){return OxShoutCfg{writer:msg.writer,pool:p.base,expiry:msg.expiry,
         cooldownSeconds:300,floorWindowSeconds:600,maxNotional:msg.maxNotional,strikeBps:msg.strikeBps,
-        collateralMultiplierBps:msg.collateralMultiplierBps}.toCell();}
+        collateralMultiplierBps:msg.collateralMultiplierBps,
+        activity:activity.isEmpty()?createEmptySlice():beginCell().storeRef(beginCell().storeSlice(activity).endCell()).endCell().beginParse()}.toCell();}
     return OxOutperfCfg{writer:msg.writer,basePool:p.base,quotePool:p.quote!,expiry:msg.expiry,
         maxNotional:msg.maxNotional,collateralMultiplierBps:msg.collateralMultiplierBps}.toCell();
+}
+const OF_DUE_SETTLED = 1 << 96;
+@inline
+fun of_due_key(id: uint64,s: FactorySeries): int {
+    // An unsettled child still needs to release its pool checkpoint, even after purge.
+    if(s.terminal!=0 && (s.purged || s.openNotional+s.pendingNotional==0)){return -1;}
+    val terms=lazy s.terms.load();
+    return (s.terminal!=0?OF_DUE_SETTLED:0) | (max(s.dueAt,terms.expiry)<<64) | id;
+}
+fun of_reindex(mutate due: map<uint97,bool>,oldKey: int,key: int) {
+    if(key!=oldKey){
+        if(oldKey>=0){due.delete(oldKey);}
+        if(key>=0){due.set(key,true);}
+    }
 }
 fun of_store(mutate st: FactoryStorage,policy: FactoryPolicy,id: uint64,s: FactorySeries) {
     st.policy=policy.toCell();st.series.set(id,s);st.save();
 }
+// Progress makes the series eligible now and clears its backoff.
+fun of_due_reset(mutate s: FactorySeries) {
+    s.dueTries=0;s.dueAt=blockchain.now();
+}
+// One bounded step per call: settle the earliest eligible unsettled series, else pay up to three positions of
+// the earliest eligible settled one. The stepped series moves behind every other due series and backs off
+// while it makes no progress. Every message carries its exact quote and the caller receives the remainder.
+fun of_due(mutate st: FactoryStorage,payer: address,value: coins,tick: uint64) {
+    var policy=st.policy.load();val local=of_due_local();
+    assert(value>=local+min(of_due_settle(),of_due_pay())) throw ERR_OPTIONS_CONFIG;
+    val now=blockchain.now();var entry=policy.due.findFirst();
+    val settle=entry.isFound && entry.getKey()<OF_DUE_SETTLED && (entry.getKey()>>64)<=now;
+    if(!settle){entry=policy.due.findKeyGreaterOrEqual(OF_DUE_SETTLED);}
+    if(!entry.isFound || ((entry.getKey()>>64) & 0xffffffff)>now){of_change(payer);return;}
+    val id=(entry.getKey() & 0xffffffffffffffff) as uint64;var s=st.series.mustGet(id);val t=s.terms.load();
+    s.dueTries=min(s.dueTries+1,255);s.dueAt=now+of_due_backoff(s.dueTries);
+    of_reindex(mutate policy.due,entry.getKey(),of_due_key(id,s));
+    if(settle){
+        assert(value>=local+of_due_settle()) throw ERR_OPTIONS_CONFIG;
+        of_store(mutate st,policy,id,s);
+        createMessage({bounce:BounceMode.Only256BitsOfBody,dest:t.child,value:child_min_value(t.kind,OP_OX_DUE_SETTLE),
+            body:OxDueSettle{queryId:tick,payer}}).send(SEND_MODE_PAY_FEES_SEPARATELY);
+        of_change(payer);return;
+    }
+    val limit=min(OPTION_DUE_POSITIONS,(value-local)/of_due_pay());assert(limit>0) throw ERR_OPTIONS_CONFIG;
+    var cursor=s.dueCursor;var sent=0;var scanned=0;
+    while(sent<limit && scanned<OPTION_DUE_SCAN){
+        val next=s.positions.findKeyGreater(cursor);
+        if(!next.isFound){cursor=0;break;}
+        cursor=next.getKey();scanned+=1;
+        if(!next.loadValue().released){
+            createMessage({bounce:BounceMode.Only256BitsOfBody,dest:t.child,value:child_min_value(t.kind,OP_OX_SETTLE_Q),
+                body:OxSettleQ{tokenId:cursor,caller:payer,minPayout:0}}).send(SEND_MODE_PAY_FEES_SEPARATELY);
+            sent+=1;
+        }
+    }
+    s.dueCursor=cursor;of_store(mutate st,policy,id,s);of_change(payer);
+}
+fun of_terminal(mutate st: FactoryStorage,sender: address,msg: OxTerminal) {
+    val found=st.series.get(msg.seriesId);if(!found.isFound){return;}var s=found.loadValue();
+    if(sender!=s.terms.load().child || msg.state==0 || msg.state==3){return;}
+    var policy=st.policy.load();val oldKey=of_due_key(msg.seriesId,s);of_due_reset(mutate s);
+    if(s.terminal==0){s.terminal=msg.state;}
+    of_reindex(mutate policy.due,oldKey,of_due_key(msg.seriesId,s));of_store(mutate st,policy,msg.seriesId,s);
+    of_change(msg.caller);
+}
 fun of_buy_reject(mutate st: FactoryStorage,tokenId: uint64,reason: int) {
     val found=st.pending.get(tokenId);if(!found.isFound){return;}
     val p=found.loadValue();var s=st.series.mustGet(p.seriesId);var policy=st.policy.load();
-    of_release_pending(mutate policy,mutate s,p,false);st.pending.delete(tokenId);of_store(mutate st,policy,p.seriesId,s);
+    if(s.terminal!=0 && s.pendingNotional+s.openNotional==p.notional){policy.due.delete(of_due_key(p.seriesId,s));}
+    of_release_pending(mutate policy,mutate s,p,false);st.pending.delete(tokenId);
+    of_store(mutate st,policy,p.seriesId,s);
     of_reject(st.peers.load().vault,tokenId,reason);
 }
 fun of_create(mutate st: FactoryStorage,sender: address,value: coins,body: slice) {
@@ -72,10 +133,11 @@ fun of_create(mutate st: FactoryStorage,sender: address,value: coins,body: slice
             maxNotional:msg.maxNotional,premiumBps:msg.premiumBps,collateralBps:msg.collateralMultiplierBps,
             requiredReserve:of_ceil_bps(msg.maxNotional,msg.collateralMultiplierBps),creation:msg.toCell()};
         val s=FactorySeries{terms:terms.toCell(),funded:0,fundIntent:0,withdrawnBacking:0,locked:0,pendingLock:0,
-            pendingNotional:0,openNotional:0,purged:false,recordCount:0,positions:createEmptyMap()};
-        policy.seriesCount+=1;of_store(mutate st,policy,msg.seriesId,s);reserveGramsOnBalance(option_series_rent(),RESERVE_MODE_EXACT_AMOUNT);
+            pendingNotional:0,openNotional:0,purged:false,recordCount:0,terminal:0,dueAt:0,dueCursor:0,dueTries:0,positions:createEmptyMap()};
+        policy.seriesCount+=1;policy.due.set(of_due_key(msg.seriesId,s),true);
+        of_store(mutate st,policy,msg.seriesId,s);reserveGramsOnBalance(option_series_rent(),RESERVE_MODE_EXACT_AMOUNT);
     }
-    createMessage({bounce:BounceMode.Only256BitsOfBody,dest:child,value:0,body:of_child_config(msg)})
+    createMessage({bounce:BounceMode.Only256BitsOfBody,dest:child,value:0,body:of_child_config(msg, peers.activity)})
         .send(SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
 }
 fun of_admit(mutate st: FactoryStorage,msg: OvAdmit,value: coins) {
@@ -138,22 +200,24 @@ fun of_cancel(mutate st: FactoryStorage,msg: OvCancel) {
     of_reject(vault,msg.intentId,1);
 }
 fun of_settle(mutate st: FactoryStorage,sender: address,msg: OxSettleR) {
-    val found=st.series.get(msg.seriesId);if(!found.isFound){return;}var s=found.loadValue();val t=s.terms.load();
+    val found=st.series.get(msg.seriesId);if(!found.isFound){return;}var s=found.loadValue();val t=lazy s.terms.load();
     if(sender!=t.child){return;}if(msg.status==0){of_change(msg.caller);return;}
     if(msg.status>2){return;}val foundPosition=s.positions.get(msg.tokenId);var payout=msg.payout;
     if(!s.purged){
         if(!foundPosition.isFound){of_change(msg.caller);return;}var p=foundPosition.loadValue();
         if(msg.holder!=p.buyer){return;}payout=min(payout,p.lock);
         if(!p.released){
-            var policy=st.policy.load();p.released=true;policy.cap=cap_sub(policy.cap,p.notional);
+            var policy=st.policy.load();val oldKey=of_due_key(msg.seriesId,s);of_due_reset(mutate s);
+            p.released=true;policy.cap=cap_sub(policy.cap,p.notional);
             policy.lockedTotal-=p.lock;s.locked-=p.lock;s.openNotional-=p.notional;
             if(msg.status==1){s.funded-=payout;policy.fundedTotal-=payout;}
             policy.bumpActive=of_bump(policy,of_utilisation(policy.lockedTotal,policy.fundedTotal));
-            s.positions.set(msg.tokenId,p);of_store(mutate st,policy,msg.seriesId,s);
+            s.positions.set(msg.tokenId,p);of_reindex(mutate policy.due,oldKey,of_due_key(msg.seriesId,s));
+            of_store(mutate st,policy,msg.seriesId,s);
         }
     }
-    if(msg.status==1){of_send(st.peers.load().vault,OvSettle{seriesId:msg.seriesId,tokenId:msg.tokenId,holder:msg.holder,payout}.toCell());}
-    else{of_send(st.peers.load().vault,VoidRefund{queryId:msg.tokenId,seriesId:msg.seriesId,tokenId:msg.tokenId,holder:msg.holder}.toCell());}
+    if(msg.status==1){of_send(st.peers.load().vault,OvSettle{seriesId:msg.seriesId,tokenId:msg.tokenId,holder:msg.holder,payout,caller:msg.caller}.toCell());}
+    else{of_send(st.peers.load().vault,VoidRefund{queryId:msg.tokenId,seriesId:msg.seriesId,tokenId:msg.tokenId,holder:msg.holder,caller:msg.caller}.toCell());}
 }
 fun onBouncedMessage(in: InMessageBounced) {
     var body=in.bouncedBody;if(body.remainingBitsCount()<128 || body.loadUint(32)!=0xffffffff
@@ -163,7 +227,7 @@ fun onBouncedMessage(in: InMessageBounced) {
 }
 fun onInternalMessage(in: InMessage) {
     if(in.body.isEmpty()){return;}assert(in.body.remainingBitsCount()>=32) throw ERR_OPTIONS_CONFIG;
-    var st=FactoryStorage.load();val op=in.body.preloadUint(32);val peers=st.peers.load();of_reserve(in.valueCoins,0);
+    var st=FactoryStorage.load();val op=in.body.preloadUint(32);val peers=lazy st.peers.load();of_reserve(in.valueCoins,0);
     if(gate_handle(mutate st.gate,in.senderAddress,in.body)){st.save();of_change(in.senderAddress);return;}
     if(op==OP_OS_CREATE){of_create(mutate st,in.senderAddress,in.valueCoins,in.body);return;}
     if(op==OP_OV_ADMIT || op==OP_OV_CANCEL || op==OP_OPTION_WITHDRAW_REQUEST){
@@ -182,6 +246,8 @@ fun onInternalMessage(in: InMessage) {
     if(op==OP_OX_BUY_OK){val msg=OxBuyOk.fromSlice(in.body);of_buy_answer(mutate st,in.senderAddress,msg.seriesId,msg.tokenId,true,0);return;}
     if(op==OP_OX_BUY_NO){val msg=OxBuyNo.fromSlice(in.body);of_buy_answer(mutate st,in.senderAddress,msg.seriesId,msg.tokenId,false,msg.reason);return;}
     if(op==OP_OX_SETTLE_R){of_settle(mutate st,in.senderAddress,OxSettleR.fromSlice(in.body));return;}
+    if(op==OP_OX_TERMINAL){of_terminal(mutate st,in.senderAddress,OxTerminal.fromSlice(in.body));return;}
+    if(op==OP_OF_DUE){val msg=OfDue.fromSlice(in.body);of_due(mutate st,in.senderAddress,in.valueCoins,msg.tick);return;}
     if(op==OP_FACTORY_EXERCISE || op==OP_OF_EXERCISE){
         var id:uint64=0;var token:uint64=0;var minimum:coins=0;
         if(op==OP_FACTORY_EXERCISE){val msg=FactoryExercise.fromSlice(in.body);id=msg.seriesId;token=msg.tokenId;}
@@ -215,6 +281,7 @@ fun onInternalMessage(in: InMessage) {
     st.policy=policy.toCell();st.save();of_change(in.senderAddress);
 }
 get fun get_min_value(op: int): coins {return of_min_value(op);}
+get fun get_activity_relay(): address? { return platform_activity_peer(FactoryStorage.load().peers.load().activity); }
 get fun get_factory(): (address,bool,cell,cell) {val s=FactoryStorage.load();return(s.gate.governance,s.gate.withdrawalsOnly,s.peers,s.policy);}
 get fun series_info(id: uint64): cell? {val s=FactoryStorage.load().series.get(id);return s.isFound?s.loadValue().toCell():null;}
 get fun position_info(id: uint64,tokenId: uint64): cell? {
@@ -229,3 +296,4 @@ get fun buy_quote(id: uint64,notional: coins): (int,coins,coins,coins,int,bool) 
 get fun get_rent_runway(): (coins,coins) {val p=FactoryStorage.load().policy.load();return(contract.getOriginalBalance(),
     calculateStorageFee(BASECHAIN,31536000,300000+p.seriesCount*5000+p.recordCount*2400,512+p.seriesCount*12+p.recordCount*8));}
 get fun get_capacity(): (int,int) {return(OPTION_MAX_SERIES,OPTION_MAX_FACTORY_RECORDS);}
+get fun get_due(): map<uint97,bool> {return FactoryStorage.load().policy.load().due;}

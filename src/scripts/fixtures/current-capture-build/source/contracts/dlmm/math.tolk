@@ -35,29 +35,33 @@ fun dlmm_price_norm_q64(binId: int, binSpacing: int): int {
     return price < (1 << 32) ? 0 : price;
 }
 
+// Quiet multiplication propagates an oversized power through the remaining bits.
+fun dlmm_mul_q128(x: int, y: int): int asm "128 PUSHINT" "QMULRSHIFT"
+fun dlmm_is_nan(x: int): bool asm "ISNAN"
+
+fun dlmm_bit_length(n: int): int asm "UBITSIZE"
+fun dlmm_divmod2(n: int): (int, int) asm "1 RSHIFT#MOD"
+
 // Raw X units per raw T3 unit. Wider intermediate precision permits all decimal scales.
 // The bounded power and 513-bit mulDiv intermediate make every invalid input return zero.
 fun dlmm_price_raw_q64(binId: int, binSpacing: int, xDecimals: int): int {
     if (binSpacing < 1 || binSpacing > 10000 || binId < -200000 || binId > 200000 || xDecimals < 0 || xDecimals > 18) { return 0; }
     val q128 = 1 << 128;
-    val limit = 1 << 224;
     var factor = q128 + mulDivFloor(q128, binSpacing, 1000000);
     var power = q128;
     var n = abs(binId);
-    while (n > 0) {
-        if ((n & 1) != 0) {
-            if (factor >= limit || power > mulDivFloor(limit - 1, q128, factor)) { return 0; }
-            power = mulDivFloor(power, factor, q128);
-        }
-        n >>= 1;
-        if (n > 0) {
-            factor = factor >= limit || factor > mulDivFloor(limit - 1, q128, factor)
-                ? limit : mulDivFloor(factor, factor, q128);
-        }
+    repeat (dlmm_bit_length(n)) {
+        val (rest, bit) = dlmm_divmod2(n);
+        if (bit != 0) { power = dlmm_mul_q128(power, factor); }
+        n = rest;
+        factor = dlmm_mul_q128(factor, factor);
     }
+    if (dlmm_is_nan(power) || power >= (1 << 224)) { return 0; }
     if (binId < 0) { power = mulDivFloor(q128, q128, power); }
-    var scale = 1;
-    repeat (xDecimals) { scale *= 10; }
+    // Each pair of decimal places contributes a factor of 100.
+    val (pairs, odd) = dlmm_divmod2(xDecimals);
+    var scale = odd != 0 ? 10 : 1;
+    repeat (pairs) { scale *= 100; }
     val raw = mulDivFloor(power, scale, 1000000000 * (1 << 64));
     return raw >= (1 << 32) && raw < (1 << 128) ? raw : 0;
 }

@@ -14,7 +14,7 @@ const PX_PREFIX_SETTLE_ADMISSION_CAP = 32;
 // Partial exits leave at least 0.75 T3 of entry notional; all four markets share the 22.5 T3 ceiling.
 const PX_POSITION_CAP = 30;
 
-struct PxPeers { feeSink: address; riskVault: address; treasury: address; riskBucketId: uint16 }
+struct PxPeers { feeSink: address; riskVault: address; treasury: address; riskBucketId: uint16; readonly launchPools: map<address, bool> }
 struct PxMarketTotals { longOi: coins; shortOi: coins; pending: coins }
 struct PxMarket { pool: address; params: Cell<PxParams>; totals: Cell<PxMarketTotals>; funding: Cell<PxFunding> }
 struct PxTerms { gen: uint64; deadline: uint32; size: int128; limit: coins; leverage: uint32 }
@@ -60,7 +60,7 @@ struct PxBook {
 }
 struct PxStorage {
     gate: ModuleGate;
-    peers: Cell<PxPeers>;
+    readonly peers: Cell<PxPeers>;
     jetton: Cell<JettonManagedLedger>;
     sweeps: Cell<JettonSweeps>;
     book: Cell<PxBook>;

@@ -1,137 +1,156 @@
-59 targets, 0 compiled, buildHash 639a09ce4da115b89df5bfbf2e7f9a0a36eef78689e2023f7f0fae6e4664e26d
+Capture timeout scale: 12 (every Jest test and hook time limit x12)
+59 targets, 0 compiled, buildHash 945afc8f1d001c107980ffc7b5b363b2758a2601d529b5185f89f921bc0ccf26
   console.info
     fresh T3 route {
-      callerSpend: '71327941',
+      callerSpend: '39296888',
       fee: 'default',
-      forward: '220672628',
-      attached: '224056733',
-      transactions: 16,
-      hop2: '80985918',
-      coordinator: '141549499',
-      gas: '380928',
-      gasFees: '25395217',
-      allFees: '30190375',
+      forward: '188496987',
+      attached: '191881092',
+      transactions: 22,
+      hop2: '70925147',
+      coordinator: '121427957',
+      gas: '386425',
+      gasFees: '25761689',
+      allFees: '29718543',
       steps: [
         { op: 'f8a7ea5', gas: '6327' },
         { op: '178d4519', gas: '7440' },
-        { op: '7362d09c', gas: '67877' },
+        { op: '7362d09c', gas: '68767' },
         { op: 'd53276db', gas: '309' },
-        { op: 'f8a7ea5', gas: '64816' },
-        { op: '5433444c', gas: '27828' },
-        { op: '7362d09c', gas: '37399' },
+        { op: '47564143', gas: '4612' },
+        { op: 'f8a7ea5', gas: '47696' },
+        { op: '47564143', gas: '21123' },
+        { op: '5433444c', gas: '20270' },
+        { op: null, gas: '309' },
+        { op: '7362d09c', gas: '37524' },
         { op: 'd53276db', gas: '309' },
-        { op: 'f8a7ea5', gas: '64466' },
-        { op: '5433444c', gas: '27578' },
-        { op: '7362d09c', gas: '62317' },
+        { op: 'f8a7ea5', gas: '47346' },
+        { op: '5433444c', gas: '20020' },
+        { op: '7362d09c', gas: '64067' },
         { op: 'd53276db', gas: '309' },
+        { op: '47564143', gas: '4612' },
         { op: 'f8a7ea5', gas: '6327' },
+        { op: '47564143', gas: '21123' },
         { op: '178d4519', gas: '5380' },
+        { op: null, gas: '309' },
         { op: 'd53276db', gas: '309' }
       ]
     }
 
-      at tests/dex/FreshT3Route.spec.ts:50:13
+      at tests/dex/FreshT3Route.spec.ts:58:13
 
   console.info
     fresh T3 route {
-      callerSpend: '198303924',
+      callerSpend: '168105199',
       fee: 'stress',
-      forward: '666672614',
-      attached: '674756718',
-      transactions: 16,
-      hop2: '277652579',
-      coordinator: '420882823',
-      gas: '380928',
-      gasFees: '152371200',
-      allFees: '157166358',
+      forward: '622825400',
+      attached: '630909504',
+      transactions: 22,
+      hop2: '267986904',
+      coordinator: '401156377',
+      gas: '386425',
+      gasFees: '154570000',
+      allFees: '158526854',
       steps: [
         { op: 'f8a7ea5', gas: '6327' },
         { op: '178d4519', gas: '7440' },
-        { op: '7362d09c', gas: '67877' },
+        { op: '7362d09c', gas: '68767' },
         { op: 'd53276db', gas: '309' },
-        { op: 'f8a7ea5', gas: '64816' },
-        { op: '5433444c', gas: '27828' },
-        { op: '7362d09c', gas: '37399' },
+        { op: '47564143', gas: '4612' },
+        { op: 'f8a7ea5', gas: '47696' },
+        { op: '47564143', gas: '21123' },
+        { op: '5433444c', gas: '20270' },
+        { op: null, gas: '309' },
+        { op: '7362d09c', gas: '37524' },
         { op: 'd53276db', gas: '309' },
-        { op: 'f8a7ea5', gas: '64466' },
-        { op: '5433444c', gas: '27578' },
-        { op: '7362d09c', gas: '62317' },
+        { op: 'f8a7ea5', gas: '47346' },
+        { op: '5433444c', gas: '20020' },
+        { op: '7362d09c', gas: '64067' },
         { op: 'd53276db', gas: '309' },
+        { op: '47564143', gas: '4612' },
         { op: 'f8a7ea5', gas: '6327' },
+        { op: '47564143', gas: '21123' },
         { op: '178d4519', gas: '5380' },
+        { op: null, gas: '309' },
         { op: 'd53276db', gas: '309' }
       ]
     }
 
-      at tests/dex/FreshT3Route.spec.ts:50:13
+      at tests/dex/FreshT3Route.spec.ts:58:13
 
   console.info
     fresh T3 route {
-      callerSpend: '427967566',
+      callerSpend: '235781237',
       fee: 'x6',
-      forward: '1324035667',
-      attached: '1344340278',
-      transactions: 16,
-      hop2: '485915467',
-      coordinator: '849296921',
-      gas: '380928',
-      gasFees: '152371254',
-      allFees: '181142225',
+      forward: '1130981808',
+      attached: '1151286419',
+      transactions: 22,
+      hop2: '425550843',
+      coordinator: '728567673',
+      gas: '386425',
+      gasFees: '154570072',
+      allFees: '178311251',
       steps: [
         { op: 'f8a7ea5', gas: '6327' },
         { op: '178d4519', gas: '7440' },
-        { op: '7362d09c', gas: '67877' },
+        { op: '7362d09c', gas: '68767' },
         { op: 'd53276db', gas: '309' },
-        { op: 'f8a7ea5', gas: '64816' },
-        { op: '5433444c', gas: '27828' },
-        { op: '7362d09c', gas: '37399' },
+        { op: '47564143', gas: '4612' },
+        { op: 'f8a7ea5', gas: '47696' },
+        { op: '47564143', gas: '21123' },
+        { op: '5433444c', gas: '20270' },
+        { op: null, gas: '309' },
+        { op: '7362d09c', gas: '37524' },
         { op: 'd53276db', gas: '309' },
-        { op: 'f8a7ea5', gas: '64466' },
-        { op: '5433444c', gas: '27578' },
-        { op: '7362d09c', gas: '62317' },
+        { op: 'f8a7ea5', gas: '47346' },
+        { op: '5433444c', gas: '20020' },
+        { op: '7362d09c', gas: '64067' },
         { op: 'd53276db', gas: '309' },
+        { op: '47564143', gas: '4612' },
         { op: 'f8a7ea5', gas: '6327' },
+        { op: '47564143', gas: '21123' },
         { op: '178d4519', gas: '5380' },
+        { op: null, gas: '309' },
         { op: 'd53276db', gas: '309' }
       ]
     }
 
-      at tests/dex/FreshT3Route.spec.ts:50:13
+      at tests/dex/FreshT3Route.spec.ts:58:13
 
   console.info
     amount-aware route {
-      callerSpend: '198303924',
-      allFees: '157166358',
-      secondForward: '225652579',
-      coordinatorForward: '368882823',
-      firstForward: '560061614',
-      attached: '568145718'
+      callerSpend: '168105199',
+      allFees: '158526854',
+      secondForward: '214786904',
+      coordinatorForward: '347956377',
+      firstForward: '555014400',
+      attached: '563098504'
     }
 
-      at Object.<anonymous> (tests/dex/FreshT3Route.spec.ts:76:13)
+      at Object.<anonymous> (tests/dex/FreshT3Route.spec.ts:87:13)
 
   console.info
-    maximum coordinator request gas false 38295
+    maximum coordinator request gas false 38420
 
-      at tests/dex/FreshT3Route.spec.ts:126:254
+      at tests/dex/FreshT3Route.spec.ts:137:254
 
   console.info
-    maximum coordinator request gas true 39439
+    maximum coordinator request gas true 39564
 
-      at tests/dex/FreshT3Route.spec.ts:126:254
+      at tests/dex/FreshT3Route.spec.ts:137:254
 
-PASS default tests/dex/FreshT3Route.spec.ts (28.5 s)
-  ✓ uses the fresh T3 wallet and exact caller funding through two real pools: default (3584 ms)
-  ✓ uses the fresh T3 wallet and exact caller funding through two real pools: stress (3083 ms)
-  ✓ uses the fresh T3 wallet and exact caller funding through two real pools: x6 (3094 ms)
-  ✓ measures the amount-aware route floor with current pool funding guards (3879 ms)
-  ✓ refunds fresh T3 after a real second-hop notification is delayed beyond its deadline: default (3192 ms)
-  ✓ refunds fresh T3 after a real second-hop notification is delayed beyond its deadline: x6 (3181 ms)
-  ✓ bounds coordinator execution with its complete seven-cell inner request and pending probe false (3452 ms)
-  ✓ bounds coordinator execution with its complete seven-cell inner request and pending probe true (3935 ms)
+PASS default tests/dex/FreshT3Route.spec.ts (301.929 s)
+  ✓ uses the fresh T3 wallet and exact caller funding through two real pools: default (45766 ms)
+  ✓ uses the fresh T3 wallet and exact caller funding through two real pools: stress (36117 ms)
+  ✓ uses the fresh T3 wallet and exact caller funding through two real pools: x6 (35314 ms)
+  ✓ measures the amount-aware route floor with current pool funding guards (46787 ms)
+  ✓ refunds fresh T3 after a real second-hop notification is delayed beyond its deadline: default (28337 ms)
+  ✓ refunds fresh T3 after a real second-hop notification is delayed beyond its deadline: x6 (32188 ms)
+  ✓ bounds coordinator execution with its complete seven-cell inner request and pending probe false (34252 ms)
+  ✓ bounds coordinator execution with its complete seven-cell inner request and pending probe true (35427 ms)
 
 Test Suites: 1 passed, 1 total
 Tests:       8 passed, 8 total
 Snapshots:   0 total
-Time:        28.563 s
+Time:        302.101 s
 Ran all test suites within paths "tests/dex/FreshT3Route.spec.ts".

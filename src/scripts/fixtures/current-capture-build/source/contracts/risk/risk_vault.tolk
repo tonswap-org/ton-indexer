@@ -3,6 +3,7 @@ tolk 1.5.0
 import "@gen/op/tep";
 import "@stdlib/gas-payments"
 import "../shared/governance/module_gate"
+import "../shared/platform_activity"
 import "../shared/jetton/jetton_slots"
 import "../shared/jetton/jetton_sweep"
 import "../shared/jetton/jetton_quotes"
@@ -55,6 +56,7 @@ struct RiskVaultStorage {
     buckets: map<uint16, Bucket>
     liabilities: map<uint256, Liability>
     liabilityCount: uint16
+    activity: RemainingBitsAndRefs
 }
 struct (0x5256424b) RvBucket {
     queryId: uint64
@@ -134,8 +136,24 @@ fun RiskVaultStorage.peer(self, a: address): bool {
     return false;
 }
 
+fun rv_direct_deposit_value(ledger: JettonLedger, slot: uint8, activity: slice): coins {
+    val handling = max(calculateGasFee(BASECHAIN, RV_DEPOSIT_GAS), ledger.refundFloor(slot, rv_refund(), RV_DEPOSIT_GAS));
+    return handling + (activity.isEmpty() ? (0 as coins) : activity_pool_cost());
+}
 fun rv_apply_credit(mutate st: RiskVaultStorage,mutate ledger: JettonLedger,c: JettonCredit,value: coins) {
     var id = c.payloadOk ? rv_deposit_bucket(c.payload) : -1;
+    var flushPayer: address? = null; var automatic = false;
+    if (id < 0 && c.payloadOk) {
+        var (bucketId, payer) = rv_marked_deposit(c.payload,0x52564344);
+        if (bucketId < 0) {
+            (bucketId,payer) = rv_marked_deposit(c.payload,0x50435245);
+            automatic = bucketId >= 0;
+        }
+        if (bucketId >= 0) {
+            val bound = st.buckets.get(bucketId as uint16);
+            if (bound.isFound && bound.loadValue().controller == c.from) { id = bucketId; flushPayer = payer; }
+        }
+    }
     var b = id >= 0 ? st.buckets.get(id as uint16) : st.buckets.get(0);
     if (!b.isFound) {
         var e = st.buckets.findFirst();
@@ -148,12 +166,19 @@ fun rv_apply_credit(mutate st: RiskVaultStorage,mutate ledger: JettonLedger,c: J
     if (b.isFound) {
         var bucket = b.loadValue();
         var totals = bucket.totals.load();
-        if (totals.locked <= JETTON_MAX_COINS - c.amount) {
+        // Unmarked controller/hook credits preserve their existing protocol handling.
+        // Only the authenticated controller may name the caller who financed a loss flush.
+        val fromProduct = c.from == bucket.controller || c.from == bucket.payoutHook;
+        val relay = fromProduct && (flushPayer == null || automatic) ? null : platform_activity_peer(st.activity);
+        val payer = flushPayer ?? c.from;
+        if (totals.locked <= JETTON_MAX_COINS - c.amount
+            && (relay == null || value >= rv_direct_deposit_value(ledger, c.slot, st.activity))) {
+            if (relay != null) { pool_send_activity(relay!, activity_refund(payer, relay!)); }
             totals.locked += c.amount;
             bucket.totals = totals.toCell();
             st.buckets.set(id as uint16, bucket);
             rv_log(1, id as uint16, 0, c.queryId, c.amount);
-            jetton_bounce_excess(c.from, c.queryId, value, 0);
+            jetton_bounce_excess(payer, c.queryId, value, 0);
             return;
         }
     }
@@ -458,9 +483,10 @@ get fun get_min_claim(slot: uint8): coins { return max(RiskVaultStorage.load().l
 get fun get_min_discover(): coins { return rv_min_value(RiskVaultStorage.load().ledger(), OP_DISCOVER_WALLETS); }
 get fun get_min_value(op: uint32): coins { return rv_min_value(RiskVaultStorage.load().ledger(), op); }
 get fun get_min_forward(op: uint32, slot: uint8): coins {
-    val ledger = RiskVaultStorage.load().ledger();
-    return max(calculateGasFee(BASECHAIN, RV_DEPOSIT_GAS), ledger.refundFloor(slot, rv_refund(), RV_DEPOSIT_GAS));
+    val st = RiskVaultStorage.load();
+    return rv_direct_deposit_value(st.ledger(), slot, st.activity);
 }
+get fun get_activity_relay(): address? { return platform_activity_peer(RiskVaultStorage.load().activity); }
 get fun get_buckets(): map<uint16, Bucket> { return RiskVaultStorage.load().buckets; }
 get fun bucket_state(id: uint16): (address, address, coins, coins, coins, coins, int) {
     val b = RiskVaultStorage.load().buckets.mustGet(id, ERR_RISK_BUCKET); val t = b.totals.load();
@@ -492,6 +518,6 @@ get fun get_min_recovery(certificate: cell): coins {
     return jetton_receipt_value(T3Receipt { key:evidence.key,payload:evidence.item.toCell() }.toCell());
 }
 get fun get_min_recovery_claim(receipt: Cell<T3Receipt>): coins {
-    val item = JettonRecoveryItem.fromCell(receipt.load().payload); val ledger = RiskVaultStorage.load().ledger();
-    return calculateGasFee(0,JETTON_RECEIPT_GAS) + (item.incoming ? ledger.refundFloor(item.slot,rv_refund(),RV_DEPOSIT_GAS) : jetton_recovery_rent());
+    val item = JettonRecoveryItem.fromCell(receipt.load().payload); val st = RiskVaultStorage.load();
+    return calculateGasFee(0,JETTON_RECEIPT_GAS) + (item.incoming ? rv_direct_deposit_value(st.ledger(), item.slot, st.activity) : jetton_recovery_rent());
 }

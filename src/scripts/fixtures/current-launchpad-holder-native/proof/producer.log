@@ -1,9 +1,15 @@
 
- RUN  v4.1.11 /Users/mtakemiya/dev/tonswap/.work/fresh-consumer-20261014/tonswap_web
+ RUN  v5.0.5 /Users/takemiyamakoto/.tonswap/ws/prod-20261206/corpora/tonswap_web
 
+ ✓ tests/wire/launchpadHolderProof.native.test.ts (4 tests) 64244ms
+   ✓ native Launchpad holder proof sessions on unchanged originals (4)
+     ✓ verifies both source and target, funds certificate and consumes receipt (0) 15480ms
+     ✓ verifies both source and target, funds certificate and consumes receipt (1) 15429ms
+     ✓ verifies both source and target, funds certificate and consumes receipt (2) 16188ms
+     ✓ verifies both source and target, funds certificate and consumes receipt (3) 17143ms
 
  Test Files  1 passed (1)
       Tests  4 passed (4)
-   Start at  14:56:17
-   Duration  19.25s (transform 445ms, setup 57ms, import 621ms, tests 18.46s, environment 0ms)
+   Start at  17:25:16
+   Duration  69.17s (tests 94%, transform 5%, import 1%)
 
