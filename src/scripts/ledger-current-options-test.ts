@@ -50,7 +50,7 @@ async function main() {
         assert(op, `${f.file}: original owner request must be independently discovered`);
         const e = op.economics;
         const name = f.originalFile.replace(/-(default|x6)\.json$/, '');
-        const outcomes: Record<string, string> = { buy: 'accepted', 'real-pool-buy': 'accepted', fund: 'delivered', withdraw: 'delivered', owed: 'delivered', payout: 'delivered', 'zero-payout': 'delivered', 'exercise-refused': 'rejected', refund: 'refunded', 'retry-before-mark': 'accepted', 'retry-marked': 'accepted', retry: 'delivered' };
+        const outcomes: Record<string, string> = { buy: 'accepted', 'real-pool-buy': 'accepted', fund: 'delivered', withdraw: 'delivered', owed: 'delivered', payout: 'delivered', 'zero-payout': 'delivered', 'exercise-refused': 'rejected', refund: 'refunded', 'refund-closed': 'refunded', 'retry-before-mark': 'accepted', 'retry-marked': 'accepted', retry: 'delivered' };
         const expected = outcomes[name];
         assert(expected);
         assert.equal(e.outcome, expected, f.file);
@@ -69,6 +69,14 @@ async function main() {
         if (name === 'refund') {
             assert.equal(e.paidInRaw, '39999999');
             assert.equal(e.paidOutRaw, '39999999');
+            assert.equal(e.rightAcquiredRaw, '0');
+            assert.equal(e.cash.length, 2);
+        }
+        if (name === 'refund-closed') {
+            // A buy sent at the buy cutoff: the vault sends the same T3 straight back and opens no intent.
+            assert.equal(e.paidInRaw, '40000000');
+            assert.equal(e.paidOutRaw, '40000000');
+            assert.equal(e.pendingOutRaw, '0');
             assert.equal(e.rightAcquiredRaw, '0');
             assert.equal(e.cash.length, 2);
         }
@@ -118,7 +126,8 @@ async function main() {
         assert(!foreign.some(o => o.request.bodyHash === c.request.bodyHash));
         checks++;
     }
-    for (const sample of [paid, refund, retry, cases.get('owed-default.json')!]) {
+    const closed = [...cases.keys()].filter(name => name.startsWith('refund-closed-'));
+    for (const sample of [paid, refund, retry, cases.get('owed-default.json')!, ...closed.map(name => cases.get(name)!)]) {
         const c = sample.capture, credit = sample.operation.economics.cash.find((x: any) => x.direction === 'in').creditTransaction;
         const missing = select(c, c.completeTransactions.filter((t: OrderTransactionEvidence) => verifyOrderTransaction(t).hash !== credit));
         assert(missing);
@@ -134,7 +143,7 @@ async function main() {
     corrupt[0].afterShardAccountBoc = corrupt[1].afterShardAccountBoc;
     assert.throws(() => decodeCurrentOptionsOperations(c.request.owner, c.binding, corrupt));
     checks++;
-    for (const name of ['buy-default.json', 'fund-default.json', 'refund-default.json', 'payout-default.json', 'zero-payout-default.json', 'exercise-refused-default.json', 'retry-before-mark-default.json', 'retry-default.json']) {
+    for (const name of ['buy-default.json', 'fund-default.json', 'refund-default.json', 'payout-default.json', 'zero-payout-default.json', 'exercise-refused-default.json', 'retry-before-mark-default.json', 'retry-default.json', ...closed]) {
         const sample = cases.get(name)!, input = currentOptionsProjectionFixture(sample.capture), projected = await projectOwnerLedger(input);
         const event = projected.events.find(e => e.settlement?.currentOptions?.requestBodyHash === sample.capture.request.bodyHash && e.settlement?.currentOptions?.dispatch.hash === sample.capture.request.dispatch.hash);
         assert(event, `${name}: ordinary ledger must retain the inferred current operation`);
@@ -172,6 +181,6 @@ async function main() {
     const noArchive = await projectOwnerLedger({ ...graphInput, stateAt: async () => null });
     assert(!noArchive.events.some(e => e.settlement?.protocol === 'options' && e.settlement?.status === 'confirmed'));
     checks++;
-    console.log(`Current Options: ${checks} native original/source/owner inference/economic and refusal checks passed across 24 default/x6 captures; sandbox head and release mocks remain explicit.`);
+    console.log(`Current Options: ${checks} native original/source/owner inference/economic and refusal checks passed across ${index.files.length} default/x6 captures; sandbox head and release mocks remain explicit.`);
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });
