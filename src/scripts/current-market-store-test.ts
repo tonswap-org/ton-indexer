@@ -68,7 +68,7 @@ export async function runCurrentMarketStoreSuite(pool:LedgerSqlPool,label:string
   await assert.rejects(()=>store.candidatesPage(network,address,{generation:first.generation}),/admitted schema/);
   await assert.rejects(()=>store.publish(changed(p,'refuse-namespace-migration'),first.generation),/admitted schema/,'locked prior head prevents migration into a current namespace');
   await pool.query('UPDATE market_generations SET metadata=$2::jsonb WHERE generation=$1',[first.generation,JSON.stringify(admittedMetadata)]);
-  await assert.rejects(()=>new PostgresMarketStore(pool,'dlmm-market-ledger-v1').page(network,address),/admitted schema/,'explicit historical store also cannot reinterpret a current namespace');
+  assert.throws(()=>new PostgresMarketStore(pool,'dlmm-market-ledger-v1' as never),/admitted schema/,'a v1 store cannot be constructed, so it cannot reinterpret a current namespace');
   const firstPage=await store.page(network,address,{limit:1});assert(firstPage.nextCursor);assert.equal(firstPage.coverage!.schema,'dlmm-market-ledger-v2');assert.deepEqual(firstPage.coverage!.candidateCounts,{settled:3,refunded:0,unresolved:0});
   const q=changed(p,'new-original-check'),second=await store.publish(q,first.generation);
   const all=[...firstPage.observations];let cursor:string|null=firstPage.nextCursor;
