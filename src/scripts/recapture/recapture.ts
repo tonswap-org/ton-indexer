@@ -36,7 +36,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { packArchiveCorpus } from './packArchive';
 import { packOptions, packPerps, packWalletTransfer } from './packCaptureProducer';
 import { packCurrentT3 } from './packCurrentT3';
-import { packMarketOriginals, packOrderOriginals, packPoolOperations, packPoolRecoveryOriginals, packSpotOriginals } from './packDlmm';
+import { packMarketOriginals, packOrderOriginals, packPoolHistoryOriginals, packPoolOperations, packPoolRecoveryOriginals, packSpotOriginals } from './packDlmm';
 import { packLaunchpadHolder, packLaunchpadLp, packLaunchpadNative, packLaunchpadOriginals } from './packLaunchpad';
 import { packOrderExpired } from './packOrderExpired';
 import { packOrderRecovery } from './packOrderRecovery';
@@ -274,6 +274,7 @@ function pack(manifestSha256: string, contractsCommit: string, webCommit: string
   packOrderOriginals(runs('order'), join(dlmm, 'order-originals.json.gz'));
   packMarketOriginals(runs('market'), runs('market'), join(dlmm, 'market-originals.json.gz'));
   packPoolRecoveryOriginals(runs('liquidity'), join(dlmm, 'pool-recovery-originals.json.gz'));
+  packPoolHistoryOriginals(runs('liquidity'), join(dlmm, 'pool-history-originals.json.gz'));
   const poolOps = packPoolOperations([join(root, 'collectors/pool-collector.json')], join(dlmm, 'pool-operations.json.gz'));
   repin('ledger-current-dlmm-test.ts', /fixtures\/current-dlmm-native\/pool-operations\.json\.gz'\)\)\)\.digest\('hex'\),'[0-9a-f]{64}'/,
     `fixtures/current-dlmm-native/pool-operations.json.gz'))).digest('hex'),'${poolOps}'`);
@@ -326,7 +327,7 @@ function readRunOutputs(run: string) { return JSON.parse(readFileSync(join(run, 
 const CONSUMERS = [
   'release-manifest-test.ts', 'current-release-contract-test.ts', 'current-capture-build-test.ts', 'runtime-manifest-test.ts', 'runtime-t3-binding-test.ts',
   'ledger-current-dlmm-swap-test.ts', 'ledger-current-dlmm-market-test.ts', 'current-market-store-test.ts', 'current-market-service-test.ts',
-  'ledger-current-dlmm-test.ts', 'ledger-current-dlmm-projection-test.ts', 'ledger-current-dlmm-order-test.ts', 'ledger-current-dlmm-order-projection-test.ts',
+  'ledger-current-dlmm-test.ts', 'ledger-current-dlmm-projection-test.ts', 'ledger-current-dlmm-history-test.ts', 'ledger-current-dlmm-order-test.ts', 'ledger-current-dlmm-order-projection-test.ts',
   'ledger-current-dlmm-order-discovery-test.ts', 'ledger-current-dlmm-order-absence-test.ts', 'ledger-current-dlmm-order-recovery-test.ts',
   'ledger-current-dlmm-order-recovery-discovery-test.ts', 'ledger-current-dlmm-order-delayed-init-test.ts', 'current-order-expired-evidence-test.ts',
   'current-spot-route-evidence-test.ts', 'current-t3-basket-evidence-test.ts', 'current-t3-operation-request-test.ts',

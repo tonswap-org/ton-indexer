@@ -54,6 +54,23 @@ export function packPoolRecoveryOriginals(run: string, output: string) {
     scope: 'Unchanged original native capture fields; synthetic consensus adapter, production Hub/wallet bytecode. Full original setup boundaries retained.', cases: pooled, strings });
 }
 
+/** The plain withdrawal and both refused adds whose full original histories pool-history-originals.json.gz keeps. */
+export const POOL_HISTORY_CASES = ['remove-default.json', 'add-refused-0-default.json', 'add-refused-1-default.json'];
+
+/**
+ * pool-history-originals.json.gz: the complete original native histories (owner, wallets, pool, Hub and setup) of a
+ * plain withdrawal and of a refused add on each side; pool-operations keeps only each operation's own evidence.
+ */
+export function packPoolHistoryOriginals(run: string, output: string) {
+  const r = runReceipt(run), rows = readCaptures(capturesOf(run), f => POOL_HISTORY_CASES.includes(f));
+  assert.deepEqual(rows.map(x => x.file).sort(), [...POOL_HISTORY_CASES].sort(), 'the plain withdrawal and both refused adds');
+  const { strings, pooled } = poolStrings(rows.map(x => ({ file: x.file, sourceSha256: x.sha256, sourcePath: x.path, ...x.capture })), 100);
+  return writeGzipJson(output, { schema: 'tonswap-current-dlmm-history-originals-pooled-v1', sourceReceiptSha256: r.sourceReceiptSha256,
+    sourceLockSha256: r.sourceLockSha256,
+    scope: 'Unchanged original native capture fields with complete setup and operation histories; synthetic consensus adapter, production Hub/wallet bytecode.',
+    cases: pooled, strings });
+}
+
 /** pool-operations.json.gz: the 28 pool cases of the collector (current-pool-operation-evidence-test.ts <captures> <output>). */
 export function packPoolOperations(collectors: string[], output: string) {
   const cases: any[] = [], sources: any[] = [];

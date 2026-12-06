@@ -22,6 +22,13 @@ export function currentDlmmRecoveryOriginals(){
  const expand=(v:any):any=>v&&typeof v==='object'?Array.isArray(v)?v.map(expand):Object.keys(v).length===1&&'originalString'in v?d.strings[v.originalString]:Object.fromEntries(Object.entries(v).map(([k,v])=>[k,expand(v)])):v;
  return expand(d.cases) as any[];
 }
+/** Complete original histories of the plain withdrawal (remove-default) and both refused adds (add-refused-0/1-default). */
+export function currentDlmmHistoryOriginals(){
+ const d=JSON.parse(gunzipSync(readFileSync(join(__dirname,'../fixtures/current-dlmm-native/pool-history-originals.json.gz'))).toString());
+ if(d.schema!=='tonswap-current-dlmm-history-originals-pooled-v1')throw Error('Current DLMM history fixture schema');
+ const expand=(v:any):any=>v&&typeof v==='object'?Array.isArray(v)?v.map(expand):Object.keys(v).length===1&&'originalString'in v?d.strings[v.originalString]:Object.fromEntries(Object.entries(v).map(([k,v])=>[k,expand(v)])):v;
+ return expand(d.cases) as any[];
+}
 export function currentDlmmSpotOriginals(){
  const d=JSON.parse(gunzipSync(readFileSync(join(__dirname,'../fixtures/current-dlmm-native/spot-originals.json.gz'))).toString());
  if(d.schema!=='tonswap-current-dlmm-spot-originals-pooled-v1')throw Error('Current DLMM Spot fixture schema');
