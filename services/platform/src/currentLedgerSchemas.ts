@@ -71,6 +71,8 @@ export const currentLaunchpadSchema = z.object({
   feeAllocatedRaw: uint, lpFundingAllocatedRaw: uint, creatorProceedsAllocatedRaw: uint,
   recoveredAccountingRaw: uint, owedRetiredRaw: uint, recoveryBeneficiary: address.nullable(),
   lpShares: z.array(shares.extend({ owner: address, pool: address }).strict()).max(1000),
+  lpSeed: z.object({ beneficiary: address, unlockAt: z.number().int().nonnegative(), side: z.union([z.literal(0), z.literal(1)]),
+    amountRaw: uint, reserveBeforeRaw: uint, reserveAfterDispatchRaw: uint }).strict().optional(),
   paidIn: tokenAmounts, paidOut: tokenAmounts, pendingOut: tokenAmounts,
   cash: z.array(z.object({ root: address, from: address, to: address, amountRaw: uint,
     debitTransaction: hash, creditTransaction: hash, sourceWallet: address, targetWallet: address }).strict()).max(1000),
