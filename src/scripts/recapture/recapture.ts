@@ -342,6 +342,11 @@ const CONSUMERS = [
   'current-perps-native-evidence-test.ts', 'current-wallet-transfer-evidence-test.ts', 'current-pool-tracker-test.ts', 'history-integrity-test.ts',
   'current-protocol-events-test.ts', 'current-protocol-native-test.ts', 'governance-pagination-test.ts', 'contract-layouts-native-test.ts',
 ];
+/** Consumers that replay the run's own raw captures (the packed corpus keeps them compressed) take their directory. */
+const CONSUMER_ARGS: Record<string, () => string[]> = {
+  'current-options-operation-evidence-test.ts': () => [join(runs('options'), 'captures')],
+  'current-perps-native-evidence-test.ts': () => [join(runs('perps'), 'captures')],
+};
 const PLATFORM = ['test/currentLedgerNative.test.ts', 'test/dexPrices.native.test.ts'];
 /** Every web unit test that reads a web corpus this run rewrites. */
 const WEB = ['currentOrderExpiredRecovery', 'currentOrderHistory', 'currentT3BasketEvidence', 'currentT3BasketPreparation', 'currentT3BasketStore',
@@ -356,7 +361,7 @@ async function consumers() {
     const log = join(root, 'tests', `${basename(name)}.log`), code = await run(command, cwd, log);
     lines.push(`${code === 0 ? 'PASS' : `FAIL(${code})`} ${name}`); say(`${code === 0 ? 'PASS' : 'FAIL'} ${name}`);
   };
-  const queue = [...CONSUMERS.filter(t => existsSync(join(SCRIPTS, t))).map(t => () => one(t, tsx(t), INDEXER)),
+  const queue = [...CONSUMERS.filter(t => existsSync(join(SCRIPTS, t))).map(t => () => one(t, tsx(t, ...(CONSUMER_ARGS[t]?.() ?? [])), INDEXER)),
     ...PLATFORM.map(t => () => one(`platform/${t}`, [join(INDEXER, 'services/platform/node_modules/.bin/vitest'), 'run', t], join(INDEXER, 'services/platform'))),
     ...WEB.map(t => () => one(`web/${t}`, ['node', 'node_modules/vitest/vitest.mjs', 'run', t, '--maxWorkers=1'], web))];
   await Promise.all(Array.from({ length: jobs }, async () => { for (let next = queue.shift(); next; next = queue.shift()) await next(); }));
