@@ -36,7 +36,7 @@ function depositFixture(mint = true) {
   }
   add(owner, undefined, [request]); add(wallet, request, [internal]); add(vault, internal, [notification]); add(hub, notification, []);
   const input: ProjectionInput = { network: 'testnet', owner, chains, wallets: new Map([[wallet, asset(wallet, owner, reserve)], [vault, asset(vault, hub, reserve)], [t3Wallet, asset(t3Wallet, owner, root)]]),
-    pools: new Map(), opcodes: loadOpcodes(), stateAt: async () => null,
+    opcodes: loadOpcodes(), stateAt: async () => null,
     t3Hubs: undefined };
 
   return { input, owner, hub, root, t3Wallet, vault };

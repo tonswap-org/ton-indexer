@@ -247,7 +247,7 @@ async function main() {
     // Public identity captured from this immutable archive before retiring its decoder.
     const root = '0:0158b4cf7b5ec1669943ab79d3e521b396883cede549fe1789a7716eb47ad06b';
     const asset = (wallet: string, owner: string) => ({ kind: 'jetton' as const, id: `localnet:jetton:${root}`, master: root, wallet, owner, decimals: 9 });
-    const projection: ProjectionInput = { network: 'localnet', owner, chains, opcodes: loadOpcodes(), pools: new Map(),
+    const projection: ProjectionInput = { network: 'localnet', owner, chains, opcodes: loadOpcodes(),
       wallets: new Map([[ownerWallet, asset(ownerWallet, owner)], [engineWallet, asset(engineWallet, engine)]]),
       stateAt: async (a, lt, hash) => {
         const state = snapshots.get(lt);

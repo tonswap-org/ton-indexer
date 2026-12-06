@@ -38,7 +38,7 @@ function adapt(evidence: OrderTransactionEvidence[], owner: string, role: Curren
   const base = runtimeManifestFixture(), release = runtimeManifestFixture({ network: 'ton:localnet', globalId: -3,
     ...(role === 'DlmmPool' ? { templates: { ...base.templates, DlmmPool: codeHash }, spotMarkets: [{ ...base.spotMarkets[0], pool: account }] }
       : { contracts: { ...base.contracts, [role]: { address: account, codeHash } } }) });
-  const input: ProjectionInput = { network: 'localnet', owner, chains, wallets: new Map(), pools: new Map(), opcodes: loadOpcodes(),
+  const input: ProjectionInput = { network: 'localnet', owner, chains, wallets: new Map(), opcodes: loadOpcodes(),
     currentProtocolRelease: release, stateAt: async (a,l,h) => states.get(key(a,l,h)) ?? null };
   return { input, nodes };
 }
