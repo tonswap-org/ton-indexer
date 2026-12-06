@@ -6,11 +6,12 @@
  * 1. Capture build: current-capture-build-producer.ts builds every target in the contracts checkout and retains the
  *    build; it replaces fixtures/current-capture-build, and the manifest digest is re-pinned in every loader.
  * 2. Producers: every web and contracts capture suite runs once against that build through producer-runner.py (or the
- *    contracts' own `npm run capture`, in two chains: the protocol producers; governance, `hub` and `t3Recovery`), with
- *    the indexer collectors the holder, pool, Launchpad wallet-claim, TWAP and T3 wallet-claim corpora need in between;
- *    a suite that fails runs again from a clean directory. contract-layouts-native-test.ts --refresh rewrites the
- *    storage cells the contracts' own code writes. The contracts checkout must contain the `t3Recovery` producer
- *    (tests/system/T3RecoveryCapture.spec.ts).
+ *    contracts' own `npm run capture`, in two chains: the protocol producers; governance, `hub`, `t3Recovery` and
+ *    `routeRefund`), with the indexer collectors the holder, pool, Launchpad wallet-claim, TWAP and T3 wallet-claim
+ *    corpora need in between; a suite that fails runs again from a clean directory. contract-layouts-native-test.ts
+ *    --refresh rewrites the storage cells the contracts' own code writes. The contracts checkout must contain the
+ *    `t3Recovery` producer (tests/system/T3RecoveryCapture.spec.ts) and the `routeRefund` producer
+ *    (tests/dex/RouteRefundCapture.spec.ts).
  * 3. Localnet manifest: the owed producer's in-process sandbox release (deployment-default/manifest.json) becomes
  *    fixtures/runtimeManifest.ts nativeLocalnetManifestText.
  * 4. Packers rewrite each committed corpus from its run and re-pin the loaders (digests, test and case counts); packWeb.ts
@@ -41,7 +42,7 @@ import { packLaunchpadHolder, packLaunchpadLp, packLaunchpadNative, packLaunchpa
 import { packOrderExpired } from './packOrderExpired';
 import { packOrderRecovery } from './packOrderRecovery';
 import { packPoolFactory } from './packPoolFactory';
-import { packGovernance, packProtocol } from './packProtocol';
+import { packGovernance, packProtocol, packRouteRefund } from './packProtocol';
 import { T3_RECOVERY_STAGES, TWAP_CLAIMS, TWAP_FAMILIES, packWeb, t3RecoveryStageLt } from './packWeb';
 import { SCRIPTS, repin, repinArchiveLoader, repinCount, repinDigest, repinLiteral, repinTests } from './pins';
 import { sha256 } from './pool';
@@ -131,6 +132,9 @@ const PROTOCOL = ['claims', 'remint', 'route', 'gasVault', 'owed'], GOVERNANCE =
 /** The contracts' T3 capture producers, kept in current-t3: the release smoke's T3Hub boundaries (`hub`, also reduced
  * into the web's fresh-t3/captured-hub.json) and the T3 recovery flows. */
 const T3 = ['hub', 't3Recovery'];
+/** The contracts' coordinator-level route refund producer (SwapCoordinator refusing a route's second hop on deadline,
+ * value and address), kept in current-route-refund. */
+const ROUTE_REFUND = 'routeRefund';
 
 const ATTEMPTS = Math.max(1, Number(process.env.RECAPTURE_ATTEMPTS ?? 2)), RESUME = process.env.RECAPTURE_RESUME === '1';
 /** RECAPTURE_TIMEOUT_SCALE: every capture suite's own time limits are multiplied by it, and each producer records it. */
@@ -319,6 +323,7 @@ function pack(manifestSha256: string, contractsCommit: string, webCommit: string
   results.protocol = packProtocol(join(root, 'contracts'), f('current-protocol'), f('current-capture-build'), manifestSha256, PROTOCOL);
   results.governance = packGovernance(join(root, 'contracts'), join(root, 'probe'), f('current-governance'), f('current-capture-build'), manifestSha256);
   results['current-t3'] = packCurrentT3(join(root, 'contracts'), f('current-t3'), f('current-capture-build'), manifestSha256);
+  results['route-refund'] = packRouteRefund(join(root, 'contracts'), f('current-route-refund'), f('current-capture-build'), manifestSha256);
   writeFileSync(join(root, 'packed.json'), JSON.stringify(results, null, 2) + '\n');
 }
 function readRunOutputs(run: string) { return JSON.parse(readFileSync(join(run, 'completion.json'), 'utf8')).outputs.length; }
@@ -342,6 +347,7 @@ const CONSUMERS = [
   'current-options-operation-evidence-test.ts', 'ledger-current-options-test.ts', 'ledger-current-perps-test.ts', 'ledger-current-perps-range-test.ts',
   'current-perps-native-evidence-test.ts', 'current-wallet-transfer-evidence-test.ts', 'current-pool-tracker-test.ts', 'history-integrity-test.ts',
   'current-protocol-events-test.ts', 'current-protocol-native-test.ts', 'governance-pagination-test.ts', 'contract-layouts-native-test.ts',
+  'current-route-refund-capture-test.ts',
 ];
 /** Consumers that replay the run's own raw captures (the packed corpus keeps them compressed) take their directory. */
 const CONSUMER_ARGS: Record<string, () => string[]> = {
@@ -387,7 +393,7 @@ async function main() {
       // The contracts captures are long single-threaded Jest suites: two chains, each holding one slot for its captures
       // in turn, listed first so they take their slots before the web producers (slots go to tasks in this order).
       'contracts-protocol': { work: async () => { for (const n of PROTOCOL) await contractsCapture(n); } },
-      'contracts-governance-t3': { work: async () => { for (const n of [GOVERNANCE, ...T3]) await contractsCapture(n); } },
+      'contracts-governance-t3': { work: async () => { for (const n of [GOVERNANCE, ...T3, ROUTE_REFUND]) await contractsCapture(n); } },
       ...Object.fromEntries(Object.keys(SPECS).filter(n => !['holder-proof'].includes(n)).map(n => [n, { work: () => producer(n) }])),
       'pool-collector': { after: ['liquidity'], work: () => collector('pool operation collector', join(root, 'collectors/pool-collector.json'),
         tsx('current-pool-operation-evidence-test.ts', join(runs('liquidity'), 'captures'), join(root, 'collectors/pool-collector.json'), '^(add|farm|remove|public-outside)-')) },

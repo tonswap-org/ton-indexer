@@ -94,3 +94,21 @@ export function packGovernance(runs: string, probe: string, fixture: string, bui
     `{'native-getters.ts.txt': '${probes['native-getters.ts.txt']}', 'native-getters.json': '${probes['native-getters.json']}', 'native-getters.log': '${probes['native-getters.log']}'}`);
   return { tests: meta.tests, receiptSha256: meta.receiptSha256, probeRows: probeResult.rows.length, files: readdirSync(join(fixture, 'producer')).length };
 }
+
+/**
+ * current-route-refund: the contracts' routeRefund producer (tests/dex/RouteRefundCapture.spec.ts: SwapCoordinator
+ * refusing a real route's second hop on deadline, value and address) and its source closure.
+ */
+export function packRouteRefund(runs: string, fixture: string, build: string, manifestSha256: string) {
+  resetFixture(fixture);
+  const c = readCapture(runs, 'routeRefund');
+  cpSync(c.directory, join(fixture, 'producer'), { recursive: true }); writeFileSync(join(fixture, 'producer.log'), c.log);
+  writeSourceClosure(build, join(fixture, 'source-closure'), c.targets);
+  const meta = { suite: c.receipt.suite, tests: c.receipt.tests, receiptSha256: c.receiptSha256, bindingSha256: c.bindingSha256 };
+  verify(fixture, join(fixture, 'source-closure'), manifestSha256, 'routeRefund', meta, 'producer', 'producer.log');
+  const loader = 'support/currentRouteRefundFixture.ts';
+  repin(loader, /tests: \d+,/, `tests: ${meta.tests},`);
+  repin(loader, /receiptSha256: '[0-9a-f]{64}',/, `receiptSha256: '${meta.receiptSha256}',`);
+  repin(loader, /bindingSha256: '[0-9a-f]{64}' \}\);/, `bindingSha256: '${meta.bindingSha256}' });`);
+  return { tests: meta.tests, receiptSha256: meta.receiptSha256, cases: readdirSync(join(fixture, 'producer')).filter(f => /^case-\d+\.json$/.test(f)).length };
+}
