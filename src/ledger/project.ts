@@ -424,13 +424,27 @@ export async function projectOwnerLedger(
             (_, index) => receiptFor(sender, index)?.id === n.id,
           ),
       );
-      if (!replacements && !emittedByCoveredWallet)
-        n.event.movements.push(
-          ...(pendingTokenEvidence.get(n.id) ?? []).map((m) => ({
-            ...m,
-            evidence: { ...m.evidence, transactions: [ref(n)] as [LedgerEvidenceRef] },
-          })),
-        );
+      if (!replacements && !emittedByCoveredWallet) {
+        const physical = ref(n);
+        for (const pending of pendingTokenEvidence.get(n.id) ?? []) {
+          // A product can prove the wallet credit even when the generic pass
+          // could not resolve the counterparty. Keep the proved movement once.
+          const replaced = pending.direction === "in" && pending.asset.kind === "jetton" &&
+            pending.asset.wallet === n.account && pending.evidence.kind === "jetton_internal_transfer" &&
+            n.event.movements.some((movement) =>
+              movement.direction === "in" && movement.asset.kind === "jetton" &&
+              movement.asset.wallet === pending.asset.wallet && movement.asset.master === pending.asset.master &&
+              movement.amountRaw === pending.amountRaw && (!pending.source || pending.source === movement.source) &&
+              (pending.destination === n.account || pending.destination === movement.destination) &&
+              (movement.evidence.kind === "jetton_internal_transfer" || movement.evidence.kind === "jetton_transfer") &&
+              movement.evidence.transactions?.some((r) => r.account === physical.account && r.lt === physical.lt && r.hash === physical.hash),
+            );
+          if (!replaced) n.event.movements.push({
+            ...pending,
+            evidence: { ...pending.evidence, transactions: [physical] as [LedgerEvidenceRef] },
+          });
+        }
+      }
     }
   const protocolObservations = await projectCurrentProtocolObservations(input, nodes);
   const grouped = new Map<string, Node[]>();
