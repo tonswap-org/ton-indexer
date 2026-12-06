@@ -44,7 +44,7 @@ export function createLedgerRuntime(deps: RuntimeDeps, options: {
       const t3RedemptionBinding = await deriveT3RedemptionBinding(manifest.runtime, source);
       if (stopped) return;
       ledger = new LedgerService(config.network, store, source, opcodes, logger, config.ledgerWorkers, {
-        readStore, metrics: deps.metrics, router: registry.DexRouter, dependencyPools: manifest.runtime.spotMarkets.map(market => market.pool),
+        readStore, metrics: deps.metrics, dependencyPools: manifest.runtime.spotMarkets.map(market => market.pool),
         tokens: bindings.jettonRoots,
         jettonRoots: bindings.jettonRoots.map(root => root.master),
         optionFactory: registry.OptionFactory, optionVault: registry.OptionVault,

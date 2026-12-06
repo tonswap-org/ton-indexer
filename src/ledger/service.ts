@@ -72,7 +72,6 @@ export class LedgerService {
       maxWatchedAccounts?: number;
       maxPagesPerSync?: number;
       maxRelatedAccounts?: number;
-      router?: string;
       dependencyPools?: string[];
       readStore?: PostgresLedgerStore;
       metrics?: RuntimeMetrics;
@@ -138,7 +137,7 @@ export class LedgerService {
     void this.ranges.start(() => this.logger.warn('perps range resume unavailable'))
       .catch(() => this.logger.warn('perps range resume unavailable'));
     const singletons = [this.options.t3Hub, this.options.t3Root, this.options.perpsEngine, this.options.optionFactory,
-      this.options.optionVault, this.options.router, ...(this.options.dependencyPools ?? [])];
+      this.options.optionVault, ...(this.options.dependencyPools ?? [])];
     for (const account of new Set(singletons.filter((value): value is string => Boolean(value))))
       this.enqueue(`dependency:${canonicalLedgerAddress(account)}`, 'background');
     const sweep = () => {
