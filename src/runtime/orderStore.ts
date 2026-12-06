@@ -12,6 +12,8 @@ function storedBoundary(row: { evidence: unknown; containing_seqno: unknown }, a
   return { evidence, seqno };
 }
 
+/** Snapshots older than this, other than the published one, are deleted at the next publication. */
+export const ORDER_SNAPSHOT_RETENTION_SECONDS = 120;
 export interface OrderStore {
   evidence(account: string, lt: string, hash: string): Promise<OrderTransactionEvidence | null>;
   retain(evidence: OrderTransactionEvidence, seqno: number): Promise<void>;
@@ -129,6 +131,10 @@ export class PostgresOrderStore implements OrderStore, ArchiveCheckpointStore {
         || (snapshot.asOf.masterchainSeqno === current.asOf.masterchainSeqno && !current.coverage.complete && snapshot.coverage.complete);
       if (advance) await client.query(`INSERT INTO current_order_publication(manifest_hash,snapshot_id) VALUES($1,$2)
         ON CONFLICT(manifest_hash) DO UPDATE SET snapshot_id=EXCLUDED.snapshot_id`, [this.release.manifestHash, snapshot.snapshotId]);
+      // A cursor reads only a snapshot at most 30 s old; one published every cycle would otherwise be kept for ever.
+      await client.query(`DELETE FROM current_order_snapshots s WHERE s.manifest_hash=$1 AND s.unix_time<$2 AND NOT EXISTS
+        (SELECT 1 FROM current_order_publication p WHERE p.manifest_hash=s.manifest_hash AND p.snapshot_id=s.snapshot_id)`,
+        [this.release.manifestHash, Math.floor(now / 1000) - ORDER_SNAPSHOT_RETENTION_SECONDS]);
       await client.query('COMMIT'); return advance;
     } catch (error) { await client.query('ROLLBACK'); throw error; }
     finally { client.release?.(); }

@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { bindOrderRelease, orderHash, orderJson } from '../orders/discovery';
 import type { OpenOrderItem, OpenOrderSnapshot } from '../orders/openOrders';
-import { PostgresOrderStore } from '../runtime/orderStore';
+import { ORDER_SNAPSHOT_RETENTION_SECONDS, PostgresOrderStore } from '../runtime/orderStore';
 import { OrderPageError, readOrderPage } from '../runtime/ordersRuntime';
 import type { LedgerSqlPool } from '../ledger/store';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
@@ -16,17 +16,17 @@ const runtime = runtimeManifestFixture(), release = bindOrderRelease(runtime);
 const now = 1_800_000_000_000, utime = now / 1000;
 const row = (nonce: number): OpenOrderItem => ({ address: `0:${nonce.toString(16).padStart(64, '0')}`, codeHash: release.orderCodeHash,
   factory: release.factory, owner: `0:${'1'.repeat(64)}`, nonce: String(nonce), termsHash: 'b'.repeat(64), terms: {},
-  creationLt: '100', creationTxHash: 'c'.repeat(64), creation: { factoryLt: '100', factoryHash: 'c'.repeat(64), messageHash: 'd'.repeat(64), childLt: '101', childHash: 'e'.repeat(64) },
+  creationLt: '100', creationTxHash: 'c'.repeat(64), creation: { factoryLt: '100', factoryHash: 'c'.repeat(64), messageHash: 'd'.repeat(64) },
   observed: { lastTxLt: '101', lastTxHash: 'e'.repeat(64) }, stage: 'ACTIVE', executedSlices: 0, execId: 0, lastExecutedAt: 0, attemptAt: 0,
   cancelRequested: false, refundSeen: false, refundKind: 0, refusal: 0, inputWallet: null, keeper: null, prevKeeper: null,
   soldInRaw: '0', inFlightRaw: '0', unexecutedInRaw: '1', cash: { output: 'unverified', inputRefund: 'unverified' } });
-const snapshot = (seqno: number, complete = false, blockRootHash = seqno.toString(16).padStart(64, '0')): OpenOrderSnapshot => {
-  const asOf = { masterchainSeqno: seqno, unixTime: utime, blockRootHash };
+const snapshot = (seqno: number, complete = false, blockRootHash = seqno.toString(16).padStart(64, '0'), unixTime = utime): OpenOrderSnapshot => {
+  const asOf = { masterchainSeqno: seqno, unixTime, blockRootHash };
   const content = { schema: 'tonswap-open-orders-v1' as const, releaseId: release.releaseId, manifestHash: release.manifestHash, asOf,
     coverage: { factoryAddress: release.factory, codeHash: release.factoryCodeHash, asOf, factoryHistoryHash: 'f'.repeat(64),
-      fromLt: '50', toLt: '100', toHash: 'c'.repeat(64), historyComplete: complete, boundaryComplete: true, complete,
+      fromLt: '50', toLt: '100', toHash: 'c'.repeat(64), complete,
       gaps: complete ? [] : [{ code: 'factory_history_incomplete', account: release.factory, lt: '49' }] },
-    orders: [row(1), row(2), row(3)], failedInitializations: [] };
+    orders: [row(1), row(2), row(3)] };
   return { ...content, snapshotId: orderHash(content) };
 };
 async function main() {
@@ -72,7 +72,14 @@ async function main() {
     const other = new PostgresOrderStore(pool, { ...release, manifestHash: '8'.repeat(64) });
     assert.equal(await other.current(), null); assert.equal(await other.snapshot(first.snapshotId), null);
     assert.equal(orderJson(await store.snapshot(first.snapshotId)), orderJson(first), 'retained snapshots are never rewritten');
-    console.log('Durable order snapshots, restart persistence, stable bounded cursors, release isolation and monotonic publication passed.');
+    // Snapshots no cursor can read any more are deleted at the next publication; the published one stays.
+    const later = now + (ORDER_SNAPSHOT_RETENTION_SECONDS + 10) * 1000, latest = snapshot(110, true, undefined, later / 1000);
+    assert.equal(await store.publish(latest, later), true);
+    assert.equal(await store.snapshot(first.snapshotId), null, 'an expired snapshot is deleted');
+    assert.equal((await store.current())!.snapshotId, latest.snapshotId);
+    assert.equal(await store.publish(snapshot(111, true, undefined, later / 1000), later + 1000), true);
+    assert.equal((await store.snapshot(latest.snapshotId))!.snapshotId, latest.snapshotId, 'a snapshot inside the cursor window is kept');
+    console.log('Durable order snapshots, restart persistence, stable bounded cursors, release isolation, monotonic publication and expiry passed.');
   } finally { await db.close(); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

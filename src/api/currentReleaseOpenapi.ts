@@ -194,7 +194,7 @@ export const currentReleaseSchemas = {
       gaps: { type: 'array', items: { type: 'object', required: ['code', 'account'], properties: { code: { type: 'string' }, account: address, lt: uint } } } } },
     orders: { type: 'array', maxItems: 100, items: { type: 'object', required: ['owner', 'nonce', 'address', 'creationLt', 'creationTxHash', 'stage'],
       properties: { owner: address, nonce: uint, address, creationLt: uint, creationTxHash: hash, stage: { enum: ['ACTIVE', 'EXECUTING'] } } } },
-    failedInitializations: { type: 'array', items: { type: 'object' } }, nextCursor: { type: ['string', 'null'], maxLength: 1024 } }),
+    nextCursor: { type: ['string', 'null'], maxLength: 1024 } }),
 };
 const error = (description: string) => ({ description, content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } });
 const response = (name: string, description: string) => ({ description,

@@ -37,20 +37,26 @@ current `ACTIVE` and `EXECUTING` orders. Omit the first cursor; `limit` is 1–1
 (default 50) and must remain unchanged across pages. A cursor retains its original
 head and rows, expires when that chain boundary becomes older than 30 seconds,
 and returns HTTP 409 if it is stale or mismatched. Missing fresh evidence returns
-503. `coverage.complete` requires genesis-linked factory history, authenticated
-current account boundaries and no discovery gaps; an incomplete page remains
-explicitly incomplete. An order state is neither a cash settlement nor keeper
-admission proof. Current capture coverage lacks factory genesis and live
-masterchain boundaries, and still needs INPUT_OWED/JCLR, expiry and cancellation
-during execution qualification.
+503. The list is a candidate list for the keeper, which checks every order against
+its own chain read before acting: completeness is the indexer's word (an omitted
+order is a liveness fault), ownership and state are not. `coverage.complete`
+requires the factory's history replayed without a gap from its first transaction
+(`fromLt`) to its current state (`toLt`), and every recorded order read at the head.
+An order state is neither a cash settlement nor keeper admission proof.
 
 The orders collector starts after the HTTP listener, reads through the configured
 liteserver source, and retains original verified transaction boundaries in the
 release-scoped PostgreSQL schema. Its separate pool has three connections and a
-five-second statement timeout. Collection is bounded to 64 new transaction
-boundaries, 10,000 history rows and 256 child accounts per cycle; unmet bounds
-produce coverage gaps. Immutable snapshots survive restarts, and late workers
-cannot replace a newer publication. No current account or getter result is cached.
+five-second statement timeout. The factory's replay is kept in memory between
+cycles, so a cycle replays only the factory's new transactions (at most 64 archive
+reads) and reads the current state of each order the replay still holds: open, or
+created and not yet initialized. A closed order, or a creation whose initialization
+was consumed without leaving an order, is dropped and never read again. A cycle reads
+at most 10,000 orders; more is a coverage gap. After a restart the first cycles walk
+the factory's history back to its first transaction from retained rows. Snapshots
+survive restarts, late workers cannot replace a newer publication, and snapshots
+more than 120 seconds old (other than the published one) are deleted at the next
+publication. No current account or getter result is cached.
 Use `INDEXER_DATABASE_URL` and the ordinary `npm run build`; the canonical database
 catalog includes the orders tables. This adds no readiness success keys and does
 not bypass current native execution qualification, canonical storage or live-identity checks.

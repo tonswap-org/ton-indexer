@@ -1,99 +1,141 @@
-import { Cell, loadMessage } from '@ton/core';
-import { ChainReadError, type ChainHead, type ChainSource } from '../data/dataSource';
+import { createHash } from 'node:crypto';
+import type { AccountStateResponse, ChainHead, ChainSource, RawTransaction } from '../data/dataSource';
+import { ChainReadError } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
-import { findTransactionState } from '../ledger/archive';
-import { orderHash, type OrderGap, type OrderRelease } from '../orders/discovery';
-import { orderCell, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
-import { buildOpenOrderSnapshot, type CurrentOrderAccount, type OpenOrderSnapshot, type OrderHead } from '../orders/openOrders';
-import type { OrderStore } from './orderStore';
+import { canonicalLedgerHash } from '../ledger/normalize';
+import type { ProjectionInput } from '../ledger/project';
+import { factoryOrderCreation, type OrderCreation, type OrderGap, type OrderRelease } from '../orders/discovery';
+import { activeOrderAccount, orderShard, verifyOrderTransaction } from '../orders/evidence';
+import { buildOpenOrderSnapshot, currentOrder, type CurrentOrderAccount, type FactoryCoverage, type OpenOrderItem, type OpenOrderSnapshot, type OrderHead } from '../orders/openOrders';
+import { decodeOrderFactoryData } from '../orders/state';
+import { accountReplays, type AccountReplay } from './accountReplayIndex';
+import { boundaryHash, createPhysicalEvidenceReader, type PhysicalEvidenceStore } from './physicalEvidence';
 
-export const ORDER_COLLECTION_LIMITS = Object.freeze({ newTransactions: 64, historyTransactions: 10_000, accounts: 256 });
+/** Archive reads one collection may make; orders it reads at the head (the keeper reads at most 100 pages of 100);
+ * and how many of those reads run at once. */
+export const ORDER_COLLECTION_LIMITS = Object.freeze({ newTransactions: 64, orders: 10_000, concurrency: 16 });
 const asOf = (head: ChainHead): OrderHead => ({ masterchainSeqno: head.seqno, unixTime: head.utime, blockRootHash: head.rootHashHex });
-const hex = (value: bigint) => value.toString(16).padStart(64, '0');
+const hexHash = (value: string) => Buffer.from(canonicalLedgerHash(value), 'base64').toString('hex');
+async function cooperate(index: number, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  if (index % 16 === 0) await new Promise<void>(resolve => setImmediate(resolve));
+  signal?.throwIfAborted();
+}
 
-/** Current account envelopes and original transaction boundaries come only from
- * ChainSource's authenticated lite/archive path. Persisted transaction evidence
- * is immutable; every current account and masterchain boundary is read afresh. */
-export async function collectCurrentOrders(source: ChainSource, release: OrderRelease, store: OrderStore,
-  options: { signal?: AbortSignal; now?: () => number; limits?: { newTransactions: number; historyTransactions: number; accounts: number } } = {}): Promise<OpenOrderSnapshot> {
-  const now = options.now ?? Date.now, limits = options.limits ?? ORDER_COLLECTION_LIMITS;
+/** The order factory replayed forward from its first transaction, kept between collections, so a collection replays
+ * only the factory's transactions since the previous one. Each accepted order request is recorded under the child
+ * address it derives (owner, nonce, terms, the initialization sent); a record leaves when a collection sees the child
+ * ended, or sees that initialization consumed without leaving an order. What stays is the factory's orders that are
+ * open or not yet initialized, never its lifetime: a collection reads one current state for each. */
+export class OrderFactoryReplay implements AccountReplay {
+  private lastTx: { lt: string; hash: string } | null = null;
+  private previousSeqno = 0;
+  private steps = 0;
+  /** Lt of the factory's first transaction, and a hash chained over every replayed transaction hash in order. */
+  fromLt: string | null = null;
+  historyHash = '0'.repeat(64);
+  /** Recorded creations by child address, oldest first; map order is the order of each address's first creation. */
+  readonly creations = new Map<string, OrderCreation[]>();
+  /** Factory transactions that accepted an order request whose creation could not be authenticated. */
+  readonly refused: OrderGap[] = [];
+  constructor(readonly release: OrderRelease) {}
+  get last() { return this.lastTx; }
+  get transactions() { return this.steps; }
+  async extend(transactions: readonly RawTransaction[], stateAt: ProjectionInput['stateAt'], headSeqno: number, signal?: AbortSignal) {
+    const factory = this.release.factory;
+    for (const raw of transactions) {
+      await cooperate(this.steps, signal);
+      const previous = this.lastTx;
+      if (!raw.rawBoc || !raw.prevTransactionHash) throw Error('transaction_evidence_mismatch');
+      if (previous ? raw.prevTransactionLt !== previous.lt || hexHash(raw.prevTransactionHash) !== previous.hash
+        : raw.prevTransactionLt !== '0' || BigInt('0x' + hexHash(raw.prevTransactionHash)) !== 0n) throw Error(previous ? 'history_gap' : 'history_start_missing');
+      const after = await stateAt(factory, raw.lt, raw.hash), before = await stateAt(factory, raw.prevTransactionLt!, raw.prevTransactionHash, raw);
+      if (!after?.state.shardAccountBoc || !before?.state.shardAccountBoc || !Number.isSafeInteger(after.seqno) || after.seqno < this.previousSeqno || after.seqno > headSeqno)
+        throw Error('original_state_boundary_unavailable');
+      const evidence = { account: factory, transactionBoc: raw.rawBoc, beforeShardAccountBoc: before.state.shardAccountBoc, afterShardAccountBoc: after.state.shardAccountBoc };
+      const checked = verifyOrderTransaction(evidence);
+      if (checked.tx.lt.toString() !== raw.lt || checked.hash !== hexHash(raw.hash)) throw Error('transaction_evidence_mismatch');
+      let creation: OrderCreation | null = null, refused = false;
+      try { creation = factoryOrderCreation(this.release, evidence, after.seqno); } catch { refused = true; }
+      if (refused) this.refused.push({ code: 'creation_unresolved', account: factory, lt: raw.lt });
+      if (creation) this.creations.set(creation.address, [...this.creations.get(creation.address) ?? [], creation]);
+      this.lastTx = { lt: raw.lt, hash: checked.hash }; this.previousSeqno = after.seqno; this.fromLt ??= raw.lt; this.steps++;
+      this.historyHash = createHash('sha256').update(this.historyHash + checked.hash).digest('hex');
+    }
+  }
+  /** Drops the creations of `address` up to and including `creation`, or all of them. */
+  forget(address: string, creation?: OrderCreation) {
+    const list = this.creations.get(address);
+    if (!list) return;
+    const rest = creation ? list.slice(list.indexOf(creation) + 1) : [];
+    if (rest.length) this.creations.set(address, rest); else this.creations.delete(address);
+  }
+}
+
+/** Every open order of the release's factory at the current head. The factory's history comes from its kept replay
+ * (a collection replays only its new transactions) and each recorded order's state is read at the head, so a
+ * collection costs the factory's new transactions plus one state read per open or pending order, however many orders
+ * the factory created before. Current account envelopes and original transaction boundaries come only from
+ * ChainSource's authenticated lite/archive path. The list is a candidate list: completeness is the indexer's word,
+ * ownership and state are each consumer's own chain read. */
+export async function collectCurrentOrders(source: ChainSource, release: OrderRelease, store: PhysicalEvidenceStore,
+  options: { signal?: AbortSignal; now?: () => number; limits?: typeof ORDER_COLLECTION_LIMITS } = {}): Promise<OpenOrderSnapshot> {
+  const now = options.now ?? Date.now, limits = options.limits ?? ORDER_COLLECTION_LIMITS, signal = options.signal;
   if (`ton:${source.network}` !== release.network) throw new ChainReadError('upstream_unavailable');
-  const head = await source.head({ signal: options.signal }); assertFreshHeadTime(head.utime, now());
-  const boundary = asOf(head), gaps: OrderGap[] = []; let remaining = limits.newTransactions;
-  const current = async (address: string): Promise<CurrentOrderAccount> => {
-    options.signal?.throwIfAborted();
-    const state = await source.getAccountState(address, { at: head, signal: options.signal });
-    const boc = state.shardAccountBoc;
-    if (!boc || !state.anchor || state.anchor.genUtime > head.utime) throw new ChainReadError('upstream_unavailable');
-    const shard = orderShard(boc, address).shard;
-    if (state.lastTxLt !== shard.lastTransactionLt.toString() || !state.lastTxHash
-      || Buffer.from(state.lastTxHash, /^[0-9a-f]{64}$/i.test(state.lastTxHash) ? 'hex' : 'base64').toString('hex') !== hex(shard.lastTransactionHash))
-      throw new ChainReadError('upstream_unavailable');
-    return { address, asOf: { ...boundary }, shardAccountBoc: boc };
-  };
-  const history = async (account: CurrentOrderAccount): Promise<OrderTransactionEvidence[]> => {
-    const rows: OrderTransactionEvidence[] = [], shard = orderShard(account.shardAccountBoc, account.address).shard;
-    let lt = shard.lastTransactionLt, hash = hex(shard.lastTransactionHash), expected = orderCell(account.shardAccountBoc);
-    while (lt > 0n && rows.length < limits.historyTransactions) {
-      options.signal?.throwIfAborted();
-      try {
-        let evidence = await store.evidence(account.address, lt.toString(), hash);
-        if (!evidence) {
-          if (remaining <= 0) { gaps.push({ code: 'archive_work_limit', account: account.address, lt: lt.toString() }); break; }
-          remaining--;
-          const cursor = { lt: lt.toString(), hash: Buffer.from(hash, 'hex').toString('base64') };
-          const page = await source.getTransactions(account.address, 1, cursor.lt, cursor.hash, { signal: options.signal });
-          if (page.length !== 1 || !page[0].rawBoc || Cell.fromBase64(page[0].rawBoc).hash().toString('hex') !== hash)
-            throw new ChainReadError('upstream_unavailable');
-          const located = await findTransactionState(source, account.address, cursor, head.seqno, { signal: options.signal });
-          if (!located) throw new ChainReadError('upstream_unavailable');
-          const exact = located.state.replayBoundary ? located.state
-            : await source.getAccountStateAtTransaction(account.address, cursor, located.seqno, { signal: options.signal });
-          const proof = exact.replayBoundary;
-          if (!proof || !orderCell(proof.transactionBoc).equals(orderCell(page[0].rawBoc))) throw new ChainReadError('upstream_unavailable');
-          evidence = { account: account.address, transactionBoc: proof.transactionBoc,
-            beforeShardAccountBoc: proof.beforeShardAccountBoc, afterShardAccountBoc: proof.afterShardAccountBoc };
-          verifyOrderTransaction(evidence);
-          if (!orderCell(evidence.afterShardAccountBoc).equals(expected)) throw new ChainReadError('upstream_unavailable');
-          await store.retain(evidence, located.seqno);
-        }
-        const verified = verifyOrderTransaction(evidence);
-        if (verified.tx.lt !== lt || verified.hash !== hash || verified.tx.now > head.utime
-          || !orderCell(evidence.afterShardAccountBoc).equals(expected)) throw new ChainReadError('upstream_unavailable');
-        rows.push(evidence); lt = verified.tx.prevTransactionLt; hash = hex(verified.tx.prevTransactionHash);
-        expected = orderCell(evidence.beforeShardAccountBoc);
-      } catch (error) {
-        if (options.signal?.aborted) throw error;
-        gaps.push({ code: 'archive_evidence_unavailable', account: account.address, lt: lt.toString() }); break;
-      }
-    }
-    if (lt > 0n && rows.length >= limits.historyTransactions) gaps.push({ code: 'archive_history_limit', account: account.address, lt: lt.toString() });
-    return rows;
-  };
-  const factoryCurrent = await current(release.factory), factoryHistory = await history(factoryCurrent);
-  const candidates = new Set<string>();
-  for (const row of factoryHistory) {
-    const tx = verifyOrderTransaction(row);
-    for (const raw of tx.outgoing.values()) {
-      const message = loadMessage(raw.beginParse());
-      if (message.info.type !== 'internal' || message.info.src.toRawString() !== release.factory || message.info.dest.workChain !== 0
-        || message.body.bits.length < 32 || message.body.beginParse().preloadUint(32) !== 0x4f494e49) continue;
-      if (candidates.size >= limits.accounts && !candidates.has(message.info.dest.toRawString())) {
-        gaps.push({ code: 'order_account_limit', account: release.factory }); continue;
-      }
-      candidates.add(message.info.dest.toRawString());
-    }
+  const head = await source.head({ signal }); assertFreshHeadTime(head.utime, now());
+  const boundary = asOf(head), reader = createPhysicalEvidenceReader(source, store, head, { signal, newTransactions: limits.newTransactions });
+  const factoryState = await reader.current(release.factory), factoryShard = orderShard(factoryState.shardAccountBoc!, release.factory).shard;
+  const factoryData = decodeOrderFactoryData(activeOrderAccount(factoryShard, release.factoryCodeHash).data);
+  if (factoryData.code.hash().toString('hex') !== release.orderCodeHash) throw Error('Order evidence: factory child code mismatch');
+  const gaps: OrderGap[] = [], orders: OpenOrderItem[] = [];
+  const coverage = (replay: OrderFactoryReplay | null): FactoryCoverage => ({ factoryAddress: release.factory, codeHash: release.factoryCodeHash, asOf: { ...boundary },
+    factoryHistoryHash: replay?.historyHash ?? '0'.repeat(64), fromLt: replay?.fromLt ?? null, toLt: factoryShard.lastTransactionLt.toString(),
+    toHash: boundaryHash(factoryShard.lastTransactionHash), complete: !!replay && gaps.length === 0, gaps });
+  const current = { seqno: head.seqno, state: factoryState };
+  const indexed = await accountReplays(store).at(`orders|${release.factory}|${release.factoryCodeHash}|${release.orderCodeHash}`, release.factory,
+    () => new OrderFactoryReplay(release), reader, current, () => undefined, signal);
+  if (!indexed.replay) {
+    gaps.push(...indexed.gaps, { code: 'factory_history_incomplete', account: release.factory });
+    assertFreshHeadTime(head.utime, now());
+    return buildOpenOrderSnapshot(release, boundary, coverage(null), [], now());
   }
-  const accounts: CurrentOrderAccount[] = [], childHistory: OrderTransactionEvidence[] = [];
-  for (const address of candidates) {
-    try { const account = await current(address); accounts.push(account); childHistory.push(...await history(account)); }
-    catch (error) { if (options.signal?.aborted) throw error; gaps.push({ code: 'current_order_unavailable', account: address }); }
-  }
+  const replay = indexed.replay, recorded = [...replay.creations.entries()];
+  if (recorded.length > limits.orders) gaps.push({ code: 'order_account_limit', account: release.factory });
+  const read = async ([address, creations]: [string, OrderCreation[]]) => {
+    try {
+      const state: AccountStateResponse = await source.getAccountState(address, { at: head, signal });
+      signal?.throwIfAborted();
+      if (state.provenAbsent === true && !state.shardAccountBoc) return; // nothing delivered there yet
+      if (!state.shardAccountBoc || !state.anchor || state.anchor.genUtime > head.utime) throw new ChainReadError('upstream_unavailable');
+      const shard = orderShard(state.shardAccountBoc, address).shard;
+      if (state.lastTxLt !== shard.lastTransactionLt.toString() || !state.lastTxHash || hexHash(state.lastTxHash) !== boundaryHash(shard.lastTransactionHash))
+        throw new ChainReadError('upstream_unavailable');
+      const account: CurrentOrderAccount = { address, asOf: { ...boundary }, shardAccountBoc: state.shardAccountBoc };
+      const found = currentOrder(release, creations, account);
+      if (found.kind === 'open') { orders.push(found.item); return; }
+      if (found.kind === 'ended') { replay.forget(address); return; }
+      // Not initialized at the head, so not open there. Once the child has a transaction after a creation, that
+      // creation's initialization was either consumed without leaving an order, or is still in flight.
+      for (const creation of creations) {
+        if (found.lastTxLt <= BigInt(creation.factoryLt)) break;
+        try {
+          const sent = await reader.exact(release.factory, creation.factoryLt, creation.factoryHash);
+          const init = [...verifyOrderTransaction(sent.evidence).outgoing.values()].find(cell => cell.hash().toString('hex') === creation.messageHash);
+          if (!init) break;
+          await reader.consumer(address, init, sent);
+          replay.forget(address, creation);
+        } catch (error) { if (signal?.aborted) throw error; break; }
+      }
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      gaps.push({ code: 'current_order_unavailable', account: address });
+    }
+  };
+  const queue = recorded.slice(0, limits.orders);
+  await Promise.all(Array.from({ length: Math.min(limits.concurrency, queue.length) }, async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) await read(next);
+  }));
+  gaps.push(...replay.refused);
   assertFreshHeadTime(head.utime, now());
-  const snapshot = buildOpenOrderSnapshot(release, boundary, { factoryCurrent, factoryHistory, accounts, childHistory }, now());
-  if (!gaps.length) return snapshot;
-  const { snapshotId: omitted, ...content } = snapshot;
-  const unique = new Map([...content.coverage.gaps, ...gaps].map(gap => [JSON.stringify(gap), gap]));
-  content.coverage = { ...content.coverage, complete: false, gaps: [...unique.values()] };
-  return { ...content, snapshotId: orderHash(content) };
+  return buildOpenOrderSnapshot(release, boundary, coverage(replay), orders, now());
 }
