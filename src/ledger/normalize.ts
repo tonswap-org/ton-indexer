@@ -155,7 +155,8 @@ export async function normalizeLedgerEvent(
       issues.add('settlement_not_decoded');
       continue;
     }
-    if (opcode !== 0x7362d09c && opcode !== 0x178d4519 && opcode !== 0x4a534954)
+    // TEP-74 transfer_notification and internal_transfer are the only token receipts.
+    if (opcode !== 0x7362d09c && opcode !== 0x178d4519)
       continue;
     if (status !== 'success') {
       issues.add('jetton_settlement_unconfirmed');
