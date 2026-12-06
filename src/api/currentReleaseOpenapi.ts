@@ -192,8 +192,10 @@ export const currentReleaseSchemas = {
     coverage: { type: 'object', required: ['factoryAddress', 'fromLt', 'toLt', 'complete', 'gaps'], properties: {
       factoryAddress: address, fromLt: { anyOf: [uint, { type: 'null' }] }, toLt: uint, complete: { type: 'boolean' },
       gaps: { type: 'array', items: { type: 'object', required: ['code', 'account'], properties: { code: { type: 'string' }, account: address, lt: uint } } } } },
-    orders: { type: 'array', maxItems: 100, items: { type: 'object', required: ['owner', 'nonce', 'address', 'creationLt', 'creationTxHash', 'stage'],
-      properties: { owner: address, nonce: uint, address, creationLt: uint, creationTxHash: hash, stage: { enum: ['ACTIVE', 'EXECUTING'] } } } },
+    owner: address,
+    orders: { type: 'array', maxItems: 100, items: { type: 'object', required: ['owner', 'nonce', 'address', 'creationLt', 'creationTxHash', 'stage', 'creations'],
+      properties: { owner: address, nonce: uint, address, creationLt: uint, creationTxHash: hash, stage: { enum: ['ACTIVE', 'EXECUTING'] },
+        creations: { type: 'array', minItems: 1, items: object({ factoryLt: uint, factoryHash: hash }) } } } },
     nextCursor: { type: ['string', 'null'], maxLength: 1024 } }),
 };
 const error = (description: string) => ({ description, content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } });
@@ -377,7 +379,8 @@ export const currentReleasePaths = {
     summary: 'Current orders from an immutable release and chain snapshot',
     description: 'Omit the first cursor; preserve the page limit on subsequent pages. Current snapshots expire after 30 seconds. Coverage is complete only with genesis-linked factory history, exact current account boundaries and no discovery gaps. Order state does not prove settlement or keeper admission.',
     parameters: [{ name: 'cursor', in: 'query', schema: { type: 'string', minLength: 1, maxLength: 1024 } },
-      { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } }],
+      { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
+      { name: 'owner', in: 'query', description: 'Only this raw owner address\'s orders, from the same snapshot and coverage. Keep it on subsequent pages. The list is a hint: a consumer checks every order against its own chain read.', schema: address }],
     responses: { 200: response('OpenOrdersResponse', 'Current order page, including explicit coverage gaps'),
       400: error('Invalid cursor or page limit'), 409: error('Expired or mismatched cursor, or release mismatch') },
   } },

@@ -46,7 +46,7 @@ async function main() {
     orderReads++;
     if (query.cursor === 'expired') throw new OrderPageError(409, 'cursor_mismatch');
     if (query.cursor === 'missing') throw new OrderPageError(503, 'upstream_unavailable');
-    assert.deepEqual(query, { cursor: undefined, limit: 100 });
+    assert.deepEqual(query, query.owner === undefined ? { cursor: undefined, limit: 100 } : { cursor: undefined, limit: 100, owner: `0:${'1'.repeat(64)}` });
     return { headers: { 'x-tonswap-release': manifest.manifestHash, 'cache-control': 'no-store' },
       body: { schema: 'tonswap-open-orders-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
         asOf: { masterchainSeqno: 100, unixTime: head.utime, blockRootHash: head.rootHashHex }, coverage: { complete: false }, orders: [], nextCursor: null } } as any;
@@ -141,9 +141,10 @@ async function main() {
     check(await app.inject(withPrices), 503, 'upstream_unavailable');
     check(await app.inject(path), 503, 'upstream_unavailable'); assert.equal(configReads, reads); head.utime += 31;
     check(await app.inject('/api/indexer/v1/orders/open?limit=100'), 200);
-    for (const query of ['?cursor=', '?limit=0', '?limit=101', '?limit=01', '?limit=100&limit=100', '?other=1'])
+    check(await app.inject(`/api/indexer/v1/orders/open?limit=100&owner=0:${'1'.repeat(64)}`), 200);
+    for (const query of ['?cursor=', '?limit=0', '?limit=101', '?limit=01', '?limit=100&limit=100', '?other=1', `?owner=0:${'A'.repeat(64)}`, '?owner=', `?owner=0:${'1'.repeat(64)}&owner=0:${'1'.repeat(64)}`])
       check(await app.inject('/api/indexer/v1/orders/open' + query), 400, 'invalid_cursor');
-    assert.equal(orderReads, 1, 'invalid pagination cannot run the order reader');
+    assert.equal(orderReads, 2, 'invalid pagination cannot run the order reader');
     check(await app.inject('/api/indexer/v1/orders/open?cursor=expired'), 409, 'cursor_mismatch');
     check(await app.inject('/api/indexer/v1/orders/open?cursor=missing'), 503, 'upstream_unavailable');
     const t3 = operationRequestFixture().request, t3Path = '/api/indexer/v1/t3/operation-evidence';

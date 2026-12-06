@@ -825,14 +825,15 @@ export const registerRoutes = (
   app.get('/api/indexer/v1/orders/open', async (request, reply) => {
     reply.header('cache-control', 'no-store');
     const query = asRecord(request.query) ?? {};
-    if (Object.keys(query).some(key => !['cursor', 'limit'].includes(key))
+    if (Object.keys(query).some(key => !['cursor', 'limit', 'owner'].includes(key))
       || (query.cursor !== undefined && (typeof query.cursor !== 'string' || !query.cursor || query.cursor.length > 1024))
-      || (query.limit !== undefined && (typeof query.limit !== 'string' || !/^[1-9][0-9]{0,2}$/.test(query.limit) || Number(query.limit) > 100)))
-      return sendError(reply, 400, 'invalid_cursor', 'Use an optional cursor and a limit from 1 to 100.');
+      || (query.limit !== undefined && (typeof query.limit !== 'string' || !/^[1-9][0-9]{0,2}$/.test(query.limit) || Number(query.limit) > 100))
+      || (query.owner !== undefined && (typeof query.owner !== 'string' || !/^0:[0-9a-f]{64}$/.test(query.owner))))
+      return sendError(reply, 400, 'invalid_cursor', 'Use an optional cursor, a limit from 1 to 100 and an optional raw owner address.');
     if (!nativeRuntime || !runtime.orders) return sendError(reply, 503, 'upstream_unavailable', 'Current order evidence is unavailable.');
     try {
       const page = await runtime.orders.page({ cursor: query.cursor as string | undefined,
-        limit: query.limit === undefined ? undefined : Number(query.limit) });
+        limit: query.limit === undefined ? undefined : Number(query.limit), ...(query.owner === undefined ? {} : { owner: query.owner as string }) });
       for (const [name, value] of Object.entries(page.headers)) reply.header(name, value);
       return page.body;
     } catch (error) {

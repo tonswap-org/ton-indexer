@@ -14,8 +14,8 @@ import { releasePoolConfig } from '../ledger/releasePool';
 // independently checked by current-order-discovery-test against retained BOCs.
 const runtime = runtimeManifestFixture(), release = bindOrderRelease(runtime);
 const now = 1_800_000_000_000, utime = now / 1000;
-const row = (nonce: number): OpenOrderItem => ({ address: `0:${nonce.toString(16).padStart(64, '0')}`, codeHash: release.orderCodeHash,
-  factory: release.factory, owner: `0:${'1'.repeat(64)}`, nonce: String(nonce), termsHash: 'b'.repeat(64), terms: {},
+const row = (nonce: number, owner = `0:${'1'.repeat(64)}`): OpenOrderItem => ({ address: `0:${nonce.toString(16).padStart(64, '0')}`, codeHash: release.orderCodeHash,
+  factory: release.factory, owner, nonce: String(nonce), termsHash: 'b'.repeat(64), terms: {}, creations: [{ factoryLt: '100', factoryHash: 'c'.repeat(64) }],
   creationLt: '100', creationTxHash: 'c'.repeat(64), creation: { factoryLt: '100', factoryHash: 'c'.repeat(64), messageHash: 'd'.repeat(64) },
   observed: { lastTxLt: '101', lastTxHash: 'e'.repeat(64) }, stage: 'ACTIVE', executedSlices: 0, execId: 0, lastExecutedAt: 0, attemptAt: 0,
   cancelRequested: false, refundSeen: false, refundKind: 0, refusal: 0, inputWallet: null, keeper: null, prevKeeper: null,
@@ -26,7 +26,7 @@ const snapshot = (seqno: number, complete = false, blockRootHash = seqno.toStrin
     coverage: { factoryAddress: release.factory, codeHash: release.factoryCodeHash, asOf, factoryHistoryHash: 'f'.repeat(64),
       fromLt: '50', toLt: '100', toHash: 'c'.repeat(64), complete,
       gaps: complete ? [] : [{ code: 'factory_history_incomplete', account: release.factory, lt: '49' }] },
-    orders: [row(1), row(2), row(3)] };
+    orders: [row(1), row(2), row(3), row(4, `0:${'2'.repeat(64)}`)] };
   return { ...content, snapshotId: orderHash(content) };
 };
 async function main() {
@@ -54,7 +54,17 @@ async function main() {
     assert.equal((await reopened.current())!.snapshotId, newer.snapshotId, 'publication survives service reconstruction');
     const second = await readOrderPage(reopened, release, { cursor: page.body.nextCursor!, limit: 2 }, now);
     assert.equal(second.body.snapshotId, first.snapshotId); assert.deepEqual(second.body.asOf, first.asOf);
-    assert.deepEqual(second.body.orders.map(item => item.nonce), ['3']); assert.equal(second.body.nextCursor, null);
+    assert.deepEqual(second.body.orders.map(item => item.nonce), ['3', '4']); assert.equal(second.body.nextCursor, null);
+    // One owner's orders come from the same snapshot and coverage; the cursor keeps the owner.
+    const owner = `0:${'1'.repeat(64)}`, mine = await readOrderPage(reopened, release, { owner, limit: 2 }, now);
+    assert.equal(mine.body.snapshotId, newer.snapshotId); assert.equal(mine.body.owner, owner); assert.equal(mine.body.coverage.complete, false);
+    assert.deepEqual(mine.body.orders.map(item => item.nonce), ['1', '2']); assert(mine.body.nextCursor);
+    const rest = await readOrderPage(reopened, release, { owner, limit: 2, cursor: mine.body.nextCursor! }, now);
+    assert.deepEqual(rest.body.orders.map(item => item.nonce), ['3']); assert.equal(rest.body.nextCursor, null);
+    await assert.rejects(readOrderPage(reopened, release, { owner: `0:${'2'.repeat(64)}`, limit: 2, cursor: mine.body.nextCursor! }, now), OrderPageError);
+    await assert.rejects(readOrderPage(reopened, release, { limit: 2, cursor: mine.body.nextCursor! }, now), OrderPageError);
+    assert.deepEqual((await readOrderPage(reopened, release, { owner: `0:${'3'.repeat(64)}` }, now)).body.orders, []);
+    for (const bad of ['0:' + '1'.repeat(63), `0:${'A'.repeat(64)}`, `-1:${'1'.repeat(64)}`]) await assert.rejects(readOrderPage(reopened, release, { owner: bad }, now), OrderPageError);
     await assert.rejects(readOrderPage(store, release, { cursor: page.body.nextCursor!, limit: 3 }, now), OrderPageError);
     await assert.rejects(readOrderPage(store, release, { cursor: page.body.nextCursor!, limit: 2 }, now + 31_000), error => error instanceof OrderPageError && error.status === 409);
     await assert.rejects(readOrderPage(store, release, {}, now + 31_000), error => error instanceof OrderPageError && error.status === 503);

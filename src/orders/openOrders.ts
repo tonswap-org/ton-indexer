@@ -14,6 +14,9 @@ export type FactoryCoverage = { factoryAddress: string; codeHash: string; asOf: 
 export type OpenOrderItem = {
   address: string; codeHash: string; factory: string; owner: string; nonce: string; termsHash: string; terms: Record<string, unknown>;
   creationLt: string; creationTxHash: string; creation: { factoryLt: string; factoryHash: string; messageHash: string }; observed: { lastTxLt: string; lastTxHash: string };
+  /** Every creation of this order the factory received, oldest first (the original, then any recovery or duplicate).
+   * A consumer reads each factory transaction by this exact LT and hash; the list is the indexer's word. */
+  creations: { factoryLt: string; factoryHash: string }[];
   stage: 'ACTIVE' | 'EXECUTING'; executedSlices: number; execId: number; lastExecutedAt: number; attemptAt: number;
   cancelRequested: boolean; refundSeen: boolean; refundKind: number; refusal: number;
   inputWallet: string | null; keeper: string | null; prevKeeper: string | null;
@@ -60,6 +63,7 @@ export function currentOrder(release: OrderRelease, creations: readonly OrderCre
     terms: termJson(creation), creationLt: creation.factoryLt, creationTxHash: creation.factoryHash,
     creation: { factoryLt: creation.factoryLt, factoryHash: creation.factoryHash, messageHash: creation.messageHash },
     observed: { lastTxLt: shard.lastTransactionLt.toString(), lastTxHash: shard.lastTransactionHash.toString(16).padStart(64, '0') },
+    creations: creations.map(c => ({ factoryLt: c.factoryLt, factoryHash: c.factoryHash })),
     stage: state.state === 1 ? 'ACTIVE' : 'EXECUTING', executedSlices: state.executedSlices, execId: state.execId, lastExecutedAt: state.lastExecutedAt, attemptAt: state.attemptAt,
     cancelRequested: state.cancelRequested, refundSeen: state.refundSeen, refundKind: state.refundKind, refusal: state.refusal,
     inputWallet: address(state.inputWallet), keeper: address(state.keeper), prevKeeper: address(state.prevKeeper),
@@ -78,23 +82,29 @@ export function buildOpenOrderSnapshot(release: OrderRelease, head: OrderHead, c
   return JSON.parse(JSON.stringify({ ...content, snapshotId: snapshotDigest(content) })) as OpenOrderSnapshot;
 }
 
-export function pageOpenOrders(snapshot: OpenOrderSnapshot, release: OrderRelease, options: { cursor?: string; limit?: number; now?: number } = {}) {
+/** One page of the snapshot, or of one owner's orders in it (`owner`, raw address): the owner's page and cursor come
+ * from the same immutable snapshot and its coverage, so a consumer can tell a complete owner list from a partial one. */
+export function pageOpenOrders(snapshot: OpenOrderSnapshot, release: OrderRelease, options: { cursor?: string; limit?: number; now?: number; owner?: string } = {}) {
   const { snapshotId, ...content } = snapshot;
   requireOrder(snapshot.schema === 'tonswap-open-orders-v1' && snapshotId === snapshotDigest(content), 'snapshot changed');
   requireOrder(snapshot.manifestHash === release.manifestHash && snapshot.releaseId === release.releaseId, 'cursor release mismatch');
   fresh(snapshot.asOf, options.now ?? Date.now());
   const limit = options.limit ?? 50; requireOrder(Number.isSafeInteger(limit) && limit >= 1 && limit <= 100, 'invalid page limit');
+  const owner = options.owner;
+  requireOrder(owner === undefined || /^0:[0-9a-f]{64}$/.test(owner), 'invalid owner');
+  const orders = owner === undefined ? snapshot.orders : snapshot.orders.filter(order => order.owner === owner);
   let offset = 0;
   if (options.cursor) {
     requireOrder(options.cursor.length <= 1024, 'invalid cursor');
     const bytes = Buffer.from(options.cursor, 'base64url'); requireOrder(bytes.toString('base64url') === options.cursor, 'noncanonical cursor');
     const value = JSON.parse(bytes.toString('utf8'));
-    requireOrder(orderJson(value) === bytes.toString('utf8') && Object.keys(value).sort().join() === 'limit,offset,snapshotId'
-      && value.snapshotId === snapshotId && value.limit === limit && Number.isSafeInteger(value.offset) && value.offset > 0 && value.offset < snapshot.orders.length && value.offset % limit === 0, 'cursor snapshot mismatch');
+    requireOrder(orderJson(value) === bytes.toString('utf8') && Object.keys(value).sort().join() === (owner === undefined ? 'limit,offset,snapshotId' : 'limit,offset,owner,snapshotId')
+      && value.snapshotId === snapshotId && value.limit === limit && (owner === undefined || value.owner === owner)
+      && Number.isSafeInteger(value.offset) && value.offset > 0 && value.offset < orders.length && value.offset % limit === 0, 'cursor snapshot mismatch');
     offset = value.offset;
   }
-  const end = Math.min(offset + limit, snapshot.orders.length);
-  const nextCursor = end < snapshot.orders.length ? Buffer.from(orderJson({ snapshotId, offset: end, limit })).toString('base64url') : null;
+  const end = Math.min(offset + limit, orders.length);
+  const nextCursor = end < orders.length ? Buffer.from(orderJson({ snapshotId, offset: end, limit, ...(owner === undefined ? {} : { owner }) })).toString('base64url') : null;
   return { headers: { 'x-tonswap-release': release.manifestHash, 'cache-control': 'no-store' },
-    body: { ...content, snapshotId, orders: snapshot.orders.slice(offset, end), nextCursor } };
+    body: { ...content, snapshotId, ...(owner === undefined ? {} : { owner }), orders: orders.slice(offset, end), nextCursor } };
 }
