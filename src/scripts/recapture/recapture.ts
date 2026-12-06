@@ -6,7 +6,7 @@
  * 1. Capture build: current-capture-build-producer.ts builds every target in the contracts checkout and retains the
  *    build; it replaces fixtures/current-capture-build, and the manifest digest is re-pinned in every loader.
  * 2. Producers: every web and contracts capture suite runs once against that build through producer-runner.py (or the
- *    contracts' own `npm run capture`, one at a time: the protocol producers, governance, `hub` and `t3Recovery`), with
+ *    contracts' own `npm run capture`, in two chains: the protocol producers; governance, `hub` and `t3Recovery`), with
  *    the indexer collectors the holder, pool, Launchpad wallet-claim, TWAP and T3 wallet-claim corpora need in between;
  *    a suite that fails runs again from a clean directory. contract-layouts-native-test.ts --refresh rewrites the
  *    storage cells the contracts' own code writes. The contracts checkout must contain the `t3Recovery` producer
@@ -19,8 +19,10 @@
  *    any failed. Both checkouts are left with uncommitted changes to commit.
  *
  * Environment: RECAPTURE_JOBS (parallel producers, default 3), RECAPTURE_WRAP (a command prefix for every heavy step,
- * for example a load limiter), RECAPTURE_ATTEMPTS (runs of a failing suite, default 2), RECAPTURE_CONTRACTS_MAX_LOAD (start
- * a contracts capture only below this one-minute load average), RECAPTURE_RESUME=1 (continue an
+ * for example a load limiter), RECAPTURE_ATTEMPTS (runs of a failing suite, default 2), RECAPTURE_CONTRACTS_TIMEOUT_SCALE
+ * (default 1: passed to every contracts capture as `--timeout-scale=<N>`, which multiplies each Jest test and hook time
+ * limit by N and records N in the capture log; the contracts checkout must support it), RECAPTURE_CONTRACTS_MAX_LOAD (start
+ * a contracts capture only below this one- and five-minute load average), RECAPTURE_RESUME=1 (continue an
  * interrupted run in its directory: producers, captures and collector exports that finished there are kept; the
  * commits and capture build must be unchanged), RECAPTURE_ONLY_TESTS=1 (skip 1-4 and only run the consuming tests).
  * The web checkout must be a sibling of this indexer checkout (web suites import ../ton-indexer and ../tonswap_tolk).
@@ -155,7 +157,8 @@ async function producer(name: string) {
   await attempts(`${name}.runner`, runs(name), [join(runs(name), spec.log)], log => must(`producer ${name}`, ['python3', RUNNER, file], INDEXER, log));
 }
 /**
- * The contracts' Jest suites have a fixed 300 s per-test limit. With RECAPTURE_CONTRACTS_MAX_LOAD set, each attempt
+ * The contracts' Jest suites have a fixed 300 s per-test limit; RECAPTURE_CONTRACTS_TIMEOUT_SCALE multiplies it (and every
+ * other Jest test and hook limit) inside the capture. With RECAPTURE_CONTRACTS_MAX_LOAD set, each attempt
  * starts only once both the machine's one-minute and five-minute load averages are below it (checked every 30 s): a
  * one-minute dip inside a busy stretch is not a quiet machine, and an attempt started there times out.
  */
@@ -165,6 +168,9 @@ async function quietEnough(name: string) {
   for (let said = 0; busy() >= limit; await new Promise(r => setTimeout(r, 30_000)))
     if (Date.now() - start >= said * 600_000) { say(`${name}: load ${busy().toFixed(0)} >= ${limit}; waiting`); said++; }
 }
+const TIMEOUT_SCALE = process.env.RECAPTURE_CONTRACTS_TIMEOUT_SCALE ?? '1';
+assert(/^[1-9][0-9]*$/.test(TIMEOUT_SCALE) && Number(TIMEOUT_SCALE) <= 100, 'RECAPTURE_CONTRACTS_TIMEOUT_SCALE is an integer from 1 to 100');
+const SCALE = TIMEOUT_SCALE === '1' ? [] : [`--timeout-scale=${TIMEOUT_SCALE}`];
 async function contractsCapture(name: string) {
   mkdirSync(join(root, 'contracts'), { recursive: true });
   const out = join(root, 'contracts', name);
@@ -172,7 +178,7 @@ async function contractsCapture(name: string) {
   rmSync(out, { recursive: true, force: true }); rmSync(`${out}.log`, { force: true });
   await attempts(`contracts-${name}`, out, [`${out}.log`], async log => {
     await quietEnough(`contracts capture ${name}`);
-    await must(`contracts capture ${name}`, ['npm', 'run', 'capture', '--', name, out], contracts, log);
+    await must(`contracts capture ${name}`, ['npm', 'run', 'capture', '--', name, out, ...SCALE], contracts, log);
   });
 }
 /** An indexer collector export; with RECAPTURE_RESUME=1 an export already written in this run directory is kept. */
@@ -395,8 +401,9 @@ async function main() {
         await collector('launchpad wallet recovery collector', c('launchpad-wallet-recovery.json'),
           tsx('current-launchpad-wallet-recovery-capture-test.ts', join(runs('launchpad-wallet'), 'captures'), c('launchpad-wallet-recovery.json')));
       } },
-      // The contracts captures are Jest suites with a fixed per-test time limit: one at a time.
-      ...Object.fromEntries([...PROTOCOL, GOVERNANCE, ...T3].map((n, i, all) => [`contracts-${n}`, { after: i ? [`contracts-${all[i - 1]}`] : [], work: () => contractsCapture(n) }])),
+      // The contracts captures are long single-threaded Jest suites: two chains, one capture at a time in each.
+      ...Object.fromEntries([PROTOCOL, [GOVERNANCE, ...T3]].flatMap(chain => chain.map((n, i) =>
+        [`contracts-${n}`, { after: i ? [`contracts-${chain[i - 1]}`] : [], work: () => contractsCapture(n) }]))),
       'governance-probe': { after: [`contracts-${GOVERNANCE}`], work: governanceProbe },
       // Storage cells the contracts' own code writes (contract-layouts-native.json.gz), from the checkout the capture build just built.
       'contract-layouts': { work: () => must('contract layouts', tsx('contract-layouts-native-test.ts', '--refresh'), INDEXER, join(root, 'logs', 'contract-layouts.log'), { TONSWAP_TOLK_DIR: contracts }) },
