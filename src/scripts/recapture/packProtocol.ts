@@ -107,6 +107,7 @@ export function packRouteRefund(runs: string, fixture: string, build: string, ma
   const meta = { suite: c.receipt.suite, tests: c.receipt.tests, receiptSha256: c.receiptSha256, bindingSha256: c.bindingSha256 };
   verify(fixture, join(fixture, 'source-closure'), manifestSha256, 'routeRefund', meta, 'producer', 'producer.log');
   const loader = 'support/currentRouteRefundFixture.ts';
+  repin(loader, /manifestSha256 = '[0-9a-f]{64}'/, `manifestSha256 = '${manifestSha256}'`);
   repin(loader, /tests: \d+,/, `tests: ${meta.tests},`);
   repin(loader, /receiptSha256: '[0-9a-f]{64}',/, `receiptSha256: '${meta.receiptSha256}',`);
   repin(loader, /bindingSha256: '[0-9a-f]{64}' \}\);/, `bindingSha256: '${meta.bindingSha256}' });`);

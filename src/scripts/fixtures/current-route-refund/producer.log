@@ -1,0 +1,14 @@
+59 targets, 0 compiled, buildHash eb71c9039c3e84a90736de905b28a53e161e2491f9af89f09a2fb699f2bea4cd
+PASS default tests/dex/RouteRefundCapture.spec.ts (317.238 s)
+  ✓ refuses the second hop at the coordinator on deadline and refunds the first hop T3 to refundTo: default (53418 ms)
+  ✓ refuses the second hop at the coordinator on deadline and refunds the first hop T3 to refundTo: x6 (47189 ms)
+  ✓ refuses the second hop at the coordinator on value and refunds the first hop T3 to refundTo: default (48568 ms)
+  ✓ refuses the second hop at the coordinator on value and refunds the first hop T3 to refundTo: x6 (50843 ms)
+  ✓ refuses the second hop at the coordinator on address and refunds the first hop T3 to refundTo: default (52993 ms)
+  ✓ refuses the second hop at the coordinator on address and refunds the first hop T3 to refundTo: x6 (51987 ms)
+
+Test Suites: 1 passed, 1 total
+Tests:       6 passed, 6 total
+Snapshots:   0 total
+Time:        317.862 s
+Ran all test suites within paths "tests/dex/RouteRefundCapture.spec.ts".
