@@ -81,7 +81,7 @@ function scenarios(recording: Pick<Recording, 'bin' | 'owner' | 'tokens' | 'mark
     // Wallet history and candles sync the account's recent transactions into the store, then answer from it.
     'wallet history page 1 (pool)': (s: Services) => s.service.getTransactions(usdt.pool, 1),
     'candles 1h x168 (pool)': (s: Services) => s.service.getMarketCandles(`spot:${usdt.symbol}-T3`, usdt.pool,
-      { assetSymbol: usdt.symbol, quoteSymbol: 'T3', interval: '1h', limit: 168 }),
+      { assetDecimals: recording.tokens.find(token => token.symbol === usdt.symbol)?.decimals, quoteDecimals: 9, interval: '1h', limit: 168 }),
   } as Record<string, (s: Services) => Promise<unknown>>;
 }
 type Services = ReturnType<typeof services>;

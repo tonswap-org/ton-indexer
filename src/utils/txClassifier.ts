@@ -1,7 +1,8 @@
-import { OpcodeSets } from './opcodes';
+import { OPCODES, OpcodeSets } from './opcodes';
 import { IndexedTx, MessageSummary, SwapExecutionType, TxAction, TxKind, UiDetail, UiTx } from '../models';
-import { Address, Cell } from '@ton/core';
+import { Address, beginCell, Cell, Slice } from '@ton/core';
 import { RawTransaction } from '../data/dataSource';
+import { decodeNativeLiqAdd, decodeNativeLiqRemove, decodeSwap as decodeSpotSwap } from '../ledger/currentDlmmState';
 
 const buildTxType = (kind: TxKind): string => {
   switch (kind) {
@@ -58,54 +59,57 @@ function isV5NativePayment(address: string, input: MessageSummary | undefined, o
   return isV5ExternalRequest(address, input) && outputs.length > 0 && outputs.every(msg => isNativePaymentOutput(address, msg));
 }
 
-type DecodedJettonTransfer = {
-  queryId: bigint;
-  amount: string;
-  destination?: string;
-  responseDestination?: string;
-  forwardTonAmount?: string;
-  forwardOp?: number;
-  forwardPayload?: Cell;
+/** forward_payload:(Either Cell ^Cell). The right branch is one reference and nothing after it, as both the vendor
+ * jetton v2.1 wallet (checkIsCorrectTlbEither) and the T3 wallet require; the left branch is the rest of the body. */
+const loadForwardPayload = (slice: Slice): Cell => {
+  if (slice.loadBit()) {
+    const payload = slice.loadRef();
+    slice.endParse();
+    return payload;
+  }
+  return beginCell().storeSlice(slice).endCell();
 };
 
-const decodeJettonTransfer = (body?: string): DecodedJettonTransfer | null => {
+const forwardOpOf = (payload: Cell): number | undefined => {
+  if (payload.isExotic) return undefined;
+  const slice = payload.beginParse();
+  return slice.remainingBits >= 32 ? slice.preloadUint(32) : undefined;
+};
+
+export type DecodedJettonTransfer = {
+  queryId: bigint;
+  amount: string;
+  destination: string;
+  responseDestination?: string;
+  customPayload?: Cell;
+  forwardTonAmount: string;
+  forwardOp?: number;
+  forwardPayload: Cell;
+};
+
+/** TEP-74 transfer#0f8a7ea5 query_id:uint64 amount:Coins destination:MsgAddress response_destination:MsgAddress
+ * custom_payload:(Maybe ^Cell) forward_ton_amount:Coins forward_payload:(Either Cell ^Cell): the owner's request to
+ * its vendor jetton v2.1 wallet (AskToTransfer) or T3 wallet. A body the wallets would not accept is not decoded. */
+export const decodeJettonTransfer = (body?: string): DecodedJettonTransfer | null => {
   if (!body) return null;
   try {
-    const cell = Cell.fromBase64(body);
-    const slice = cell.beginParse();
-    if (slice.remainingBits < 32) return null;
-    const op = slice.loadUint(32);
-    if (op !== 0x0f8a7ea5) return null;
-    if (slice.remainingBits < 64) return null;
+    const slice = Cell.fromBase64(body).beginParse();
+    if (slice.loadUint(32) !== OPCODES.JETTON_TRANSFER) return null;
     const queryId = slice.loadUintBig(64);
     const amount = slice.loadCoins();
-    const destination = slice.loadAddressAny();
-    const responseDestination = slice.loadAddressAny();
-
-    let forwardTonAmount: bigint | undefined;
-    let forwardPayload: Cell | undefined;
-    let forwardOp: number | undefined;
-
-    // Tonswap jetton wallets encode transfer as:
-    // customPayload: ref Cell, forwardTonAmount: coins, forwardPayload: ref Cell
-    try {
-      if (slice.remainingRefs > 0) slice.loadRef(); // customPayload
-      if (slice.remainingBits >= 4) forwardTonAmount = slice.loadCoins();
-      if (slice.remainingRefs > 0) forwardPayload = slice.loadRef();
-      if (forwardPayload) {
-        const f = forwardPayload.beginParse();
-        if (f.remainingBits >= 32) forwardOp = f.loadUint(32);
-      }
-    } catch {
-      // Ignore decoding tail; base fields are still useful.
-    }
+    const destination = slice.loadAddress();
+    const responseDestination = slice.loadMaybeAddress();
+    const customPayload = slice.loadMaybeRef() ?? undefined;
+    const forwardTonAmount = slice.loadCoins();
+    const forwardPayload = loadForwardPayload(slice);
     return {
       queryId,
       amount: amount.toString(),
-      destination: toFriendlyAddress(destination),
+      destination: toFriendlyAddress(destination)!,
       responseDestination: toFriendlyAddress(responseDestination),
-      forwardTonAmount: forwardTonAmount?.toString(),
-      forwardOp,
+      customPayload,
+      forwardTonAmount: forwardTonAmount.toString(),
+      forwardOp: forwardOpOf(forwardPayload),
       forwardPayload,
     };
   } catch {
@@ -113,76 +117,37 @@ const decodeJettonTransfer = (body?: string): DecodedJettonTransfer | null => {
   }
 };
 
-type DecodedJettonNotification = {
+export type DecodedJettonNotification = {
   queryId: bigint;
   amount: string;
   sender?: string;
-  senderWallet?: string;
-  forwardTonAmount?: string;
   forwardOp?: number;
-  forwardPayload?: Cell;
+  forwardPayload: Cell;
 };
 
-const decodeJettonNotification = (body?: string): DecodedJettonNotification | null => {
+/** TEP-74 transfer_notification#7362d09c query_id:uint64 amount:Coins sender:MsgAddress
+ * forward_payload:(Either Cell ^Cell), as the vendor jetton v2.1 wallet (TransferNotificationForRecipient) and the
+ * T3 wallet write it. It has no forward TON amount: the forwarded TON is the notification's message value. The
+ * sender is addr_none for a v2.1 mint. */
+export const decodeJettonNotification = (body?: string): DecodedJettonNotification | null => {
   if (!body) return null;
   try {
-    const cell = Cell.fromBase64(body);
-    const slice = cell.beginParse();
-    if (slice.remainingBits < 32) return null;
-    const op = slice.loadUint(32);
-    if (op !== 0x7362d09c) return null;
-    if (slice.remainingBits < 64) return null;
+    const slice = Cell.fromBase64(body).beginParse();
+    if (slice.loadUint(32) !== OPCODES.JETTON_TRANSFER_NOTIFICATION) return null;
     const queryId = slice.loadUintBig(64);
     const amount = slice.loadCoins();
-    const sender = slice.loadAddressAny();
-
-    // Tonswap jetton wallets extend notification with sender wallet + forward payload.
-    let senderWallet: unknown;
-    let forwardTonAmount: bigint | undefined;
-    let forwardPayload: Cell | undefined;
-    let forwardOp: number | undefined;
-    try {
-      if (slice.remainingBits >= 2) senderWallet = slice.loadAddressAny();
-      if (slice.remainingBits >= 4) forwardTonAmount = slice.loadCoins();
-      if (slice.remainingRefs > 0) forwardPayload = slice.loadRef();
-      if (forwardPayload) {
-        const f = forwardPayload.beginParse();
-        if (f.remainingBits >= 32) forwardOp = f.loadUint(32);
-      }
-    } catch {
-      // ignore
-    }
+    const sender = slice.loadMaybeAddress();
+    const forwardPayload = loadForwardPayload(slice);
     return {
       queryId,
       amount: amount.toString(),
       sender: toFriendlyAddress(sender),
-      senderWallet: toFriendlyAddress(senderWallet),
-      forwardTonAmount: forwardTonAmount?.toString(),
-      forwardOp,
+      forwardOp: forwardOpOf(forwardPayload),
       forwardPayload,
     };
   } catch {
     return null;
   }
-};
-
-const OP_SWAP_FORWARD = 0x53574150;
-const OP_DLMM_SWAP_EXACT_IN = 0x44535750;
-const OP_DLMM_ADD_LIQUIDITY_FORWARD = 0x444c4144;
-const OP_ADD_LIQ = 0x41444c51;
-const OP_REMOVE_LIQ = 0x524d4c51;
-const OP_INCREASE_POS = 0x49504f53;
-const OP_DECREASE_POS = 0x44504f53;
-const OP_DLMM_ADD_LIQUIDITY = 0x44414444;
-const OP_DLMM_ADD_LIQUIDITY_FOR = 0x444c4146;
-const OP_DLMM_REMOVE_LIQUIDITY = 0x44524d56;
-
-type DecodedSwap = {
-  queryId?: string;
-  zeroForOne?: number;
-  amountIn?: string;
-  minAmountOut?: string;
-  recipient?: string;
 };
 
 type SwapExecutionHint = {
@@ -195,13 +160,14 @@ type SwapExecutionHint = {
   queryNonce?: number;
 };
 
-const SWAP_EXECUTION_QUERY_MAGIC_V1 = 0xd1n;
-const SWAP_EXECUTION_QUERY_MAGIC_V2 = 0xd2n;
+// The web's swap transfer query id (tonswap_web services/spotSwapSubmission.ts): magic 0xd2, mode, TWAP step and
+// total (bits 44-53, which the web leaves zero), the two token codes, a sequence and a nonce. The pool's notification
+// carries the same query id. Other query ids carry no hint: the swap then names no tokens.
+const SWAP_EXECUTION_QUERY_MAGIC = 0xd2n;
 const SWAP_EXECUTION_MODE_MARKET = 0;
 const SWAP_EXECUTION_MODE_LIMIT = 1;
 const SWAP_EXECUTION_MODE_TWAP = 2;
-const SWAP_EXECUTION_MAX_STEP_V1 = 255;
-const SWAP_EXECUTION_MAX_STEP_V2 = 31;
+const SWAP_EXECUTION_MAX_STEP = 31;
 const SWAP_QUERY_TOKEN_SYMBOL_BY_CODE: Record<number, string> = {
   1: 'GRAM',
   2: 'T3',
@@ -228,231 +194,55 @@ const mapExecutionMode = (
   return { executionType: 'unknown' };
 };
 
-const decodeSwapExecutionHint = (queryId?: bigint | null): SwapExecutionHint | null => {
-  if (queryId === null || queryId === undefined || queryId < 0n) return null;
-  const magic = (queryId >> 56n) & 0xffn;
-  if (magic === SWAP_EXECUTION_QUERY_MAGIC_V2) {
-    const mode = Number((queryId >> 54n) & 0x03n);
-    const rawSlice = Number((queryId >> 49n) & 0x1fn);
-    const rawTotal = Number((queryId >> 44n) & 0x1fn);
-    const payTokenCode = Number((queryId >> 38n) & 0x3fn);
-    const receiveTokenCode = Number((queryId >> 32n) & 0x3fn);
-    const querySequence = Number((queryId >> 8n) & 0xffffffn);
-    const queryNonce = Number(queryId & 0xffn);
-    const twapSlice = rawSlice > 0 && rawSlice <= SWAP_EXECUTION_MAX_STEP_V2 ? rawSlice : undefined;
-    const twapTotal = rawTotal > 0 && rawTotal <= SWAP_EXECUTION_MAX_STEP_V2 ? rawTotal : undefined;
-    const hint = mapExecutionMode(mode, twapSlice, twapTotal);
-    return {
-      ...hint,
-      payTokenSymbol: SWAP_QUERY_TOKEN_SYMBOL_BY_CODE[payTokenCode],
-      receiveTokenSymbol: SWAP_QUERY_TOKEN_SYMBOL_BY_CODE[receiveTokenCode],
-      querySequence,
-      queryNonce,
-    };
-  }
-  if (magic === SWAP_EXECUTION_QUERY_MAGIC_V1) {
-    const mode = Number((queryId >> 54n) & 0x03n);
-    const rawSlice = Number((queryId >> 46n) & 0xffn);
-    const rawTotal = Number((queryId >> 38n) & 0xffn);
-    const querySequence = Number((queryId >> 7n) & 0x7fffffffn);
-    const queryNonce = Number(queryId & 0x7fn);
-    const twapSlice = rawSlice > 0 && rawSlice <= SWAP_EXECUTION_MAX_STEP_V1 ? rawSlice : undefined;
-    const twapTotal = rawTotal > 0 && rawTotal <= SWAP_EXECUTION_MAX_STEP_V1 ? rawTotal : undefined;
-    return { ...mapExecutionMode(mode, twapSlice, twapTotal), querySequence, queryNonce };
-  }
-  return null;
+const decodeSwapExecutionHint = (queryId: bigint): SwapExecutionHint | null => {
+  if (((queryId >> 56n) & 0xffn) !== SWAP_EXECUTION_QUERY_MAGIC) return null;
+  const mode = Number((queryId >> 54n) & 0x03n);
+  const rawSlice = Number((queryId >> 49n) & 0x1fn);
+  const rawTotal = Number((queryId >> 44n) & 0x1fn);
+  const payTokenCode = Number((queryId >> 38n) & 0x3fn);
+  const receiveTokenCode = Number((queryId >> 32n) & 0x3fn);
+  const twapSlice = rawSlice > 0 && rawSlice <= SWAP_EXECUTION_MAX_STEP ? rawSlice : undefined;
+  const twapTotal = rawTotal > 0 && rawTotal <= SWAP_EXECUTION_MAX_STEP ? rawTotal : undefined;
+  return {
+    ...mapExecutionMode(mode, twapSlice, twapTotal),
+    payTokenSymbol: SWAP_QUERY_TOKEN_SYMBOL_BY_CODE[payTokenCode],
+    receiveTokenSymbol: SWAP_QUERY_TOKEN_SYMBOL_BY_CODE[receiveTokenCode],
+    querySequence: Number((queryId >> 8n) & 0xffffffn),
+    queryNonce: Number(queryId & 0xffn),
+  };
 };
 
-type DecodedDlmmAddLiquidityForward = {
-  owner?: string;
-  binId?: number;
-  minLpOut?: string;
-};
+const rawToFriendly = (raw: string) => toFriendlyAddress(Address.parse(raw));
 
-const decodeDlmmAddLiquidityForward = (payload?: Cell): DecodedDlmmAddLiquidityForward | null => {
-  if (!payload) return null;
+type DecodedLiquidityAdd = { owner?: string; binId: number; minLpOut: string };
+
+/** LiqAdd (one row), or LiqSeedAdd around it, as the pool parses a deposit's forward payload. */
+const decodeLiquidityAdd = (payload: Cell): DecodedLiquidityAdd | null => {
   try {
+    let add = payload;
     const slice = payload.beginParse();
-    if (slice.remainingBits < 32 + 64) return null;
-    const op = slice.loadUint(32);
-    if (op !== OP_DLMM_ADD_LIQUIDITY_FORWARD) return null;
-    // The business query id is part of the forwarded DLMM wire format even
-    // though it is not currently exposed by the indexer's LP action model.
-    slice.loadUintBig(64);
-    const owner = slice.loadAddressAny();
-    if (slice.remainingBits < 32 + 256) return null;
-    const binId = slice.loadInt(32);
-    const minLpOut = slice.loadUintBig(256);
-    return { owner: toFriendlyAddress(owner), binId, minLpOut: minLpOut.toString() };
+    if (slice.loadUint(32) === OPCODES.LIQ_SEED_ADD) {
+      slice.loadAddress(); // Seed payer; the owner of the shares is in the wrapped LiqAdd.
+      slice.loadBit();
+      add = slice.loadRef();
+      slice.endParse();
+    }
+    const decoded = decodeNativeLiqAdd(add);
+    return { owner: rawToFriendly(decoded.owner), binId: decoded.binId, minLpOut: decoded.minShares.toString() };
   } catch {
     return null;
   }
 };
 
-const decodeSwap = (body?: string | Cell): DecodedSwap | null => {
+type DecodedLiquidityRemove = { lpBurned?: string; binId?: number };
+
+/** LiqRemove, the plain message an owner sends its pool. Shares of different bins are not one quantity, so a
+ * two-bin removal names neither a bin nor a share count. */
+const decodeLiquidityRemove = (body?: string): DecodedLiquidityRemove | null => {
   if (!body) return null;
   try {
-    const cell = typeof body === 'string' ? Cell.fromBase64(body) : body;
-    const base = cell.beginParse();
-    if (base.remainingBits < 32) return null;
-    const op = base.loadUint(32);
-    if (op === OP_DLMM_SWAP_EXACT_IN) {
-      try {
-        const amountIn = base.loadUintBig(128);
-        const zeroForOne = base.loadUint(8);
-        const minAmountOut = base.loadUintBig(128);
-        const recipient = base.loadAddressAny();
-        return {
-          zeroForOne,
-          amountIn: amountIn.toString(),
-          minAmountOut: minAmountOut.toString(),
-          recipient: toFriendlyAddress(recipient),
-        };
-      } catch {
-        return null;
-      }
-    }
-
-    if (op !== OP_SWAP_FORWARD) return null;
-
-    const forward = (() => {
-      try {
-        const slice = base.clone();
-        const queryId = slice.loadUintBig(64);
-        if (slice.remainingBits < 2) return null;
-        // DLMM swap forward always includes an internal recipient address after queryId.
-        const tag = slice.preloadUint(2);
-        if (tag !== 2) return null;
-        const recipient = slice.loadAddressAny();
-        const minAmountOut = slice.loadCoins();
-        const zeroForOne = slice.loadUint(8);
-        return {
-          queryId: queryId.toString(),
-          zeroForOne,
-          minAmountOut: minAmountOut.toString(),
-          recipient: toFriendlyAddress(recipient),
-        };
-      } catch {
-        return null;
-      }
-    })();
-
-    if (forward) return forward;
-
-    const exact = (() => {
-      try {
-        const slice = base.clone();
-        const queryId = slice.loadUintBig(64);
-        const zeroForOne = slice.loadUint(8);
-        const amountIn = slice.loadCoins();
-        const minAmountOut = slice.loadCoins();
-        return {
-          queryId: queryId.toString(),
-          zeroForOne,
-          amountIn: amountIn.toString(),
-          minAmountOut: minAmountOut.toString(),
-        };
-      } catch {
-        return null;
-      }
-    })();
-
-    return exact;
-  } catch {
-    return null;
-  }
-};
-
-type DecodedLpDeposit = {
-  amountA?: string;
-  amountB?: string;
-  binId?: number;
-};
-
-const decodeLpDeposit = (body?: string): DecodedLpDeposit | null => {
-  if (!body) return null;
-  try {
-    const cell = Cell.fromBase64(body);
-    const base = cell.beginParse();
-    if (base.remainingBits < 32) return null;
-    const op = base.loadUint(32);
-    if (op === OP_DLMM_ADD_LIQUIDITY) {
-      const rawBin = base.loadUint(32);
-      const binId = rawBin > 0x7fffffff ? rawBin - 0x1_0000_0000 : rawBin;
-      const amountT3 = base.loadUintBig(128);
-      const amountX = base.loadUintBig(128);
-      return { amountA: amountT3.toString(), amountB: amountX.toString(), binId };
-    }
-    if (op === OP_DLMM_ADD_LIQUIDITY_FOR) {
-      base.loadAddressAny();
-      const rawBin = base.loadUint(32);
-      const binId = rawBin > 0x7fffffff ? rawBin - 0x1_0000_0000 : rawBin;
-      const amountT3 = base.loadUintBig(128);
-      const amountX = base.loadUintBig(128);
-      return { amountA: amountT3.toString(), amountB: amountX.toString(), binId };
-    }
-    if (op === OP_ADD_LIQ) {
-      base.loadUintBig(64);
-      const amount0 = base.loadCoins();
-      const amount1 = base.loadCoins();
-      return { amountA: amount0.toString(), amountB: amount1.toString() };
-    }
-    if (op === OP_INCREASE_POS) {
-      base.loadUintBig(64);
-      base.loadUint(32);
-      const amount0 = base.loadCoins();
-      const amount1 = base.loadCoins();
-      return { amountA: amount0.toString(), amountB: amount1.toString() };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-};
-
-type DecodedLpWithdraw = {
-  liquidity?: string;
-  amountA?: string;
-  amountB?: string;
-  lpBurned?: string;
-  binId?: number;
-};
-
-const decodeLpWithdraw = (body?: string): DecodedLpWithdraw | null => {
-  if (!body) return null;
-  try {
-    const cell = Cell.fromBase64(body);
-    const base = cell.beginParse();
-    if (base.remainingBits < 32) return null;
-    const op = base.loadUint(32);
-    if (op === OP_DLMM_REMOVE_LIQUIDITY) {
-      base.loadUintBig(64); // Current DRMV query ID precedes the signed bin.
-      const rawBin = base.loadUint(32);
-      const binId = rawBin > 0x7fffffff ? rawBin - 0x1_0000_0000 : rawBin;
-      const shares = base.loadUintBig(256);
-      base.loadAddress();
-      if(base.remainingBits||base.remainingRefs)return null;
-      return { lpBurned: shares.toString(), binId };
-    }
-    if (op === OP_REMOVE_LIQ) {
-      base.loadUintBig(64);
-      const liquidity = base.loadCoins();
-      return { liquidity: liquidity.toString(), lpBurned: liquidity.toString() };
-    }
-    if (op === OP_DECREASE_POS) {
-      base.loadUintBig(64);
-      base.loadUint(32);
-      const liquidity = base.loadCoins();
-      const minAmount0 = base.loadCoins();
-      const minAmount1 = base.loadCoins();
-      return {
-        liquidity: liquidity.toString(),
-        amountA: minAmount0.toString(),
-        amountB: minAmount1.toString(),
-        lpBurned: liquidity.toString(),
-      };
-    }
-    return null;
+    const { rows } = decodeNativeLiqRemove(Cell.fromBase64(body));
+    return rows.length === 1 ? { lpBurned: rows[0].shares.toString(), binId: rows[0].binId } : {};
   } catch {
     return null;
   }
@@ -475,28 +265,20 @@ export const classifyTransaction = (
   const jettonNotifies = decodedMessages.flatMap(({ msg, notice }) => notice ? [{ msg, decoded: notice }] : []);
   const hasJetton = decodedMessages.some(row => row.isJetton);
 
-  const swapViaTransfer = jettonTransfers.find(
-    (t) => t.decoded.forwardOp !== undefined && opcodes.swap.has(t.decoded.forwardOp)
-  );
-  const swapViaNotify = jettonNotifies.find(
-    (t) => t.decoded.forwardOp !== undefined && opcodes.swap.has(t.decoded.forwardOp)
-  );
-  const lpDepositViaTransfer = jettonTransfers.filter(
-    (t) => t.decoded.forwardOp !== undefined && opcodes.lpDeposit.has(t.decoded.forwardOp)
-  );
-  const lpDepositViaNotify = jettonNotifies.filter(
-    (t) => t.decoded.forwardOp !== undefined && opcodes.lpDeposit.has(t.decoded.forwardOp)
-  );
+  // The forward payload names the operation: the request at the owner's account and its jetton wallet, the
+  // notification at the pool and the pool's jetton wallet.
+  const forwards = (set: Set<number>) => <T extends { decoded: { forwardOp?: number } }>(row: T) =>
+    row.decoded.forwardOp !== undefined && set.has(row.decoded.forwardOp);
+  const swapViaTransfer = jettonTransfers.find(forwards(opcodes.swap));
+  const swapViaNotify = jettonNotifies.find(forwards(opcodes.swap));
+  const lpDepositViaTransfer = jettonTransfers.filter(forwards(opcodes.lpDeposit));
+  const lpDepositViaNotify = jettonNotifies.filter(forwards(opcodes.lpDeposit));
 
   let kind: TxKind = 'unknown';
 
   if (swapViaTransfer || swapViaNotify) {
     kind = 'swap';
   } else if (lpDepositViaTransfer.length > 0 || lpDepositViaNotify.length > 0) {
-    kind = 'lp_deposit';
-  } else if (opMatches(inMsg, opcodes.swap) || outMsgs.some((m) => opMatches(m, opcodes.swap))) {
-    kind = 'swap';
-  } else if (opMatches(inMsg, opcodes.lpDeposit) || outMsgs.some((m) => opMatches(m, opcodes.lpDeposit))) {
     kind = 'lp_deposit';
   } else if (opMatches(inMsg, opcodes.lpWithdraw) || outMsgs.some((m) => opMatches(m, opcodes.lpWithdraw))) {
     kind = 'lp_withdraw';
@@ -514,121 +296,49 @@ export const classifyTransaction = (
   let detail: UiDetail = { kind: 'unknown' };
 
   if (kind === 'swap') {
-    if (swapViaTransfer?.decoded.forwardPayload) {
-      const swap = decodeSwap(swapViaTransfer.decoded.forwardPayload);
-      const queryId = swapViaTransfer.decoded.queryId.toString();
-      const executionHint = decodeSwapExecutionHint(swapViaTransfer.decoded.queryId);
-      const amountIn = swapViaTransfer.decoded.amount;
-      const inferredPayToken = swap?.zeroForOne === 1 ? 'T3' : swap?.zeroForOne === 0 ? 'X' : undefined;
-      const inferredReceiveToken = swap?.zeroForOne === 1 ? 'X' : swap?.zeroForOne === 0 ? 'T3' : undefined;
-      const payToken = executionHint?.payTokenSymbol ?? inferredPayToken;
-      const receiveToken = executionHint?.receiveTokenSymbol ?? inferredReceiveToken;
-      actions.push({
-        kind: 'swap',
-        pool: swapViaTransfer.decoded.destination,
-        amountIn,
-        minOut: swap?.minAmountOut,
-        queryId,
-        executionType: executionHint?.executionType,
-        twapSlice: executionHint?.twapSlice,
-        twapTotal: executionHint?.twapTotal,
-        querySequence: executionHint?.querySequence,
-        queryNonce: executionHint?.queryNonce,
-      });
-      detail = {
-        kind: 'swap',
-        payAmount: amountIn,
-        minimumReceiveAmount: swap?.minAmountOut,
-        payToken,
-        receiveToken,
-        queryId,
-        executionType: executionHint?.executionType,
-        twapSlice: executionHint?.twapSlice,
-        twapTotal: executionHint?.twapTotal,
-        querySequence: executionHint?.querySequence,
-        queryNonce: executionHint?.queryNonce,
-      };
-    } else if (swapViaNotify?.decoded.forwardPayload) {
-      const swap = decodeSwap(swapViaNotify.decoded.forwardPayload);
-      const queryId = swapViaNotify.decoded.queryId.toString();
-      const executionHint = decodeSwapExecutionHint(swapViaNotify.decoded.queryId);
-      const amountIn = swapViaNotify.decoded.amount;
-      const inferredPayToken = swap?.zeroForOne === 1 ? 'T3' : swap?.zeroForOne === 0 ? 'X' : undefined;
-      const inferredReceiveToken = swap?.zeroForOne === 1 ? 'X' : swap?.zeroForOne === 0 ? 'T3' : undefined;
-      const payToken = executionHint?.payTokenSymbol ?? inferredPayToken;
-      const receiveToken = executionHint?.receiveTokenSymbol ?? inferredReceiveToken;
-      // An emitted transfer is only a requested payout. Physical recipient
-      // credit and the linked settlement journal belong to the account ledger.
-      actions.push({
-        kind: 'swap',
-        pool: pickPool(swapViaNotify.msg),
-        amountIn,
-        minOut: swap?.minAmountOut,
-        sender: swapViaNotify.decoded.sender,
-        queryId,
-        executionType: executionHint?.executionType,
-        twapSlice: executionHint?.twapSlice,
-        twapTotal: executionHint?.twapTotal,
-        querySequence: executionHint?.querySequence,
-        queryNonce: executionHint?.queryNonce,
-      });
-      detail = {
-        kind: 'swap',
-        payAmount: amountIn,
-        minimumReceiveAmount: swap?.minAmountOut,
-        payToken,
-        receiveToken,
-        queryId,
-        executionType: executionHint?.executionType,
-        twapSlice: executionHint?.twapSlice,
-        twapTotal: executionHint?.twapTotal,
-        querySequence: executionHint?.querySequence,
-        queryNonce: executionHint?.queryNonce,
-      };
-    } else {
-      const swapMsg = [inMsg, ...outMsgs].find((msg) => msg && opMatches(msg, opcodes.swap));
-      const swap = decodeSwap(swapMsg?.body);
-      const queryIdRaw = swap?.queryId;
-      const queryIdBigInt = queryIdRaw && /^\d+$/.test(queryIdRaw) ? BigInt(queryIdRaw) : null;
-      const executionHint = decodeSwapExecutionHint(queryIdBigInt);
-      const inferredPayToken = swap?.zeroForOne === 1 ? 'T3' : swap?.zeroForOne === 0 ? 'X' : undefined;
-      const inferredReceiveToken = swap?.zeroForOne === 1 ? 'X' : swap?.zeroForOne === 0 ? 'T3' : undefined;
-      const payToken = executionHint?.payTokenSymbol ?? inferredPayToken;
-      const receiveToken = executionHint?.receiveTokenSymbol ?? inferredReceiveToken;
-      actions.push({
-        kind: 'swap',
-        pool: pickPool(swapMsg),
-        amountIn: swap?.amountIn,
-        minOut: swap?.minAmountOut,
-        queryId: queryIdRaw,
-        executionType: executionHint?.executionType,
-        twapSlice: executionHint?.twapSlice,
-        twapTotal: executionHint?.twapTotal,
-        querySequence: executionHint?.querySequence,
-        queryNonce: executionHint?.queryNonce,
-      });
-      detail = {
-        kind: 'swap',
-        payToken,
-        receiveToken,
-        payAmount: swap?.amountIn,
-        minimumReceiveAmount: swap?.minAmountOut,
-        queryId: queryIdRaw,
-        executionType: executionHint?.executionType,
-        twapSlice: executionHint?.twapSlice,
-        twapTotal: executionHint?.twapTotal,
-        querySequence: executionHint?.querySequence,
-        queryNonce: executionHint?.queryNonce,
-      };
-    }
+    // A request names the pool as its destination; a notification arrives at the pool from the sender's wallet.
+    const viaTransfer = swapViaTransfer !== undefined;
+    const { msg, decoded } = swapViaTransfer ?? swapViaNotify!;
+    const swap = decodeSpotSwap(decoded.forwardPayload);
+    const queryId = decoded.queryId.toString();
+    const hint = decodeSwapExecutionHint(decoded.queryId);
+    const minOut = swap?.minOut.toString();
+    // An emitted transfer is only a requested payout. Physical recipient
+    // credit and the linked settlement journal belong to the account ledger.
+    actions.push({
+      kind: 'swap',
+      pool: viaTransfer ? swapViaTransfer.decoded.destination : pickPool(msg),
+      amountIn: decoded.amount,
+      minOut,
+      sender: viaTransfer ? undefined : swapViaNotify!.decoded.sender,
+      queryId,
+      executionType: hint?.executionType,
+      twapSlice: hint?.twapSlice,
+      twapTotal: hint?.twapTotal,
+      querySequence: hint?.querySequence,
+      queryNonce: hint?.queryNonce,
+    });
+    detail = {
+      kind: 'swap',
+      payAmount: decoded.amount,
+      minimumReceiveAmount: minOut,
+      payToken: hint?.payTokenSymbol,
+      receiveToken: hint?.receiveTokenSymbol,
+      queryId,
+      executionType: hint?.executionType,
+      twapSlice: hint?.twapSlice,
+      twapTotal: hint?.twapTotal,
+      querySequence: hint?.querySequence,
+      queryNonce: hint?.queryNonce,
+    };
   } else if (kind === 'lp_deposit') {
     if (lpDepositViaTransfer.length > 0) {
-      const amountA = lpDepositViaTransfer[0]?.decoded.amount;
+      const amountA = lpDepositViaTransfer[0].decoded.amount;
       const amountB = lpDepositViaTransfer[1]?.decoded.amount;
-      const forward = decodeDlmmAddLiquidityForward(lpDepositViaTransfer[0]?.decoded.forwardPayload);
+      const forward = decodeLiquidityAdd(lpDepositViaTransfer[0].decoded.forwardPayload);
       actions.push({
         kind: 'lp_deposit',
-        pool: lpDepositViaTransfer[0]?.decoded.destination,
+        pool: lpDepositViaTransfer[0].decoded.destination,
         amountA,
         amountB,
         binId: forward?.binId,
@@ -636,43 +346,30 @@ export const classifyTransaction = (
         owner: forward?.owner,
       });
       detail = { kind: 'lp', amountA, amountB };
-    } else if (lpDepositViaNotify.length > 0) {
-      // DLMM pool contracts receive a single JettonTransferNotification per token; liquidity adds usually span two txs.
-      const amountA = lpDepositViaNotify[0]?.decoded.amount;
-      const forward = decodeDlmmAddLiquidityForward(lpDepositViaNotify[0]?.decoded.forwardPayload);
+    } else {
+      // A pool receives one notification per token; a two-sided deposit spans two transactions.
+      const amountA = lpDepositViaNotify[0].decoded.amount;
+      const forward = decodeLiquidityAdd(lpDepositViaNotify[0].decoded.forwardPayload);
       actions.push({
         kind: 'lp_deposit',
-        pool: pickPool(lpDepositViaNotify[0]?.msg),
+        pool: pickPool(lpDepositViaNotify[0].msg),
         amountA,
         binId: forward?.binId,
         minLpOut: forward?.minLpOut,
-        owner: forward?.owner ?? lpDepositViaNotify[0]?.decoded.sender,
+        owner: forward?.owner ?? lpDepositViaNotify[0].decoded.sender,
       });
       detail = { kind: 'lp', amountA };
-    } else {
-      const lpMsg = [inMsg, ...outMsgs].find((msg) => msg && opMatches(msg, opcodes.lpDeposit));
-      const lp = decodeLpDeposit(lpMsg?.body);
-      actions.push({
-        kind: 'lp_deposit',
-        pool: pickPool(lpMsg),
-        amountA: lp?.amountA,
-        amountB: lp?.amountB,
-        binId: lp?.binId,
-      });
-      detail = { kind: 'lp', amountA: lp?.amountA, amountB: lp?.amountB };
     }
   } else if (kind === 'lp_withdraw') {
     const lpMsg = [inMsg, ...outMsgs].find((msg) => msg && opMatches(msg, opcodes.lpWithdraw));
-    const lp = decodeLpWithdraw(lpMsg?.body);
+    const lp = decodeLiquidityRemove(lpMsg?.body);
     actions.push({
       kind: 'lp_withdraw',
       pool: pickPool(lpMsg),
-      amountA: lp?.amountA,
-      amountB: lp?.amountB,
       lpBurned: lp?.lpBurned,
       binId: lp?.binId,
     });
-    detail = { kind: 'lp', amountA: lp?.amountA, amountB: lp?.amountB };
+    detail = { kind: 'lp' };
   } else if (kind === 'transfer') {
     const walletRequest = isV5ExternalRequest(address, inMsg);
     let tokenLegs = 0;

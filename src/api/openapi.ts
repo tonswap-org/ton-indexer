@@ -171,51 +171,6 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
           },
           required: ['exit_code', 'gas_used', 'stack'],
         },
-        DlmmPoolsSnapshotRequest: {
-          type: 'object',
-          properties: {
-            t3Root: { type: 'string' },
-            dlmmRegistry: { type: ['string', 'null'] },
-            dlmmFactory: { type: ['string', 'null'] },
-            tokens: { type: 'array', items: { type: 'string' } },
-          },
-          required: ['t3Root', 'tokens'],
-        },
-        DlmmPoolsSnapshotResponse: {
-          type: 'object',
-          properties: {
-            t3Root: { type: 'string' },
-            registry: { type: ['string', 'null'] },
-            factory: { type: ['string', 'null'] },
-            pools: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  token: { type: 'string' },
-                  pool: { type: ['string', 'null'] },
-                  kind: { type: ['integer', 'null'] },
-                  status: { type: ['integer', 'null'] },
-                  activeBinId: { type: ['integer', 'null'] },
-                  walletCodeHash: { type: ['string', 'null'] },
-                  binReserves: {
-                    type: ['object', 'null'],
-                    properties: {
-                      reserveT: { type: ['string', 'null'] },
-                      reserveX: { type: ['string', 'null'] }
-                    },
-                    additionalProperties: false
-                  }
-                },
-                required: ['token', 'pool', 'kind', 'status', 'activeBinId', 'walletCodeHash', 'binReserves'],
-                additionalProperties: false
-              }
-            },
-            network: { type: 'string' },
-            updated_at: { type: 'integer' },
-          },
-          required: ['t3Root', 'pools', 'network', 'updated_at'],
-        },
         AssetBalanceResponse: {
           oneOf: [
             {type:'object',additionalProperties:false,required:['kind','symbol','status','balance_raw','decimals'],properties:{
@@ -529,29 +484,6 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
             200: {
               description: 'Run get method response',
               content: { 'application/json': { schema: { $ref: '#/components/schemas/RunGetMethodResponse' } } },
-            },
-            400: {
-              description: 'Bad request',
-              content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
-            },
-          },
-        },
-      },
-      '/api/indexer/v1/dlmm/pools/snapshot': {
-        post: {
-          summary: 'DLMM pools snapshot',
-          requestBody: {
-            required: true,
-            content: {
-              'application/json': { schema: { $ref: '#/components/schemas/DlmmPoolsSnapshotRequest' } },
-            },
-          },
-          responses: {
-            200: {
-              description: 'DLMM pools snapshot response',
-              content: {
-                'application/json': { schema: { $ref: '#/components/schemas/DlmmPoolsSnapshotResponse' } },
-              },
             },
             400: {
               description: 'Bad request',

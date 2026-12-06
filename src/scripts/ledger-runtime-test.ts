@@ -40,8 +40,8 @@ async function sweepAndPrewarm() {
   const source=fixtureChainSource({physicalCurrentReads:true,head:async()=>({seqno:10,utime:now}),getAccountState:async account=>{
     reads.push(account);return {accountState:'uninitialized',balance:'0'};
   }});
-  const singletons=Array.from({length:7},(_,i)=>address(i+201));
-  const service=new LedgerService('localnet',store,source,loadOpcodes(),logger,2,{metrics,t3Hub:singletons[0],t3Root:singletons[1],perpsEngine:singletons[2],optionFactory:singletons[3],optionVault:singletons[4],router:singletons[5],marketBindings:[{pool:singletons[6]} as any]});
+  const singletons=Array.from({length:6},(_,i)=>address(i+201));
+  const service=new LedgerService('localnet',store,source,loadOpcodes(),logger,2,{metrics,t3Hub:singletons[0],t3Root:singletons[1],perpsEngine:singletons[2],optionFactory:singletons[3],optionVault:singletons[4],dependencyPools:[singletons[5]]});
   try{
     service.start();await until(()=>singletons.every(a=>reads.includes(a)));
     await until(()=>!(service as any).scheduled.size);

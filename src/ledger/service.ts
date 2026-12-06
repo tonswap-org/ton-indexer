@@ -58,17 +58,12 @@ export class LedgerService {
     private options: {
       jettonRoots?: string[];
       tokens?: Array<JettonTokenPin & { symbol?: string; decimals?: number }>;
-      dlmmRegistry?: string;
-      marketBindings?: import("./marketTypes").DlmmMarketBinding[];
       optionFactory?: string;
       optionVault?: string;
       currentDlmmBinding?: import("./currentDlmmPhysical").CurrentDlmmConfigBinding;
       currentLaunchpadBinding?: import("./currentLaunchpadProof").CurrentLaunchpadBinding;
       currentPerpsBinding?: import("./currentPerpsProof").NativePerpsProofBinding;
       currentOptionsBinding?: import("./currentOptionsProof").NativeOptionProofBinding;
-      optionCodeHashes?: import("./bindings").LedgerOptionsCodeHashes;
-      launchpadCodeHashes?: import("./bindings").LedgerLaunchpadCodeHashes;
-      launchpadControllers?: string[];
       t3RedemptionBinding?: import("./bindings").LedgerT3RedemptionBinding;
       t3Hub?: string;
       t3Root?: string;
@@ -77,7 +72,6 @@ export class LedgerService {
       maxWatchedAccounts?: number;
       maxPagesPerSync?: number;
       maxRelatedAccounts?: number;
-      router?: string;
       dependencyPools?: string[];
       readStore?: PostgresLedgerStore;
       metrics?: RuntimeMetrics;
@@ -143,7 +137,7 @@ export class LedgerService {
     void this.ranges.start(() => this.logger.warn('perps range resume unavailable'))
       .catch(() => this.logger.warn('perps range resume unavailable'));
     const singletons = [this.options.t3Hub, this.options.t3Root, this.options.perpsEngine, this.options.optionFactory,
-      this.options.optionVault, this.options.router, ...(this.options.dependencyPools ?? []), ...(this.options.marketBindings ?? []).map(binding => binding.pool)];
+      this.options.optionVault, ...(this.options.dependencyPools ?? [])];
     for (const account of new Set(singletons.filter((value): value is string => Boolean(value))))
       this.enqueue(`dependency:${canonicalLedgerAddress(account)}`, 'background');
     const sweep = () => {
@@ -286,10 +280,10 @@ export class LedgerService {
         timings.chainMs = performance.now() - phase;
         phase = performance.now();
         const builder = new LedgerGraphBuilder(this.network, this.source, this.store,
-          this.options.jettonRoots ?? [], this.options.dlmmRegistry, this.identities, createRefreshDependency(deps),
+          this.options.jettonRoots ?? [], undefined, this.identities, createRefreshDependency(deps),
           this.options.maxRelatedAccounts ?? 256, this.options.optionFactory, this.options.t3Hub, this.options.t3Root,
-          this.options.perpsEngine, this.options.perpsEngineCodeHash, this.options.optionVault, this.options.optionCodeHashes,
-          this.options.t3RedemptionBinding, this.options.launchpadCodeHashes, this.options.launchpadControllers, this.options.marketBindings, this.options.currentOptionsBinding, this.options.currentPerpsBinding, this.options.currentDlmmBinding, this.options.currentLaunchpadBinding);
+          this.options.perpsEngine, this.options.perpsEngineCodeHash, this.options.optionVault, undefined,
+          this.options.t3RedemptionBinding, undefined, [], [], this.options.currentOptionsBinding, this.options.currentPerpsBinding, this.options.currentDlmmBinding, this.options.currentLaunchpadBinding);
         const graph = await builder.build(account, generation, cycle);
         timings.graphMs = performance.now() - phase;
         phase = performance.now();

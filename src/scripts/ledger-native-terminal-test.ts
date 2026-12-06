@@ -12,7 +12,7 @@ import type { LedgerEvent, LedgerProjection } from '../ledger/types';
 import { ledgerSchemas } from '../ledger/openapi';
 import { loadOpcodes } from '../utils/opcodes';
 
-const fixturePath=resolve(__dirname,'fixtures/dlmm-market-settlements.json'), originalBytes=readFileSync(fixturePath), fixture=JSON.parse(originalBytes.toString());
+const fixturePath=resolve(__dirname,'fixtures/native-terminal-failed-retry.json'), originalBytes=readFileSync(fixturePath), fixture=JSON.parse(originalBytes.toString());
 const sha=(value:Buffer|string)=>createHash('sha256').update(value).digest('hex');
 const selected=fixture.transactions.filter((row:any)=>row.phase==='retry-underfunded-failed');
 const decode=(row:any)=>decodeOriginalTransaction(Cell.fromBase64(row.transactionBoc),Address.parse(row.account));

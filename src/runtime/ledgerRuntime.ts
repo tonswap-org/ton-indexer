@@ -44,12 +44,12 @@ export function createLedgerRuntime(deps: RuntimeDeps, options: {
       const t3RedemptionBinding = await deriveT3RedemptionBinding(manifest.runtime, source);
       if (stopped) return;
       ledger = new LedgerService(config.network, store, source, opcodes, logger, config.ledgerWorkers, {
-        readStore, metrics: deps.metrics, router: registry.DexRouter, dependencyPools: manifest.runtime.spotMarkets.map(market => market.pool),
+        readStore, metrics: deps.metrics, dependencyPools: manifest.runtime.spotMarkets.map(market => market.pool),
         tokens: bindings.jettonRoots,
-        jettonRoots: bindings.jettonRoots.map(root => root.master), dlmmRegistry: registry.DlmmRegistry,
-        marketBindings: bindings.marketBindings, optionFactory: registry.OptionFactory, optionVault: registry.OptionVault,
-        optionCodeHashes: bindings.optionCodeHashes, currentOptionsBinding: bindings.currentOptionsBinding, launchpadCodeHashes: bindings.launchpadCodeHashes,
-        launchpadControllers: bindings.launchpadControllers, t3Hub: bindings.t3Hub, t3Root: bindings.t3Hub, t3RedemptionBinding,
+        jettonRoots: bindings.jettonRoots.map(root => root.master),
+        optionFactory: registry.OptionFactory, optionVault: registry.OptionVault,
+        currentOptionsBinding: bindings.currentOptionsBinding,
+        t3Hub: bindings.t3Hub, t3Root: bindings.t3Hub, t3RedemptionBinding,
         perpsEngine: registry.PerpsEngine, perpsEngineCodeHash: bindings.perpsEngineCodeHash,
         currentPerpsBinding: bindings.currentPerpsBinding,
         currentDlmmBinding: bindings.currentDlmmBinding, currentLaunchpadBinding: bindings.currentLaunchpadBinding,
