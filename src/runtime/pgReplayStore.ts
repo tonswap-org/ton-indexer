@@ -1,5 +1,5 @@
-import { runningLedgerBuild } from '../ledger/buildIdentity';
 import type { LedgerSqlClient, LedgerSqlPool } from '../ledger/store';
+import { runningReplayCode } from './replayCodeIdentity';
 import { checkReplayAdvance, checkReplayKey, checkReplayPage, type ReplayCursor, type ReplayStore, type ReplayTransaction } from './replayStore';
 
 /** The schema is selected by the caller's release pool. All keys also bind the
@@ -29,8 +29,10 @@ export class PostgresReplayStore implements ReplayStore {
       // must not enter between verifying the revision and updating its FK.
       await client.query('LOCK TABLE current_transaction_evidence IN ACCESS SHARE MODE');
       const sourceRevision = await this.revision(client, account, true);
-      const build = runningLedgerBuild?.identity.sha256;
-      const params = [this.manifestHash, account, scope, build ? version + '/' + build : version, sourceRevision];
+      // Bind the generation to the compiled code it is derived with (decoder,
+      // bindings and store layout), not to the whole build: other deploys keep it.
+      const code = runningReplayCode();
+      const params = [this.manifestHash, account, scope, code ? version + '/' + code : version, sourceRevision];
       const select = `SELECT id,last_lt::text AS lt,last_hash AS hash,last_seqno AS seqno FROM current_account_replays
         WHERE manifest_hash=$1 AND account=$2 AND scope=$3 AND decoder_version=$4 AND source_revision=$5 AND active FOR UPDATE`;
       let row = (await client.query(select, params)).rows[0];
