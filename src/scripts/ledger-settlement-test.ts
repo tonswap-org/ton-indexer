@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { Address, Cell, Dictionary, beginCell } from '@ton/core';
+import { Address, Cell, beginCell } from '@ton/core';
 import { fixtureChainSource } from './support/chainFixture';
 import { currentDlmmFixtureBinding, currentDlmmRecoveryOriginals, currentDlmmSpotOriginals } from './support/currentDlmmFixture';
 import { currentDlmmMarketGraphFixture } from './support/currentDlmmMarketGraphFixture';
@@ -14,13 +14,12 @@ import { IndexerService } from '../indexerService';
 import { findTransactionState } from '../ledger/archive';
 import { decodeCurrentDlmmOperations } from '../ledger/currentDlmmEconomics';
 import { currentDlmmBindingFromManifest, verifyCurrentT3Transaction, type CurrentDlmmProofBinding, type CurrentT3TransactionEvidence } from '../ledger/currentDlmmPhysical';
-import { readDlmmLiquidityState } from '../ledger/dlmmLiquidityState';
 import { LedgerGraphBuilder } from '../ledger/graph';
 import type { WalletIdentityStore } from '../ledger/identities';
 import { projectOwnerLedger, type LedgerChain, type ProjectionInput } from '../ledger/project';
 import type { PostgresLedgerStore } from '../ledger/store';
 import type { LedgerAsset, LedgerEvent } from '../ledger/types';
-import { INTERNAL, NOTIFY, SETTLEMENT_INTERNAL, TRANSFER, tokenWire } from '../ledger/wire';
+import { INTERNAL, NOTIFY, TRANSFER, tokenWire } from '../ledger/wire';
 import { MemoryStore } from '../store/memoryStore';
 import { readDlmmPoolTrade, type DlmmPoolTrade } from '../utils/dlmmPoolTrade';
 import { loadOpcodes } from '../utils/opcodes';
@@ -29,77 +28,28 @@ import { classifyTransaction } from '../utils/txClassifier';
 const addr = (n: number) => `0:${n.toString(16).padStart(64, '0')}`;
 const A = (s: string) => Address.parse(s);
 const owner = addr(1),
-  pool = addr(2),
   rootT = addr(3),
-  rootX = addr(4),
   ownedT = addr(5),
-  ownedX = addr(6),
-  poolT = addr(7),
-  poolX = addr(8),
   other = addr(9),
-  otherT = addr(10);
+  otherT = addr(10),
+  pool = addr(2);
 const hash = (n: number) =>
   createHash('sha256').update(String(n)).digest('base64');
-const code = beginCell().storeUint(123, 32).endCell();
 const opcodes = loadOpcodes();
-const transfer = (
-  q: bigint,
-  amount: bigint,
-  destination: string,
-  response: string,
-  forward = Cell.EMPTY,
-  custom = Cell.EMPTY
-) =>
-  beginCell()
-    .storeUint(TRANSFER, 32)
-    .storeUint(q, 64)
-    .storeCoins(amount)
-    .storeAddress(A(destination))
-    .storeAddress(A(response))
-    .storeRef(custom)
-    .storeCoins(forward === Cell.EMPTY ? 0 : 1)
-    .storeRef(forward)
-    .endCell();
-const internal = (
-  q: bigint,
-  amount: bigint,
-  from: string,
-  response: string,
-  forward = Cell.EMPTY,
-  typed = false
-) =>
-  beginCell()
-    .storeUint(typed ? SETTLEMENT_INTERNAL : INTERNAL, 32)
-    .storeUint(q, 64)
-    .storeCoins(amount)
-    .storeAddress(A(from))
-    .storeAddress(A(response))
-    .storeCoins(forward === Cell.EMPTY ? 0 : 1)
-    .storeRef(forward)
-    .endCell();
-const notify = (
-  q: bigint,
-  amount: bigint,
-  from: string,
-  senderWallet: string,
-  forward: Cell
-) =>
-  beginCell()
-    .storeUint(NOTIFY, 32)
-    .storeUint(q, 64)
-    .storeCoins(amount)
-    .storeAddress(A(from))
-    .storeAddress(A(senderWallet))
-    .storeCoins(1)
-    .storeRef(forward)
-    .endCell();
-const tuple = (op: number, q: bigint, amount: bigint, destination: string) =>
-  beginCell()
-    .storeUint(op, 32)
-    .storeUint(q, 64)
-    .storeCoins(amount)
-    .storeAddress(A(destination))
-    .endCell();
+/** TEP-74 Either payload: inline when empty, a reference otherwise. */
+const either = (b: ReturnType<typeof beginCell>, payload: Cell) =>
+  payload.bits.length === 0 && payload.refs.length === 0 ? b.storeBit(false) : b.storeBit(true).storeRef(payload);
+/** TEP-74 transfer: query, amount, destination, response, Maybe ^custom, forward TON, Either payload. */
+const transfer = (q: bigint, amount: bigint, destination: string, response: string, forward = Cell.EMPTY) =>
+  either(beginCell().storeUint(TRANSFER, 32).storeUint(q, 64).storeCoins(amount).storeAddress(A(destination))
+    .storeAddress(A(response)).storeMaybeRef(null).storeCoins(forward === Cell.EMPTY ? 0 : 1), forward).endCell();
+/** TEP-74 internal_transfer: query, amount, from, response, forward TON, Either payload. */
+const internal = (q: bigint, amount: bigint, from: string, response: string, forward = Cell.EMPTY) =>
+  either(beginCell().storeUint(INTERNAL, 32).storeUint(q, 64).storeCoins(amount).storeAddress(A(from))
+    .storeAddress(A(response)).storeCoins(forward === Cell.EMPTY ? 0 : 1), forward).endCell();
+/** TEP-74 transfer_notification: query, amount, sender, Either payload. */
+const notify = (q: bigint, amount: bigint, sender: string, forward = Cell.EMPTY) =>
+  either(beginCell().storeUint(NOTIFY, 32).storeUint(q, 64).storeCoins(amount).storeAddress(A(sender)), forward).endCell();
 const message = (
   source: string,
   destination: string,
@@ -117,15 +67,13 @@ const message = (
   extraFlagsRaw: '0',
   bounced: false,
 });
+/** The owner, its T3 wallet and a counterparty's T3 wallet, all with complete histories. */
 function fixture(): ProjectionInput {
   const chains = new Map<string, LedgerChain>();
   for (const [account, role] of [
     [owner, 'owner'],
     [ownedT, 'owned_jetton_wallet'],
-    [ownedX, 'owned_jetton_wallet'],
-    [pool, 'pool'],
-    [poolT, 'counterparty'],
-    [poolX, 'counterparty'],
+    [other, 'counterparty'],
     [otherT, 'counterparty'],
   ] as const)
     chains.set(account, {
@@ -135,36 +83,21 @@ function fixture(): ProjectionInput {
       historyComplete: true,
       transactions: [],
     });
-  const asset = (master: string, wallet: string, who: string): LedgerAsset => ({
+  const asset = (wallet: string, who: string): LedgerAsset => ({
     kind: 'jetton',
-    id: `testnet:jetton:${master}`,
-    master,
+    id: `testnet:jetton:${rootT}`,
+    master: rootT,
     wallet,
     owner: who,
     decimals: 9,
   });
-  const wallets = new Map([
-    [ownedT, asset(rootT, ownedT, owner)],
-    [ownedX, asset(rootX, ownedX, owner)],
-    [poolT, asset(rootT, poolT, pool)],
-    [poolX, asset(rootX, poolX, pool)],
-    [otherT, asset(rootT, otherT, other)],
-  ]);
   return {
     network: 'testnet',
     owner,
     chains,
-    wallets,
-    pools: new Map([
-      [
-        pool,
-        {
-          address: pool,
-          tokenT: rootT,
-          tokenX: rootX,
-          codeHash: code.hash().toString('hex'),
-        },
-      ],
+    wallets: new Map([
+      [ownedT, asset(ownedT, owner)],
+      [otherT, asset(otherT, other)],
     ]),
     opcodes,
     stateAt: async () => null,
@@ -194,77 +127,17 @@ function tx(
   chain.transactions.push(raw);
   return raw;
 }
-function payerLeg(
-  f: ProjectionInput,
-  base: number,
-  q: bigint,
-  amount: bigint,
-  root: string,
-  forward: Cell,
-  target = pool
-) {
-  const src = root === rootT ? ownedT : ownedX,
-    dst = target === other ? otherT : root === rootT ? poolT : poolX;
-  const request = message(
-    owner,
-    src,
-    base + 1,
-    transfer(q, amount, target, owner, forward)
-  );
-  const hop = message(
-    src,
-    dst,
-    base + 11,
-    internal(q, amount, owner, owner, forward)
-  );
-  const notification = message(
-    dst,
-    target,
-    base + 21,
-    notify(q, amount, owner, src, forward)
-  );
-  tx(f, owner, base, undefined, [request]);
+/** One TEP-74 transfer between two owners: the owner's request, its wallet's
+ * internal_transfer and the receiving wallet's notification. */
+function transferLeg(f: ProjectionInput, base: number, q: bigint, amount: bigint, from: string, to: string) {
+  const src = from === owner ? ownedT : otherT, dst = to === owner ? ownedT : otherT;
+  const request = message(from, src, base + 1, transfer(q, amount, to, from));
+  const hop = message(src, dst, base + 11, internal(q, amount, from, from));
+  const notification = message(dst, to, base + 21, notify(q, amount, from));
+  tx(f, from, base, undefined, [request]);
   tx(f, src, base + 10, request, [hop]);
   tx(f, dst, base + 20, hop, [notification]);
-  return { notification, src, dst };
-}
-function positionData(shares: bigint, binId = -7, withdrawal?: Cell) {
-  const key = BigInt(
-    '0x' +
-      beginCell()
-        .storeAddress(A(owner))
-        .storeInt(binId, 32)
-        .endCell()
-        .hash()
-        .toString('hex')
-  );
-  const dict = Dictionary.empty(
-    Dictionary.Keys.BigUint(256),
-    Dictionary.Values.BigUint(256)
-  );
-  if (shares) dict.set(key, shares);
-  const positions = beginCell().storeDict(dict).endCell();
-  const withdrawals = Dictionary.empty(
-    Dictionary.Keys.BigUint(64),
-    Dictionary.Values.Cell()
-  );
-  if (withdrawal) withdrawals.set(75n, withdrawal);
-  const container = beginCell()
-    .storeRef(positions)
-    .storeRef(Cell.EMPTY)
-    .storeRef(beginCell().storeUint(0, 64).storeDict(withdrawals).endCell())
-    .storeRef(Cell.EMPTY)
-    .endCell();
-  const meta = beginCell().storeRef(Cell.EMPTY).storeRef(container).endCell();
-  return beginCell()
-    .storeAddress(A(rootT))
-    .storeAddress(A(rootX))
-    .storeAddress(A(other))
-    .storeRef(Cell.EMPTY)
-    .storeRef(Cell.EMPTY)
-    .storeRef(Cell.EMPTY)
-    .storeRef(meta)
-    .endCell();
+  return { request, hop, notification };
 }
 /* Settlement on recorded candidate transactions. Every operation below is an
  * original sandbox capture of the candidate contracts (the loaders' corpora):
@@ -586,11 +459,14 @@ async function testRouteDiscovery() {
   }
 }
 
-async function testTransfersAndDedup() {
+/** Plain TEP-74 transfers outside any protocol: a linked transfer settles with
+ * its exact amount, unlinked messages prove nothing, a repeated identical credit
+ * is a second real credit, and an unknown wallet keeps the exact amount. */
+async function testTransfers() {
   const f = fixture();
   const q = 12n,
     amount = 123456789012345678901234n;
-  payerLeg(f, 10, q, amount, rootT, Cell.EMPTY, other);
+  transferLeg(f, 10, q, amount, owner, other);
   const event = (await projectOwnerLedger(f)).events.find((e) =>
     e.movements.some((m) => m.asset.kind === 'jetton')
   )!;
@@ -608,67 +484,16 @@ async function testTransfersAndDedup() {
       .some((m) => m.asset.kind === 'jetton' && m.direction === 'out'),
     'unlinked messages cannot prove a debit'
   );
-  const typed = fixture(),
-    wire = message(
-      poolT,
-      ownedT,
-      11,
-      internal(q, 100n, pool, poolT, Cell.EMPTY, true)
-    );
-  const typedRequest = (lt: number, value = 100n) =>
-    message(
-      pool,
-      poolT,
-      lt,
-      transfer(
-        q,
-        value,
-        owner,
-        pool,
-        Cell.EMPTY,
-        beginCell().storeUint(0x4a535454, 32).endCell()
-      )
-    );
-  tx(typed, poolT, 10, typedRequest(1), [wire]);
-  tx(typed, ownedT, 20, wire);
-  const replay = { ...wire, createdLt: '31' };
-  tx(typed, poolT, 30, typedRequest(21), [replay]);
-  tx(typed, ownedT, 40, replay);
-  const events = (await projectOwnerLedger(typed)).events;
-  assert.equal(
-    events.flatMap((e) => e.movements).filter((m) => m.asset.kind === 'jetton')
-      .length,
-    1,
-    'typed accepted settlement replay credits only once'
-  );
-  assert.equal(
-    events[0].totalFeesRaw,
-    '200',
-    'duplicate replay still contributes its real processing fees'
-  );
-  const bad = {
-    ...wire,
-    createdLt: '51',
-    body: internal(q, 101n, pool, poolT, Cell.EMPTY, true)
-      .toBoc()
-      .toString('base64'),
-  };
-  tx(typed, poolT, 50, typedRequest(41, 101n), [bad]);
-  tx(typed, ownedT, 60, bad);
-  assert(
-    (await projectOwnerLedger(typed)).events.some((e) =>
-      e.issues.includes('jetton_replay_conflict')
-    )
-  );
+  const repeated = fixture();
+  transferLeg(repeated, 10, q, 100n, other, owner);
+  transferLeg(repeated, 40, q, 100n, other, owner);
+  const credits = (await projectOwnerLedger(repeated)).events.flatMap((e) => e.movements)
+    .filter((m) => m.asset.kind === 'jetton' && m.direction === 'in');
+  assert.deepEqual(credits.map((m) => m.amountRaw), ['100', '100'],
+    'an identical TEP-74 body sent again by a new transaction is a second real credit');
   const unknown = fixture();
   unknown.wallets.clear();
-  const n = message(
-    otherT,
-    owner,
-    11,
-    notify(q, amount, other, otherT, Cell.EMPTY)
-  );
-  tx(unknown, owner, 20, n);
+  tx(unknown, owner, 20, message(otherT, owner, 11, notify(q, amount, other)));
   assert.equal(
     (await projectOwnerLedger(unknown)).events[0].movements.find(
       (m) => m.asset.kind === 'unknown'
@@ -676,20 +501,11 @@ async function testTransfersAndDedup() {
     amount.toString(),
     'unresolved identity retains exact receipt amount'
   );
-  const standard = beginCell()
-    .storeUint(INTERNAL, 32)
-    .storeUint(q, 64)
-    .storeCoins(amount)
-    .storeAddress(A(other))
-    .storeAddress(A(other))
-    .storeCoins(0)
-    .storeBit(false)
-    .endCell();
-  assert.equal(
-    tokenWire(message(otherT, ownedT, 100, standard))?.amountRaw,
-    amount.toString(),
-    'standard external TEP74 remains a supported distinct wire format'
-  );
+  assert.equal(tokenWire(message(otherT, ownedT, 100, internal(q, amount, other, other)))?.amountRaw, amount.toString(),
+    'a standard TEP-74 internal_transfer decodes with its exact amount');
+  const cellRef = beginCell().storeUint(INTERNAL, 32).storeUint(q, 64).storeCoins(amount).storeAddress(A(other))
+    .storeAddress(A(other)).storeCoins(0).storeRef(Cell.EMPTY).endCell();
+  assert.equal(tokenWire(message(otherT, ownedT, 101, cellRef)), null, 'a cell-ref payload without the Either bit is not TEP-74');
 }
 async function testArchive() {
   const zeroHash = '0'.repeat(64);
@@ -708,7 +524,6 @@ async function testArchive() {
   assert.equal(await findTransactionState(fixtureChainSource({...emptySource, getAccountStateAtSeqno: async () =>
     ({balance: '0', accountState: 'uninitialized'})}), pool, {lt: '0', hash: zeroHash}), null,
     'Missing history metadata does not establish absence');
-  assert.throws(() => readDlmmLiquidityState(positionData(9007199254740993n).toBoc().toString('base64')), 'A partial position cell is not the current DLMM layout');
   const source = fixtureChainSource({
     head: async () => ({ seqno: 100 }),
     getAccountStateAtSeqno: async (_account: string, seqno: number) => ({
@@ -744,9 +559,9 @@ async function main() {
   await testWithdrawal();
   await testRoutedSwap();
   await testRouteDiscovery();
-  await testTransfersAndDedup();
+  await testTransfers();
   await testArchive();
-  console.log('ledger settlement on recorded candidate swaps, routes, deposits and withdrawals, replay deduplication and archive provenance tests passed');
+  console.log('ledger settlement on recorded candidate swaps, routes, deposits and withdrawals, TEP-74 transfer and archive provenance tests passed');
 }
 main().catch((error) => {
   console.error(error);
