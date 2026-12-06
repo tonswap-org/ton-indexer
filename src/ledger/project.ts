@@ -10,7 +10,6 @@ import { CURRENT_T3_OPS, T3_MINT, T3_PAIR, T3_SWAP, T3_HUB_PAYOUT, T3_WALLET_DEL
 import { createHash } from "node:crypto";
 import type { RawMessage, RawTransaction } from "../data/dataSource";
 import type { Network } from "../models";
-import { classifyTransaction } from "../utils/txClassifier";
 import type { OpcodeSets } from "../utils/opcodes";
 import {
   canonicalLedgerAddress,
