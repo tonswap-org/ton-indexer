@@ -335,7 +335,7 @@ export const ledgerSchemas = {
               "perps_payout",
             ],
           },
-          messageIndex: { type: "integer", minimum: -1, description: "Message that carries the movement, counted among the outgoing messages of the transaction that sent it; -1 is the transaction's own incoming message. A token debit, including every T3 transfer and burn, names the debiting wallet transaction's outgoing message that carries the transfer or burn. A token credit that knows the sending transfer repeats the sender's index; an unmatched token receipt is -1; other credits omit it, since a receiving wallet transaction has one incoming message. A native movement names its own message. A current DLMM cash leg omits it: its transactions are exactly its debit and credit." },
+          messageIndex: { type: "integer", minimum: -1, description: "Message that carries the movement, counted among the outgoing messages of the transaction that sent it; -1 is the transaction's own incoming message. A token debit, including every T3 transfer and burn, names the debiting wallet transaction's outgoing message that carries the transfer or burn. A token credit that knows the sending transfer repeats the sender's index; an unmatched token receipt is -1; other credits omit it, since a receiving wallet transaction has one incoming message. A native movement names its own message." },
           opcode: { type: "integer" },
           bodyHash: { type: "string" },
           requestBodyHash: { type: "string", pattern: "^[0-9a-f]{64}$" },

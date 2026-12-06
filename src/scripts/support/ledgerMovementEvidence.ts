@@ -11,8 +11,7 @@ import type { LedgerEvent } from '../../ledger/types';
  * (web services/tax/sourceMovement.ts). Every movement names each transaction
  * once. A token debit's message index must select, decoded from the original
  * body, the internal transfer of exactly the debited amount, or for T3 the
- * original (attempt 0) wallet transfer or burn. Not for current DLMM cash legs,
- * which name only their debit and credit transactions. */
+ * original (attempt 0) wallet transfer or burn. */
 export function assertPhysicalMovementEvidence(label: string, input: ProjectionInput, events: readonly LedgerEvent[]) {
     const t3Roots = new Map([...input.t3Hubs?.values() ?? []].map(hub => [hub.root, hub]));
     const identities = new Set<string>();
