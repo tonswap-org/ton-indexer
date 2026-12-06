@@ -399,7 +399,7 @@ also suppresses events and cursors, sets completeness flags false, and reports
 `owner_projection_metadata_invalid`; consumers must not substitute the owner as
 an inferred scope.
 
-`INDEXER_LEDGER_WORKERS` defaults to three and accepts 2–8. Foreground ledger requests precede background work, which may occupy at most workers−1 slots. Running requests coalesce into one follow-up; failures retry after 2, 4, 8, 16, 32 and then 60 seconds. A thirty-second sweep revisits watches requested within fifteen minutes or marked unresolved. Startup prewarms physical history for the manifest T3 hub/root, Perps engine, Options factory/vault, router and spot pools without consuming wallet-watch capacity.
+`INDEXER_LEDGER_WORKERS` defaults to three and accepts 2–8. Foreground ledger requests precede background work, which may occupy at most workers−1 slots. Running requests coalesce into one follow-up; failures retry after 2, 4, 8, 16, 32 and then 60 seconds. A thirty-second sweep revisits watches requested within fifteen minutes or marked unresolved. Startup prewarms physical history for the manifest T3 hub/root, Perps engine, Options factory/vault and spot pools without consuming wallet-watch capacity.
 
 `INDEXER_MAX_WATCHED_ACCOUNTS` defaults to 1,000 (maximum 100,000); overflow reports `watch_capacity_reached` and creates no watch/account row. `INDEXER_MAX_PAGES_PER_SYNC` defaults to 20 (maximum 100) **per physical account** per cycle, each page at most 100 transactions. Resumable backfills retain their exact cursor, and an old completed head never certifies a newer boundary. `INDEXER_MAX_RELATED_ACCOUNTS` defaults to 256 (maximum 1,024). Related refresh uses four concurrent account operations and one account-scoped lock shared across processes.
 
@@ -408,8 +408,10 @@ The worker PostgreSQL pool has workers×5+4 connections (19 by default); API pag
 Configured jetton roots and observed transfers/notifications identify controlled
 wallets. Root/wallet getters, owner identity, and active wallet code are verified.
 A never-deployed wallet is empty only when the root getter and an explicit
-uninitialized, history-free account state agree. Observed counterpart wallets and
-registered DLMM pools are crawled too. `coverage.relatedAccounts` records each
+uninitialized, history-free account state agree. Observed counterpart wallets are
+crawled too, as are the manifest spot pools that the owner's or its wallets'
+messages reference, the second pool named inside a SwapCoordinator route request
+and the pool of a discovered spot order. `coverage.relatedAccounts` records each
 account, physical generation, role and chain coverage. This discovery scope does
 not enumerate arbitrary unconfigured tokens that never notify the owner.
 
@@ -425,10 +427,13 @@ jettons use network plus canonical master address. Metadata is a current chain
 observation, not a historical price. Exact message identity includes canonical
 endpoints, `created_lt`, and body hash. Verified transfers require successful
 source/debit and recipient transactions, canonical wallet identities, an exact
-owner transfer request, and complete related histories. Owner notifications and
-custody credits are deduplicated. Typed settlement replay never credits principal
-twice; its actual processing fees remain. Unknown receipt amounts are retained
-with unresolved identity, not dropped or converted to zero.
+owner transfer request, and complete related histories. Token receipts are TEP-74
+transfer notifications and internal transfers only. An owner notification is
+dropped only when the exact wallet transaction that emitted it is already
+represented by a verified credit or mint. Each internal transfer is its own flow,
+so an identical transfer sent again by a new transaction is a second real credit.
+Unknown receipt amounts are retained with unresolved identity, not dropped or
+converted to zero.
 
 Native transfers between the owner's controlled accounts cancel within the owner
 projection. Each physical owned-account transaction fee remains, together with
@@ -438,64 +443,48 @@ fees are separate `message_forward_fee` movements. Each movement retains its
 physical account, LT, hash, timestamp and, where applicable, message/body evidence.
 
 `event.settlement` is the product proof boundary; `actions` remain classifier
-hints. DLMM swaps require both canonical token legs and exact settlement-tuple
-evidence: the current authenticated JSUC transaction must emit its sole matching
-JSFN directly. A successful zero-output JSUC followed by a later DSRY finalizer
-is not accepted. Current DSRY recovery remains unqualified until its distinct
-physical proof is supported; retries cannot supply a candle output either.
-`minOut` is never execution output. Run `npx tsx src/scripts/ledger-settlement-test.ts`
+hints. A DLMM swap publishes `settlement.currentDlmm`
+(`src/ledger/currentDlmmEconomics.ts`, `src/ledger/currentDlmmSwapProof.ts`). It is
+delivered or refunded only with the owner's original dispatch, its wallet's debit
+and the pool wallet's credit, the pool transaction that accepted that
+notification with its single matching SWE3 log, the committed reserve and
+protocol-fee change that log implies, and the pool's payout transfer with its
+physical credit: the output for an execution, the input for a refund. An owed
+input or a missing payout credit leaves the operation unresolved with the amount
+in `pendingOutT3Raw` or `pendingOutXRaw`. `minOut` is never execution output; fee
+components are allocations of the input and reserves, never another cash payment.
+
+A swap whose SWP3 recipient is the release `SwapCoordinator` is a two-pool route
+(`src/ledger/currentDlmmRouteProof.ts`), proved hop by hop: the first pool's
+execution and its T3 payout to the coordinator's wallet, the coordinator's single
+RTE3 log and its transfer of exactly that T3 with the inner SWP3 to the second
+pool, the second pool's execution, and the physical credit of what the owner got
+back. `currentDlmm.route` records the coordinator, second pool, output root, both
+minimums, each hop's SWE3 amounts and fees, and a `stage`: `pending`, `delivered`,
+`first-refunded` (the first pool returned the input) or `second-refunded` (the
+first hop executed and the second pool returned its T3, so the owner holds T3).
+Both refunds have outcome `refunded`. A refund issued by the coordinator itself
+stays pending.
+
+Run `npx tsx src/scripts/ledger-settlement-test.ts`
 and `npx tsx src/scripts/market-candles-test.ts` for these boundaries; `npm test`
 includes both suites. This does not make candles exact historical tax valuations.
 The `exact-ledger-v21` projection fingerprint forces fresh decoder generations
 on recheck, while preserving previous cursor snapshots.
 Run `npx tsx src/scripts/ledger-test.ts` for persisted decoder invalidation.
 
-### Exact 24-hour pool history dependency
-
-`src/ledger/activePoolCutoffHistory.ts` selects the inclusive state transaction at
-an exact chain observation minus 24 hours. It re-decodes original transaction
-BOCs, binds the supplied current account pointer and retains every intervening
-pool transaction, including failed transactions. A transaction on the cutoff
-second is included at the highest applicable account logical time; an unchanged
-current pointer establishes an idle interval. Missing original cells, broken
-links, future or nonmonotonic times remain explicit unavailable results. Returned
-evidence owns frozen copies and a deterministic content identity.
-
-This is a history dependency, not an authenticated block archive or a price
-quote. The price producer must independently authenticate the current observation
-at its exact masterchain head and the selected historical account boundary,
-retain masterchain/shard provenance, and qualify the same manifest, Pool/root
-code, decimal precision, bin spacing and T3 quote orientation. This helper does not fetch or
-certify that provenance. No percentage-alert API or capability is enabled by this
-dependency. The retained native regression
-fixture contains original local VM transactions and account commitments; its
-adapter observation times are test inputs, not live masterchain proofs.
-
-Run `npm run test:ledger:cutoff-history`; `npm run test:ledger:market` and `npm test`
-include it. The check performs no network read, signing or deployment.
-
 ### Historical market execution ledger
 
-The release manifest's `spotMarkets`, token root code pins, DLMM wallet/pool
-templates and router singleton configure the separate durable DLMM market
-projection and qualify routed swaps in owner history. Markets whose required
-root code pins are absent remain unqualified. Code hashes must come from the
-reviewed deployment manifest; never enroll a live RPC code hash merely because
-an address appears in discovery.
+Each release manifest `spotMarkets` entry configures one durable DLMM market
+binding: the pool, the manifest `DlmmPool` template, T3 as the `T3Hub` master with
+the `T3Wallet` template, and an X token from the reviewed Jetton v2.1 or vendor
+stablecoin family with the market's declared precision. A spot token outside
+those pins is refused. Code hashes come only from the reviewed deployment
+manifest; an address that appears in discovery never enrolls a live code hash.
 Use `INDEXER_DATABASE_URL` and the existing ledger database initialization. The
 canonical `sql/ledger.sql` also creates independent `market_heads`,
 `market_generations`, `market_observations`, `market_candidates`, and
 `market_root_archive_states` tables.
-Current single-pool RSWI swaps require the original payer transfer into the router,
-Router-to-pool wallet settlement and finalization, exact RPSX pool allocation,
-physical pool output and T3 protocol-fee delivery to the router, RPSC/RPCA
-completion, and the independent router-to-beneficiary wallet finalizer. The
-`routing` evidence keeps those intermediate custody legs separate from the user's
-payment and received output. Missing callbacks, archives, qualified router code,
-or incomplete chains leave explicit unresolved candidates. Limit orders, TWAP,
-and multihop routes are not inferred from the ordinary swap decoder. Run
-`npx tsx src/scripts/ledger-dlmm-routed-swap-test.ts` for real current-contract
-execution and adversarial evidence tests.
 
 Configured pools refresh through the durable account backfill every 30 seconds;
 work is serialized locally, coordinated by a PostgreSQL advisory lock, and
@@ -518,99 +507,72 @@ generations remain retrievable after later publications. An unconfigured store
 returns 503; a pool without a qualified binding returns 404. Unavailable evidence
 never falls back to current quotes or candles.
 
-The projector qualifies the original payer message, exact physical input debit
-and credit, pool state allocation, unused-input liability, actual output/refund
-wallet credits, pool acknowledgement, wallet transfer-state finalization and
-pool liability retirement. It supports distinct payer/beneficiary, repeated
-business query IDs, partial fills, full returns, initially underfunded delivery
-followed by a real funded retry, and next-head dispatch during prior settlement
-finalization. Allocation follows the current contract's skipped-ID rules.
-Authenticated uninitialized recipient accounts can receive a first credit even
-when previously funded with TON. Pruned/exotic pool state, ambiguous physical
-messages, missing notification bodies and incomplete state boundaries cannot
-establish complete history. Failed or pending delivery never becomes an
-execution observation merely because a request or pool acknowledgement exists.
+The projector (`src/ledger/currentDlmmMarketProjection.ts`) starts from the pool's
+own history. Every pool transaction that received a TEP-74 notification carrying
+an SWP3 swap or a BuybackExecutor BBSW request is a candidate. A candidate settles
+only with the payer's original command, its wallet debit, the pool wallet's
+credit, the pool's single matching SWE3 log, the committed reserve and
+protocol-fee change that log implies, the pool's payout with its SWR3 receipt and
+the physical recipient credit, in chronological order. Every wallet must be the
+canonical address of its bound token family for its original code. A refused
+request with its proved atomic return is a `refunded` candidate; an owed input, a
+missing or pruned original or an ambiguous message stays `unresolved` with its
+issue. Neither becomes an observation.
 
 Amounts remain integer atomic strings. `ratio` is a reduced exact fraction of
-output atomic units per consumed input atomic unit, including trading fees.
-`paidInputRaw = returnedInputRaw + consumedInputRaw`; submitted input alone is
-not the price denominator for a partial fill. Execution, wallet delivery and
-finalization times are separate. Native transaction fees retain their original
-physical identities; unavailable fee amounts remain null.
+output atomic units per consumed input atomic unit, including trading fees. An
+executed swap consumes its whole credited input, so `returnedInputRaw` is `0` and
+`consumedInputRaw` equals `paidInputRaw`. `fees` splits the gross T3 fee into its
+protocol and LP parts. `executionUtime` is the pool transaction's time;
+`deliveredUtime` and `finalizedUtime` are the recipient credit's time.
 
-Every observation carries separate `assetPrecision.input` and `.output` evidence.
-Historical precision requires both roots' explicitly qualified current code hashes,
-the matching wallet code, and archived root states immediately before and at the
-masterchain block containing the pool acceptance. The current JTRS root writer
-preserves its content and has no content-update or code-upgrade handler. Both
-archived states must have identical content. This does not order cross-account
-logical times; conflicting within-block metadata, deployment in that block,
-unavailable archives, pruned cells, or an unqualified root remain unresolved.
-Archive sequence numbers, original code/data BOCs, transaction identities,
-retrieval time and the configured data-source attribution remain in the evidence.
-The source API does not expose a transport endpoint or signed block proof, so the
-indexer does not claim those were independently verified here.
+Every observation carries separate `assetPrecision.input` and `.output` evidence
+(`src/ledger/currentDlmmMarketPrecision.ts`), read from each token master's archived
+state at the masterchain block before the execution block and at the execution
+block. T3 and Jetton v2.1 masters need explicit on-chain decimals; the vendor
+stablecoin family supplies six decimals (`pinned-stablecoin-6`) and its stored URI
+is not precision authority. Decimals must equal the manifest token precision, and
+the master's last transaction, content and decimals must be unchanged across the
+bracket. Unavailable archives, pruned cells or an unqualified root remain
+unresolved. Archive sequence numbers, original account BOCs, retrieval time and
+the configured data-source attribution remain in the evidence; this retained
+source binding is not a standalone consensus proof.
 
 The strict [TEP-64](https://github.com/ton-blockchain/TEPs/blob/master/text/0064-token-data-standard.md)
-reader supports prefixed snake/chunked on-chain values and explicit decimals
-0–255. A valid entirely on-chain dictionary with no decimals or URI uses the
-standard's documented default of 9. Missing or malformed content cannot establish
-that omission. Explicit on-chain decimals take precedence over a URI; URI-only
-or semi-chain metadata without explicit decimals stays unresolved. The decoder
-never fetches today's remote metadata. It retains raw content/field BOCs, hashes,
-method and the standard URL. Metadata values are bounded to 65,536 bytes and
-archive BOCs to 4 MiB; oversized data is unresolved, never rounded.
+reader in `src/ledger/jettonPrecision.ts` supports prefixed snake/chunked on-chain
+values and explicit decimals 0–255. Explicit on-chain decimals take precedence
+over a URI; URI-only or semi-chain metadata without explicit decimals stays
+unresolved. The reader never fetches remote metadata, retains the raw content and
+field BOCs and hashes, and bounds metadata values to 65,536 bytes; oversized data
+is unresolved, never rounded.
 
 Precision failures do not erase physical executions, change atomic ratios, or
-claim that chain history is incomplete. They prevent monetary composition until
-resolved. Root archive queries are immutable, cached separately by network/root/
-masterchain sequence, and do not recursively import the roots' account histories.
-Concurrent cache publications use the one stored snapshot. The store recomputes
-precision from retained cells and binds its block to the allocation boundary.
+claim that chain history is incomplete. They add
+`market_historical_precision_unavailable` and prevent monetary composition until
+resolved. Root archive reads are immutable, cached in `market_root_archive_states`
+by network, root and masterchain sequence, and do not import the roots' account
+histories. Concurrent cache publications use the one stored snapshot. The store
+recomputes precision from the retained cells whenever it validates an observation.
 
 These observations are execution evidence, not a fiat price or a tax valuation.
 They do not assert any T3 peg, sufficient market liquidity, a country policy's
 acceptable sampling method, or complete coverage of every TONSwap market.
 Joining an external historical anchor, selecting a documented country valuation
 policy, and exposing that result in browser reports remain separate release work.
-Replacement after a definite bounced transfer and unsupported control branches
-remain unresolved rather than reusing an obsolete settlement shape.
 
 Run `npm run test:ledger:market`, `npm test`, and `npm run build`. The market suite
-uses original unmodified-contract Sandbox transactions and state boundaries for
-full, partial, refund, queued and recovered delivery, prefunded first credit and
-skipped allocation IDs. It also checks durable pagination, publication races,
-exact amounts, missing evidence, quiet-chain freshness and route behavior.
-`market-precision-test.ts` additionally uses a separate authentic deployment with
-explicit 6/9 decimal content; the older fixtures remain unchanged and their
-malformed metadata remains unresolved. Its archive adapter uses simulated block
-sequence labels over original executor cells, not live masterchain proof.
-The owner decoder fingerprint is `exact-ledger-v21`; the separate market schema
-is `dlmm-market-ledger-v1`. Neither adds a backwards-compatibility decoder.
-LP deposits require both matched funding legs and an exact positive
-position delta at the applying pool transaction. LP withdrawals require the exact
-negative share delta, delivered completion receipt, and terminal withdrawal
-journal binding both payouts to their actual settlement nonces and wallet pairs.
-Equal amounts or timestamps alone do not establish a withdrawal relationship.
-Internal DLMM shares use `kind: lp_position`, ID
-`<network>:dlmm-position:<pool>:<bin>`, owner, pool, bin ID and zero decimals;
-they are not represented as a fictitious LP jetton.
-
-LP state evidence records before/after data hashes and masterchain sequence
-numbers. Archived account states must match the exact transaction and predecessor
-LT **and hash**, and the registered pool's code and token roots. Several pool
-transactions in one block may have no exposed intermediate account state. The
-lite source can reconstruct a bounded internal-transaction segment using the
-authenticated replay described below; missing archive inputs or unsupported execution remain
-explicit `lp_*_state_unavailable` issues. No current position getter or requested
-minimum is substituted. This requires an archive-capable configured liteserver and
-does not claim every historic LP event can be resolved by all providers.
+runs `ledger-current-dlmm-swap-test.ts`, `ledger-current-dlmm-market-test.ts`,
+`current-market-store-test.ts` and `current-market-service-test.ts` on original
+native Spot captures: delivered and refunded swaps, exact fee allocation,
+precision, missing-evidence refusals, durable pagination, publication races and
+the API routes. Their archive and head adapters are synthetic, not live
+masterchain proof. The owner decoder fingerprint is `exact-ledger-v21`; the market
+schema is `dlmm-market-ledger-v2`.
 
 Current Options ledger operations use the release-pinned `OptionFactory`,
 `OptionVault`, `OptionSeriesManager`, Shout/Outperformance child templates, T3
-wallet and recovery-proof code. `currentOptionsBinding` is separate from the
-retired factory/position layout. Current decoder qualification never supplies
-missing original state or physical cash evidence.
+wallet and recovery-proof code through `currentOptionsBinding`. Current decoder
+qualification never supplies missing original state or physical cash evidence.
 
 The ledger infers OVBY/OVFD, OSWW, FEXC/OFEX and slot0 CLMJ requests from the
 owner's original outgoing messages. It authenticates each original transaction
@@ -629,7 +591,11 @@ right while payout remains incomplete. Zero payout retires the right without a
 cash movement; a refused exercise retains it. Retry delivery never repeats the
 original debit. Aggregate owed claims retain `aggregateOwed` without inventing an
 income source. Missing archive, wallet projection or related-chain coverage cannot
-produce a confirmed settlement.
+produce a confirmed settlement. Owner cash legs carry `option_premium` or
+`option_collateral` (funding) when paid and `option_payout` or `option_refund`
+when received. A right is an `option_position` movement with ID
+`<network>:option:<factory>:<seriesId>:<positionId>` and nine decimals; its
+retirement carries `option_right_retired`.
 
 Run `npx tsx src/scripts/ledger-current-options-test.ts` for the current native
 matrix and graph checks. The fixtures retain 24 original default/x6 snapshots from
@@ -638,8 +604,7 @@ with original byte hashes, receipt, log and static source inventory. Sandbox hea
 release and selected oracle responses are explicitly mocks. Portable current 1.5
 compiler/source/artifact closure checks run with `npm run test:capture-build`;
 missing historical producer manifests remain unqualified rather than being rebound
-to a newer build. Old Options positive fixtures remain historical material and do
-not admit the current release.
+to a newer build.
 
 Fresh T3 uses the manifest's `T3Hub` as both hub and jetton master, with
 `T3Wallet` and `T3RecoveryProof` code pins. Reserve identities carry each master's
@@ -696,9 +661,9 @@ wallet transfers but cannot fall through to ordinary confirmed transfer settleme
 `historyComplete` proves the discovered account graph's observed chains, not
 complete ownership, tax basis or portfolio coverage. `decodingComplete` is false
 when identity, fees or supported settlement evidence is missing. Unsupported perps
-aggregate/recovery and separate protocol cash flows, option abort/unwind and standalone expiry/shout paths,
-rewards, cover, unsupported T3 refund/custody paths, launchpad claim/refund lifecycles,
-and router/multi-hop operations remain explicit unresolved classes; raw native and
+aggregate/recovery and separate protocol cash flows, rewards, cover, unsupported T3
+refund/custody paths, SwapCoordinator-level route refunds and DLMM swaps outside
+the reviewed direct and two-pool coordinator terms remain explicit unresolved classes; raw native and
 available token receipt evidence is retained. LP fee/principal tax treatment and
 all country classifications belong to the tax engine. No fiat prices or user
 secrets are stored here. Consumers must retain these gaps in reports.
@@ -711,7 +676,7 @@ pagination, quiet snapshot reuse, new custody heads, resumable limits, admission
 deduplication, rollback and chain validation, plus numerical swap/LP/provenance
 and option/T3 owner/query/position/message attribution fixtures, including
 three-reserve mint conservation, sliced redemption, custody identity and fee provenance,
-durable graph refresh, immutable activation after exercise/deletion, and unchanged dependency evidence reuse. Embedded tests do not
+durable graph refresh and unchanged dependency evidence reuse. Embedded tests do not
 prove cross-process advisory-lock exclusion or
 production archive availability. With no database configured the endpoint returns
 HTTP 503 and never substitutes the bounded cache.
@@ -952,7 +917,9 @@ delivery, writer backing or an economically funded Cover product.
 
 ## Notes
 
-The sole source is the configured `ton-lite-client` pool. Current reads and durable historical proofs share its network authentication but have separate evidence requirements. Activity classification extracts intent from message opcodes and optional query metadata; classifier hints do not prove settlement. Candles include only confirmed DLMM swaps with decoded actual outputs, exact canonical market metadata and source transaction IDs. Minimum output never substitutes for received output.
+The sole source is the configured `ton-lite-client` pool. Current reads and durable historical proofs share its network authentication but have separate evidence requirements. Activity classification extracts intent from message opcodes and optional query metadata; classifier hints do not prove settlement.
+
+Market candles (`GET /api/indexer/v1/markets/{market}/candles`) come only from swaps a DLMM pool executed, read from the pool's own history by `src/utils/dlmmPoolTrade.ts`: a successful pool transaction that accepted a TEP-74 notification and logged one SWE3 event for that query and input, with status EXECUTED and a positive output. Refunds, owed inputs and failed transactions never print, a requested minimum never enters a trade, and each hop of a route prints at its own pool. Every candle market is quoted in T3, so the route requires `quote_symbol=T3`. Candles retain exact canonical market metadata and their source transaction IDs.
 
 Native payment activity records the amount, endpoints and direction of each internal
 message. A V5 signed external request that sends only plain native payments appears
@@ -1065,208 +1032,18 @@ deposit, while modify/close pay from booked collateral. Principal plus fee equal
 the original debit; the metadata fee must not be added again. Engine/custody native
 fees are retained with their actual payer and are not charged to the user.
 
-Operation outcome and payout completion are separate. A completed individual payout
-requires the original engine liability/wire, exact typed token delivery, receiver ACK,
-source wallet success, engine finalize, wallet finalized ACK, and historical engine
-journal clearance. A sole READY liability may be followed through exact intervening
-journal boundaries to its later assigned wire. Additional queued contributions remain
-`aggregate_unresolved`; no combined payment is assigned to the nearest trade. Missing
-ACK/archive evidence stays pending even when a physical token credit is known. Ordinary
-TEP-74 excess messages cannot certify settlement. Accepted physical credits are deduped
-by the canonical typed wallet wire and are retained independently of product decoding.
+Operation outcome and payout completion are separate. Cash delivery is proved apart
+from the economics: each payment needs its own original source-wallet debit and
+recipient credit, and wallet retries and whole-owed claims retain their original
+commands without counting as new cash. A reserve release or a positive funding
+claim is never cash.
 
-Current limits include aggregate payout attribution, lost/replayed control paths that
-cannot reconstruct the complete original ACK chain, protocol fee routing allocation,
+Current limits include aggregate payout attribution, protocol fee routing allocation,
 and separate RiskVault/insurance/referral reward cash flows. Funding index updates are
 accrual inputs, not cash movements. Production archive availability must be qualified
 independently. `npm run test:ledger` includes exact numerical/provenance perps fixtures
 and PGlite ingestion, dependency coverage, and immutable snapshot reuse tests; it does
 not replace live release qualification.
-
-
-Option purchase acquisition is proved from the factory state immediately before
-and after the first successful activation ACK. `option_position` movement evidence
-contains `optionPosition` with the original owner/factory custody wallet, series/position,
-notional/premium/collateral, series and custody wires, fee/excess, and before/after
-buy flags. Both exact transaction boundaries must have the verified factory code;
-the position must transition from all activation prerequisites to ACTIVE without
-abort/refund state. Outer evidence supplies before/after data hashes, block numbers
-and the actual activation transactions. Later exercise, changed collateral/premium,
-or position deletion cannot alter this original acquisition. No latest
-`position_info` getter is used or emitted for historical ownership proof. Missing
-archive boundaries remain `option_activation_state_unavailable`; existing verified
-message chains or current counters cannot replace them. Post-purchase settlement
-and OptionsVault liability release remain separate: a liability release alone is
-not a token refund.
-
-The historical `optionPosition.sourceWallet` is the factory-owned collateral
-wallet stored by the current contract. It must equal the actual factory receipt
-wallet in the original funding evidence. The buyer's source wallet remains the
-funding debit asset's `wallet`; consumers must bind these distinct identities.
-
-Factory ingress receipts use the sole current layout: accepted flag,
-`buyKey:uint128`, accepted amount, then the pending refund dictionary. Historical
-abort proof binds that key and amount to the exact original allocation and token
-payment. A separate physical refund cannot alter an earlier accepted identity.
-The current Factory state also requires the series expiry-registration flag and
-writer native-escrow reference before the returns reference. Its guard cell stores
-exactly guardian and oracle addresses; obsolete canary owner/mode fields are rejected.
-Missing fields and the former two-field receipt are rejected. The lifecycle suite
-includes an actual VM Factory state BOC as well as malformed-state fixtures. Run `npx tsx
-src/scripts/ledger-option-lifecycle-test.ts`, `npx tsx
-src/scripts/ledger-option-abort-test.ts`, and `npx tsx
-src/scripts/ledger-option-buy-bounce-test.ts` after changing this interface.
-
-Regenerate the actual rejected-ingress fixture with the maintained preparation
-tool after building the current native testnet artifacts (`build:deploy:testnet`
-in `../tonswap_tolk`). Use the reviewed Node executable and its SHA-256, with
-that executable's directory first in `PATH` and `NODE_OPTIONS` unset:
-
-```sh
-"$NODE" --no-turbo-fast-api-calls scripts/refresh-options-rejected-ingress-fixture.cjs prepare \
-  --native-root "$NATIVE_ROOT" --node-sha256 "$NODE_SHA256" --output-root "$NEW_OUTPUT"
-```
-
-All paths must be absolute; the output directory must not exist. This runs the
-complete 55-test `OptionFactory.spec.ts` with `OPTIONS_REFUND_STATE_CAPTURE=1`,
-freshly compiles Factory, Wallet, Root, Shout and Outperformance, and validates the
-actual BOC against the current strict state decoder and embedded code identities.
-It checks complete native source/runtime equality, authenticated testnet build
-inputs, complete compiler imports, actual unfiltered Jest JSON and log, and owned
-process cleanup. It retains the capture under `capture/` and writes the unchanged
-captured BOC and provenance under `fixtures/`. Failed or interrupted runs never
-produce accepted fixture outputs. This is local fixture preparation, not release
-qualification or evidence of live settlement.
-
-A separately reviewed, already completed producer can be consumed without
-repeating its native suite:
-
-```sh
-"$NODE" --no-turbo-fast-api-calls scripts/refresh-options-rejected-ingress-fixture.cjs adopt \
-  --capture-dir "$CAPTURE_DIR" --native-root "$NATIVE_ROOT" --node-sha256 "$NODE_SHA256" \
-  --source-before-sha256 "$REVIEWED_SOURCE_BEFORE_SHA256" \
-  --compile-sha256 "$REVIEWED_COMPILE_JSON_SHA256" --output-root "$NEW_FIXTURE_OUTPUT"
-```
-
-The explicit pins select the reviewed actual producer/runtime authority and its
-fresh independent compiler output; they must not be manufactured by repinning old
-transactions. The capture directory must contain the complete source-before/after,
-producer-launch/terminal/result/log, independent-compile JSON/terminal/log and
-diagnostic files emitted by `prepare` (or the equivalent reviewed producer).
-After reviewing the two output files, copy both into `src/scripts/fixtures/`,
-then run the lifecycle consumer above and the native release fixture preflight.
-The tool never overwrites canonical fixtures automatically. Its maintained
-negative and process-cleanup tests run with
-`"$NODE" --no-turbo-fast-api-calls --test scripts/refresh-options-rejected-ingress-fixture.test.cjs`.
-
-### Option exercise, payout and individual refunds
-
-The release manifest's OptionFactory/OptionVault/T3Root singletons and
-`ShoutOption`, `OutperformanceOption` and `JettonWallet` templates supply option
-qualification. Observed
-code/configuration and exact historical evidence must match those pins. Missing
-or mismatched bindings leave option settlement unverified, including historical
-purchases, while preserving known physical movements.
-`option_exercise` identifies the original owner, factory, series and position,
-the exact original FEXC body hash, and the qualified historical factory/product
-state boundaries. Shout requires its product callback and deleted product right;
-Outperformance requires the stored settled payout and exercised position. A
-confirmed exercise records one outgoing `option_position` with purpose
-`option_right_retired`. `settlement.optionLifecycle.payout` is separate:
-`none`, `pending`, or `completed`. Its `amountRaw` is null until the product
-transition proves the actual quantity. Caller intent is retained separately in
-`requestedPayoutRaw`/`requestedPremiumBurnRaw`. These exercise bodies carry no
-user query ID; position, business journal key and delivery wire remain distinct.
-
-Completed cash requires the full factory SPYT request hash, vault journal key,
-original recipient, canonical root/derived wallets, exact wallet transfer and
-recipient credit, positive acknowledgement, finalize and finalized acknowledgement,
-and historical DELIVERED→FINAL journal/balance conservation. Actual owned credits
-alone receive `option_payout`; a third-party recipient credit is never added to
-the holder's balance. `requestEvidence`, `productEvidence` and `positionEvidence`
-retain the separate historical hashes and transactions. A completed right can
-coexist with a queued or bounced payout. `ReleaseCollateral` and premium release
-are liability metadata, never invented cash refunds or additional fees.
-
-`option_refund` proves one factory ingress/excess claim or a qualified
-owner-requested or initial-series-bounce purchase unwind. Individual claims bind the original funding query/payload (ingress) or original position/refund owner
-(excess), claim identity, actual payment wire, full wallet finalization and the
-historical claim removal/identity tombstone. Early OCRC receipts, current missing
-claims, retry funding and transferred tokens without this evidence cannot prove
-claim completion. Replay is deduplicated by business identity. Native transfers
-and all available raw transaction/message fees remain physical evidence;
-`localNetworkFees` is provenance and must not be added again to owner movements.
-
-Owner-initiated `OBAR` unwind uses `refund.kind: aborted_buy` and
-`scope: position_unwind`. `refund.unwind` preserves the original FBUY funding
-query/payload/body hash, exact buyer/factory wallets and gross amount, historical
-allocation and product reservation, required `trigger: {kind: owner_abort, bodyHash}`, custody wire and actual
-custody finalization, commit outcome, individual vault receipt/tombstone, product
-cancellation and separate `factoryReturn`/`vaultReturn` cash legs. All amounts are
-atomic strings; an inactive reservation creates no option right. For no committed
-custody, the factory must physically return the gross funding. With proven vault
-custody, the vault returns collateral plus premium and the factory returns the
-original fee plus excess. Each return requires the exact full wallet finalizer
-and historical controller state; neither `OBAA` nor a `REFUNDED` bit is cash.
-The vault refund journal starts with accounting unapplied (0), stays unapplied
-while DELIVERED, and becomes applied (1) only at FINAL. This refund journal has
-no RiskVault claim; its dispatch and finalizer must preserve that scope.
-
-A failed or not-yet-observed custody commit can use the vault's individually
-bound orphan refund path, with that commit outcome retained explicitly. A
-successful commit additionally requires the original exact receipt and bucket
-changes. The canonical `vaultAbort` boundary includes required
-`receiptBeforeHash` (explicitly null for orphan custody), `receiptAfterHash`,
-`trackedBalanceBeforeRaw`, `trackedBalanceAfterRaw`, and nullable
-`beforeBucket`/`afterBucket`, bound to its single historical vault transaction.
-Observed commits and aborts have independent historical boundaries; unrelated
-vault activity between them does not invalidate the position receipt.
-Committed deposits decrease both bucket and aggregate locked/premium amounts
-without changing tracked balance. Orphan custody increases tracked balance by
-the exact principal and preserves the complete bucket dictionary and aggregate
-amounts. Missing fields are not a substitute for proof. Snapshot identity uses
-decoder `exact-ledger-v21`; consumers use this canonical format without an older
-format adapter. A partial return records only its actual credit and leaves the purchase
-refund pending. A complete refund conserves the original gross funding exactly
-once, and replaces that request's incomplete acquisition event with the same
-stable purchase group. Actual native budget returns and independent raw fees are
-retained; network-fee metadata is never another owner debit. Quiet-wallet
-backfills include custody/product dependencies and reuse unchanged published
-snapshots. Missing archive or related history stays explicit. Known unresolved
-option funding/cash cannot become ordinary confirmed transfer settlement. Discovery
-includes the qualified factory/vault and affected product/custody wallets even
-when the original purchase is outside the returned date range. Independent
-RiskVault reimbursement remains `protocolAccounting.status: unverified`, even
-when its journal claims FINAL. Automatic NACKs and later-stage bounces,
-later cancellation-dispatch recovery, previously bounced custody attempts,
-standalone shout/settle/expiry, direct product-only exercise, keeper rewards and protocol fee
-routing cash remain unsupported; no full refund, expiry loss, remote receipt or
-tax treatment is inferred. `npm run test:ledger` includes numerical and adverse
-lifecycle fixtures; live archive availability remains a release qualification.
-
-A failed initial Shout `BOYR` or Outperformance `BBUY` can automatically unwind
-without an owner cancellation. Its required `trigger.kind` is
-`initial_series_buy_bounced`, retaining the actual 288-bit VM bounce BOC and hash,
-original assigned-message hash, failed product and successful recovery references,
-and exact factory series/index before and after values. Qualification requires
-unchanged complete product state with no reserved position, exact original
-allocation, canonical wire counters and wallet funding, index removal and exact
-capacity release. A successful recovery can dispatch payment while receiving a
-bounced message; only that proved dispatch gets this exception. The ordinary
-wallet finalizer still establishes actual cash. A busy factory or missing payment
-receipt leaves the return pending. Uninitialized/unreachable product execution,
-manual truncated prefixes and other automatic abort paths remain unresolved.
-The focused producer checks run with
-`npx tsx src/scripts/ledger-option-buy-bounce-test.ts`; archived dictionary checks
-run with `npx tsx src/scripts/ledger-option-factory-state-test.ts`.
-
-Regenerate the canonical cross-service abort fixtures with
-`npx tsx src/scripts/export-option-abort-fixtures.ts services/platform/test/fixtures`.
-The exporter runs the actual ledger projector over archived-state/message fixtures
-for committed, failed and unobserved deposits, independently pending cash legs,
-existing populated buckets, and complete/pending initial-bounce returns for both
-products. `option-abort-provenance.json` records each
-fixture's SHA-256, commit outcome and physical credits.
 
 ### Graceful shutdown
 
@@ -1280,60 +1057,25 @@ the same shutdown path used by `npm start`.
 
 ### Launchpad participation and refund ledger evidence
 
-The release manifest supplies deployment-qualified `SaleFixed`, `SaleBonding`,
-`SaleAuction` and `JettonWallet` template hashes for the
-selected network. RPC-observed code never defines this allowlist. Without
-qualification, Launchpad token movements retain exact cash and fee evidence with
-unresolved product settlement.
-Known sale addresses come from release-manifest markets and observed claim or
-contribution destinations. An empty-payload return can also be discovered through
-its independently resolved source wallet owner.
+Current Launchpad operations are `launchpad_operation` events whose
+`settlement.currentLaunchpad` (`src/ledger/currentLaunchpad.ts`) records the original
+owner dispatch, the factory-derived sale child, contribution, acquired and retired
+allocation, supplied inventory, fee, LP funding and creator proceeds allocations,
+LP share changes, paid, received and pending amounts per token root, and each
+physical cash leg. The owner's contribution payment carries movement purpose
+`launchpad_participation`; cash received by a refunded operation, or T3 received
+when a contribution is retired, carries `launchpad_refund`. A missing original or
+unprojected cash leg leaves the operation incomplete
+(`launchpad_current_evidence_incomplete`), and undelivered cash stays pending
+(`launchpad_physical_payout_pending`).
 
-Launchpad `priceRaw` and `maxPriceRaw` encode the raw T3/token ratio multiplied
-by `10^18`. Contributions receive `floor(paymentRaw * 10^18 / priceRaw)` tokens;
-auction bids pay `ceil(quantityRaw * maxPriceRaw / 10^18)`. This first-release
-format has no legacy-price conversion. Run `npm run test:ledger:launchpad` to
-verify the captured contract states, wire requests and settlement arithmetic.
-
-The participation decoder requires an explicit qualified fixed, linear bonding,
-or Dutch auction model. It binds the original owner transaction and outgoing
-message to the exact source-wallet debit, sale-wallet credit, notification and
-archived participant-entry change. `launchpad_participation` means the payment
-was accepted; it never supplies delivered sale tokens. Metadata preserves both
-actual inner and outer query IDs, original and incoming message hashes, model
-entitlement before/after, and all three historical state boundaries. Repeated
-query IDs and byte-identical messages in distinct transactions remain distinct
-requests. Every recognized original also publishes `launchpadRequests`,
-independently of settlement, including the owner transaction, outgoing message
-index and body hashes. Consumers count this same physical identity even before
-a payment reaches the sale; an unresolved duplicate cannot disappear from a
-confirmation scan. Incomplete typed participation and narrowly identified pre-credit
-requests retain a `launchpad_participation_settlement_unverified` marker so
-notification scanning can revisit the original boundary. Missing historical
-wallet activation/balance evidence remains unresolved.
-
-The fixed-sale decoder verifies an initial failed-soft-cap refund against the
-original single contribution, historical claim entitlement, newly reserved
-payment record, canonical source and recipient wallets, exact typed delivery
-handshake, and the sale's independent DELIVERED-to-FINAL reserve release.
-Historical code, transaction identity, and related history must agree. A journal
-FINAL flag alone is insufficient: the contract also uses it to retire a failed
-attempt before issuing a fresh wire. Retry ancestry, accumulated contributions,
-successful-sale claims, bonding and auction payouts, and vesting remain explicit
-decoding gaps in the refund branch. No tax classification follows from a refund label. Recognized claims without
-historical settlement proof carry `launchpad_claim_settlement_unverified`;
-notification consumers retain their scan boundary until the evidence resolves.
-Recorded factory identity is provenance, not an assertion of official registry
-authority.
-
-Original contributions remain at their original economic time. The refund uses
-only its observed cash flow and owned physical transaction fees; the separately
-queued creator insurance return does not become the participant's refund.
-`npm run test:ledger:launchpad` runs configuration, storage/wire, projector, and
-graph discovery checks using a contract sandbox trace. No provider credentials or
-live transactions are needed. The decoder fingerprint is `exact-ledger-v21`, so
-changed decoding or evidence publishes a fresh immutable generation instead of
-reusing earlier projections.
+Sale prices are raw T3 per raw token at `10^18` precision. A fixed sale uses its
+stored price and a Dutch auction its execution-time price, which drops by one tick
+per elapsed decay interval and never below the reserve price; a contribution buys
+`floor(paymentRaw * 10^18 / price)` tokens. A linear bonding sale buys the greatest
+quantity `q` whose cumulative cost `C(s + q) - C(s)`, rounded up as in the
+contract, fits the physical payment within the remaining sale supply. Run
+`npm run test:ledger:launchpad`.
 
 ### Native DLMM farming observations
 
@@ -1359,46 +1101,34 @@ For actual connection and row-lock verification, provision an isolated **loopbac
 
 ### DLMM liquidity source evidence
 
-The canonical owner ledger distinguishes `lp_deposit`, `lp_withdraw`, and
-`lp_fee_collect`. Deposits require the original two physical contributions, the
-current pending journal, and exact integer mint economics. Withdrawals require
-both the position burn and principal/fee reserve changes. Standalone collections
-claim the requested proportion of accrued credits without burning shares; their
-wire business query is zero, so the original transaction identifies each request.
-The public collection event omits `queryId`; `request.transaction` supplies its
-actual identity. All owner-ledger transaction references use canonical base64
-hashes, including nested proofs; contract, body and data hashes remain hex.
+The owner ledger infers current DLMM pool operations from the owner's original
+messages (`decodeCurrentDlmmOperations` in `src/ledger/currentDlmmEconomics.ts`): a
+TEP-74 transfer to the pool carrying SWP3 (swap), LQA3 (add) or FMC3 (farm
+creation), and direct LQR3 (remove), FMA3 (farm action) and CLMJ (owed claim)
+messages to the pool. An add is an `lp_deposit` event, a remove an `lp_withdraw`
+and farm and owed operations are `dlmm_operation` events; each carries
+`settlement.currentDlmm` with the outcome, paid input, paid and pending T3/X
+output, fee components, farm ID, per-bin share changes and every physical cash
+leg. Query IDs are metadata, never deduplication identities.
 
-The deposited position marker's `evidence.dlmmDeposit` retains the exact shares
-before/after the applying transaction, the minted amount and requested minimum,
-qualified pool/wallet code, and both original funded contributions. Each binds
-the existing outgoing token movement ID to its owner request, actual debit,
-pool-wallet credit, pool acceptance and authenticated wallet/pool state boundaries.
-Atomic token contributions and attached native funding remain separate.
-Neither a minimum nor an absolute position balance supplies an acquisition value.
-Missing funded-source or archive evidence never produces this metadata.
+Share changes come from the pool's committed positions for the owner before and
+after the applying pool transaction. Internal DLMM shares use `kind: lp_position`,
+ID `<network>:dlmm-position:<pool>:<bin>`, owner, pool, bin ID and zero decimals;
+they are not represented as a fictitious LP jetton. A withdrawal expects the
+burned fraction of each bin's T3 and X reserves, and a farm payout or owed claim
+expects the amount its committed farm or owed state releases. Whatever is not yet
+physically credited stays in `pendingOutT3Raw`/`pendingOutXRaw`, and the event stays
+incomplete with `dlmm_physical_payout_pending`.
 
-`settlement.dlmmLiquidity` records qualified pool/wallet code hashes, exact before
-and after state references, share counts, principal and earned fee components,
-and both token payout states. `status` describes physical delivery and `finalization`
-separately describes protocol acknowledgement/cleanup. A verified credit retains
-its `deliveryEvidence`, components and actual timestamp when a later finalizer
-is missing; full `settlementEvidence` is added only after protocol completion.
-Each delivered owned token has one physical ledger
-movement, with `evidence.dlmmReceipt` describing its components and actual credit
-transaction. Never add the component amounts to the original receipt again.
-A payout to a separate recipient has no invented receipt in the position owner's
-ledger. Zero-fee collections have no token movement. Missing one delivery leaves
-the operation incomplete while retaining independently verified physical data.
-
-The shared typed-settlement verifier checks original requests, exact wallet
-balance changes, recipient acknowledgements, finalizers, queue identity and
-reserve release. The withdrawal completion message additionally verifies closure
-of both legs and release of its native completion reserve. First wallet credits
-use explicitly authenticated transaction-free historical states; absent archive
-metadata never becomes a fabricated zero balance. Current constructor and
-persisted storage layouts are qualified directly. Superseded partial dictionary
-readers have been removed; this is the canonical first-release decoder.
+Cash legs are the physical transfers between the owner's and the pool's canonical
+wallets in the operation's causal graph, each with its original debit and credit.
+A protected T3 payout that its wallet retries counts once, under its original
+debit. Every transaction needs its original before/after account states; the lite
+source can reconstruct a bounded internal-transaction segment using the
+authenticated replay described below. A missing archive or related history leaves
+the operation incomplete (`dlmm_current_evidence_incomplete`), and pool state
+outside the release's `DlmmPool` code pin leaves it unresolved. No current position
+getter or requested minimum is substituted.
 
 The report UI displays source components and physical receipt time. These are
 protocol facts, not an income/disposal classification or a token decimal/price
@@ -1406,15 +1136,15 @@ assumption. Nonfungible DLMM positions and unclassified LP movements remain
 unresolved until the selected country policy supports them. The all-country
 release gate continues to reject incomplete policy coverage.
 
-Run `npm run test:ledger:liquidity`, `npm run test:ledger` and `npm run build`.
-The liquidity fixture executes the current compiled contracts in local Sandbox:
-two deposits, swaps earning both fees, partial withdrawal, partial collections,
-collection to an initially unfunded recipient, final fee drain and a zero-fee
-rerun. Tests retain original transaction/account BOCs, independently check exact
-integer arithmetic, exercise missing/conflicting evidence and round-trip the
-actual owner projection through PostgreSQL SQL in PGlite. Synthetic local token
-funding and treasury setup are explicitly identified; this does not qualify a
-mainnet deployment, fiat valuation, historical token precision or tax policy.
+Run `npm run test:ledger:liquidity`, `npm run test:ledger` and `npm run build`. The
+liquidity suite runs `ledger-current-dlmm-test.ts` (original Pool economics with
+missing-credit, missing-origin and duplicate negatives),
+`ledger-current-dlmm-projection-test.ts` (ordinary owner projection of native
+default/x6 production-Hub retry stages, including missing-archive gaps),
+`ledger-current-launchpad-liquidity-test.ts` and
+`ledger-current-launchpad-automatic-test.ts`. Their Sandbox source and head
+authority is synthetic; this does not qualify a mainnet deployment, fiat
+valuation, historical token precision or tax policy.
 
 ## Original transaction evidence
 
@@ -1425,40 +1155,6 @@ A cursor-free read first obtains the account's current transaction LT/hash; an e
 The liteserver source preserves original returned cells and block workchains; it never serializes reconstructed transaction summaries. No database migration or cached-history rewrite is needed.
 
 `npm test` runs the original-evidence regression through the mandatory adversarial suite. For a focused local check, run `npx tsx src/scripts/transaction-evidence-test.ts`; it uses authentic sandbox-emitted transaction cells and tests the liteserver source, exact cursor chains, actual failures, atomic amounts, and the service/HTTP response.
-
-
-#### DLMM withdrawals with zero token payout
-
-The current pool can burn a positive number of shares while both token amounts
-round down to zero. The exact ledger still publishes the proved `lp_withdraw`,
-its original request, before/after position state, positive share-burn marker,
-and actual `DWCM` native completion. Both token-side records have zero component
-amounts, `status: none`, `finalization: none`, and null settlement, movement and
-delivery references. No zero-amount token movement or synthetic wallet receipt
-is created. Both ends of the native completion must carry the same exact
-50,000,000 nanotons, alongside the existing sender, recipient, body, source order
-and terminal withdrawal-state checks. Missing or conflicting completion evidence
-remains unresolved even when neither token requires a payout.
-
-`src/scripts/fixtures/dlmm-zero-payout-settlements.json` is a separate current-code
-Sandbox fixture. Two owners each deposit one atom of each token for two shares.
-The first owner burns one of four total shares, then its last share out of three;
-both withdrawals receive zero token atoms. The remaining owner then burns its two
-shares and receives the entire two-atom reserve of each token. These are actual
-root mints, wallet transfers and pool calls; no pool/token state is fabricated or
-protocol math changed. Token precision and any legal/tax classification remain
-unresolved. The fixture preserves all 87 transaction BOCs and before/after account
-archives, compiler/source hashes and explicit Sandbox-only native treasury funding.
-
-Run `npm run test:ledger:liquidity` (included by `npm run test:ledger`) for the
-positive, missing-proof, exact-component, original-source, owner-isolation and
-durable PostgreSQL-compatible cursor round-trip checks. To retain the two owner
-projections and source-coverage evidence, set `DLMM_ZERO_PAYOUT_EVIDENCE_OUT` to a
-local artifact directory when running `npx tsx src/scripts/ledger-dlmm-zero-payout-test.ts`.
-The original nonzero liquidity fixture remains unchanged. The separate generator
-and source qualification are recorded in
-`../output/first-release-ui/dlmm-zero-payout-20260911/fixture/`.
-
 
 Native terminal accounting uses the original transaction outcome on each native
 movement's `evidence.transactionStatus` (`success` or `failed`) and exactly one
@@ -1594,16 +1290,6 @@ and restored history.
 Cursor hashes accept padded or unpadded standard and URL-safe Base64. Run `npm run test:report` for
 the HTTP pagination checks.
 
-`/swaps` exposes `minimumReceiveAmount`
-separately and never fills `receiveAmount` from a slippage bound or outgoing transfer request.
-When durable storage is configured, `/swaps` enriches exact received amounts from
-confirmed canonical owner-ledger DLMM credits, with `receipt.ledgerEventId`,
-`receipt.generation` and `receipt.assetId`. Matching binds the original owner
-transaction and exact transfer body, pool, wallet, debit and credited asset. The
-reader scans one complete immutable generation (at most ten 500-event pages);
-missing or ambiguous evidence leaves the receipt unavailable. The complete ledger
-retains cross-account settlement and coverage details.
-
 Both metrics endpoints require the configured `INDEXER_ADMIN_TOKEN` using
 `X-Indexer-Admin-Token` or bearer authorization; they return `metrics_disabled` when
 no admin token is configured. Public browser reads remain open.
@@ -1634,7 +1320,7 @@ An unavailable wallet is never reported as a zero balance or replaced with a sta
 balance. `npm run test:report` covers transient balance recovery and the isolated
 T3 receiver failures; `npm run test:ledger` covers exact settlement qualification.
 
-The first release supports only DLMM and stableswap. Registry roles use `DexRouter` and `DlmmPoolFactory`; pool discovery accepts only the current DLMM factory protocol. CLMM deployment messages, contract roles, and perps registration hints are unsupported.
+The first release supports only DLMM and stableswap. Pool discovery uses the `DlmmPoolFactory` role and accepts only the current DLMM factory protocol. CLMM deployment messages, contract roles, and perps registration hints are unsupported.
 
 Async perps debt conservation uses the exact callback before-market deficit as its
 starting balance. Its freshly authenticated callback market supplies execution
@@ -1642,68 +1328,6 @@ price, funding and safety controls only. Accepted insolvent CLOSE execution can
 therefore prove the new protocol debt without reporting cash that was never paid.
 The `exact-ledger-v21` owner fingerprint and `perps-range-v3` range binding identify
 these corrected projections; no older state layout is decoded as a fallback.
-
-The current DLMM liquidity evidence ABI records one original notification per
-pending token side. Its mandatory second reference contains two uint256
-commitments; only the occupied side is nonzero. Each commitment hashes a cell
-containing `DLRF:uint32`, pool address, source pool-wallet address, incoming
-`created_lt:uint64`, and the original notification body hash. The exact physical
-message graph supplies these fields, so another identical-body contribution
-cannot stand in for the original deposit.
-
-The sole current DLRF refund payload is `opcode:uint32`, business query uint64,
-notification commitment uint256, replacement predecessor uint64, owner address,
-and token-root address. Initial refunds have predecessor zero. Receipt query,
-owner, predecessor and token root must match the typed settlement and pool side;
-the receipt itself does not prove cash delivery. Older pending/receipt layouts
-are rejected. `npm run test:ledger:liquidity` includes strict ABI/adversarial
-checks in `ledger-dlmm-refund-state-test.ts` alongside actual current execution
-and physical settlement qualification.
-
-The source-wallet settlement queue contains funded work only. A READY record
-outside the queue retains its exact token and native liability, has no successor,
-and waits for a funded retry; an authenticated action bounce may leave it fully
-funded. Active records must remain their source-wallet queue head. Queued READY
-records must hold the full delivery plus control budget. The current liquidity
-fixtures in `src/scripts/fixtures/dlmm-referral-liquidity-current` preserve raw
-transactions and code/byte hashes in `provenance.json`; older captures remain
-unchanged and are not selected by these qualification tests.
-
-The current journal products cell has three references: farming, router operations
-and durable direct-swap receipts. Each direct receipt binds the complete original
-notification and retains every exact transfer body across READY rotations and
-authenticated negative-finality replacements. A completed receipt survives active
-settlement pruning. Strict decoding verifies live indexes and complete predecessor
-chains; cash qualification additionally verifies original requests, failed delivery
-and restoration where applicable, and final physical recipient credit. The gas-abort
-fixture preserves original transactions and account boundaries without replacing
-contract code or token state.
-
-Trading fees from both directions accrue to LPs in T3 after the 83 percent LP
-allocation. Fee-only collection with zero X payout does not deploy or require an
-X recipient wallet. Discovery follows actual positive pool transfers, while
-historical economics and independent wallet finality remain mandatory for payout
-qualification. Run `npm run test:ledger:liquidity` for the current arithmetic,
-queue admission, recovery, zero-payout and repeated-query cases.
-
-The first-release options ledger recognizes the current writer-backed factory layout only. Writer reserve state is a mandatory series reference; actual market backing, committed allocations, and owner indexes are a mandatory factory accounting reference. A purchase transfers the gross premium, while its collateral value records an allocation of writer backing rather than a buyer cash debit. Refunds return premium only. Funding and writer withdrawals change spendable backing only after authenticated durable custody receipts; a wallet submission or product activation intent is not custody proof.
-
-Current product runtime includes the mandatory authenticated oracle-pull reference and canonical prices. Shout terminal positions retain their exact replayable `SYPT` callback (holder identity, computed payout, zero premium burn) instead of deleting the position. Outperformance uses the sole `SSTL` settlement request and `OPST` callback, retains computed payout, marks the position settled/exercised and releases product notional once. Historical payout projection requires these qualified product transitions and the Factory's IDs-only holder request; the removed supplied-price exercise interface is unsupported.
-
-
-Physical options ingress evidence uses the current mandatory factory accounting
-`ingressReceipts` and `ingressClaimAttempts` dictionaries. The logical business
-identity accepts at most one order, while each additional wallet credit has a
-separate physical refund identity: H(OCRC, canonical factory wallet, notification
-created_lt, full notification body hash). An ingress refund requires that exact
-credit, the reciprocal pending claim mapping, actual owner wallet receipt, and
-final claim/attempt removal with its physical tombstone retained. Original
-purchase abort/bounce attribution also requires the physical absent-to-tombstone
-and logical absent-to-accepted historical boundary. Missing fields or old
-business-hash claims are unsupported. Run `npm run build` and `npm run test:ledger`
-after changing these decoders; the lifecycle suite includes distinct physical
-payments with identical business queries and forged-header/journal negatives.
-
 
 The runtime manifest's `spotMarkets`, `perpsMarkets` and `options` inventories
 are independent. Spot pools bind a declared token symbol/root/precision and the
@@ -1724,71 +1348,6 @@ OHLC/volume data and distinct physical source transaction IDs. This transport
 check does not certify oracle readiness or prove actual product transactions; authentic 300/1800/7200 pool windows
 remain a separate readiness requirement.
 
-
-The current options Vault writer reserve includes the mandatory `pendingClaimQueryId:uint64` after cumulative backing returned. Archive decoding retains that exact identity (zero means no active claim) and rejects missing or trailing fields. Factory current `position_info` is a ten-field tuple including the recorded net premium and protocol fee; historical cash qualification continues to read exact archived `OptionBuyMeta.protocolFee` and never substitutes the current getter or current fee configuration.
-
-Historical Factory positions require the complete current `OptionBuyMeta` reference:
-refund owner, three uint64 wire IDs, protocol fee, excess jettons, wallet funding,
-buy funding, and the uint64 referral operation ID, in that order. Buy funding and
-the referral operation ID are mandatory even when zero and are decoded as exact
-decimal strings. Missing, truncated, or trailing metadata is rejected; there is
-no older-layout fallback. `npm run test:ledger` includes the strict position-state
-codec checks and current-layout purchase, exercise, refund, abort, and bounce
-projection tests.
-
-DLMM deposit projection treats a business query as a reusable pending slot. Each
-applying transaction selects its earlier contribution through the exact archived
-notification commitment, then verifies both original physical payments and the
-mint transition before joining their movements. Missing archives leave separate
-unresolved contributions; they cannot absorb another completed deposit.
-`npm run test:ledger:liquidity` includes the byte-identical compressed Sandbox
-repeated-query fixture and tests reversed input, partial reuse, missing archives
-and missing original contributions. Set `DLMM_DEPOSIT_IDENTITY_EVIDENCE_OUT` to
-write its check results and exact projected events to a local directory.
-
-The first-release owner swap settlement includes mandatory `dlmmSwap` economics
-when qualified: paid input, consumed input, returned input and output, bound to
-the exact input/output/refund movement IDs and pool finalization transactions.
-Its required `poolCodeHash` identifies the code authenticated at those historical
-boundaries; consumers compare it with the code pinned in the reviewed request.
-A fully refunded request has zero consumed input and no output movement. The
-account swaps API keeps `requestedPayAmount` separate from actual `payAmount`
-(consumed input) and `returnedPayAmount`. Actual amounts require the qualified
-ledger; unavailable archives do not publish requested input as spending. A full
-refund publishes zero input consumption and its return, without an output receipt.
-`npm run test:ledger:market` includes original Sandbox full, partial and first-swap
-refund fixtures plus public receipt-consumer regressions. Set
-`DLMM_SWAP_EVIDENCE_OUT` to write projected operations and check results locally.
-
-Current-source DLMM qualification requires the exact 608-bit guard containing
-reserve high-water and oracle-depth continuity, the fourth cumulative observation
-dictionary, mandatory products/provenance cells, and current wallet dictionaries.
-Direct swaps are zero-fee. Their allocation proof reserves 0.3 TON for processing
-before funding any output/refund journal. Fee-bearing execution uses the qualified
-router and the exact RSWI/RPSX/RPSC/RPCA chain; fee accrual is separate from the
-trader's physical output and any unused-input refund. Router history uses only
-RTR1, extras version 5 and the committed RSJ8 journal layout; missing or obsolete
-state remains unresolved. Current fixtures under
-`src/scripts/fixtures/dlmm-referral-{market,liquidity}-current` are regenerated
-from original canonical-v15 executions, including full router/referral custody
-for LP fees. Run `npm run test:ledger:market`, `npm run test:ledger:liquidity` and
-`npm run test:ledger` after changing these proofs.
-
-Launchpad first-release storage uses one shared settlement journal across fixed,
-bonding and auction sales. The current decoder requires the activation bit,
-settlement native-refund owner, null referral registry and zero module key.
-CNTR/PBID retain their explicit nullable referral reference; a non-null inviter
-cannot establish participation. Protocol fees use only the current RFFL outbox
-and physical FeeRouter custody, with zero TS rewards. The old CRED body and
-obsolete storage layouts are rejected. `accounting-pending` records do not
-certify a completed fee allocation. Participation proofs require unchanged
-settlement state because fees can be routed only after positive purchased-token
-finality. Fixed/Bonding refunds cancel accrued fees; Auction bids have zero
-accrued fees until a successful claim. The current fixtures include original
-ShardAccount inputs/outputs matched to raw VM transaction state hashes, exact
-compiler/import/runtime provenance, and actual failed nonzero-referral
-configuration and inviter-refund graphs. Run `npm run test:ledger:launchpad`.
-
 Perps referral-release qualification uses only the current wallet storage, including
 both permanent mint and funding-notification dictionaries. The current OPEN/CLOSE
 range fixtures and oracle execution fixtures are in
@@ -1798,7 +1357,7 @@ transaction cells and exact historical storage boundaries; older captures remain
 unchanged and cannot enable a compatibility decoder. Run `npm run test:ledger`
 for chain identity, oracle admission, funding, payout, retry and range coverage.
 
-Current jetton wallet identity and settlement readers share the strict `readT3RecoveryWallet` decoder for the tagged three-reference `JTW1` tree, including the fixed 793-bit workchain/hash identity tuple and mandatory mint receipts and referral notifications in the bounded journals cell. Absent delegates require zero fixed fields; flat roots, noncanonical coin widths and omitted-dictionary layouts are rejected. Run `npm run build` and `npm run test:ledger` after changing it. The range identity test uses explicitly qualified current-source sandbox OPEN/CLOSE transactions; the earlier testnet capture remains unchanged and is exercised only as an obsolete-layout rejection. Fixture provenance records the pure-build target closures, reviewed capture maps and original artifact hashes.
+`readCurrentJettonWalletStorage` in `src/ledger/jettonWalletState.ts` decodes the tagged `JTW1` jetton wallet storage: the protected T3 and RiskVault epochs, then four references holding the fixed workchain/hash owner, root and optional fee-delegate identity; canonical-width balance, fee and last-bounce accounting; the burn and mint journals with optional mint-receipt and referral-notification dictionaries; and the protected Pool/application policy. An absent fee delegate requires zero fixed fields; noncanonical coin widths, trailing data and mixed or out-of-range protection policies are rejected. Run `npx tsx src/scripts/jetton-abi-test.ts` and `npm run test:ledger` after changing it. The range identity test uses explicitly qualified current-source sandbox OPEN/CLOSE transactions; the earlier testnet capture remains unchanged and is exercised only as an obsolete-layout rejection. Fixture provenance records the pure-build target closures, reviewed capture maps and original artifact hashes.
 
 Current perps journal qualification uses a 128-record eligibility index. The exact count, unique wire ids, protected paid orders and receipt/index bijection are verified by the sole current state reader. Run `npm run test:ledger` for actual engine callback, settlement and current-source range fixtures.
 
@@ -1868,32 +1427,6 @@ Frozen whole-release qualification and testnet deployment remain pending.
 
 The current bounded Perps range graph discovers complete engine-emitted RVLT/RVPS, RPRQ and referral requests, including RiskVault and fee-router T3 custody. It captures every peer at the original masterchain snapshot and qualifies active wallets against the engine-pinned root and wallet code. Discovery is bounded to 32 protocol peers plus their wallets and shares the existing 128-page work budget; it never substitutes a latest-head account read. Physical profit delivery still requires the separate exact RiskVault journal, beneficiary credit, wallet finality and engine hook. Run `npx tsx src/scripts/ledger-perps-range-test.ts` and `npm run test:ledger` after changes.
 
-Current funded managed messages use the strict `CNFW` envelope and full TVM12+
-RichBounce. Token semantics decode its one business reference, while physical
-message matching and evidence hashes retain the entire original outer body,
-including payer metadata. A native context or correlation label is routing data,
-never token settlement authority. Malformed/nested envelopes and prefix-only
-bounces do not qualify. `npm run test:ledger:native-funding` checks unchanged
-original compiled Sandbox transaction BOCs, exact native balance conservation,
-actual full bounce decoding and physical token edges. These captures do not
-substitute for deployment-qualified historical state or live-chain evidence.
-
-The current RiskVault payout journal contains the explicit native escrow reference
-before its route reference. Its containing journal has the mandatory funded ready FIFO (`head:uint64 tail:uint64 entries:dict64→256`); missing, noncontiguous or dangling queue entries are rejected. Omitted historical layouts are unsupported. Run
-`npm run test:ledger:native-funding` for original compiled wallet and RiskVault
-captures, including all seven RiskVault graph account balance boundaries. Current
-Mesh snapshots require exactly37 getter fields; no13/31/57-field fallback is accepted.
-
-Launchpad bonding participation verification uses the current cumulative linear
-curve cost `C(s + q) - C(s)`, including the contract's upward rounding, and checks
-that the accepted quantity is maximal for the physical payment. Spot price alone
-does not establish a fill. Every confirmed bonding entitlement carries the
-mandatory `curve` evidence: linear `curveKind: 1`, base price, slope numerator
-and denominator, maximum supply, global sold before and after, and the actual
-post-fill marginal price. The values come from the same authenticated archives
-as the participant delta; participant balances cannot replace global supply.
-Run `npm run test:ledger:launchpad` to verify all three
-current model captures and their independent wallet/state evidence.
 # Historical Perps fixture qualification
 
 This section records the retained earlier ABI producer and its evidence format.
@@ -1954,14 +1487,6 @@ Run `npm run test:capture-build`, `npm run test:ledger` and the complete `npm te
 after adoption. Truncated logs, stale target closures, omitted compiled roles,
 rehashed substitutions, coordinated target omissions and altered original artifacts
 must be rejected.
-
-Current routed market evidence includes `routing.directFeeSettlement` for the
-physical Router-to-FeeRouter wallet delivery, separately from the Pool-to-Router
-protocol fee leg. A same-wallet beneficiary payout is tied to the fee finalizer
-that advances the Router's source queue. Verify this path with
-`npm run test:ledger:market`; `npm run test:ledger:liquidity` also checks the
-current Pool protection mask and rejection of obsolete metadata.
-
 
 ## Platform service
 
@@ -2155,17 +1680,17 @@ states. Sandbox heads do not qualify a public deployment; canonical storage,
 current live identities and native execution qualification remain separate gates.
 
 
-Fresh market observations use `dlmm-market-ledger-v2` and the current Pool/T3/X
+Market observations use `dlmm-market-ledger-v2` and the current Pool/T3/X
 bindings derived from the release manifest. Each token keeps its own reviewed
-master/wallet family. The current service dispatches only the current graph and
-projector and refuses historical v1 publications. The store requires an explicit schema at construction and rejects mismatched
-publication, head and page metadata before invoking a decoder. Archived evidence
-tests explicitly select v1; no current request falls back to that decoder.
+master/wallet family. The store admits only `dlmm-market-ledger-v2`: constructing
+it for another schema throws, and mismatched publication, head and page metadata
+are rejected before a decoder runs. The service also refuses a page whose stored
+binding differs from the configured one.
 
 A v2 observation independently verifies original owner dispatch, physical input
 and recipient credit, exact pool reserve/fee changes and historical token
 precision. `settlementMode: physical-credit` makes `finalizedUtime` the actual
-recipient credit time; it does not invent a retired acknowledgement/finalizer.
+recipient credit time, with no separate acknowledgement or finalizer transaction.
 Missing original cash or precision remains incomplete. Publication and page reads
 reverify original economics and exact dependency coverage. Immutable generation,
 scoped cursor, compare-and-publish and transactional rollback rules remain intact.
@@ -2186,8 +1711,7 @@ outputs and returned custody remain separate. Discovery retains the full owner
 chain while selecting only exact OCRT dispatches as child-creation authority.
 
 Run `npm run test:ledger:market`, `npm run test:ledger:liquidity` and
-`npm run test:ledger:orders`. Current native positives replace old DLMM ABI
-positives in these ordinary aliases. The portable originals and limitations are
+`npm run test:ledger:orders`. The portable originals and limitations are
 documented in `src/scripts/fixtures/current-dlmm-native/README.md` and
 `src/scripts/fixtures/current-order-recovery-native/README.md`. Never-funded
 cancel/expiry requires original close/withdrawal/bounce evidence and authenticated
