@@ -3,11 +3,10 @@ import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainSource } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
 import { createJettonWalletReader } from '../data/jettonWallet';
-import { activeOrderAccount, orderCell, orderShard, verifyOrderTransaction } from '../orders/evidence';
+import { activeOrderAccount, orderShard, verifyOrderTransaction } from '../orders/evidence';
 import { orderHash } from '../orders/discovery';
-import { readArchiveCheckpointHistory, type ArchiveCheckpointStore } from './archiveCheckpoint';
 import { createPhysicalEvidenceReader, type PhysicalEvidenceStore } from './physicalEvidence';
-import { ArchiveReconstructionPending, OWED_ARCHIVE_LIMITS, replayArchiveFacts, summarizeArchiveBoundary, type ArchiveState } from './launchpadOwedArchiveEvidence';
+import { currentOwedArchive, OWED_ARCHIVE_LIMITS, type ArchiveState, type CurrentLaunchpadOwedArchiveEvidence } from './launchpadOwedArchiveEvidence';
 import { publicPoolIdentity } from './poolOperationEvidence';
 import { emptyOwedArchive, owedHolderPin, readCurrentOwedState } from './currentOwedState';
 import { productAddress, productCell, productDispatch, productUint, ProductEvidenceError, requireProduct,
@@ -51,17 +50,17 @@ export async function readOwedEvidenceContext(manifest:RuntimeReleaseManifest,so
   };
   return{head,pin,account,shard,state,slot,token,holderWallet,ownerWallet,readState};
 }
-/** A bounded, restartable original-history reconstruction. No partially built
+/** The owner's direct entry from the holder's current state, and its unconsumed archived credits from the holder's
+ * archive replay kept between requests, each with its witness against the current archive. No partially replayed
  * tree or getter-only owner label authorizes an archived claim. */
-export async function collectOwedEvidence(manifest:RuntimeReleaseManifest,source:ChainSource,store:PhysicalEvidenceStore&ArchiveCheckpointStore,request:OwedRequest,signal?:AbortSignal){
-  const c=await readOwedEvidenceContext(manifest,source,request,signal),{head,pin,shard}=c,book=c.state.owed.get(request.slot),archive=book?.archive??emptyOwedArchive(),direct=book?.entries.get(Address.parse(request.owner))??0n;
-  const records:Awaited<ReturnType<typeof replayArchiveFacts>>['records']=[];
+export async function collectOwedEvidence(manifest:RuntimeReleaseManifest,source:ChainSource,store:PhysicalEvidenceStore,request:OwedRequest,signal?:AbortSignal){
+  const c=await readOwedEvidenceContext(manifest,source,request,signal),{head,pin}=c,book=c.state.owed.get(request.slot),archive=book?.archive??emptyOwedArchive(),direct=book?.entries.get(Address.parse(request.owner))??0n;
+  const records:NonNullable<CurrentLaunchpadOwedArchiveEvidence['archive']>['records']=[];
   if(archive.count>0n){
-    const reader=createPhysicalEvidenceReader(source,store,head,{signal,newTransactions:OWED_ARCHIVE_LIMITS.newTransactions}),scope=orderHash({schema:'tonswap-current-owed-boundary-v1',releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,holder:request.holder,slot:request.slot,role:pin.role,codeHash:pin.codeHash,master:c.token.root,wallet:c.slot.wallet});
-    const input={scope,holder:request.holder,slot:request.slot,codeHash:pin.codeHash,readState:c.readState};
-    const history=await readArchiveCheckpointHistory({scope,account:request.holder,store,signal,historyLimit:OWED_ARCHIVE_LIMITS.history,current:{lt:String(shard.lastTransactionLt),hash:shard.lastTransactionHash.toString(16).padStart(64,'0'),shardHash:orderCell(c.account.shardAccountBoc!).hash().toString('hex'),seqno:head.seqno,unixTime:head.utime},verify:async(lt,hash)=>summarizeArchiveBoundary(await reader.exact(request.holder,lt,hash),input)});
-    if(!history.complete)throw new ArchiveReconstructionPending(history.rows.length,history.verified);
-    const replay=await replayArchiveFacts({...input,rows:history.rows,owner:request.owner,current:shard,signal,evidence:async row=>(await reader.exact(request.holder,row.lt,row.hash)).evidence});
+    const reader=createPhysicalEvidenceReader(source,store,head,{signal,newTransactions:OWED_ARCHIVE_LIMITS.newTransactions}),scope=orderHash({schema:'tonswap-current-owed-archive-replay-v1',releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,holder:request.holder,slot:request.slot,role:pin.role,codeHash:pin.codeHash,master:c.token.root,wallet:c.slot.wallet});
+    const replay=await currentOwedArchive({store,reader,scope,holder:request.holder,slot:request.slot,owner:request.owner,current:c.account,seqno:head.seqno,readState:c.readState,signal});
+    // Until the kept replay reaches the holder's current state the answer is unavailable; the next request resumes it.
+    if(replay.gaps)throw new ProductEvidenceError(503,'upstream_unavailable');
     check(replay.candidateCount<=OWED_ARCHIVE_LIMITS.records);records.push(...replay.records);
   }
   const query=async(method:string,args:any[])=>{const result=await source.runGetMethod(request.holder,method,args,{at:head,signal});check([0,1].includes(result.exitCode));return result.stack;},arg=[{type:'int',value:BigInt(request.slot)}];

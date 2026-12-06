@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import Fastify from 'fastify';
 import { Address, beginCell, Cell } from '@ton/core';
-import { ArchiveReconstructionPending, CurrentOwedArchiveTree, owedArchiveLeaf, readLaunchpadOwedArchiveRequest } from '../runtime/launchpadOwedArchiveEvidence';
+import { CurrentOwedArchiveTree, owedArchiveLeaf, readLaunchpadOwedArchiveRequest } from '../runtime/launchpadOwedArchiveEvidence';
 import { ProductEvidenceError } from '../runtime/productEvidence';
 import { registerRoutes } from '../api/routes';
 import { buildOpenApi } from '../api/openapi';
@@ -39,16 +39,15 @@ async function main(){
   assert.deepEqual(readLaunchpadOwedArchiveRequest(request,manifest),request);
   for(const change of [{target:other},{slot:2},{nonce:'01'},{extra:1},{model:3},{owner:'-1:'+ '1'.repeat(64)}])assert.throws(()=>readLaunchpadOwedArchiveRequest({...request,...change},manifest),ProductEvidenceError);
   assert.throws(()=>readLaunchpadOwedArchiveRequest({...request,manifestHash:'f'.repeat(64)},manifest),(error:any)=>error.status===409);
-  const bundle=buildRuntimeManifestBundle(manifest),app=Fastify(),url='/api/indexer/v1/launchpad/owed-archive-evidence';let reads=0,unavailable=false,pending=false;
+  const bundle=buildRuntimeManifestBundle(manifest),app=Fastify(),url='/api/indexer/v1/launchpad/owed-archive-evidence';let reads=0,unavailable=false;
   registerRoutes(app,{network:'testnet'},{} as IndexerService,undefined,undefined,undefined,undefined,bundle.contracts,bundle.metadata,
-    {source:{} as any,orders:{page:async()=>{throw Error();},launchpadOwedArchiveEvidence:async(parsed,signal)=>{assert(signal);reads++;if(pending)throw new ArchiveReconstructionPending(64,64);if(unavailable)throw new ProductEvidenceError(503,'upstream_unavailable');const{network,releaseId,manifestHash,...identity}=parsed;
+    {source:{} as any,orders:{page:async()=>{throw Error();},launchpadOwedArchiveEvidence:async(parsed,signal)=>{assert(signal);reads++;if(unavailable)throw new ProductEvidenceError(503,'upstream_unavailable');const{network,releaseId,manifestHash,...identity}=parsed;
       return{schema:'tonswap-launchpad-owed-archive-evidence-v1',releaseId,manifestHash,asOf:{masterchainSeqno:1,unixTime:1800000000,blockRootHash:'1'.repeat(64)},request:identity,coverage:{complete:false,gaps:[]},holder:null,archive:null};}}});
   try{
     for(let i=0;i<2;i++){const r=await app.inject({method:'POST',url,payload:request});assert.equal(r.statusCode,200,r.body);assert.equal(r.headers['cache-control'],'no-store');assert.equal(r.headers['x-tonswap-release'],manifest.manifestHash);}
     assert.equal((await app.inject({method:'POST',url:url+'?extra=1',payload:request})).statusCode,400);assert.equal((await app.inject({method:'POST',url,payload:{...request,target:other}})).statusCode,400);
     assert.equal((await app.inject({method:'POST',url,headers:{'x-tonswap-release':'f'.repeat(64)},payload:request})).statusCode,409);assert.equal((await app.inject({method:'POST',url,payload:{...request,padding:'a'.repeat(192*1024)}})).statusCode,413);
-    unavailable=true;assert.equal((await app.inject({method:'POST',url,payload:request})).statusCode,503);assert.equal(reads,3);assert.equal((await app.inject('/api/indexer/v1/service-info')).json().endpoints.launchpadOwedArchiveEvidence,url);assert((buildOpenApi({network:'testnet'} as any) as any).paths[url]);
-    pending=true;const progress=await app.inject({method:'POST',url,payload:request});assert.equal(progress.statusCode,503);assert.equal(progress.headers['cache-control'],'no-store');assert(progress.headers['retry-after']);assert.deepEqual(Object.keys(progress.json()).sort(),['code','error']);assert.equal(reads,4);
+    unavailable=true;const progress=await app.inject({method:'POST',url,payload:request});assert.equal(progress.statusCode,503);assert.equal(progress.headers['cache-control'],'no-store');assert(progress.headers['retry-after']);assert.deepEqual(Object.keys(progress.json()).sort(),['code','error']);assert.equal(reads,3);assert.equal((await app.inject('/api/indexer/v1/service-info')).json().endpoints.launchpadOwedArchiveEvidence,url);assert((buildOpenApi({network:'testnet'} as any) as any).paths[url]);
   }finally{await app.close();}
   console.log(`${checks} independent sparse root/witness/consume/append checks plus exact Sale request and transport fences passed. Synthetic vectors do not qualify native archive history.`);
 }

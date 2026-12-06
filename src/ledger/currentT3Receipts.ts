@@ -20,8 +20,14 @@ function validSnapshot(snapshot: LedgerStateSnapshot | null, headSeqno: number, 
     const code = Cell.fromBase64(snapshot.state.codeBoc);
     return !code.isExotic && code.hash().toString('hex') === codeHash;
 }
+/** Estimated heap bytes a kept replay holds for one sparse-tree node, and for one record with the entries that index
+ * it (its cell, owner and emitter), measured by `account-replay-scale-bench`. */
+export const REPLAY_MEMORY = Object.freeze({ node: 170, record: 7569 });
+export const replayBytes = (nodes: number, records: number) => nodes * REPLAY_MEMORY.node + records * REPLAY_MEMORY.record;
 export class SparseT3Tree {
     private levels = Array.from({ length: 65 }, () => new Map<bigint, Buffer>());
+    /** Stored nodes, leaves included. */
+    get nodes() { return this.levels.reduce((n, level) => n + level.size, 0); }
     private zero: Buffer[] = [beginCell().storeUint(0, 8).endCell().hash()];
     constructor(private domain = 3) {
         for (let i = 0; i < 64; i++)
@@ -91,6 +97,7 @@ export class CurrentT3ReceiptReplay {
     /** The last hub transaction replayed, hash in hex, or null before the first. */
     get last() { return this.lastTx; }
     get transactions() { return this.steps; }
+    get bytes() { return replayBytes(this.trees.reduce((n, tree) => n + tree.nodes, 0), this.records.reduce((n, records) => n + records.size, 0)); }
     async extend(transactions: readonly RawTransaction[], stateAt: StateAt, headSeqno: number, signal?: AbortSignal) {
         const { binding } = this;
         for (const raw of transactions) {
@@ -226,6 +233,7 @@ export class CurrentT3WalletReplay {
     constructor(readonly binding: WalletBinding, readonly wallet: string, readonly owner: string) { this.previousRoot = this.tree.root; }
     get last() { return this.lastTx; }
     get transactions() { return this.steps; }
+    get bytes() { return replayBytes(this.tree.nodes + this.failureTree.nodes, this.records.size + this.failures.length); }
     private put(attempt: ReturnType<typeof t3Attempt>, failed = false, cancelled = false) {
         const cell = beginCell().storeBit(failed).storeBit(cancelled).storeRef(attempt.cell).endCell();
         this.records.set(attempt.id, cell);

@@ -43,7 +43,7 @@ export class OrderPageError extends Error {
   }
 }
 export type CurrentOrdersRuntime = { start(): void; stop(): Promise<void>; status(): 'disabled' | 'connecting' | 'ready' | 'unavailable';
-  page(options: { cursor?: string; limit?: number }): Promise<ReturnType<typeof pageOpenOrders>>;
+  page(options: { cursor?: string; limit?: number; owner?: string }): Promise<ReturnType<typeof pageOpenOrders>>;
   operationEvidence(request: ReturnType<typeof readT3OperationRequest>, signal?: AbortSignal): Promise<CurrentT3OperationEvidence>;
   walletClaimEvidence(request: ReturnType<typeof readT3WalletClaimRequest>, signal?: AbortSignal): Promise<CurrentT3WalletClaimEvidence>;
   orderWalletClaimEvidence(request: ReturnType<typeof readOrderWalletClaimRequest>, signal?: AbortSignal): Promise<CurrentOrderWalletClaimEvidence>;
@@ -81,7 +81,7 @@ function cursorSnapshot(cursor: string): string {
 }
 /** A page never refreshes rows underneath a cursor. Immutable snapshots remain
  * durable; current publication moves forward only after fresh collection. */
-export async function readOrderPage(store: OrderStore, release: OrderRelease, options: { cursor?: string; limit?: number }, now = Date.now()) {
+export async function readOrderPage(store: OrderStore, release: OrderRelease, options: { cursor?: string; limit?: number; owner?: string }, now = Date.now()) {
   const limit = options.limit ?? 50;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new OrderPageError(400, 'invalid_cursor');
   const snapshot = options.cursor === undefined ? await store.current() : await store.snapshot(cursorSnapshot(options.cursor));

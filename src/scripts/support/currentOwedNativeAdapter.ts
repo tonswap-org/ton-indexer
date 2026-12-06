@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { originalProductCaptureAdapter } from '../current-launchpad-native-evidence-test';
-import { archiveCheckpointTestStore } from './archiveCheckpointTestStore';
 /** Actual native originals/current envelopes/getters. Only the sandbox block
  * identity and transport adapter are synthetic; no missing getter is invented. */
 export function currentOwedNativeAdapter(c:any,stage:string='after'){
@@ -18,5 +17,5 @@ export function currentOwedNativeAdapter(c:any,stage:string='after'){
  const accounts=new Set(originalCurrentAccounts.map((a:any)=>a.address));
  const adapter=originalProductCaptureAdapter({head,calls,results,originalCurrentAccounts,completeTransactions:c.completeTransactions.slice(0,snapshot.transactionCount).filter((row:any)=>accounts.has(row.account))});
  assert.equal(adapter.refusedAccounts.length,0,JSON.stringify(adapter.refusedAccounts));
- return{...adapter,manifest:c.manifest,store:{...adapter.store,...archiveCheckpointTestStore()}};
+ return{...adapter,manifest:c.manifest};
 }
