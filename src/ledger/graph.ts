@@ -17,12 +17,6 @@ import { decodeOptionFactory, decodeOptionVault, decodeOptionManager, optionChil
 import { archiveBindingKey } from './publication';
 import type { OwnerCycle, RefreshDependency } from './cycle';
 import type { WalletIdentityStore } from './identities';
-import type { LedgerLaunchpadSale } from "./launchpadModels";
-import type { LedgerLaunchpadCodeHashes } from "./bindings";
-import { readFixedSaleState } from "./launchpadState";
-import { readBondingSaleState } from "./launchpadBondingState";
-import { readAuctionSaleState } from "./launchpadAuctionState";
-import { perpsWalletAddress } from "./perpsWire";
 import { type LedgerT3Hub } from "./t3";
 import { readCurrentT3Hub, readCurrentT3Wallet } from "./currentT3State";
 import { t3Delivery } from "./currentT3Wire";
@@ -44,7 +38,6 @@ import {
   TRANSFER,
   opcode,
   businessOpcode,
-  unresolvedLaunchpadForward,
   tokenWire,
 } from "./wire";
 import { readLedgerTransactionState } from "./archive";
@@ -65,9 +58,10 @@ const stackAddress = (item: any) => {
     return null;
   }
 };
-/** Positions 5 (`_registry`) and 19 (`_marketBindings`) are unused, always-empty
- * slots: the frozen src/scripts/support fixtures still call this constructor
- * positionally. Remove both once those fixtures are re-recorded. */
+/** Positions 5 (`_registry`), 17 (`_launchpadCodeHashes`), 18 (`_launchpadControllers`)
+ * and 19 (`_marketBindings`) are unused, always-empty slots: the frozen
+ * src/scripts/support fixtures still call this constructor positionally. Remove
+ * them once those fixtures are re-recorded. */
 export class LedgerGraphBuilder {
   constructor(
     private network: Network,
@@ -86,8 +80,8 @@ export class LedgerGraphBuilder {
     private optionVault?: string,
     private optionCodeHashes?: LedgerOptionsCodeHashes,
     private t3RedemptionBinding?: import("./bindings").LedgerT3RedemptionBinding,
-    private launchpadCodeHashes?: LedgerLaunchpadCodeHashes,
-    private launchpadControllers: string[] = [],
+    _launchpadCodeHashes?: undefined,
+    _launchpadControllers: readonly never[] = [],
     _marketBindings: readonly never[] = [],
     private currentOptionsBinding?: import("./currentOptionsProof").NativeOptionProofBinding,
     private currentPerpsBinding?: import("./currentPerpsProof").NativePerpsProofBinding,
@@ -98,7 +92,6 @@ export class LedgerGraphBuilder {
     const chains = new Map<string, LedgerChain>(),
       wallets = new Map<string, LedgerAsset>(),
       optionFactories = new Map<string, LedgerOptionFactory>(),
-      launchpadSales = new Map<string, LedgerLaunchpadSale>(),
       t3Hubs = new Map<string, LedgerT3Hub>(),
       issues = new Set<string>();
     const options = { at: cycle.boundary, signal: cycle.signal };
@@ -186,23 +179,12 @@ export class LedgerGraphBuilder {
     const ownerWallet = (root: string) => discoverWallet(root, owner, 'owned_jetton_wallet', 'configured_wallet_discovery_unresolved');
     await load(owner, "owner", generation);
     await Promise.all([...new Set([...this.roots, ...(this.t3Root ? [this.t3Root] : [])])].sort().map(ownerWallet));
-    const launchpadCandidates = new Set<string>();
-    const knownLaunchpadControllers = new Set(
-      this.launchpadControllers.map((value) => addr(value)).filter((value): value is string => Boolean(value)),
-    );
     const optionIds = new Set<string>(),
       configuredOptionFactory = addr(this.optionFactory);
     for (const tx of chains.get(owner)!.transactions) {
       for (const msg of [tx.inMessage, ...tx.outMessages]) {
         if (!msg) continue;
         const op = businessOpcode(msg);
-        if (op === 0x434c414d && addr(msg.source) === owner && msg.destination) {
-          const target = addr(msg.destination);
-          if (target) {
-            launchpadCandidates.add(target);
-            knownLaunchpadControllers.add(target);
-          }
-        }
         const exercise = optionExercise(msg) ?? optionOwnerAbort(msg);
         if (
           exercise &&
@@ -237,13 +219,6 @@ export class LedgerGraphBuilder {
               request?.owner === configuredOptionFactory
             )
               optionIds.add(option.seriesId);
-            if (
-              request?.op === TRANSFER && request.owner &&
-              unresolvedLaunchpadForward(request.forward)
-            ) {
-              launchpadCandidates.add(request.owner);
-              knownLaunchpadControllers.add(request.owner);
-            }
             for (const msg of [tx.inMessage, ...tx.outMessages]) {
               if (!msg) continue;
               const wire = tokenWire(msg), privateDelivery=t3Delivery(msg);
@@ -262,56 +237,6 @@ export class LedgerGraphBuilder {
           }
         }
     };
-    await inspectOwned();
-    // Empty-payload refunds are discovered from the independently resolved source
-    // wallet owner. Only deployment-qualified model code enables its decoder.
-    if (this.launchpadCodeHashes) {
-      for (const identity of wallets.values())
-        if (identity.owner && identity.owner !== owner)
-          launchpadCandidates.add(identity.owner);
-    }
-    if (launchpadCandidates.size > this.maxAccounts)
-      issues.add("launchpad_discovery_limit_reached");
-    for (const sale of (this.currentLaunchpadBinding?[]:[...launchpadCandidates]).slice(0, this.maxAccounts)) {
-      bindings[`launchpad:${sale}`] = false;
-      if (knownLaunchpadControllers.has(sale)) await load(sale, "counterparty");
-      if (!this.launchpadCodeHashes) continue;
-      try {
-        const current = await source.getAccountState(sale);
-        const saleCodeHash = current?.codeBoc ? Cell.fromBase64(current.codeBoc).hash().toString("hex") : null;
-        const models = (["fixed", "bonding", "auction"] as const).filter(model =>
-          saleCodeHash === this.launchpadCodeHashes![`${model}CodeHash`]);
-        if (!current?.dataBoc || models.length !== 1) {
-          if (knownLaunchpadControllers.has(sale)) issues.add("launchpad_code_unqualified");
-          continue;
-        }
-        knownLaunchpadControllers.add(sale);
-        await load(sale, "counterparty");
-        const model = models[0]!;
-        const state = model === "fixed" ? readFixedSaleState(current.dataBoc)
-          : model === "bonding" ? readBondingSaleState(current.dataBoc) : readAuctionSaleState(current.dataBoc);
-        const routing = state.paymentRouting;
-        if (!routing.tokenRoot || !routing.wallet || !routing.walletCodeBoc ||
-          routing.walletCodeHash !== this.launchpadCodeHashes.walletCodeHash)
-          throw new Error("Unqualified Launchpad payment routing");
-        const paymentWalletCode = Cell.fromBase64(routing.walletCodeBoc);
-        if (perpsWalletAddress(paymentWalletCode, routing.tokenRoot, sale) !== routing.wallet)
-          throw new Error("Launchpad payment wallet derivation mismatch");
-        const identity = await wallet(routing.wallet, "counterparty");
-        if (identity?.owner !== sale || identity.master !== routing.tokenRoot)
-          throw new Error("Launchpad payment wallet identity mismatch");
-        await ownerWallet(routing.tokenRoot);
-        bindings[`launchpad:${sale}`] = true;
-        launchpadSales.set(sale, {
-          model,
-          address: sale, factory: state.registry.factory,
-          paymentRoot: routing.tokenRoot, paymentWallet: routing.wallet,
-          paymentWalletCode, saleCodeHash: saleCodeHash!,
-        });
-      } catch {
-        if (knownLaunchpadControllers.has(sale)) issues.add("launchpad_identity_unresolved");
-      }
-    }
     await inspectOwned();
     const references = (target: string | null) => Boolean(target && [...chains.values()].some(chain =>
       (chain.role === 'owner' || chain.role === 'owned_jetton_wallet') && chain.transactions.some(tx =>
@@ -776,8 +701,6 @@ export class LedgerGraphBuilder {
       currentDlmmBinding,
       currentLaunchpadBinding,
       currentProtocolRelease: this.currentDlmmBinding?.release,
-      launchpadSales,
-      launchpadControllers: [...knownLaunchpadControllers],
       optionControllers: [
         configuredOptionFactory,
         addr(this.optionVault),

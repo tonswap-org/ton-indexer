@@ -4,10 +4,6 @@ import { currentDlmmMessage, projectCurrentDlmm, type CurrentDlmmLedgerOperation
 import { projectCurrentPerps, type CurrentPerpsLedgerOperation } from './currentPerpsProjection';
 import { CURRENT_OPTIONS_USER_OPS } from './currentOptions';
 import { projectCurrentOptions, type CurrentOptionLedgerOperation } from './currentOptionsProjection';
-import { decodeLaunchpadRefunds, type LaunchpadRefundOperation } from "./launchpad";
-import { decodeLaunchpadContributions, type LaunchpadParticipationOperation } from "./launchpadContributions";
-import type { LedgerLaunchpadSale } from "./launchpadModels";
-import { readLaunchpadRequests } from "./launchpadRequests";
 import { PERPS_OP } from "./currentPerpsState";
 import {
   decodeOptionExercises,
@@ -59,7 +55,6 @@ import {
   messageKey,
   opcode,
   unresolvedPerpsForward,
-  unresolvedLaunchpadForward,
   tokenWire,
   type TokenWire,
 } from "./wire";
@@ -87,8 +82,6 @@ export type ProjectionInput = {
   currentOptionsBinding?: import("./currentOptionsProof").NativeOptionProofBinding;
   network: Network;
   owner: string;
-  launchpadSales?: Map<string, LedgerLaunchpadSale>;
-  launchpadControllers?: string[];
   t3Hubs?: Map<string, LedgerT3Hub>;
   chains: Map<string, LedgerChain>;
   wallets: Map<string, LedgerAsset>;
@@ -394,8 +387,6 @@ export async function projectOwnerLedger(
     | OptionLifecycleOperation
     | T3LedgerOperation
     | CurrentPerpsLedgerOperation
-    | LaunchpadRefundOperation
-    | LaunchpadParticipationOperation
   )[] = [];
   const usedFlows = new Set<string>();
   const attach = (a: Node, b: Node) => {
@@ -479,14 +470,6 @@ export async function projectOwnerLedger(
     for(let i=operations.length-1;i>=0;i--){const op=operations[i];if(op.kind==='transfer'&&op.settlement?.protocol==='t3'&&op.evidence.every(r=>owned.has(`${r.account}:${r.lt}:${canonicalLedgerHash(r.hash)}`)))operations.splice(i,1);}
     operations.push(...currentLaunchpad);
   }
-  if(!input.currentLaunchpadBinding){
-  const participationResults = await decodeLaunchpadContributions(input, nodes, flows, receiptFor, attach);
-  operations.push(...participationResults.operations);
-  for (const id of participationResults.usedFlows) usedFlows.add(id);
-  const launchpadResults = await decodeLaunchpadRefunds(input, nodes, flows, receiptFor, attach);
-  operations.push(...launchpadResults.operations);
-  for (const id of launchpadResults.usedFlows) usedFlows.add(id);
-  }
   // Retain unmatched exact receipt evidence, including unknown asset amounts.
   // Discard a notification only when its exact emitting wallet transaction is
   // represented by a verified credit or root mint, never merely by the same query ID.
@@ -547,7 +530,6 @@ export async function projectOwnerLedger(
           nativeFundingRefund(msg) !== null ||
           (groupOps.some(op => op.kind === 'option_operation') &&
             (CURRENT_OPTIONS_USER_OPS.has(businessOpcode(msg)!) || CURRENT_T3_OPS.has(businessOpcode(msg)!) || (msg.bounced === true && opcode(msg) === 0xfffffffe))) ||
-          (groupOps.some((op) => op.kind === "launchpad_refund") && opcode(msg) === 0x434c414d) ||
           (groupOps.some((op) => op.settlement?.currentPerps) &&
             knownCurrentPerpsMessage(msg)) ||
           (input.currentDlmmBinding !== undefined && groupOps.some((op) => op.settlement?.currentDlmm) &&
@@ -625,29 +607,11 @@ export async function projectOwnerLedger(
     );
     if (unresolvedOptions)
       issues.add("option_identity_or_cash_settlement_unverified");
-    const launchpadControllers = new Set([
-      ...(input.launchpadControllers ?? []),
-      ...(input.launchpadSales?.keys() ?? []),
-    ]);
-    const launchpadRequests = members.flatMap(node => readLaunchpadRequests(input, node));
-    const unresolvedLaunchpadClaim = !groupOps.some(op => op.kind === "launchpad_refund") && launchpadRequests.some(request => request.kind === "claim");
-    if (unresolvedLaunchpadClaim) issues.add("launchpad_claim_settlement_unverified");
-    const unresolvedLaunchpadParticipation = !groupOps.some(op => op.kind === "launchpad_participation") && launchpadRequests.some(request => request.kind !== "claim");
-    if (unresolvedLaunchpadParticipation) issues.add("launchpad_participation_settlement_unverified");
-    const unresolvedLaunchpad = groupFlows.some((flow) =>
-      !usedFlows.has(flow.id) && (
-        unresolvedLaunchpadForward(flow.wire.forward) ||
-        launchpadControllers.has(flow.sourceAsset.owner!) ||
-        launchpadControllers.has(flow.recipientAsset.owner!)
-      ),
-    ) || unresolvedLaunchpadClaim || unresolvedLaunchpadParticipation;
-    if (unresolvedLaunchpad) issues.add("launchpad_identity_or_cash_settlement_unverified");
     const merged: LedgerEvent = {
       ...event,
       ...(members.some(n => protocolObservations.has(n.id)) ? {
         protocolObservations: members.flatMap(n => protocolObservations.get(n.id) ?? []),
       } : {}),
-      ...(launchpadRequests.length ? { launchpadRequests } : {}),
       account: owner,
       totalFeesRaw,
       movements,
@@ -686,7 +650,7 @@ export async function projectOwnerLedger(
     )
       issues.add("settlement_not_decoded");
     if (
-      (unresolvedPerps || unresolvedT3 || unresolvedOptions || unresolvedLaunchpad) &&
+      (unresolvedPerps || unresolvedT3 || unresolvedOptions) &&
       merged.settlement &&
       !groupOps.some((op) => op.kind === "option_exercise" && op.confirmed)
     )

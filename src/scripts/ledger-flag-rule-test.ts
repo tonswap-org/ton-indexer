@@ -7,12 +7,11 @@ import { INTERNAL, NOTIFY, TRANSFER } from '../ledger/wire';
 import { T3_MINT } from '../ledger/currentT3Wire';
 import { loadOpcodes } from '../utils/opcodes';
 import { currentT3MintFixture } from './support/currentT3Fixture';
-import { launchpadFixture } from './ledger-launchpad-test';
 
 const flags = ['settlement_not_decoded', 'related_account_coverage_unverified'];
 const address = (n: number) => new Address(0, Buffer.alloc(32, n)).toRawString();
 // Synthetic transfer vectors isolate flag/freshness behavior; they do not stand
-// in for the native T3 and launchpad settlement traces used below.
+// in for the native T3 settlement trace used below.
 function depositFixture(mint = true) {
   const owner = address(1), hub = address(2), root = address(3), reserve = address(4), wallet = address(5), vault = address(6), t3Wallet = address(7);
   const accounts = [owner, hub, root, reserve, wallet, vault, t3Wallet];
@@ -73,11 +72,6 @@ async function main() {
   const current = (await projectOwnerLedger(depositFixture().input)).events.find(event => event.movements.some(m=>m.asset.kind==='jetton'))!;
   assert(current.issues.includes('t3_identity_or_settlement_unverified'), 'fresh T3 intent without qualified hub receipt remains unresolved');
   assert.notEqual(current.settlement?.status,'confirmed', 'unqualified request cannot become a mint credit');
-  const sale = launchpadFixture();
-  sale.input.chains.get(sale.accounts.sale)!.atBoundary = false;
-  const refund = (await projectOwnerLedger(sale.input)).events.find(event => event.kind === 'launchpad_refund')!;
-  assert(refund); assert.equal(refund.settlement?.status, 'incomplete');
-  assert(refund.issues.includes('launchpad_refund_history_incomplete'), 'a behind sale cannot certify the refund absence guard');
-  console.log('current native mint/default flags, verified range, unknown-message guard, ordinary token transfer, fresh T3 unqualified-intent boundary and stale sale refund passed');
+  console.log('current native mint/default flags, verified range, unknown-message guard, ordinary token transfer and fresh T3 unqualified-intent boundary passed');
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });

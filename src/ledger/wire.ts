@@ -123,13 +123,6 @@ export function unresolvedPerpsForward(cell: Cell): boolean {
     )
   );
 }
-/** A Launchpad payload identifies product intent, never completed sale accounting. */
-export function unresolvedLaunchpadForward(cell: Cell): boolean {
-  return cell.bits.length >= 32 &&
-    [0x434e5452, 0x50424944, 0x56434c4d].includes(
-      cell.beginParse().preloadUint(32),
-    );
-}
 /** Account-owned created_lt plus exact body and endpoint identity disambiguate replayed requests. */
 export function messageKey(message?: RawMessage): string | null {
   const summary = bodySummary(message);

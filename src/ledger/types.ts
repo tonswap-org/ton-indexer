@@ -153,14 +153,11 @@ export type LedgerEvent = {
     | "t3_redeem"
     | "perps_operation"
     | "dlmm_operation"
-    | "launchpad_operation"
-    | "launchpad_refund"
-    | "launchpad_participation";
+    | "launchpad_operation";
   totalFeesRaw: string | null;
   movements: LedgerMovement[];
   actions: TxAction[];
   issues: string[];
-  launchpadRequests?: import("./launchpadRequests").LaunchpadRequestIdentity[];
   /** Authenticated partial lifecycle facts; never proof of target execution or physical cash. */
   protocolObservations?: import("./currentProtocolEvents").CurrentProtocolObservation[];
   settlement?: {
@@ -179,11 +176,7 @@ export type LedgerEvent = {
       | "t3_redeem"
       | "perps_operation"
       | "dlmm_operation"
-      | "launchpad_operation"
-      | "launchpad_refund"
-      | "launchpad_participation";
-    launchpad?: import("./launchpad").LaunchpadRefundMetadata;
-    launchpadParticipation?: import("./launchpadContributions").LaunchpadParticipationMetadata;
+      | "launchpad_operation";
     currentPerps?: import("./currentPerps").CurrentPerpsEconomics;
     currentDlmm?: import("./currentDlmmEconomics").CurrentDlmmEconomics;
     currentLaunchpad?: import("./currentLaunchpad").CurrentLaunchpadEconomics;

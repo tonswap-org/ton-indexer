@@ -10,13 +10,6 @@ export type LedgerOptionsCodeHashes = {
   walletCodeHash: string;
 };
 
-export type LedgerLaunchpadCodeHashes = {
-  fixedCodeHash: string;
-  bondingCodeHash: string;
-  auctionCodeHash: string;
-  walletCodeHash: string;
-};
-
 export type LedgerT3RedemptionBinding = {
   network: Network; hub: string; root: string; governance: string;
   hubCodeHash: string; walletCodeHash: string; proofCodeHash: string; configHash: string;
@@ -47,13 +40,6 @@ export function validateOptionsCodeHashes(value: unknown): LedgerOptionsCodeHash
   if (!objectWithKeys(value, keys) || !keys.every(key => hash(value[key])))
     throw Error('Options binding requires exactly five qualified lowercase 64-character Cell hashes.');
   return value as LedgerOptionsCodeHashes;
-}
-
-export function validateLaunchpadCodeHashes(value: unknown): LedgerLaunchpadCodeHashes {
-  const keys = ['fixedCodeHash', 'bondingCodeHash', 'auctionCodeHash', 'walletCodeHash'];
-  if (!objectWithKeys(value, keys) || !keys.every(key => hash(value[key])))
-    throw Error('Launchpad binding requires exactly fixedCodeHash, bondingCodeHash, auctionCodeHash and walletCodeHash as qualified lowercase 64-character Cell hashes.');
-  return value as LedgerLaunchpadCodeHashes;
 }
 
 export function validateT3RedemptionBinding(value: unknown, network: Network): LedgerT3RedemptionBinding {
