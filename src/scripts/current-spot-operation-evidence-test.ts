@@ -140,8 +140,16 @@ export function spotEvidenceFixtureAdapter(manifest: RuntimeReleaseManifest, acc
     },
     getTransactions: async () => { control.archiveReads++; throw Error('Original archive evidence is absent'); },
   });
-  const store: PhysicalEvidenceStore = { evidenceBoundary: async (account, lt, hash) => control.missingAccount === account
-    || control.missingBoundary === `${account}:${lt}:${hash}` ? null : retained.get(`${account}:${lt}:${hash}`) ?? null,
+  const answer = (account: string, lt: string, hash: string) => control.missingAccount === account
+    || control.missingBoundary === `${account}:${lt}:${hash}` ? null : retained.get(`${account}:${lt}:${hash}`) ?? null;
+  // Range reads answer what the release store's indexed range queries answer over the same retained rows.
+  const ordered = (account: string) => [...retained.values()].filter(row => row.evidence.account === account)
+    .map(row => { const checked = verifyOrderTransaction(row.evidence); return { lt: checked.tx.lt, hash: checked.hash }; })
+    .sort((a, b) => a.lt < b.lt ? -1 : a.lt > b.lt ? 1 : 0)
+    .flatMap(({ lt, hash }) => { const row = answer(account, lt.toString(), hash); return row ? [{ lt: lt.toString(), hash, ...row }] : []; });
+  const store: Required<PhysicalEvidenceStore> = { evidenceBoundary: async (account, lt, hash) => answer(account, lt, hash),
+    evidenceChain: async (account, lt, limit) => ordered(account).filter(row => BigInt(row.lt) <= BigInt(lt)).reverse().slice(0, limit),
+    evidenceAfter: async (account, lt, limit) => ordered(account).filter(row => BigInt(row.lt) > BigInt(lt)).slice(0, limit),
     retain: async () => { throw Error('Read-only retained evidence'); } };
   return { source, store, head, states, control };
 }
