@@ -247,7 +247,7 @@ function main() {
     } });
     assert('fundingBody' in readSpotOperationRequest(paid(1000n), v2));
     bad(paid(1001n), v2);
-    bad(paid(1000n), f.manifest);
+    bad(paid(1000n), { ...f.manifest, schema: 'tonswap-release-v1' as const });
     bad({ ...paid(1000n), ...encodedTerms(f.termsCell) }, v2);
     for (const changes of [{ sourceWallet: 'bad' }, { valueNano: '0' }, { lt: '0' }, { lt: '01' }, { lt: (1n << 64n).toString() },
       { hash: 'A'.repeat(64) }, { hash: 'a'.repeat(63) }, { bodyHash: '0'.repeat(64) }, { extra: 1 }])

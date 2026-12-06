@@ -39,6 +39,22 @@ get fun touch_many(ring: cell, writes: cell): cell {
     }
 }
 
+// Adds a pending mark directly, as a registration by owner hash would.
+get fun mark(ring: cell, at: int, ownerHash: int): cell {
+    var r = ObsRing.fromCell(ring);
+    r.pending.set((at << 224) | (ownerHash >> 32), true);
+    r.markCount += 1;
+    return r.toCell();
+}
+
+get fun evidence(ring: cell, binSpacing: int, nowTs: int, at: int): cell {
+    return oracle_evidence_cell(ring, true, binSpacing, nowTs, at);
+}
+
+get fun marks(ring: cell): (int, map<uint256, bool>, map<uint256, ObsMark>) {
+    return oracle_marks_of(ring);
+}
+
 get fun header(ring: cell): (int, int, bool) {
     val r = ObsRing.fromCell(ring);
     return (r.count, r.curValue, r.curHealthy);

@@ -40,6 +40,7 @@ struct (0x46434c4d) FaucetClaim { queryId: uint64; asset: uint8 }
 struct (0x4650524e) FaucetPrune { queryId: uint64; owner: address }
 struct (0x46435253) FaucetRestoreCooldown { receipt: Cell<T3Receipt>; proof: cell }
 fun FaucetStorage.load(): FaucetStorage { return FaucetStorage.fromCell(contract.getData()); }
+@inline_ref
 fun FaucetStorage.save(self) { contract.setData(self.toCell()); }
 fun FaucetStorage.ledger(self):JettonLedger{return self.jetton.load().ledger;}
 fun FaucetStorage.setLedger(mutate self,ledger:JettonLedger){var m=self.jetton.load();m.ledger=ledger;self.jetton=m.toCell();}
@@ -48,11 +49,19 @@ fun FaucetStorage.addAvailable(mutate self,slot:uint8,amount:coins){assert(slot<
 fun FaucetStorage.restoreGrant(mutate self,slot:uint8,owner:address,wire:uint64,amount:coins){
     self.addAvailable(slot,amount);self.resetCooldown(slot,owner,wire);
 }
-fun FaucetStorage.resetCooldown(mutate self,slot:uint8,owner:address,wire:uint64){val found=self.claimers.get(owner);
-    if(found.isFound){var claimer=found.loadValue();
-        if((slot==0?claimer.wire0:(slot==1?claimer.wire1:claimer.wire2))==wire){
-            if(slot==0){claimer.last0=0;}else if(slot==1){claimer.last1=0;}else{claimer.last2=0;}self.claimers.set(owner,claimer);}
-    }
+@inline_ref
+fun FaucetStorage.resetCooldown(mutate self,slot:uint8,owner:address,wire:uint64): bool {
+    val found = self.claimers.get(owner);
+    if (!found.isFound) { return false; }
+    var claimer = found.loadValue();
+    val (last,lastWire) = slot == 0 ? (claimer.last0,claimer.wire0)
+        : (slot == 1 ? (claimer.last1,claimer.wire1) : (claimer.last2,claimer.wire2));
+    if (last == 0 || lastWire != wire) { return false; }
+    if (slot == 0) { claimer.last0 = 0; }
+    else if (slot == 1) { claimer.last1 = 0; }
+    else { claimer.last2 = 0; }
+    self.claimers.set(owner,claimer);
+    return true;
 }
 fun faucet_return_fee(): coins { return calculateForwardFee(BASECHAIN,700,1); }
 fun faucet_return(dest: address) {
@@ -99,17 +108,46 @@ fun faucet_recovery_claim(sender:address,value:coins,body:slice){
     else{val command=jetton_source_failure(item.body);assert(command.amount==item.amount) throw ERR_JETTON_RECOVERY;st.addAvailable(item.slot,item.amount);}
     st.jetton=m.toCell();st.save();jetton_bounce_excess(sender,0,value,0);
 }
-// Read-only membership keeps a deepest cooldown update separate from receipt replacement.
+fun faucet_read_sibling(mutate step: cell?): slice {
+    var (s,exotic) = step!.beginParseSpecial();
+    assert (!exotic && s.remainingBitsCount() == 257) throw ERR_JETTON_RECOVERY;
+    val sibling = s.loadBits(256);
+    step = s.loadMaybeRef();
+    s.assertEnd();
+    return sibling;
+}
+// An ordinary single-child chain with depth 63 has exactly 64 siblings.
+@inline_ref
+fun faucet_receipt_root(receipt: Cell<T3Receipt>,key: uint64,proof: cell): int {
+    assert (proof.depth() == 63) throw ERR_JETTON_RECOVERY;
+    val tag = t3_receipt_pair_tag();
+    var hash = t3_receipt_leaf(receipt);
+    var step: cell? = proof;
+    var cursor = key;
+    repeat (t3_receipt_bit_size(cursor)) {
+        val sibling = faucet_read_sibling(mutate step);
+        var parent = tag;
+        if ((cursor & 1) == 0) { parent.storeUint(hash,256).storeSlice(sibling); }
+        else { parent.storeSlice(sibling).storeUint(hash,256); }
+        hash = parent.hash(); cursor >>= 1;
+    }
+    // Above the highest set bit the current subtree is always the left child.
+    while (step != null) {
+        val sibling = faucet_read_sibling(mutate step);
+        var parent = tag;
+        hash = parent.storeUint(hash,256).storeSlice(sibling).hash();
+    }
+    return hash;
+}
 fun faucet_restore_cooldown(sender:address,value:coins,body:slice){
     val msg=FaucetRestoreCooldown.fromSlice(body);assert(value>=get_min_cooldown_restore()) throw ERR_JETTON_VALUE;setGasLimit(250000);
     val rec=msg.receipt.load();val item=JettonRecoveryItem.fromCell(rec.payload);assert(item.claimed&&!item.incoming&&item.amount>0) throw ERR_JETTON_RECOVERY;
     var st=FaucetStorage.load();val recovery=st.jetton.load().recovery.get(item.slot);assert(recovery!=null&&recovery!.load().tree!=null) throw ERR_JETTON_RECOVERY;
-    val tree=recovery!.load().tree!.load();var hash=t3_receipt_leaf(msg.receipt);var step=msg.proof;var level=0;
-    repeat(64){var(s,exotic)=step.beginParseSpecial();assert(!exotic&&s.remainingBitsCount()==257) throw ERR_JETTON_RECOVERY;
-        val sibling=s.loadUint(256);val tail=s.loadMaybeRef();s.assertEnd();assert((tail==null)==(level==63)) throw ERR_JETTON_RECOVERY;
-        hash=((rec.key>>level)&1)==0?t3_receipt_pair(hash,sibling):t3_receipt_pair(sibling,hash);level+=1;if(tail!=null){step=tail!;}}
-    assert(hash==tree.root) throw ERR_JETTON_RECOVERY;val command=jetton_source_failure(item.body);
-    st.resetCooldown(item.slot,command.destination,command.queryId);st.save();jetton_bounce_excess(sender,command.queryId,value,0);
+    val tree = recovery!.load().tree!.load();
+    assert (faucet_receipt_root(msg.receipt,rec.key,msg.proof) == tree.root) throw ERR_JETTON_RECOVERY;
+    val command = jetton_source_failure(item.body);
+    if (st.resetCooldown(item.slot,command.destination,command.queryId)) { st.save(); }
+    jetton_bounce_excess(sender,command.queryId,value,0);
 }
 fun onInternalMessage(in: InMessage) {
     if (in.body.remainingBitsCount() < 32) { return; }

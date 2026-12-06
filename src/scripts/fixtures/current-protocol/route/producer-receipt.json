@@ -3,49 +3,49 @@
   "producer": "route",
   "suite": "tests/dex/FreshT3Route.spec.ts",
   "tests": 8,
-  "captureDirectory": "/Users/mtakemiya/dev/tonswap/tonswap_tolk/.local/state/current-protocol-captures-20261018-v1/route",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/corpora/runs/four/contracts/route",
   "exitCode": 0,
   "runtime": {
-    "node": "v22.23.3",
+    "node": "v22.23.5",
     "tolk": "1.5.0",
-    "sandbox": "0.42.0"
+    "sandbox": "0.45.0"
   },
-  "logSha256": "d0ec09b6c380c7e3d9cd5126b48ef7972cfdb2876d5d2eff046ac19c4f889f51",
+  "logSha256": "0beadba1d19656fd0653b8eb382548034417d474e62df852b0e6ad9d7d3d08b4",
   "build": {
     "file": "build-binding.json",
-    "sha256": "a9642ed54d6a1267518530eaffd68ae6eb4a5c3a879fe45661f4bcaf41ac5729",
-    "manifestSha256": "9d56c4bf5045e35207f01061f34f26eef6253fdc0b3a619d78cc21249bd319f5",
-    "buildHash": "639a09ce4da115b89df5bfbf2e7f9a0a36eef78689e2023f7f0fae6e4664e26d"
+    "sha256": "e009091b66b910dba58fedb199faa96bddc1f5a1ab44f6b368260f2cef93a6c5",
+    "manifestSha256": "6bb464a564e249395aa511787607592de529f260bd6e36c18a774eed2d273d7a",
+    "buildHash": "945afc8f1d001c107980ffc7b5b363b2758a2601d529b5185f89f921bc0ccf26"
   },
   "compiled": {
     "DlmmPool": {
       "file": "current-compiled/DlmmPool.json",
-      "sha256": "27dbe389ef93cf50d5866fa88aa62bfd6b9d36d03eb0cca1893a2b44b56c7845",
-      "codeHash": "f74ba1cd4e52aac326c562d1d61ec4c5af217415c104c2816d73223caddc3ad7",
+      "sha256": "3d6050802907f8666814652fae300c6c1f40c4e3bbcc7ae022b86b0c503da04b",
+      "codeHash": "a666ba95454c05fa45eaaa94c68c67eeed2474401614c8a2afcf9dc73bdc8e69",
       "boc": "compiler/DlmmPool.boc",
-      "bocSha256": "868e2aaec0a6edd4b52e91d67e44d0972d610a64947bd4c04111dda3de999b14"
+      "bocSha256": "83fd22e79fdcaf96ab6204b78db444fda9494c8bb16fd8a63aa7bfa717807770"
     },
     "SwapCoordinator": {
       "file": "current-compiled/SwapCoordinator.json",
-      "sha256": "095875db7d3314ef70fd22f7d9099777005a5e5e07eac8aace3bf9dc5613b70d",
-      "codeHash": "80f1621a4292d48cee8ef61ecaccb18208507cf888ce9802488ef6b1b702bded",
+      "sha256": "4c5fe0a13a758b7767a82d3b1e07cc57b9c0707abced4a945264c6c71606bafc",
+      "codeHash": "35af468608a73596275850f6dad3090a6bcfad488d4178fb77fd13002b2e07d9",
       "boc": "compiler/SwapCoordinator.boc",
-      "bocSha256": "e6e9b77e7405e949e077fb90111977570c812b5968125bc969f9987a7ecfb51f"
+      "bocSha256": "3664a456fdb646584f57ea34a4d8ec59d7f93c5e3b52629dfe49ebf629652064"
     }
   },
   "artifacts": {
-    "build-binding.json": "a9642ed54d6a1267518530eaffd68ae6eb4a5c3a879fe45661f4bcaf41ac5729",
-    "case-01.json": "5db5ef4667d13f70b2af4145317d37c56a652dfc68133ee55ca87ccfc0babd3c",
-    "case-02.json": "d7ed34da2796e28c5f61d2adff28f9e0ebeda4e8f8ab9130e7be20a2c111675d",
-    "case-03.json": "e2aac3134551c2129084384590cc8a8ae844c407e65b42bd297cacd0ea8fbb89",
-    "case-04.json": "81abaa85847291ef6c5f5f2b5f6c9ec987b192f0701f5742e59da9006eddfcb4",
-    "case-05.json": "175606c913562979aaee71ae18b17025b1c5380567261289ebec86367f5055fd",
-    "case-06.json": "3e684ebabf247dc48dc8972817e9a79509e5d9595c35404eb94b35f8e992ab1c",
-    "case-07.json": "32cf45e97c068cccc667ff03c47ce88d5fdbe5f2685f4c1311b915f62c8615a1",
-    "case-08.json": "3ecd3d7ce20aa22fb24ce1c298ea50c0a8ad3f678603fa9e253d89bb3639aeae",
-    "compiler/DlmmPool.boc": "868e2aaec0a6edd4b52e91d67e44d0972d610a64947bd4c04111dda3de999b14",
-    "compiler/SwapCoordinator.boc": "e6e9b77e7405e949e077fb90111977570c812b5968125bc969f9987a7ecfb51f",
-    "current-compiled/DlmmPool.json": "27dbe389ef93cf50d5866fa88aa62bfd6b9d36d03eb0cca1893a2b44b56c7845",
-    "current-compiled/SwapCoordinator.json": "095875db7d3314ef70fd22f7d9099777005a5e5e07eac8aace3bf9dc5613b70d"
+    "build-binding.json": "e009091b66b910dba58fedb199faa96bddc1f5a1ab44f6b368260f2cef93a6c5",
+    "case-01.json": "b14b15d5a1a5eda2bc3ab2b2b83bd22ca99f36ea71b6a46ee6852b1cc1781a31",
+    "case-02.json": "21059825dc43e9e7352226f21bd1666e14d072b06708dd8abf3b81646858378d",
+    "case-03.json": "0222131ab21005088bf7618d2b58ea970c6e0cd6e30474abed07fef7e5a836df",
+    "case-04.json": "3782472188d41c742a99c360218dd6f451004559ea848999ef593bf4d2547e3a",
+    "case-05.json": "a047397181da096987449b28afe6152e30f9080936124efb255675e6ff1965ee",
+    "case-06.json": "a86e726ce78e25d6016f24d30ed5fb8049a5f464d5d83bef45d609cd2b7ab326",
+    "case-07.json": "f572af54ec6e99b35108a31d4e5bdab602b324a87ce8a3c10f35a9fb8dc1545d",
+    "case-08.json": "c8d95b5295f4fbc2e1bc899296b978b097e6a41ba4c47fe25f0e8de8ed4745fe",
+    "compiler/DlmmPool.boc": "83fd22e79fdcaf96ab6204b78db444fda9494c8bb16fd8a63aa7bfa717807770",
+    "compiler/SwapCoordinator.boc": "3664a456fdb646584f57ea34a4d8ec59d7f93c5e3b52629dfe49ebf629652064",
+    "current-compiled/DlmmPool.json": "3d6050802907f8666814652fae300c6c1f40c4e3bbcc7ae022b86b0c503da04b",
+    "current-compiled/SwapCoordinator.json": "4c5fe0a13a758b7767a82d3b1e07cc57b9c0707abced4a945264c6c71606bafc"
   }
 }

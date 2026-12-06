@@ -49,7 +49,7 @@ try {
   for(const [role,bytes] of Object.entries(bocs))write(join(build,`${role}.boc`),bytes);
   const snapshot=(m=manifest)=>{const bytes=JSON.stringify(m,null,2)+'\n';write(join(root,'manifest.json'),bytes);return readCurrentCaptureManifest({nativeRoot:native,manifestPath:join(root,'manifest.json'),artifactRoot:build,expectedManifestSha256:sha(bytes)});};
   const valid=snapshot();assert.deepEqual(Object.keys(assertCurrentCaptureTargets(valid,['Engine'])),['Engine']);checks++;
-  const binding:CurrentCaptureBinding={schema:'tonswap-capture-build-v1',producer:'fixture',suite:'tests/Fixture.spec.ts',tolkVersion:'1.5.0',sandboxVersion:'0.42.0',manifestSha256:valid.sha256,buildHash:manifest.buildHash,
+  const binding:CurrentCaptureBinding={schema:'tonswap-capture-build-v1',producer:'fixture',suite:'tests/Fixture.spec.ts',tolkVersion:'1.5.0',sandboxVersion:'0.45.0',manifestSha256:valid.sha256,buildHash:manifest.buildHash,
     targets:{Engine:{source:manifest.targets.Engine.source,codeHash:manifest.targets.Engine.codeHash,artifact:'build/Engine.boc',artifactSha256:sha(bocs.Engine),inputs:manifest.targets.Engine.inputs,inputsSha256:sha(JSON.stringify(manifest.targets.Engine.inputs))}},
     captures:{'case-01.json':{executed:['Engine'],embedded:[],unbuiltCode:[]}}};
   const verify=(b:any=clone(binding),s=valid)=>assertCurrentCaptureBinding(b,s,{producer:'fixture',suite:'tests/Fixture.spec.ts',bindingSha256:sha(JSON.stringify(b,null,2)+'\n')});
@@ -58,6 +58,9 @@ try {
   reject(()=>assertCurrentCaptureCode('Engine',code.Engine,clone(binding)),/authenticated/);
   reject(()=>assertCurrentCaptureCode('Engine',code.JettonV21Wallet,authorized),/executable code/);
   authorized.targets.Engine.inputsSha256='0'.repeat(64);reject(()=>assertCurrentCaptureCode('Engine',code.Engine,authorized),/authenticated/);
+  // The binding's toolchain must be the current capture toolchain.
+  const older=clone(binding);older.sandboxVersion='0.40.0';
+  reject(()=>assertCurrentCaptureBinding(older,valid,{producer:'fixture',suite:'tests/Fixture.spec.ts',bindingSha256:sha(JSON.stringify(older,null,2)+'\n')}),/toolchain/);checks++;
   reject(()=>readCurrentCaptureManifest({nativeRoot:native,manifestPath:join(root,'manifest.json'),artifactRoot:build,expectedManifestSha256:'0'.repeat(64)}),/retained digest/);
   const badBinding=(change:(b:any)=>void,pattern:RegExp)=>{const b=clone(binding);change(b);reject(()=>verify(b),pattern);};
   badBinding(b=>b.manifestSha256='0'.repeat(64),/original producer manifest/);badBinding(b=>b.tolkVersion='1.4.2',/toolchain/);
@@ -85,7 +88,7 @@ try {
   const artifacts={'build-binding.json':bindingBytes,'current-compiled/Engine.json':compiledBytes,'compiler/Engine.boc':bocs.Engine,'case-01.json':'{"original":"fixture"}\n'};
   for(const [name,bytes]of Object.entries(artifacts))write(join(capture,name),bytes);
   const receipt={schema:'tonswap-capture-producer-v1',producer:'fixture',suite:'tests/Fixture.spec.ts',tests:1,captureDirectory:'/retained/original/producer',exitCode:0,
-    runtime:{node:'v22.23.3',tolk:'1.5.0',sandbox:'0.42.0'},logSha256:sha(log),
+    runtime:{node:'v22.23.5',tolk:'1.5.0',sandbox:'0.45.0'},logSha256:sha(log),
     build:{file:'build-binding.json',sha256:sha(bindingBytes),manifestSha256:valid.sha256,buildHash:manifest.buildHash},
     compiled:{Engine:{file:'current-compiled/Engine.json',sha256:sha(compiledBytes),codeHash:manifest.targets.Engine.codeHash,boc:'compiler/Engine.boc',bocSha256:sha(bocs.Engine)}},
     artifacts:Object.fromEntries(Object.entries(artifacts).map(([file,bytes])=>[file,sha(bytes)]))};
@@ -93,7 +96,7 @@ try {
   assert.equal(producer().receipt.captureDirectory,receipt.captureDirectory);checks++;
   const badReceipt=(change:(r:any)=>void,pattern:RegExp)=>{const r=clone(receipt);change(r);reject(()=>producer(r),pattern);};
   badReceipt(r=>r.exitCode=1,/completion/);badReceipt(r=>r.tests=2,/completion/);
-  badReceipt(r=>r.runtime.tolk='1.4.2',/runtime/);badReceipt(r=>r.build.manifestSha256='0'.repeat(64),/build binding/);
+  badReceipt(r=>r.runtime.tolk='1.4.2',/runtime/);badReceipt(r=>r.runtime.sandbox='0.40.0',/runtime/);badReceipt(r=>r.build.manifestSha256='0'.repeat(64),/build binding/);
   badReceipt(r=>delete r.artifacts['case-01.json'],/capture is absent/);badReceipt(r=>delete r.compiled.Engine,/compiled target coverage/);
   badReceipt(r=>r.compiled.Engine.bocSha256='0'.repeat(64),/compiled receipt identity/);
   for(const malformed of [log.toString().replace('1 passed, 1 total','1 failed, 1 total'),log.toString().replace('Tests: 1 passed, 1 total\n',''),log.toString()+'Tests: 1 passed, 1 total\n',log.toString().replace('Time: 1.25 s','Time: incomplete')]) {

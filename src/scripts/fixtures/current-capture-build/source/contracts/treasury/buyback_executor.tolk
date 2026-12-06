@@ -78,11 +78,11 @@ fun bb_swap_forward_floor(ledger: JettonLedger): coins {
     val refund = calculateGasFee(BASECHAIN,SWAP_GAS_MAX) - calculateGasFee(BASECHAIN,APPLY_TAIL_GAS_MAX)
         + calculateGasFee(BASECHAIN,POOL_REFUND_SEND_TAIL_GAS)
         + jetton_leg_value(t3.walletGas,t3.walletGram,t3.budget.load(),calculateGasFee(BASECHAIN,BB_CREDIT_GAS),628,1,POOL_BOUNCE_GAS);
-    return 3*(max(out,refund)+swap_log_fee())/2;
+    return 3*(max(out,refund)+swap_log_fee())/2 + calculateGasFee(BASECHAIN,ORACLE_QUERY_GAS_MAX);
 }
 fun bb_run_value(ledger:JettonLedger,swapForward:coins): coins {
     return calculateGasFee(BASECHAIN,BB_RUN_GAS+BB_RES_GAS)+oracle_min_forward()+bb_log_fee()
-        +ledger.legValue(0,max(swapForward,bb_swap_forward_floor(ledger)),972,1,BB_BOUNCE_GAS)
+        +ledger.legValue(0,max(swapForward,bb_swap_forward_floor(ledger)),1004,1,BB_BOUNCE_GAS)
         +3*calculateForwardFee(BASECHAIN,1500,3);
 }
 fun bb_min_value(ledger:JettonLedger,op:int): coins {
@@ -161,15 +161,16 @@ fun on_oracle_buyback(sender:address,value:coins,body:slice){
     if(!valid || echo==null){return;}val payer=echo.payer;val nowTs=blockchain.now();val(pass,reference)=verdict_market_buy(e,nowTs);
     val ledger=st.ledger();val bound=st.bound!.load();val amount=min(st.t3Balance,st.sliceMax);
     val slot=ledger.slots.mustGet(0,ERR_JETTON_CONFIG);
-    val(accepted,refused)=jetton_leg_bounds(slot.walletGas,slot.walletGram,slot.budget.load(),972,1,BB_BOUNCE_GAS);
+    val(accepted,refused)=jetton_leg_bounds(slot.walletGas,slot.walletGram,slot.budget.load(),1004,1,BB_BOUNCE_GAS);
     val walletValue=value-calculateGasFee(BASECHAIN,BB_RES_GAS)-bb_log_fee();
     val fwd=walletValue-accepted;
     val minOut=reference>0?amount*1000000000*9900/(reference*10000):0;
     if(!oracle_request_live(echo.sentAt,nowTs) || !pass || nowTs<st.lastSwapAt+BB_INTERVAL || st.t3Balance<1000000000
         || walletValue<refused || fwd<bb_swap_forward_floor(ledger) || minOut==0 || !ledger.coreReady() || !ledger.canPay(bound.pool)) {bb_reply_return(payer);return;}
     st.t3Balance-=amount;st.lastSwapAt=nowTs;st.dispatch(0,amount);st.save();
-    val payload=Swap{minOut,deadline:nowTs+120,recipient:bound.remint,refundTo:contract.getAddress(),notifyOrigin:false,
-        fwdGram:bb_remint_forward(),refundFwdGram:calculateGasFee(BASECHAIN,BB_CREDIT_GAS),fwdPayload:null}.toCell();
+    val order=Swap{minOut,deadline:nowTs+120,recipient:bound.remint,refundTo:contract.getAddress(),notifyOrigin:false,
+        fwdGram:bb_remint_forward(),refundFwdGram:calculateGasFee(BASECHAIN,BB_CREDIT_GAS),fwdPayload:null};
+    val payload=BuybackSwap{order}.toCell();
     createExternalLogMessage({dest:createAddressNone(),body:BuybackEvent{queryId:msg.queryId,amount,minOut,refPriceE9:reference as uint128}}).send(SEND_MODE_IGNORE_ERRORS);
     bb_reserve(value,st.peers.load().gasVault,true);
     ledger.sendTransfer(0,{queryId:msg.queryId,amount,destination:bound.pool,excessTo:payer,forwardGram:fwd,forwardPayload:payload},

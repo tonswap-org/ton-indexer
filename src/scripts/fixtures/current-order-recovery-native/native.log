@@ -1,9 +1,13 @@
 
- RUN  v4.1.11 /Users/mtakemiya/dev/tonswap/tonswap_web/.local/worktrees/order-ledger-recovery/tonswap_web
+ RUN  v5.0.5 /Users/takemiyamakoto/.tonswap/ws/prod-20261206/corpora/tonswap_web
 
+ ✓ tests/wire/currentOrderLedgerRecovery.native.test.ts (2 tests) 216332ms
+   ✓ current production Hub Order recovery ledger boundaries (2)
+     ✓ retains unfunded closure and exact failed T3 delivery recovery (default) 112782ms
+     ✓ retains unfunded closure and exact failed T3 delivery recovery (x6) 103547ms
 
  Test Files  1 passed (1)
       Tests  2 passed (2)
-   Start at  19:36:46
-   Duration  29.29s (transform 498ms, setup 58ms, import 480ms, tests 28.63s, environment 0ms)
+   Start at  16:41:25
+   Duration  219.63s (tests 99%, transform 1%)
 

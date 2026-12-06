@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { decodeCurrentDlmmOrders } from '../ledger/currentDlmmOrderProof';
-import { verifyCurrentT3Transaction } from '../ledger/currentDlmmPhysical';
+import { verifyCurrentT3Transaction, verifySpotMessageLink } from '../ledger/currentDlmmPhysical';
 import { currentOrderRecoveryBinding, currentOrderRecoveryOriginals } from './support/currentDlmmOrderRecoveryFixture';
 import { projectOwnerLedger } from '../ledger/project';
 import { currentDlmmProjectionFixture } from './support/currentDlmmProjectionFixture';
@@ -29,8 +29,21 @@ async function main() {
       assert.equal(select(omit(bounced.hash))!.outcome, 'unresolved');
       const failed = txs.find((t: any) => t.account === c.binding.wallets.orderPay.address)!; assert(failed && !failed.succeeded);
       assert.equal(select(omit(failed.hash))!.outcome, 'unresolved');
-      const close = c.actions.find((a: any) => a.kind === 'cancel' || a.kind === 'expire'); assert(close);
-      assert.equal(select(omit(close.ownerDispatch.hash))!.outcome, 'unresolved'); checks += 9;
+      // The owner cancels. A transaction-driven release expires the order itself: the factory's ORDER_POKE,
+      // dispatched by the factory's tick transaction, is the only closing authority and has no owner action.
+      if (c.mode === 'never-funded-cancelled') {
+        const close = c.actions.find((a: any) => a.kind === 'cancel'); assert(close);
+        assert.equal(select(omit(close.ownerDispatch.hash))!.outcome, 'unresolved');
+      } else {
+        assert(!c.actions.some((a: any) => a.kind === 'cancel' || a.kind === 'expire'), 'automated expiry has no owner close action');
+        const factory = c.binding.identity.release.contracts.SpotOrderFactory.address;
+        const pokes = txs.filter((t: any) => t.account === c.original.order && t.succeeded && t.tx.inMessage?.info.type === 'internal' && !t.tx.inMessage.info.bounced
+          && t.tx.inMessage.info.src.toRawString() === factory && t.tx.inMessage.body.beginParse().preloadUint(32) === 0x4f504f4b);
+        assert.equal(pokes.length, 1, 'one automated expiry poke'); const poke = pokes[0];
+        const ticks = txs.filter((t: any) => t.account === factory && t.succeeded && verifySpotMessageLink(t, poke)); assert.equal(ticks.length, 1);
+        for (const hash of [poke.hash, ticks[0].hash]) assert.equal(select(omit(hash))!.outcome, 'unresolved', `missing automated expiry ${hash}`);
+      }
+      checks += 9;
     } else {
       assert.equal(selected.cash.filter(l => l.direction === 'out').length, 1, 'custody funding is debited once');
       assert.equal(selected.cash.filter(l => l.direction === 'in').reduce((n, l) => n + BigInt(l.amountRaw), 0n), BigInt(c.expected.refunded));

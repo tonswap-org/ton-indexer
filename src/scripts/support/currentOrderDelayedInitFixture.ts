@@ -8,8 +8,8 @@ import { assertCurrentCaptureTargets, readCurrentCaptureManifest } from '../curr
 
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const root = join(__dirname, '../fixtures/current-order-delayed-init');
-const sourceHash = '29c2d189b3dc5e19566ad38f080fe66a3a0cd70587e4e2af554c9d7eff18e61d';
-const originalsHash = 'e203a08f818dffaabbbb3358c95c6f3c414292208227acf82fd7015782118dcd';
+const sourceHash = '0c1df1bded8bf5691fbe342cc3d3108eb44df6f20fc3a84118beea3f271576a0';
+const originalsHash = '9b73afb04544b1d266127d3423514095a829d310353fa6762dc88450dc5e0b05';
 
 /** The full immutable producer source, original worker, compiler inputs,
  * artifacts, receipt, log and all eight captures remain in the two archives.
@@ -52,7 +52,7 @@ export function currentOrderDelayedInitFixture() {
     const nativeRoot = join(cache, 'source/contracts');
     const snapshot = readCurrentCaptureManifest({ nativeRoot, artifactRoot: join(nativeRoot, 'build'),
       manifestPath: join(nativeRoot, 'build/manifest.json'),
-      expectedManifestSha256: '9d56c4bf5045e35207f01061f34f26eef6253fdc0b3a619d78cc21249bd319f5' });
+      expectedManifestSha256: '6bb464a564e249395aa511787607592de529f260bd6e36c18a774eed2d273d7a' });
     assert.equal(Object.keys(snapshot.manifest.targets).length, 59);
     targets = assertCurrentCaptureTargets(snapshot, Object.keys(snapshot.manifest.targets)); buildHash = snapshot.manifest.buildHash;
   } finally { rmSync(cache, { recursive: true, force: true }); }

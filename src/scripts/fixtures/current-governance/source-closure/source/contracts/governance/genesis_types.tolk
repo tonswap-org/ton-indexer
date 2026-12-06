@@ -37,14 +37,7 @@ struct (0x4d434c4d) MerkleClaim {
 struct (0x4d435250) ClaimedReport { deferred: uint120 }
 
 struct VestGroup {
-    a0: uint120
-    a1: uint120
-    a2: uint120
-    a3: uint120
-    a4: uint120
-    a5: uint120
-    a6: uint120
-    a7: uint120
+    lanes: RemainingBitsAndRefs
 }
 
 struct MerkleClaimAssets {

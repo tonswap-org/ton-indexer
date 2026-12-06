@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { Address, beginCell, Cell } from '@ton/core';
+import { Address, beginCell, Cell, loadShardAccount } from '@ton/core';
 import { currentT3Fixture, currentT3MintFixture } from './support/currentT3Fixture';
 import { currentT3HubBoundary, currentT3ReceiptCommitted, currentT3WalletDelta } from '../ledger/currentT3Proof';
 import { t3ReceiptLog, t3PathRoot, t3Attempt, t3SameRequest } from '../ledger/currentT3Wire';
@@ -139,7 +139,7 @@ async function main() {
             }
         }
     }
-    assert.equal(nativeTransactions, 806);
+    assert.equal(nativeTransactions, 850);
     assert.equal(injectedWalletGaps, 2);
     assert(failureWitnesses > 0, 'original native traces exercise failure-journal proof paths');
     let t3Debits = 0;
@@ -154,7 +154,11 @@ async function main() {
         }
         else {
             assert.equal(settled.filter(e => e.settlement?.t3?.stage === 'minted').length, 3, 'prior mint and authenticated later retry retain separate physical credit');
-            const r = f.rows.find((r: any) => r.raw.lt === '122000000')!, owner = readCurrentT3Wallet(r.row.after.dataBoc).owner;
+            // The one transaction that unfreezes the rent-frozen recipient wallet with its committed StateInit.
+            const thawed = f.rows.filter((r: any) => loadShardAccount(Cell.fromBase64(r.row.before.originalShardAccount).beginParse()).account?.storage.state.type === 'frozen'
+                && loadShardAccount(Cell.fromBase64(r.row.after.originalShardAccount).beginParse()).account?.storage.state.type === 'active');
+            assert.equal(thawed.length, 1);
+            const r = thawed[0], owner = readCurrentT3Wallet(r.row.after.dataBoc).owner;
             const restored = await currentT3WalletDelta(f.input, { account: r.account, raw: r.raw, id: r.raw.lt }, f.binding, owner, 0n);
             assert(restored?.frozenData, 'frozen account must restore the exact committed current StateInit');
             assert.equal(restored.beforeState!.balance, restored.afterState.balance, 'unfreeze is not a mint');

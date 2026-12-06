@@ -53,6 +53,7 @@ function currentT3BootstrapFixture() {
   const contracts = { ...base.contracts,
     T3Hub: { address: native.hub, codeHash: native.binding.hubCodeHash },
     Governance: { ...base.contracts.Governance!, address: native.state.governance },
+    FeeRouter: { ...base.contracts.FeeRouter!, address: native.state.activity! },
   };
   for (const token of reserves) contracts[token.symbol] = { address: token.root, codeHash: token.masterCodeHash };
   const runtime = runtimeManifestFixture({

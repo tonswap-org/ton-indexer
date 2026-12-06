@@ -5,19 +5,25 @@ import "../shared/jetton/tep74_codec";
 
 struct ChildTerms {
     writer: address; expiry: uint32; maxNotional: coins; strikeBps: uint32;
-    collateralBps: uint32; cooldown: uint32; floorWindow: uint32; pools: Cell<OptionPools>;
+    collateralBps: uint32; cooldown: uint32; floorWindow: uint32; pools: Cell<OptionPools>; activity: RemainingBitsAndRefs;
 }
 struct ChildOracle {
     initial0: uint128; initial1: uint128; strike: uint128;
     answered0: bool; medium0: uint128; long0: uint128;
     answered1: bool; medium1: uint128; long1: uint128;
-    state: uint2; window: uint16; decidedAt: uint64;
+    state: uint2; window: uint16; decidedAt: uint64; failures: uint8;
 }
 struct ChildAmounts { notional: coins; net: coins; lock: coins; payout: coins }
 struct ChildPosition { owner: address; amounts: Cell<ChildAmounts>; shoutFloor: uint128; lastShoutAt: uint32; outcome: uint2 }
 struct ChildStorage {
     factory: address; seriesId: uint64; terms: Cell<ChildTerms>?; oracle: Cell<ChildOracle>;
     positionCount: uint16; openNotional: coins; positions: map<uint64,ChildPosition>;
+}
+fun option_initial_child_data(factory: address, id: uint64): cell {
+    return ChildStorage{factory,seriesId:id,terms:null,
+        oracle:ChildOracle{initial0:0,initial1:0,strike:0,answered0:false,medium0:0,long0:0,
+            answered1:false,medium1:0,long1:0,state:0,window:0,decidedAt:0,failures:0}.toCell(),
+        positionCount:0,openNotional:0,positions:createEmptyMap()}.toCell();
 }
 fun ChildStorage.load(): ChildStorage { return ChildStorage.fromCell(contract.getData()); }
 fun ChildStorage.save(self) { contract.setData(self.toCell()); }

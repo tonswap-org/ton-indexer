@@ -8,17 +8,21 @@ struct (0x4f56434d) OvCommit { intentId: uint64; kind: uint8; seriesId: uint64; 
 struct (0x4f56524a) OvReject { intentId: uint64; reason: uint16 }
 struct (0x4f565850) OvExpire { queryId: uint64; intentId: uint64 }
 struct (0x4f564351) OvCancel { intentId: uint64; kind: uint8; seriesId: uint64 }
-struct (0x4f565354) OvSettle { seriesId: uint64; tokenId: uint64; holder: address; payout: coins }
-struct (0x56524644) VoidRefund { queryId: uint64; seriesId: uint64; tokenId: uint64; holder: address }
+struct (0x4f565354) OvSettle { seriesId: uint64; tokenId: uint64; holder: address; payout: coins; caller: address }
+struct (0x56524644) VoidRefund { queryId: uint64; seriesId: uint64; tokenId: uint64; holder: address; caller: address }
 struct (0x4f584259) OxBuy { tokenId: uint64; owner: address; notional: coins; net: coins; lock: coins }
 struct (0x4f584241) OxBuyOk { seriesId: uint64; tokenId: uint64 }
 struct (0x4f58424e) OxBuyNo { seriesId: uint64; tokenId: uint64; reason: uint16 }
 struct (0x4f584258) OxBuyAbort { tokenId: uint64 }
 struct (0x4f585351) OxSettleQ { tokenId: uint64; caller: address; minPayout: coins }
 struct (0x4f585352) OxSettleR { seriesId: uint64; tokenId: uint64; caller: address; status: uint2; holder: address; payout: coins }
+// Factory due work: one expiry query for the first unanswered side, paid and refunded to `payer`.
+struct (0x4f584453) OxDueSettle { queryId: uint64; payer: address }
+// The child reports its immutable terminal decision so that the factory can schedule payouts.
+struct (0x4f58544e) OxTerminal { seriesId: uint64; state: uint2; caller: address }
 struct (0x4f584353) OxShoutCfg {
     writer: address; pool: address; expiry: uint32; cooldownSeconds: uint32;
-    floorWindowSeconds: uint32; maxNotional: coins; strikeBps: uint32; collateralMultiplierBps: uint32;
+    floorWindowSeconds: uint32; maxNotional: coins; strikeBps: uint32; collateralMultiplierBps: uint32; activity: RemainingBitsAndRefs;
 }
 struct (0x4f58434f) OxOutperfCfg {
     writer: address; basePool: address; quotePool: address; expiry: uint32;
@@ -34,6 +38,8 @@ struct (0x4f534352) OsCreate {
 struct (0x4f535253) OsResend { queryId: uint64; seriesId: uint64 }
 struct (0x4f465047) OfPurge { queryId: uint64; seriesId: uint64 }
 struct (0x4f464558) OfExercise { queryId: uint64; seriesId: uint64; tokenId: uint64; minPayout: coins }
+// A GasVault row sends `op ticks` with empty arguments; any other sender may pay for the same step.
+struct (0x4f464455) OfDue { tick: uint64 }
 struct (0x4f564346) OvConfig { queryId: uint64; factory: address }
 struct (0x4f464346) OfConfig { queryId: uint64; manager: address }
 struct (0x4f464545) OfFee { queryId: uint64; protocolFeeBps: uint16 }

@@ -9,10 +9,13 @@ struct (0x5058414d) PxAddMargin { queryId: uint64; marketId: uint32; gen: uint64
 struct (0x5058524d) PxRemoveMargin { queryId: uint64; marketId: uint32; gen: uint64; deadline: uint32; amount: coins }
 struct (0x5058434c) PxClose { queryId: uint64; marketId: uint32; gen: uint64; deadline: uint32; size: int128; limit: coins }
 struct (0x50584643) PxClaimFunding { queryId: uint64; marketId: uint32; gen: uint64; deadline: uint32 }
+struct (0x50584143) PerpsActivity { queryId: uint64; marketId: uint32 }
 struct (0x50524653) PerpsRefresh { queryId: uint64; marketId: uint32 }
 struct (0x504c4951) PerpsLiquidate { queryId: uint64; owner: address; marketId: uint32 }
 struct (0x5045584f) PerpsExpireOpen { queryId: uint64; owner: address; marketId: uint32 }
 struct (0x50585253) PxResync { queryId: uint64; owner: address; marketId: uint32 }
+struct (0x50434c53) PxCollectLoss { tick: uint64 }
+struct (0x50434645) PxCollectFee { tick: uint64 }
 struct (0x50584c46) PxFlush { queryId: uint64 }
 struct (0x50584346) PxConfig { queryId: uint64; feeBps: uint16 }
 struct (0x50584d4b) PxMarketRegister { queryId: uint64; marketId: uint32; pool: address; params: Cell<PxParams> }

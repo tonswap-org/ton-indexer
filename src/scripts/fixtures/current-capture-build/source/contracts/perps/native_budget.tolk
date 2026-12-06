@@ -5,6 +5,10 @@ import "@stdlib/gas-payments"
 
 const PX_HANDLER_GAS = 250000;
 const PX_BOUNCE_GAS = 250000;
+// Refresh reply that evaluates at most PX_SWEEP_SPAN positions from the market's persisted cursor.
+const PX_SWEEP_GAS = 150000;
+const PX_SWEEP_SPAN = 6;
+const PX_EXPIRY_SCAN = 4;
 
 fun px_leg(ledger: JettonLedger): coins { return ledger.legValue(0, 0, 0, 0, PX_BOUNCE_GAS); }
 fun px_rv_target_value(): coins {

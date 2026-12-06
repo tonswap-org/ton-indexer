@@ -1,7 +1,10 @@
 tolk 1.5.0
+import "../jetton/tep74_codec";
 
 // Shared RiskVault wire layouts. Peer authentication belongs to the receiving contract.
-struct (0x52564344) RvDeposit { bucketId: uint16 }
+// Ordinary deposits end after bucketId. A loss collection appends its authenticated payer.
+struct (0x52564344) RvDeposit { bucketId: uint16; payer: RemainingBitsAndRefs }
+struct (0x50435245) PxCollection { bucketId: uint16; payer: address }
 
 struct (0x52565447) RvTarget {
     actionId: uint64
@@ -56,4 +59,15 @@ fun rv_deposit_bucket(body: slice): int {
     if (body.remainingBitsCount() != 48 || body.remainingRefsCount() != 0) { return -1; }
     if (body.loadUint(32) != 0x52564344) { return -1; }
     return body.loadUint(16);
+}
+
+// Only the bound bucket controller may nominate the originating payer of a loss deposit.
+fun rv_marked_deposit(body: slice, tag: uint32): (int, address?) {
+    if (body.remainingBitsCount() != 315 || body.remainingRefsCount() != 0 || body.loadUint(32) != tag) {
+        return (-1, null);
+    }
+    val bucket = body.loadUint(16);
+    val payer = body.tryLoadStdAddress();
+    if (payer == null || payer!.getWorkchain() != 0 || !body.isEmpty()) { return (-1, null); }
+    return (bucket, payer);
 }

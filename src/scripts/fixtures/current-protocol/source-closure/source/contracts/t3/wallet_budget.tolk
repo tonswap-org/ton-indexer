@@ -27,6 +27,7 @@ fun t3_wallet_rent(code: cell): coins {
 }
 fun t3_wallet_unsigned_bits(value: int): int asm "UBITSIZE";
 fun t3_wallet_frontier_size(count: int): int { return min(t3_wallet_unsigned_bits(count),64); }
+@inline_ref
 fun t3_wallet_state_rent_for_size(st: T3WalletState,cells: int,bits: int,append: bool): coins {
     val claims = t3_wallet_frontier_size(st.nextId + (append ? 1 : 0));
     val journal = t3_wallet_frontier_size(st.journal.load().count);
@@ -45,6 +46,7 @@ fun t3_wallet_bounce_value(): coins {
 fun t3_wallet_excess_body(queryId: uint64): cell {
     return beginCell().storeUint(OP_TEP74_EXCESSES,32).storeUint(queryId,64).endCell();
 }
+@inline_ref
 fun t3_wallet_excess_fee(queryId: uint64, response: address?): coins {
     if (response == null) { return 0; }
     return createMessage({ bounce: BounceMode.NoBounce, dest: response!, value: 0, body: t3_wallet_excess_body(queryId) })
@@ -55,6 +57,7 @@ fun t3_wallet_notification(terms: WalletTerms): cell {
     return beginCell().storeUint(OP_TEP74_TRANSFER_NOTIFICATION,32).storeUint(d.queryId,64).storeCoins(terms.amount)
         .storeAddress(terms.owner).storeSlice(d.forwardPayload.beginParse()).endCell();
 }
+@inline_ref
 fun t3_wallet_command_gas(details: WalletDetails): int {
     val graph = beginCell().storeRef(details.forwardPayload).storeMaybeRef(details.customPayload).endCell();
     assert (graph.depth() <= 200) throw 855;
@@ -62,6 +65,7 @@ fun t3_wallet_command_gas(details: WalletDetails): int {
     assert (valid) throw 855;
     return cells! <= 64 ? T3_WALLET_SEND_GAS : T3_WALLET_GAS;
 }
+@inline_ref
 fun t3_wallet_receive_gas(details: WalletDetails): int {
     if (details.forwardValue == 0) { return T3_WALLET_RECEIVE_GAS; }
     val (_,_,_,small) = details.forwardPayload.calculateSize(64);
@@ -88,6 +92,7 @@ fun t3_wallet_reserve(incoming: coins, rent: coins): coins {
     reserveGramsOnBalance(reserve,RESERVE_MODE_EXACT_AMOUNT | RESERVE_MODE_BOUNCE_ON_ACTION_FAIL);
     return reserve - before;
 }
+@inline_ref
 fun t3_wallet_excess(queryId: uint64, response: address?) {
     if (response != null) {
         createMessage({ bounce: BounceMode.NoBounce, dest: response!, value: 0, body: t3_wallet_excess_body(queryId) })

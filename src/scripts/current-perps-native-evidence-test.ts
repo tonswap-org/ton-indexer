@@ -4,7 +4,7 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { boundaryState } from '../runtime/physicalEvidence';
 import { activeOrderAccount, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
-import { runtimeManifestFixture } from './fixtures/runtimeManifest';
+import { legacyRuntimeManifestFixture, runtimeManifestFixture } from './fixtures/runtimeManifest';
 import { readCurrentPerpsEngine, readCurrentPerpsRiskVault } from '../runtime/perpsEvidenceState';
 import { collectPerpsExecutionEvidence, collectPerpsOperationEvidence, readPerpsOperationRequest } from '../runtime/perpsOperationEvidence';
 import { collectPerpsWalletClaimEvidence } from '../runtime/perpsWalletClaimEvidence';
@@ -13,7 +13,8 @@ import { originalProductCaptureAdapter } from './current-launchpad-native-eviden
 export function perpsNativeManifest(c: any) {
   const raw = (value: any): string => { if (typeof value === 'string') { assert(/^0:[0-9a-f]{64}$/.test(value)); return value; }
     assert(value?.workChain === 0 && value.hash?.type === 'Buffer' && value.hash.data?.length === 32); return '0:' + Buffer.from(value.hash.data).toString('hex'); };
-  const base = runtimeManifestFixture(), b = c.binding, p = c.request;
+  // A capture whose vaults bind no activity relay is a v1 release (the v2 fixture requires the FeeRouter relay tail).
+  const b = c.binding, p = c.request, base = b.activityRelay ? runtimeManifestFixture() : legacyRuntimeManifestFixture();
   const role = (key: keyof typeof base.contracts, address: any, hash?: string) => ({ ...base.contracts[key]!, address: raw(address), ...(hash ? { codeHash: hash } : {}) });
   const activity = b.activityRelay ? { schema: 'tonswap-release-v2' as const, execution: 'transaction-driven' as const } : {};
   if (b.activityRelay) assert.equal(raw(b.activityRelay), raw(b.feeSink));

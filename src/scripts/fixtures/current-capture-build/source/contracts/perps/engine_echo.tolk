@@ -9,6 +9,8 @@ const PX_ECHO_LIQUIDATE = 3;
 const PX_ECHO_REFRESH = 4;
 const PX_ECHO_FUNDING = 5;
 const PX_ECHO_REMOVE = 6;
+// A liquidation discovered by activity: owner remainder becomes an owed claim.
+const PX_ECHO_SWEEP = 7;
 
 // Kind-specific encoding avoids two addresses on an owner's own exit.
 // The largest shape is EXIT: 719 bits at maximum Coins, with no references.
@@ -29,7 +31,7 @@ fun px_echo_cell(e: PxEcho): cell {
     if (e.kind == PX_ECHO_REFRESH) { return b.storeAddress(e.payer).endCell(); }
     b.storeAddress(e.owner);
     if (e.kind == PX_ECHO_PENDING) { return b.storeUint(e.nonce, 64).endCell(); }
-    if (e.kind == PX_ECHO_LIQUIDATE) { return b.storeAddress(e.payer).storeUint(e.gen, 64).endCell(); }
+    if (e.kind == PX_ECHO_LIQUIDATE || e.kind == PX_ECHO_SWEEP) { return b.storeAddress(e.payer).storeUint(e.gen, 64).endCell(); }
     b.storeUint(e.gen, 64).storeUint(e.deadline, 32);
     if (e.kind == PX_ECHO_EXIT) { b.storeInt(e.size, 128).storeCoins(e.limit); }
     if (e.kind == PX_ECHO_REMOVE) { b.storeCoins(e.size as coins); }
@@ -39,7 +41,7 @@ fun px_echo_decode(c: cell): PxEcho? {
     var (s, exotic) = c.beginParseSpecial();
     if (exotic || s.remainingRefsCount() != 0 || s.remainingBitsCount() < 371) { return null; }
     val kind = s.loadUint(8);
-    if (kind < PX_ECHO_PENDING || kind > PX_ECHO_REMOVE) { return null; }
+    if (kind < PX_ECHO_PENDING || kind > PX_ECHO_SWEEP) { return null; }
     val marketId = s.loadUint(32);
     val sentAt = s.loadUint(64);
     val owner = s.tryLoadStdAddress();
@@ -48,7 +50,7 @@ fun px_echo_decode(c: cell): PxEcho? {
     if (kind == PX_ECHO_PENDING) {
         if (s.remainingBitsCount() != 64) { return null; }
         e.nonce = s.loadUint(64);
-    } else if (kind == PX_ECHO_LIQUIDATE) {
+    } else if (kind == PX_ECHO_LIQUIDATE || kind == PX_ECHO_SWEEP) {
         val payer = s.tryLoadStdAddress();
         if (payer == null || s.remainingBitsCount() != 64) { return null; }
         e.payer = payer!; e.gen = s.loadUint(64);

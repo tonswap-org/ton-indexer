@@ -1,9 +1,23 @@
 
- RUN  v4.1.11 /Users/mtakemiya/dev/tonswap/.work/fresh-consumer-20261014/tonswap_web
+ RUN  v5.0.5 /Users/takemiyamakoto/.tonswap/ws/prod-20261206/corpora/tonswap_web
 
+ ✓ tests/wire/parity.options.test.ts (4 tests) 85261ms
+   ✓ native Options purchase and physical settlement (4)
+     ✓ proves bought rights, exact rejected premium and real payout (default) 17968ms
+     ✓ proves bought rights, exact rejected premium and real payout (x6) 20100ms
+     ✓ prepares and buys through current native DLMM oracle getters (default) 23742ms
+     ✓ prepares and buys through current native DLMM oracle getters (x6) 23449ms
+ ✓ tests/wire/parity.options-writer.test.ts (6 tests) 95681ms
+   ✓ native Options writer funds and withdrawals (6)
+     ✓ proves exact fund acceptance and physical writer withdrawal through factory acknowledgement (default) 14149ms
+     ✓ proves exact fund acceptance and physical writer withdrawal through factory acknowledgement (x6) 11871ms
+     ✓ proves current owed reduction and actual wallet receipt after a source refusal (default) 16567ms
+     ✓ proves current owed reduction and actual wallet receipt after a source refusal (x6) 15679ms
+     ✓ proves recipient refusal then fixed-destination wallet retry without another debit (default) 18453ms
+     ✓ proves recipient refusal then fixed-destination wallet retry without another debit (x6) 18960ms
 
  Test Files  2 passed (2)
       Tests  10 passed (10)
-   Start at  12:35:49
-   Duration  44.76s (transform 1.11s, setup 218ms, import 808ms, tests 43.41s, environment 1ms)
+   Start at  17:07:17
+   Duration  184.27s (tests 99%, transform 1%)
 

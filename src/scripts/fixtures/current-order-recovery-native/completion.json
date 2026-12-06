@@ -1,82 +1,86 @@
 {
   "schema": "order-ledger-native-run-v1",
   "command": [
-    "/opt/homebrew/opt/node@22/bin/node",
+    "/opt/homebrew/Cellar/node@22/22.23.5_2/bin/node",
     "./node_modules/vitest/vitest.mjs",
     "--configLoader",
     "runner",
     "run",
     "tests/wire/currentOrderLedgerRecovery.native.test.ts",
     "--maxWorkers=1",
-    "--no-file-parallelism"
+    "--no-file-parallelism",
+    "--testTimeout=3600000",
+    "--hookTimeout=3600000"
   ],
-  "cwd": "/Users/mtakemiya/dev/tonswap/tonswap_web/.local/worktrees/order-ledger-recovery/tonswap_web",
-  "startedAt": "2026-10-18T10:36:46.421546+00:00",
-  "completedAt": "2026-10-18T10:37:16.206009+00:00",
+  "cwd": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/corpora/tonswap_web",
+  "startedAt": "2026-12-06T03:41:22.821329+00:00",
+  "completedAt": "2026-12-06T03:45:05.128200+00:00",
   "exitCode": 0,
-  "sourceLockSha256": "53c85fda4f9f399a9b8affdd4c9c89ab49ddadb47cafdb785ab8de65b735e9b2",
+  "sourceLockSha256": "0568aad07613c06911d27b8c0b5aa8f4d23c26fd210725736afd9d3ccafcdbd0",
   "changedSources": [],
   "outputs": [
     {
       "path": "captures/order-0-failed-first-leg-default.json",
-      "bytes": 22541809,
-      "sha256": "7c008269bc9e152607d3090064e86588fd74c8dc9f4d9d3bfce2c9e89d0a5b34"
+      "bytes": 31070372,
+      "sha256": "aa318220db16811d3fb9b433cc8b5a2faf0ce4b380cfecd156227177592a4722"
     },
     {
       "path": "captures/order-0-failed-first-leg-x6.json",
-      "bytes": 22543932,
-      "sha256": "f764ffffbef42df354fd5408be3c022b0f217afe52ab97dba259dbdc4e63bc15"
+      "bytes": 31073587,
+      "sha256": "cb2027fb3c5234f1b7b0f72cd9e0244486534704341d034b2ef59447bde815fa"
     },
     {
       "path": "captures/order-0-failed-owner-refund-default.json",
-      "bytes": 17383293,
-      "sha256": "56c0cf81adf47f4b62bfcd7ab02f6e973788b7dc6199de73244bb91ca3f9ab21"
+      "bytes": 23244484,
+      "sha256": "ace72583fea6ca19c3d07407448cd767e7d7d3d59922c3cf2f660ce600e76d1e"
     },
     {
       "path": "captures/order-0-failed-owner-refund-x6.json",
-      "bytes": 17384866,
-      "sha256": "b4f70528806cb8cba014cd7dfa6bc6a70f29bb12eaa1c48ecddab92dc647ceb6"
+      "bytes": 23246756,
+      "sha256": "f1715057a0bcbaafb7530299f5309cf592e93daed358d46c0d5dc1a5572ec8b7"
     },
     {
       "path": "captures/order-0-never-funded-cancelled-default.json",
-      "bytes": 6630815,
-      "sha256": "84b1f95f917678b6ad2b540fa5b09f52fa6784421d8803ad527ec15fbc389ba6"
+      "bytes": 8205015,
+      "sha256": "387eb49bd27ad898c5a8cfc492d57cd9e2ea32d16ebc1abd0160dac15bcfc2b3"
     },
     {
       "path": "captures/order-0-never-funded-cancelled-x6.json",
-      "bytes": 6631429,
-      "sha256": "11ec6290a129de17996eb2cfee73e1535a4d1a982e5c8b8d2d5558bd0a9fc533"
+      "bytes": 8205843,
+      "sha256": "a89d732c1f0c10b6e11088054fdd859ba225027a41f37899202b7af98fe0ac64"
     },
     {
       "path": "captures/order-0-never-funded-expired-default.json",
-      "bytes": 8056341,
-      "sha256": "91acc3fcd6e5fece6ce1039cb1910c6eaaf30da9eb30cd7a2ff6e47b9e08bd28"
+      "bytes": 11374562,
+      "sha256": "c752357e5c6e7aff73425610d5e908d715bbe0c6d99e3f618b2027167be55c96"
     },
     {
       "path": "captures/order-0-never-funded-expired-x6.json",
-      "bytes": 8057004,
-      "sha256": "acce749175bec260769dcb537ffb8bd9e6a6d324f34fdd7bbb97673b4dcfb149"
+      "bytes": 11375728,
+      "sha256": "5b82e0e9ffac9f46cfbb64c3ef5ef899fd02eb1b716a3b5e8ec278c925faad87"
     },
     {
       "path": "captures/order-1-never-funded-cancelled-default.json",
-      "bytes": 10025513,
-      "sha256": "f60cfcffd8b666898f571999348e634d09d651f90d353e10cab034bbda11442e"
+      "bytes": 13419309,
+      "sha256": "fd0eec3ded148a9753b8972bf138716abf45725f347515afc2a626ef8db517e4"
     },
     {
       "path": "captures/order-1-never-funded-cancelled-x6.json",
-      "bytes": 10026255,
-      "sha256": "ac16003f5dda0cc00266640449c4fee3bcada28f73fb6099c7b24c5190de8216"
+      "bytes": 13420465,
+      "sha256": "dbd3d0340ddb8f5d9f2e7a1ea0aa73fe331149b4cdbc4e422c697d82f6a43ba4"
     },
     {
       "path": "captures/order-1-never-funded-expired-default.json",
-      "bytes": 11344117,
-      "sha256": "e7eeb76891f66a15484b97e617bd33880d6a22969a791cfbb64d28cf0a065dd3"
+      "bytes": 16549793,
+      "sha256": "421ff95591c100038e41e85a85771e268ec75528a5ac219054b933b0a81a7e15"
     },
     {
       "path": "captures/order-1-never-funded-expired-x6.json",
-      "bytes": 11344910,
-      "sha256": "4a7ceef9f630e1bd25b2ba1cd337c29d3b0e445f4aca432a174612f5b4ac865e"
+      "bytes": 16551305,
+      "sha256": "16c3c24003f631442b08db8785c6f8e0590e577b28c29d7fdbe040409cf74cc9"
     }
   ],
-  "logSha256": "69b7a43ea8a913c27dad4cc58d39d353b23a16be72d899c0a458536d44400eb8"
+  "logSha256": "342503eb67105ea139b8ef7faf85d61e912b0b73acbe43de4073e5eeca8b087a",
+  "patches": [],
+  "timeoutScale": 12
 }

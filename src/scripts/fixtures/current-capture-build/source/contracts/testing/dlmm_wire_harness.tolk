@@ -11,7 +11,7 @@ import "../dlmm/pool_codec";
 fun onInternalMessage(in: InMessage) {}
 
 get fun initial_data(factory: address, feeSink: address, treasury: address, t3Master: address, id: cell): cell {
-    return pool_initial_data(factory, feeSink, treasury, t3Master, JETTON_V21_WALLET_GAS, 0, jetton_standard_budget(JETTON_V21_WALLET_GAS), PoolId.fromCell(id));
+    return pool_initial_data(factory, feeSink, treasury, t3Master, JETTON_V21_WALLET_GAS, 0, jetton_standard_budget(JETTON_V21_WALLET_GAS), PoolId.fromCell(id), createEmptySlice(), false);
 }
 get fun roundtrip(kind: int, value: cell): cell {
     if (kind == 0) { return PoolId.fromCell(value).toCell(); }

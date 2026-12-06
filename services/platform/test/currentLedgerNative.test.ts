@@ -35,9 +35,9 @@ function optionsCapture(name: string) {
   const root = resolve(__dirname, '../../../src/scripts/fixtures/current-options-native');
   const build = resolve(root, '../current-capture-build');
   const indexBytes = readFileSync(resolve(root, 'index.json')), index = JSON.parse(indexBytes.toString());
-  assert.equal(sha(indexBytes), '278173a1fe01ea68a0fbb34ab0ed3bf9dae022f0a9a7895d4bfa94f74e935cdf');
+  assert.equal(sha(indexBytes), '04d6fb937ee9ecec37b61940a0d52afcde197185c4e7b045436aee96d6ca560c');
   const snapshot = readCurrentCaptureManifest({ nativeRoot: resolve(build, 'source'), artifactRoot: resolve(build, 'artifacts'),
-    manifestPath: resolve(build, 'manifest.json'), expectedManifestSha256: '9d56c4bf5045e35207f01061f34f26eef6253fdc0b3a619d78cc21249bd319f5' });
+    manifestPath: resolve(build, 'manifest.json'), expectedManifestSha256: '6bb464a564e249395aa511787607592de529f260bd6e36c18a774eed2d273d7a' });
   assertCurrentCaptureTargets(snapshot, Object.keys(snapshot.manifest.targets));
   assert.equal(index.manifestSha256, snapshot.sha256);
   const receiptBytes = readFileSync(resolve(root, 'producer-receipt.json')), receipt = JSON.parse(receiptBytes.toString());
@@ -57,7 +57,8 @@ function optionsCapture(name: string) {
     shoutHash: 'ShoutOption', outperfHash: 'OutperformanceOption', t3MasterHash: 'T3Hub', t3WalletHash: 'T3Wallet' }))
     assert.equal(c.binding.options[key], snapshot.manifest.targets[role].codeHash);
   assert.equal(c.binding.proofCodeHash, snapshot.manifest.targets.T3RecoveryProof.codeHash);
-  for (const key of ['factory', 'vault', 'manager', 'governance', 'feeSink', 'treasury', 't3Root'])
+  // The capture's release is transaction-driven, so its binding names the factory's activity relay.
+  for (const key of ['factory', 'vault', 'manager', 'governance', 'feeSink', 'treasury', 't3Root', 'activityRelay'])
     c.binding.options[key] = Address.parse(c.binding.options[key]);
   return c;
 }

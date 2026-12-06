@@ -66,6 +66,10 @@ fun px_liquidatable(params: PxParams, p: PxPosition, price: coins, debt: coins):
     return debt > 0 || p.margin + pnl < px_maintenance(params, p.size, px_notional(p.size, price))
         || counterparty_should_liquidate(p.counterparty.load(), pnl, px_ceil(p.entryNotional * 1500, PX_BPS) as coins);
 }
+// A launch pool can force a close only for funding left unpaid after applying available collateral.
+fun px_force_eligible(launchPool: bool, params: PxParams, funded: PxPosition, price: coins, debt: coins): bool {
+    return launchPool ? debt > 0 : px_liquidatable(params, funded, price, debt);
+}
 // Pending terms fix a price only; the position and its funding are re-read at reservation commit.
 fun px_plan_open(params: PxParams, original: PxPosition, index: int128, delta: int128,
     deposit: coins, price: coins, limit: coins, leverage: uint32, feeBps: uint16, freshGen: uint64): PxPlan {
@@ -114,10 +118,10 @@ fun px_plan_remove(params: PxParams, original: PxPosition, index: int128, amount
 }
 // kind 1 voluntary close, 2 forced liquidation, 3 funding-only claim.
 fun px_plan_close(params: PxParams, original: PxPosition, index: int128, requested: int128,
-    price: coins, forcedPrice: coins, limit: coins, kind: int, feeBps: uint16): PxPlan {
+    price: coins, forcedPrice: coins, limit: coins, kind: int, feeBps: uint16, launchPool: bool): PxPlan {
     if (!px_params_valid(params) || feeBps > PX_BPS || original.size == 0 || price <= 0 || forcedPrice <= 0 || kind < 1 || kind > 3) { return px_refuse(original, PX_BAD_TERMS); }
     val (funded, collected, debt) = px_fund(original, index);
-    val mustClose = px_liquidatable(params, funded, forcedPrice, debt);
+    val mustClose = px_force_eligible(kind == 2 && launchPool, params, funded, forcedPrice, debt);
     if (kind == 2 && !mustClose) { return px_refuse(original, PX_LIQUIDATABLE); }
     if (kind == 3) {
         if (mustClose) { return px_refuse(original, PX_LIQUIDATABLE); }

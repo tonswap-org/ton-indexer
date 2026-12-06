@@ -19,6 +19,7 @@ import "../generated/op/governance";
 
 import "hub_helpers";
 import "../shared/governance/module_gate";
+import "../shared/platform_activity";
 
 fun t3_hub_plan(st:T3HubState,record:T3HubCredit,slot:int,key:uint64): (coins,OutMessage?) {
     var cost:coins=0;var message:OutMessage?=null;val credit=record.credit.load();
@@ -47,7 +48,7 @@ fun t3_hub_register(mutate st:T3HubState,receipt:T3Receipt,value:coins,topup:coi
         if(q.status==T3_MATH_OK){
             val candidate=t3_hub_accept_record(record,intent,q,blockchain.logicalTime() as uint64);
             val(cost,message)=t3_hub_plan(st,candidate,slot,receipt.key);
-            if(value>=topup+calculateGasFee(0,T3_HUB_GAS)+cost
+            if(value>=topup+calculateGasFee(0,T3_HUB_GAS)+cost+activity_pool_cost()
                 +t3_wallet_excess_fee(credit.queryId,credit.owner)){
                 record=candidate;st.apply(q,slot,credit.amount,-1,0);accepted=true;mint=message;
             }
@@ -57,7 +58,7 @@ fun t3_hub_register(mutate st:T3HubState,receipt:T3Receipt,value:coins,topup:coi
     if(historical==null){st.append(slot,wrapped);}
     else{var trees=st.trees.load();var tree=trees.get(slot);tree.replace(null,wrapped,historical!);trees.put(slot,tree);st.trees=trees.toCell();}
     st.save();st.log(slot,wrapped);
-    if(accepted){t3_hub_send(st,record,slot,receipt.key,mint);}
+    if(accepted){t3_hub_send(st,record,slot,receipt.key,mint);st.notify(credit.owner);}
     t3_hub_return(credit.queryId,credit.owner);
 }
 fun onBouncedMessage(in:InMessageBounced) {
@@ -148,11 +149,13 @@ fun t3_hub_burn(mutate st:T3HubState,sender:address,value:coins,createdLt:uint64
         val intent=t3_hub_read_intent(details.customPayload!,true);assert(intent!=null) throw 1004;
         val q=st.quote(intent,0,terms.amount,0);assert(q.status==T3_MATH_OK) throw 1010+q.status;
         payout=t3_hub_payout(terms.owner,intent.recipient,details.queryId,q.payout,blockchain.logicalTime() as uint64);
-        assert(payout!=null && value>=topup+calculateGasFee(0,T3_HUB_GAS)+st.payout_cost(payout!.load())+t3_wallet_excess_fee(details.queryId,details.response)) throw 1002;
+        assert(payout!=null && value>=topup+calculateGasFee(0,T3_HUB_GAS)+st.payout_cost(payout!.load())+activity_pool_cost()
+            +t3_wallet_excess_fee(details.queryId,details.response)) throw 1002;
         st.apply(q,-1,0,-1,0);
     }
     val key=blockchain.logicalTime() as uint64;val record=T3Receipt{key,payload:T3HubBurn{attempt,payout}.toCell()}.toCell();
-    st.append(3,record);st.save();st.log(3,record);if(payout!=null){st.send_payout(payout!.load(),1,3,key,-1);}
+    st.append(3,record);st.save();st.log(3,record);
+    if(payout!=null){st.send_payout(payout!.load(),1,3,key,-1);st.notify(details.response==null?terms.owner:details.response!);}
     t3_hub_return(details.queryId,details.response);return;
 }
 fun onInternalMessage(in:InMessage) {
@@ -208,6 +211,11 @@ fun onInternalMessage(in:InMessage) {
         val q=body.loadUint(64);val action=body.loadUint(8);val cfg=st.config.load();var e=st.economy.load();
         assert(in.senderAddress==cfg.governance) throw 1003;
         if(action==1){val fee=body.loadUint(16);assert(fee<=100) throw 1004;e.feeBps=fee as uint16;}
+        else if(action==5){
+            // Sealed on first use; no policy row admits this action after handoff.
+            val relay=body.loadAddress();assert(cfg.activity==null && ledger.canPay(relay)) throw 1004;
+            var next=cfg;next.activity=relay;st.config=next.toCell();
+        }
         else{val mask=body.loadUint(3);assert(action>=2 && action<=4 && (action!=2 || mask!=0)) throw 1004;
             if(action==2){e.frozen=(e.frozen|mask) as uint3;}else if(action==3){e.frozen=mask as uint3;var clears=e.clears.load();val lt=blockchain.logicalTime() as uint64;
                 if((mask&1)==0){clears.r0=lt;}if((mask&2)==0){clears.r1=lt;}if((mask&4)==0){clears.r2=lt;}e.clears=clears.toCell();}
@@ -236,11 +244,13 @@ fun onInternalMessage(in:InMessage) {
             val q=st.quote(intent,slot,credit.amount,staged);assert(q.status==T3_MATH_OK) throw 1010+q.status;
             record=t3_hub_accept_record(record,intent,q,blockchain.logicalTime() as uint64);st.apply(q,slot,credit.amount,other,staged);
         }
-        record.staged=null;
+        record.staged=null;val accept=op==OP_T3_HUB_ACCEPT;
         val(cost,message)=t3_hub_plan(st,record,slot,w.record.load().key);
-        assert(in.valueCoins>=topup+calculateGasFee(0,T3_HUB_GAS)+cost+t3_wallet_excess_fee(credit.queryId,in.senderAddress)) throw 1002;
+        assert(in.valueCoins>=topup+calculateGasFee(0,T3_HUB_GAS)+cost+(accept?activity_pool_cost():0 as coins)
+            +t3_wallet_excess_fee(credit.queryId,in.senderAddress)) throw 1002;
         st.replace(slot,w,record.toCell());st.save();st.log(slot,T3Receipt{key:w.record.load().key,payload:record.toCell()}.toCell());
-        t3_hub_send(st,record,slot,w.record.load().key,message);t3_hub_return(credit.queryId,in.senderAddress);return;
+        t3_hub_send(st,record,slot,w.record.load().key,message);if(accept){st.notify(in.senderAddress);}
+        t3_hub_return(credit.queryId,in.senderAddress);return;
     }
     if(op==OP_T3_WALLET_BURN){t3_hub_burn(mutate st,in.senderAddress,in.valueCoins,in.createdLt,in.body,topup);return;}
     if(op==OP_T3_FAILURE_CERTIFICATE || op==OP_T3_ROUTED_FAILURE_CERTIFICATE){
@@ -281,6 +291,7 @@ get fun get_t3_master(): address {return contract.getAddress();}
 get fun get_ready(): bool {return T3HubState.load().ledger.load().coreReady();}
 get fun get_hub_state(): cell {return T3HubState.load().economy;}
 get fun get_hub_config(): cell {return T3HubState.load().config;}
+get fun get_activity_relay(): address? {return T3HubState.load().config.load().activity;}
 get fun get_jetton_ledger(): cell {return T3HubState.load().ledger;}
 get fun get_receipt_tree(slot:int): cell {return T3HubState.load().trees.load().get(slot).toCell();}
 get fun get_quote(intent:cell,slot:int,amount:coins,staged:coins,burn:bool): (int,int,coins,coins,coins,coins,int) {
@@ -295,6 +306,7 @@ get fun get_min_execute(intent:cell,slot:int,amount:coins,staged:coins,burn:bool
     val st=T3HubState.load();val parsed=t3_hub_read_intent(intent,burn);assert(parsed!=null) throw 1004;
     val q=st.quote(parsed,slot,amount,staged);var cost=calculateGasFee(0,T3_HUB_GAS)+st.topup()+t3_wallet_excess_fee(0,owner);
     if(q.status!=T3_MATH_OK){return cost;}
+    cost+=activity_pool_cost();
     if(q.minted>0){cost+=st.mint_cost(slot,0,{amount:q.minted as coins,recipient:parsed.recipient,attempt:0,sentLt:0,status:0},0,owner);}
     val payout=t3_hub_payout(owner,parsed.recipient,0,q.payout,0);if(payout!=null){cost+=st.payout_cost(payout!.load());}return cost;
 }

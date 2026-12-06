@@ -14,6 +14,7 @@ struct T3WalletState { config: Cell<WalletConfig>; balance: coins; nextId: uint6
 
 // Sparse depth-64 tree of empty leaves: H_0=hash(uint8(0)); H_n=hash(uint8(4),H_(n-1),H_(n-1)).
 const T3_WALLET_EMPTY_ROOT = 80355962451499150200844324337340404487209003436766272097586724178421748362113;
+@inline_ref
 fun t3_wallet_initial_state(owner: address, master: address, proofCodeHash: uint256): Cell<T3WalletState> {
     val config: WalletConfig = { owner, master, proofCodeHash };
     val journal: T3WalletJournal = { count: 0, root: 0, frontier: createEmptyMap() };
@@ -23,6 +24,7 @@ fun t3_wallet_initial_state(owner: address, master: address, proofCodeHash: uint
 fun t3_wallet_init(owner: address, master: address, proofCodeHash: uint256, code: cell): AutoDeployAddress {
     return { workchain: 0, stateInit: { code, data: t3_wallet_initial_state(owner, master, proofCodeHash) } };
 }
+@inline_ref
 fun t3_wallet_attempt_body(attempt: Cell<WalletAttempt>): cell {
     return beginCell().storeUint(attempt.load().terms.load().burn ? OP_T3_WALLET_BURN : OP_T3_WALLET_DELIVERY, 32)
         .storeRef(attempt).endCell();

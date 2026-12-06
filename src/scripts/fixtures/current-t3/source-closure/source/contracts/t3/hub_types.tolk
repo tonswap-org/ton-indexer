@@ -18,7 +18,9 @@ const T3_HUB_FAILED = 1;
 struct T3ReservePolicy { scale: uint32; codeHash: uint256; lockExit: uint16; balanceExit: uint16 }
 struct T3HubConfig {
     governance: address; proofCodeHash: uint256; amp: uint16; rentBits: uint32; rentCells: uint32;
-    walletCode: cell; metadata: cell; policies: map<uint8,T3ReservePolicy>
+    walletCode: cell; metadata: cell; policies: map<uint8,T3ReservePolicy>;
+    // Write-once FeeRouter binding; FeeRouter's StateInit names this hub.
+    activity: address?
 }
 struct T3HubBasket { r0: coins; r1: coins; r2: coins }
 struct T3HubPending { r0: uint256; r1: uint256; r2: uint256 }

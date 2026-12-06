@@ -63,6 +63,20 @@ struct (0x4f515259) OracleQuery {
     echo: cell;
 }
 
+// A query for current evidence that also marks `at`, a future second whose windows the sender will need.
+struct (0x4f4d524b) OracleMark {
+    queryId: uint64;
+    at: uint64;
+    seriesId: uint64;
+    optionKind: uint16;
+    echo: cell;
+}
+
+struct (0x4f554d4b) OracleUnmark {
+    queryId: uint64;
+    at: uint64;
+}
+
 struct (0x4f524553) OracleResult {
     queryId: uint64;
     evidence: Cell<Evidence>;
@@ -74,6 +88,29 @@ struct (0x4f524553) OracleResult {
 fun oracle_min_forward(): coins {
     return calculateGasFee(BASECHAIN, ORACLE_QUERY_GAS_MAX)
         + calculateForwardFee(BASECHAIN, ORACLE_RESULT_BITS + ORACLE_EVIDENCE_BITS + ORACLE_ECHO_MAX_BITS, 3);
+}
+
+// Expiry marks. A mark is a future second at most 31 days ahead, which covers the longest option tenor;
+// each new mark funds its two dictionary entries for the horizon plus a year of ordinary settlement.
+const ORACLE_MARK_HORIZON: int = 2678400;
+const ORACLE_MARK_RENT_PERIOD: int = 31622400;
+// 1.2 times the worst-case registration on a full table, its current evidence and reply.
+const ORACLE_MARK_GAS_MAX: int = 120000;
+const ORACLE_UNMARK_GAS_MAX: int = 30000;
+const ERR_ORACLE_MARK: int = 703;
+
+fun oracle_mark_rent(): coins {
+    return calculateStorageFee(BASECHAIN, ORACLE_MARK_HORIZON + ORACLE_MARK_RENT_PERIOD, 1500, 4);
+}
+
+fun oracle_mark_value(): coins {
+    return calculateGasFee(BASECHAIN, ORACLE_MARK_GAS_MAX)
+        + calculateForwardFee(BASECHAIN, ORACLE_RESULT_BITS + ORACLE_EVIDENCE_BITS + ORACLE_ECHO_MAX_BITS, 3)
+        + oracle_mark_rent();
+}
+
+fun oracle_unmark_value(): coins {
+    return calculateGasFee(BASECHAIN, ORACLE_UNMARK_GAS_MAX) + calculateForwardFee(BASECHAIN, 700, 1);
 }
 
 fun oracle_price_reported(price: int, flagSet: bool): bool {

@@ -11,8 +11,8 @@ const GOV_OWED_CAP = 512
 const GOV_PROPOSAL_FEE = grams("1")
 const GOV_BOOTSTRAP_WINDOW = 2592000
 
-struct GovernanceAssets { jetton: Cell<JettonLedger>; sweeps: Cell<JettonSweeps>; treasury: address? }
-struct GovernanceTreasury { treasury: address }
+struct GovernanceAssets { jetton: Cell<JettonLedger>; sweeps: Cell<JettonSweeps>; treasury: address?; activity:RemainingBitsAndRefs }
+struct GovernanceTreasury { treasury: address; activity:RemainingBitsAndRefs }
 struct GovernanceToken { merkleClaim: address; genesisTotal: uint120; supplyBase: uint120 }
 struct GovernanceLock {
     amount: coins
@@ -58,13 +58,18 @@ struct GovernanceSlots {
     s8: uint32; s9: uint32; s10: uint32; s11: uint32
     s12: uint32; s13: uint32; s14: uint32; s15: uint32
 }
-struct GovernanceProps {
+// The same 512 bits decode as sixteen IDs for get_slots or two words for admission.
+struct GovernanceSlotGroups { ordinary: uint256; emergency: uint256 }
+struct GovernanceProposalBook<TSlots> {
     nextId: uint32
     live: uint8
     escrow: coins
-    slots: GovernanceSlots
+    slots: TSlots
     proposals: map<uint32, GovernanceProposal>
+    wakeup: RemainingBitsAndRefs
 }
+type GovernanceProps = GovernanceProposalBook<GovernanceSlotGroups>
+
 struct GovernanceStorage {
     phase: uint8
     bootstrap: address?
@@ -92,19 +97,16 @@ fun GovernanceStorage.save(self) { contract.setData(self.toCell()); }
 fun GovernanceStorage.supply(self, stake: GovernanceStake): coins {
     return self.ts == null ? 0 : min(self.ts!.genesisTotal, self.ts!.supplyBase + stake.deferredMax);
 }
-fun GovernanceSlots.at(self, index: int): uint32 {
-    return self.toCell().beginParse().getMiddleBits(index * 32, 32).preloadUint(32) as uint32;
+fun GovernanceSlotGroups.at(self, index: int): uint32 {
+    val word = index < 8 ? self.ordinary : self.emergency;
+    return ((word >> (32 * (7 - (index & 7)))) & 0xffffffff) as uint32;
 }
-fun GovernanceSlots.put(mutate self, index: int, id: uint32) {
-    var result = beginCell();
-    var old = self.toCell().beginParse();
-    var i = 0;
-    repeat (16) {
-        val previous = old.loadUint(32);
-        result.storeUint(i == index ? id : previous, 32);
-        i += 1;
-    }
-    self = GovernanceSlots.fromCell(result.endCell());
+fun GovernanceSlotGroups.put(mutate self, index: int, id: uint32) {
+    // IDs are serialized most significant first within each eight-slot group.
+    val shift = 32 * (7 - (index & 7));
+    val word = index < 8 ? self.ordinary : self.emergency;
+    val updated = ((word & ~(0xffffffff << shift)) | (id << shift)) as uint256;
+    if (index < 8) { self.ordinary = updated; } else { self.emergency = updated; }
 }
 
 fun GovernanceStorage.ledger(self): JettonLedger { return self.assets.load().jetton.load(); }

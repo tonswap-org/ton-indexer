@@ -49,7 +49,9 @@ export function t3OperationFixture(root = resolve(__dirname, 'fixtures/current-t
     decimals: 9 - Math.log10(state.policies.get(slot)!.scale), masterCodeHash: masterCodes[slot].hash().toString('hex'), walletCodeHash: walletCodes[slot].hash().toString('hex') }));
   tokens.unshift({ symbol: 'T3', root: hub, decimals: 9, masterCodeHash: code('T3Hub').hash().toString('hex'), walletCodeHash: state.walletCodeHash });
   const manifest = { ...base, network: 'ton:localnet' as const, globalId: -3, releaseId: 'synthetic-native-t3-collector-test',
-    contracts: { ...base.contracts, T3Hub: { address: hub, codeHash: code('T3Hub').hash().toString('hex') }, Governance: { ...base.contracts.Governance!, address: state.governance } },
+    // A v2 release declares the hub's activity relay as its FeeRouter.
+    contracts: { ...base.contracts, T3Hub: { address: hub, codeHash: code('T3Hub').hash().toString('hex') }, Governance: { ...base.contracts.Governance!, address: state.governance },
+      FeeRouter: { ...base.contracts.FeeRouter!, address: state.activity! } },
     templates: { ...base.templates, T3Wallet: state.walletCodeHash, T3RecoveryProof: state.proofCodeHash },
     vendor: { ...base.vendor, stablecoin: { ...base.vendor.stablecoin, wallet: { ...base.vendor.stablecoin.wallet, codeHash: stableCode.hash().toString('hex') } } }, tokens };
   manifest.manifestHash = hashReleaseManifest(manifest);

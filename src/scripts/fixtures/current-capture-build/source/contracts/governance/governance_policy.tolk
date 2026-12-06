@@ -8,10 +8,12 @@ import "../shared/jetton/tep74_codec"
 import "../shared/jetton/jetton_sweep"
 import "@gen/op/jetton"
 
-fun GovernanceStorage.externalTarget(self, action: GovAction): bool {
-    if (action.target == contract.getAddress()) { return false; }
-    val wallet = self.ledger().slots.get(0);
-    if (wallet.isFound) { val own = wallet.loadValue().wallet; if (own != null && own == action.target) { return false; } }
+fun GovernanceStorage.tokenWallet(self): address? {
+    val slot = self.ledger().slots.get(0);
+    return slot.isFound ? slot.loadValue().wallet : null;
+}
+fun governance_external_command_allowed(wallet: address?, action: GovAction): bool {
+    if (wallet != null && wallet == action.target) { return false; }
     val op = action_op(action.body);
     return op != null && op != OP_TEP74_TRANSFER && op != OP_TEP74_BURN;
 }
@@ -45,10 +47,10 @@ fun governance_shrink(mutate policy: PolicyMap, mutate count: uint16, body: cell
 }
 
 // Status 0 means valid; 1 encoding/class, 2 target, 3 policy, 4 shrink.
-fun GovernanceStorage.checkActions(self, class: int, list: cell): (int, coins, PolicyMap, uint16, JettonSweeps) {
+fun GovernanceStorage.checkActions(self, class: int, actions: array<GovAction>?): (int, coins, PolicyMap, uint16, JettonSweeps) {
     var policy = self.policy; var count = self.policyCount; var sweeps = self.assets.load().sweeps.load();
-    val actions = action_list_decode(list);
     if (class < 0 || class > 2 || actions == null) { return (1, 0, policy, count, sweeps); }
+    val wallet = self.tokenWallet();
     var value: coins = 0; var i = 0;
     while (i < actions.size()) {
         val action = actions.get(i);
@@ -63,7 +65,7 @@ fun GovernanceStorage.checkActions(self, class: int, list: cell): (int, coins, P
             } else if (class != GOV_CLASS_CONSTITUTIONAL
                     || !governance_shrink(mutate policy, mutate count, action.body)) { return (4, 0, policy, count, sweeps); }
         } else {
-            if (!self.externalTarget(action)) { return (2, 0, policy, count, sweeps); }
+            if (!governance_external_command_allowed(wallet, action)) { return (2, 0, policy, count, sweeps); }
             val entry = policy_entry_for(policy, action.target, action.body);
             if (entry == null || action.value < entry.minValue || action.value > entry.maxValue
                     || (class == GOV_CLASS_EMERGENCY ? !entry.emergency || !emergency_shape_ok(action.body) : entry.class > class)) {

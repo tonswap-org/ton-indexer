@@ -1,5 +1,6 @@
 tolk 1.5.0
 import "./child_math";
+import "../shared/platform_activity";
 import "@stdlib/gas-payments";
 import "./child_types";
 import "./option_limits";
@@ -17,6 +18,9 @@ import "@stdlib/exotic-cells";
 fun child_reserve(value: coins) {
     reserveGramsOnBalance(max(contract.getOriginalBalance()-value,0),RESERVE_MODE_EXACT_AMOUNT);
 }
+fun child_shout_value(t: ChildTerms): coins {
+    return child_min_value(OPTION_KIND_SHOUT, OP_SHOUT) + (t.activity.isEmpty() ? (0 as coins) : activity_pool_cost());
+}
 fun child_return(to: address) {
     createMessage({bounce:BounceMode.NoBounce,dest:to,value:0}).send(SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_IGNORE_ERRORS);
 }
@@ -27,6 +31,22 @@ fun child_query(t: ChildTerms,e: ChildEcho,queryId: uint64,at: uint64) {
     val pools=t.pools.load();val dest=e.side==0?pools.base:pools.quote!;
     createMessage({bounce:BounceMode.RichBounce,dest:dest,value:0,body:OracleQuery{queryId,at,echo:e.encode()}})
         .send(SEND_MODE_CARRY_ALL_BALANCE);
+}
+// A seed query that also marks expiry at the pool; a pool whose mark table is full bounces it.
+fun child_mark_query(kind: int, st: ChildStorage, t: ChildTerms,e: ChildEcho,queryId: uint64) {
+    val pools=t.pools.load();val dest=e.side==0?pools.base:pools.quote!;
+    createMessage({bounce:BounceMode.RichBounce,dest:dest,value:0,body:OracleMark{queryId,at:t.expiry as uint64,seriesId:st.seriesId,optionKind:kind as uint16,echo:e.encode()}})
+        .send(SEND_MODE_CARRY_ALL_BALANCE);
+}
+// Dispatch both priced releases in the terminal transaction. A failed send rolls back the decision so due work retries it.
+fun child_unmark(t: ChildTerms) {
+    val pools=t.pools.load();
+    createMessage({bounce:BounceMode.NoBounce,dest:pools.base,value:oracle_unmark_value(),body:OracleUnmark{queryId:0,at:t.expiry as uint64}})
+        .send(SEND_MODE_PAY_FEES_SEPARATELY | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
+    if(pools.quote!=null){
+        createMessage({bounce:BounceMode.NoBounce,dest:pools.quote!,value:oracle_unmark_value(),body:OracleUnmark{queryId:0,at:t.expiry as uint64}})
+            .send(SEND_MODE_PAY_FEES_SEPARATELY | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
+    }
 }
 fun child_buy_no(st: ChildStorage,tokenId: uint64,reason: int) {
     child_forward(st.factory,OxBuyNo{seriesId:st.seriesId,tokenId,reason:reason as uint16}.toCell());
@@ -47,11 +67,17 @@ fun child_auth(t: ChildTerms,kind: int,sender: address,e: ChildEcho): bool {
     val pools=t.pools.load();
     return (e.side==0 && sender==pools.base) || (kind==OPTION_KIND_OUTPERF && e.side==1 && pools.quote!=null && sender==pools.quote!);
 }
-fun child_terminal(mutate st: ChildStorage,mutate o: ChildOracle,window: int) {
+// Best effort: a failed notice never undoes the decision, and the factory's next due step asks again.
+fun child_notice(st: ChildStorage,state: int,caller: address) {
+    createMessage({bounce:BounceMode.NoBounce,dest:st.factory,value:child_notice_value(),
+        body:OxTerminal{seriesId:st.seriesId,state:state as uint2,caller}}).send(SEND_MODE_PAY_FEES_SEPARATELY | SEND_MODE_IGNORE_ERRORS);
+}
+fun child_terminal(mutate st: ChildStorage,mutate o: ChildOracle,window: int,caller: address) {
     o.state=window==0?2:1;o.window=window as uint16;o.decidedAt=blockchain.now();st.oracle=o.toCell();st.save();
     createExternalLogMessage({dest:createAddressNone(),body:OptionTerminal{seriesId:st.seriesId,state:o.state,window:o.window,
         decidedAt:o.decidedAt,priceE9:window==1800?o.medium0:window==7200?o.long0:0 as uint128,
         quotePriceE9:window==1800?o.medium1:window==7200?o.long1:0 as uint128}}).send(SEND_MODE_IGNORE_ERRORS);
+    child_notice(st,o.state,caller);child_unmark(st.terms!.load());
 }
 fun child_mark(mutate st: ChildStorage,e: ChildEcho,mutate p: ChildPosition,status: int,payout: coins) {
     var a=p.amounts.load();a.payout=payout;p.amounts=a.toCell();p.outcome=status as uint2;
@@ -65,15 +91,14 @@ fun child_on_result(kind: int,sender: address,value: coins,body: slice) {
     if(!valid){child_fail(st,e,5);return;}
     var o=st.oracle.load();val now=blockchain.now();
     if(e.kind==CHILD_SETTLE) {
-        if(o.state!=0 || e.sentAt<t.expiry || e.sentAt>t.expiry+OPTION_BUY_CUTOFF
-            || (e.side==0?o.answered0:o.answered1)){child_return(e.actor);return;}
+        if(o.state!=0 || e.sentAt<t.expiry || (e.side==0?o.answered0:o.answered1)){child_return(e.actor);return;}
         val(ok,medium,long)=verdict_expiry(price,t.expiry);if(!ok){child_return(e.actor);return;}
         if(e.side==0){o.answered0=true;o.medium0=medium as uint128;o.long0=long as uint128;}
         else{o.answered1=true;o.medium1=medium as uint128;o.long1=long as uint128;}
-        if(medium==0 && long==0){child_terminal(mutate st,mutate o,0);}
+        if(medium==0 && long==0){child_terminal(mutate st,mutate o,0,e.actor);}
         else if(o.answered0 && (kind==OPTION_KIND_SHOUT || o.answered1)){
             child_terminal(mutate st,mutate o,verdict_expiry_window(o.medium0,o.long0,
-                kind==OPTION_KIND_SHOUT?o.medium0:o.medium1,kind==OPTION_KIND_SHOUT?o.long0:o.long1));
+                kind==OPTION_KIND_SHOUT?o.medium0:o.medium1,kind==OPTION_KIND_SHOUT?o.long0:o.long1),e.actor);
         }else{st.oracle=o.toCell();st.save();}
         child_return(e.actor);return;
     }
@@ -93,7 +118,7 @@ fun child_on_result(kind: int,sender: address,value: coins,body: slice) {
         if(o.initial0!=0 || now>=t.expiry || e.actor!=t.writer){child_fail(st,e,5);return;}
         if(kind==OPTION_KIND_OUTPERF && e.side==0) {
             var next=e;next.side=1;next.firstServedAt=price.servedAt;next.firstPrice=verdict_median(price) as uint128;
-            child_query(t,next,msg.queryId,0);return;
+            child_mark_query(kind,st,t,next,msg.queryId);return;
         }
         if(kind==OPTION_KIND_OUTPERF){
             if(e.firstPrice==0 || price.servedAt-e.firstServedAt>30){child_fail(st,e,5);return;}
@@ -128,6 +153,11 @@ fun child_on_result(kind: int,sender: address,value: coins,body: slice) {
         val found=st.positions.get(e.tokenId);
         if(kind==OPTION_KIND_SHOUT && o.state==0 && now<t.expiry && found.isFound){
             var p=found.loadValue();if(p.owner==e.actor && p.outcome==0 && (p.lastShoutAt==0 || now>=p.lastShoutAt+t.cooldown)){
+                val relay = platform_activity_peer(t.activity);
+                if (relay != null) {
+                    if (value < activity_pool_cost()) { child_return(e.actor); return; }
+                    pool_send_activity(relay!, activity_refund(e.actor, relay!));
+                }
                 p.shoutFloor=verdict_fill(price,false) as uint128;p.lastShoutAt=now as uint32;st.positions.set(e.tokenId,p);st.save();
             }
         }
@@ -135,12 +165,21 @@ fun child_on_result(kind: int,sender: address,value: coins,body: slice) {
     }
 }
 fun child_on_bounce(kind: int,sender: address,value: coins,bouncedBody: slice) {
-    val st=ChildStorage.load();if(st.terms==null || !rich_bounce_is_canonical(bouncedBody)){return;}
+    var st=ChildStorage.load();if(st.terms==null || !rich_bounce_is_canonical(bouncedBody)){return;}
     val rich=RichBounceBody.fromSlice(bouncedBody);val(body,exotic)=rich.originalBody.beginParseSpecial();
-    if(exotic || body.remainingBitsCount()!=160 || body.remainingRefsCount()!=1 || body.preloadUint(32)!=OP_ORACLE_QUERY){return;}
-    val query=OracleQuery.fromSlice(body);val echo=child_echo_decode(query.echo);
+    if(exotic || body.remainingBitsCount()<32 || body.remainingRefsCount()!=1){return;}
+    val op=body.preloadUint(32);
+    if(!((op==OP_ORACLE_QUERY && body.remainingBitsCount()==160) || (op==OP_ORACLE_MARK && body.remainingBitsCount()==240))){return;}
+    var original=body;original.skipBits(32+64+64);val echo=child_echo_decode(original.loadRef());
     if(echo==null || !child_auth(st.terms!.load(),kind,sender,echo)){return;}
-    child_reserve(value);child_fail(st,echo,5);
+    child_reserve(value);
+    if(echo.kind==CHILD_SETTLE){
+        var o=st.oracle.load();
+        if(o.state==0){o.failures+=1;
+            if(o.failures>=OPTION_SETTLE_MAX_BOUNCES){child_terminal(mutate st,mutate o,0,echo.actor);}
+            else{st.oracle=o.toCell();st.save();}}
+    }
+    child_fail(st,echo,5);
 }
 fun child_decode_buy(body: slice): OxBuy? {
     if(body.remainingBitsCount()<96 || body.loadUint(32)!=OP_OX_BUY || body.remainingRefsCount()!=0){return null;}
@@ -158,11 +197,17 @@ fun child_on_internal(kind: int,sender: address,value: coins,body: slice) {
         assert(sender==st.factory) throw ERR_OPTIONS_CONFIG;
         var t:ChildTerms;
         if(op==OP_OX_SHOUT_CFG){assert(kind==OPTION_KIND_SHOUT) throw ERR_OPTIONS_CONFIG;val m=OxShoutCfg.fromSlice(body);
+            var binding = m.activity;
+            val bound = !binding.isEmpty();
+            val activity = bound ? binding.loadRef().beginParse() : createEmptySlice();
+            binding.assertEnd(); val relay = platform_activity_peer(activity);
+            assert(!bound || relay != null) throw ERR_OPTIONS_CONFIG;
+            assert(relay == null || (relay != st.factory && relay != contract.getAddress() && relay != m.pool)) throw ERR_OPTIONS_CONFIG;
             t={writer:m.writer,expiry:m.expiry,maxNotional:m.maxNotional,strikeBps:m.strikeBps,collateralBps:m.collateralMultiplierBps,
-                cooldown:m.cooldownSeconds,floorWindow:m.floorWindowSeconds,pools:OptionPools{base:m.pool,quote:null}.toCell()};
+                cooldown:m.cooldownSeconds,floorWindow:m.floorWindowSeconds,pools:OptionPools{base:m.pool,quote:null}.toCell(),activity};
         }else{assert(kind==OPTION_KIND_OUTPERF) throw ERR_OPTIONS_CONFIG;val m=OxOutperfCfg.fromSlice(body);
             t={writer:m.writer,expiry:m.expiry,maxNotional:m.maxNotional,strikeBps:0,collateralBps:m.collateralMultiplierBps,
-                cooldown:0,floorWindow:0,pools:OptionPools{base:m.basePool,quote:m.quotePool}.toCell()};}
+                cooldown:0,floorWindow:0,pools:OptionPools{base:m.basePool,quote:m.quotePool}.toCell(),activity:createEmptySlice()};}
         assert(st.terms==null || st.terms!.hash()==t.toCell().hash()) throw ERR_OPTIONS_CONFIG;
         val pre=max(contract.getOriginalBalance()-value,0);
         reserveGramsOnBalance(st.terms==null?max(pre,option_child_rent(max(t.expiry-blockchain.now(),0))):pre,RESERVE_MODE_EXACT_AMOUNT);
@@ -187,16 +232,19 @@ fun child_on_internal(kind: int,sender: address,value: coins,body: slice) {
         if(found.isFound){val p=found.loadValue();if(p.outcome==0){st.openNotional-=p.amounts.load().notional;}
             st.positions.delete(m.tokenId);st.positionCount-=1;st.save();}child_return(st.factory);return;
     }
-    assert(value>=child_min_value(kind,op)) throw ERR_OPTIONS_CONFIG;
+    assert(value>=(op==OP_SHOUT?child_shout_value(t):child_min_value(kind,op))) throw ERR_OPTIONS_CONFIG;
     if(op==OP_OPTION_SEED){val m=OptionSeed.fromSlice(body);
         assert(sender==t.writer && o.initial0==0 && now<t.expiry) throw ERR_OPTIONS_CONFIG;
-        child_query(t,child_echo(CHILD_SEED,sender,0),m.queryId,0);return;}
+        child_mark_query(kind,st,t,child_echo(CHILD_SEED,sender,0),m.queryId);return;}
     if(op==OP_OPTION_SETTLE){val m=OptionSettle.fromSlice(body);
         assert(now>=t.expiry && (kind==OPTION_KIND_OUTPERF || m.side==0)) throw ERR_OPTIONS_CONFIG;
         if(o.state!=0){child_return(sender);return;}
-        if(now>t.expiry+OPTION_BUY_CUTOFF){child_terminal(mutate st,mutate o,0);child_return(sender);return;}
         if(m.side==0?o.answered0:o.answered1){child_return(sender);return;}
         var e=child_echo(CHILD_SETTLE,sender,0);e.side=m.side;child_query(t,e,m.queryId,t.expiry as uint64);return;}
+    if(op==OP_OX_DUE_SETTLE){val m=OxDueSettle.fromSlice(body);
+        assert(sender==st.factory && now>=t.expiry) throw ERR_OPTIONS_CONFIG;
+        if(o.state!=0){child_notice(st,o.state,m.payer);child_return(m.payer);return;}
+        var e=child_echo(CHILD_SETTLE,m.payer,0);e.side=o.answered0?1:0;child_query(t,e,m.queryId,t.expiry as uint64);return;}
     if(op==OP_SHOUT){val m=Shout.fromSlice(body);val found=st.positions.get(m.tokenId);
         assert(kind==OPTION_KIND_SHOUT && o.state==0 && now<t.expiry && found.isFound) throw ERR_OPTIONS_CONFIG;
         val p=found.loadValue();assert(p.owner==sender && p.outcome==0 && (p.lastShoutAt==0 || now>=p.lastShoutAt+t.cooldown)) throw ERR_OPTIONS_CONFIG;

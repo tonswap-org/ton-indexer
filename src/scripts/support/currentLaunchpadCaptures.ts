@@ -3,15 +3,16 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { readCurrentCaptureManifest, assertCurrentCaptureTargets, currentCaptureSha256 as sha } from '../current-capture-build';
+import { assertNoFailedOrSkippedTests } from './vitestLog';
 
 /** Preserve original financial bytes and decode one native world at a time. */
 export function* currentLaunchpadCaptures(): Generator<{ file: string; capture: any; requests: any[]; refund: boolean }> {
   const root = join(__dirname, '../fixtures/current-launchpad-native');
   const build = join(__dirname, '../fixtures/current-capture-build');
   const bytes = readFileSync(join(root, 'index.json')), index = JSON.parse(bytes.toString());
-  assert.equal(sha(bytes), '01d5a3a1b267e4d2e600d1750622250ca519e43242ca1eed04ceb2476f39cb27');
+  assert.equal(sha(bytes), '7f6d962dc727dc63c90f5938f2eb866e0addd7fa32b35f81ccbb6c3958291576');
   assert.equal(index.schema, 'tonswap-current-launchpad-fixtures-v1');
-  const snapshot = readCurrentCaptureManifest({ nativeRoot: join(build, 'source'), artifactRoot: join(build, 'artifacts'), manifestPath: join(build, 'manifest.json'), expectedManifestSha256: '9d56c4bf5045e35207f01061f34f26eef6253fdc0b3a619d78cc21249bd319f5' });
+  const snapshot = readCurrentCaptureManifest({ nativeRoot: join(build, 'source'), artifactRoot: join(build, 'artifacts'), manifestPath: join(build, 'manifest.json'), expectedManifestSha256: '6bb464a564e249395aa511787607592de529f260bd6e36c18a774eed2d273d7a' });
   assertCurrentCaptureTargets(snapshot, index.buildTargets);
   assert.equal(index.manifestSha256, snapshot.sha256);
   const receiptBytes = readFileSync(join(root, 'producer-receipt.json')), receipt = JSON.parse(receiptBytes.toString());
@@ -21,13 +22,13 @@ export function* currentLaunchpadCaptures(): Generator<{ file: string; capture: 
   assert.equal(sha(log), index.logSha256);
   assert.equal(sha(readFileSync(join(root, 'producer-runner.py'))), index.producerRunnerSha256);
   assert.equal(sha(readFileSync(join(root, index.producerSourceArchive.file))), index.producerSourceArchive.sha256);
-  assert.equal(JSON.parse(inventory.toString()).files.length, 180);
+  assert.equal(JSON.parse(inventory.toString()).files.length, 346);
   assert.equal(receipt.sourceLockSha256, sha(inventory)); assert.equal(receipt.logSha256, sha(log));
   assert.equal(receipt.exitCode, 0); assert.deepEqual(receipt.changedSources, []);
   assert.equal(index.files.length, 44); assert.equal(receipt.outputs.length, 44);
   assert.match(log.toString(), /^ Test Files\s+2 passed \(2\)$/m);
-  assert.match(log.toString(), /^\s+Tests\s+8 passed \(8\)$/m);
-  assert.doesNotMatch(log.toString(), /\b(?:failed|skipped)\b/i);
+  assert.match(log.toString(), /^\s+Tests\s+10 passed \(10\)$/m);
+  assertNoFailedOrSkippedTests(log.toString());
   const read = (entry: any) => {
     const zipped = readFileSync(join(root, entry.file)); assert.equal(sha(zipped), entry.sha256);
     const original = gunzipSync(zipped); assert.equal(original.length, entry.originalBytes); assert.equal(sha(original), entry.originalSha256);
