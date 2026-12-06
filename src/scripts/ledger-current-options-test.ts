@@ -50,7 +50,7 @@ async function main() {
         assert(op, `${f.file}: original owner request must be independently discovered`);
         const e = op.economics;
         const name = f.originalFile.replace(/-(default|x6)\.json$/, '');
-        const outcomes: Record<string, string> = { buy: 'accepted', 'real-pool-buy': 'accepted', fund: 'delivered', withdraw: 'delivered', owed: 'delivered', payout: 'delivered', 'zero-payout': 'delivered', 'exercise-refused': 'rejected', refund: 'refunded', 'refund-closed': 'refunded', 'retry-before-mark': 'accepted', 'retry-marked': 'accepted', retry: 'delivered' };
+        const outcomes: Record<string, string> = { buy: 'accepted', 'real-pool-buy': 'accepted', fund: 'delivered', withdraw: 'delivered', owed: 'delivered', payout: 'delivered', 'zero-payout': 'delivered', 'exercise-refused': 'rejected', refund: 'refunded', 'refund-closed': 'refunded', 'refund-owed': 'refunded', 'retry-before-mark': 'accepted', 'retry-marked': 'accepted', retry: 'delivered' };
         const expected = outcomes[name];
         assert(expected);
         assert.equal(e.outcome, expected, f.file);
@@ -79,6 +79,16 @@ async function main() {
             assert.equal(e.pendingOutRaw, '0');
             assert.equal(e.rightAcquiredRaw, '0');
             assert.equal(e.cash.length, 2);
+        }
+        if (name === 'refund-owed') {
+            // A buy at the buy cutoff whose forward cannot pay for sending the T3 back: the vault keeps it as the
+            // buyer's owed balance. Nothing returns in this operation and nothing stays pending; the owed claim pays it.
+            assert.equal(e.paidInRaw, '40000000');
+            assert.equal(e.paidOutRaw, '0');
+            assert.equal(e.pendingOutRaw, '0');
+            assert.equal(e.rightAcquiredRaw, '0');
+            assert.equal(e.aggregateOwed, true);
+            assert.equal(e.cash.length, 1);
         }
         if (name === 'payout') {
             assert.equal(e.paidOutRaw, '100000000');
@@ -136,6 +146,13 @@ async function main() {
         assert(BigInt(missing.economics.pendingOutRaw) > 0n);
         checks++;
     }
+    const owedRefunds = [...cases.keys()].filter(name => name.startsWith('refund-owed-'));
+    for (const name of owedRefunds) {
+        const sample = cases.get(name)!, c = sample.capture, kept = (sample.operation.proof as { transactionHash: string }).transactionHash;
+        const missing = select(c, c.completeTransactions.filter((t: OrderTransactionEvidence) => verifyOrderTransaction(t).hash !== kept));
+        assert(!missing || missing.economics.outcome === 'unresolved', `${name}: an owed refund needs the vault credit that kept it`);
+        checks++;
+    }
     const c = bought.capture;
     assert.throws(() => decodeCurrentOptionsOperations(c.request.owner, c.binding, [...c.completeTransactions, c.completeTransactions[0]]), /identity mismatch/);
     checks++;
@@ -143,7 +160,7 @@ async function main() {
     corrupt[0].afterShardAccountBoc = corrupt[1].afterShardAccountBoc;
     assert.throws(() => decodeCurrentOptionsOperations(c.request.owner, c.binding, corrupt));
     checks++;
-    for (const name of ['buy-default.json', 'fund-default.json', 'refund-default.json', 'payout-default.json', 'zero-payout-default.json', 'exercise-refused-default.json', 'retry-before-mark-default.json', 'retry-default.json', ...closed]) {
+    for (const name of ['buy-default.json', 'fund-default.json', 'refund-default.json', 'payout-default.json', 'zero-payout-default.json', 'exercise-refused-default.json', 'retry-before-mark-default.json', 'retry-default.json', ...closed, ...owedRefunds]) {
         const sample = cases.get(name)!, input = currentOptionsProjectionFixture(sample.capture), projected = await projectOwnerLedger(input);
         const event = projected.events.find(e => e.settlement?.currentOptions?.requestBodyHash === sample.capture.request.bodyHash && e.settlement?.currentOptions?.dispatch.hash === sample.capture.request.dispatch.hash);
         assert(event, `${name}: ordinary ledger must retain the inferred current operation`);

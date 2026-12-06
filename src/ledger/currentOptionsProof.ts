@@ -4,6 +4,7 @@ import { activeOrderAccount, orderCell as currentT3Cell, verifyOrderTransaction,
 import { canonicalPhysicalMessage } from '../runtime/physicalEvidence';
 import { readCurrentT3Wallet } from './currentT3State';
 import { t3Attempt, t3PathRoot } from './currentT3Wire';
+import { readOwedArchive, verifyOwedArchiveAppend } from '../runtime/currentOwedState';
 /** Current native business proof, independently checked from original account
  * cells. Request-shaped input is inferred from owner transactions by the ledger.
  * Neither an event nor a released right is proof of token delivery. */
@@ -105,6 +106,9 @@ export type NativeOptionEffect = {
     positionId?: string;
     txId: string;
     stage?: 'refund';
+    /** A refund the vault kept as the owner's owed balance (its credit carried too little TON to send the T3 back):
+     * nothing left the vault, and the owner's later owed claim pays it. */
+    owed?: true;
     transferOrigins?: NativeOptionTransferOrigin[];
 };
 export type NativeOptionEvidence = NativeOptionEffect | {
@@ -216,6 +220,37 @@ function intentMatches(i: NativeOptionIntent | undefined, p: NativeOptionEvidenc
 function effect(p: NativeOptionEvidenceRequest, t: CurrentT3Transaction, status: NativeOptionEffect['status'], amount: bigint, positionId?: bigint): NativeOptionEffect {
     return { status, requestBodyHash: p.bodyHash, transactionHash: t.hash, amountRaw: amount.toString(), txId: `${t.tx.lt}:${t.hash}`, ...(positionId ? { positionId: positionId.toString() } : {}) };
 }
+const OWED_CREDITED = 0x4a4f5743;
+type OwedBook = { total: bigint; count: number; entries: Dictionary<Address, bigint>; archive: Cell | null };
+function owedBook(state: ReturnType<typeof vaultState>): OwedBook | undefined {
+    return state.owed ? Dictionary.loadDirect(Dictionary.Keys.Uint(8), { serialize() { throw Error('read only'); }, parse(s) { const total = s.loadCoins(), count = s.loadUint(16), entries = s.loadDict(Dictionary.Keys.Address(), Dictionary.Values.BigVarUint(4)), archive = s.loadMaybeRef(); s.endParse(); return { total, count, entries, archive }; } }, state.owed).get(0) : undefined;
+}
+/** A credit-time refund the vault cannot afford to send is credited to the owner's owed balance instead (refundOrOwe
+ * result 3, OP_OWED_CREDITED reason 4): no message leaves the vault, and the owed book gains exactly the amount, as a
+ * direct entry or, with the direct book full, as an archive append. False when the vault logged no owed credit. */
+function owedRefund(t: CurrentT3Transaction, b: NativeOptionProofBinding, owner: string, amount: bigint) {
+    const logs = t.tx.outMessages.values().filter(m => m.info.type === 'external-out' && m.body.bits.length >= 32 && m.body.beginParse().preloadUint(32) === OWED_CREDITED);
+    if (!logs.length)
+        return false;
+    check(logs.length === 1 && !t.tx.outMessages.values().some(m => m.info.type === 'internal'), 'owed refund sends nothing');
+    const s = logs[0].body.beginParse();
+    check(s.loadUint(32) === OWED_CREDITED && s.loadUint(8) === 0 && raw(s.loadAddress()) === owner && s.loadCoins() === amount && s.loadUint(8) === 4, 'owed refund log');
+    s.endParse();
+    const empty = Dictionary.empty(Dictionary.Keys.Address(), Dictionary.Values.BigVarUint(4)), who = address(owner);
+    const before: OwedBook = owedBook(vaultState(t, b, false)) ?? { total: 0n, count: 0, entries: empty, archive: null }, after = owedBook(vaultState(t, b));
+    check(after && after.total === before.total + amount, 'owed refund total');
+    const entries = (d: Dictionary<Address, bigint>) => beginCell().storeDict(d).endCell();
+    if (after.archive && !(before.archive && after.archive.equals(before.archive))) {
+        check(after.count === before.count && entries(after.entries).equals(entries(before.entries)) && verifyOwedArchiveAppend(readOwedArchive(before.archive), readOwedArchive(after.archive), t.account, 0, owner, amount), 'archived owed refund');
+        return true;
+    }
+    const expected = Dictionary.empty(Dictionary.Keys.Address(), Dictionary.Values.BigVarUint(4));
+    for (const [k, v] of before.entries)
+        expected.set(k, v);
+    expected.set(who, (before.entries.get(who) ?? 0n) + amount);
+    check(after.count === before.count + (before.entries.has(who) ? 0 : 1) && entries(after.entries).equals(entries(expected)) && (before.archive === null ? after.archive === null : !!after.archive?.equals(before.archive)), 'direct owed refund');
+    return true;
+}
 function pay(event: ReturnType<typeof eventRows>[number], p: NativeOptionEvidenceRequest, b: NativeOptionProofBinding, txs: CurrentT3Transaction[], status: 'delivered' | 'refunded') {
     if (event.e.amount === 0n)
         return effect(p, event.t, status, 0n, event.e.tokenId);
@@ -304,8 +339,7 @@ export function inspectNativeOptionEvidence(p: NativeOptionEvidenceRequest, b: N
             const s = body.beginParse();
             check(s.loadUint(32) === 0x434c4d4a && s.loadUintBig(64) === BigInt(p.queryId) && s.loadUint(8) === 0 && raw(s.loadAddress()) === p.owner, 'original owed claim');
             s.endParse();
-            const owed = (state: ReturnType<typeof vaultState>) => state.owed ? Dictionary.loadDirect(Dictionary.Keys.Uint(8), { serialize() { throw Error('read only'); }, parse(s) { const total = s.loadCoins(), count = s.loadUint(16), entries = s.loadDict(Dictionary.Keys.Address(), Dictionary.Values.BigVarUint(4)), archive = s.loadMaybeRef(); s.endParse(); return { total, count, entries, archive }; } }, state.owed).get(0) : undefined;
-            const before = owed(vaultState(first, b, false)), after = owed(vaultState(first, b)), amount = before?.entries.get(address(p.owner));
+            const before = owedBook(vaultState(first, b, false)), after = owedBook(vaultState(first, b)), amount = before?.entries.get(address(p.owner));
             check(before && after && amount !== undefined && amount >= BigInt(p.amountRaw) && !after.entries.has(address(p.owner)) && after.total === before.total - amount && after.count === before.count - 1 && ((!before.archive && !after.archive) || before.archive?.equals(after.archive!)), 'exact owed reduction');
             const paid = pay({ t: first, e: { kind: 6, queryId: BigInt(p.queryId), seriesId: 0n, tokenId: 0n, intentId: 0n, amount, party: address(p.owner) } }, p, b, txs, 'delivered');
             return paid.status === 'pending' ? { ...effect(p, first, 'accepted', amount), ...('transferOrigins' in paid ? { transferOrigins: paid.transferOrigins } : {}) } : paid;
@@ -415,9 +449,12 @@ export function inspectNativeOptionEvidence(p: NativeOptionEvidenceRequest, b: N
         const opened = [...next.book.intents].filter(([id]) => !prev.book.intents.has(id));
         if (!opened.length) {
             // The vault refused the credit itself (for a buy, also at or after the series' buy cutoff): no intent,
-            // the same T3 sent straight back from its wallet.
+            // the same T3 sent straight back from its wallet, or kept as the owner's owed balance.
             check(next.book.nextIntentId === prev.book.nextIntentId && next.book.intentCount === prev.book.intentCount && next.book.totals.intent === prev.book.totals.intent, 'credit-time refund');
-            const amount = BigInt(p.amountRaw), cash = pay({ t: admitted, e: { kind: 3, queryId: BigInt(p.queryId), seriesId, tokenId: 0n, intentId: 0n, amount, party: address(p.owner) } }, p, b, txs, 'refunded');
+            const amount = BigInt(p.amountRaw);
+            if (owedRefund(admitted, b, p.owner, amount))
+                return { ...effect(p, admitted, 'refunded', amount), owed: true };
+            const cash = pay({ t: admitted, e: { kind: 3, queryId: BigInt(p.queryId), seriesId, tokenId: 0n, intentId: 0n, amount, party: address(p.owner) } }, p, b, txs, 'refunded');
             return cash.status === 'pending' ? { ...effect(p, admitted, 'accepted', amount), stage: 'refund', ...('transferOrigins' in cash ? { transferOrigins: cash.transferOrigins } : {}) } : cash;
         }
         const selected = one(opened.filter(([, i]) => intentMatches(i, p)));
