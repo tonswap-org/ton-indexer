@@ -155,7 +155,9 @@ async function numericBoundaryRanges(pool: LedgerSqlPool) {
 }
 
 async function childWriter(directory: string) {
-  const db = new PGlite(directory), store = new PostgresReplayStore(embeddedReplayPool(db), manifest);
+  const native = directory.startsWith('postgres://'), db = native ? undefined : new PGlite(directory);
+  const pool = native ? new Pool({ connectionString: directory, max: 1 }) as unknown as LedgerSqlPool : embeddedReplayPool(db!);
+  const store = new PostgresReplayStore(pool, manifest);
   await store.transaction(scope, account, version, async tx => {
     assert.deepEqual(tx.cursor, cursor(3));
     await tx.write(values('root', 'never-committed'));
@@ -163,6 +165,24 @@ async function childWriter(directory: string) {
     // Keep the worker alive with the SQL transaction open until SIGKILL.
     await new Promise<never>(() => { setInterval(() => {}, 60_000); });
   });
+}
+
+/** A separate Node process holds an open native transaction with derived
+ * entries written and the cursor not yet advanced, and is killed with SIGKILL. */
+async function killedNativeWriter(url: string, pool: LedgerSqlPool) {
+  const store = new PostgresReplayStore(pool, manifest);
+  assert.deepEqual(await state(store), expected(3));
+  const writer = fork(__filename, ['--child-writer', url], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+  const closed = once(writer, 'exit');
+  try {
+    const first = await Promise.race([once(writer, 'message'), closed]);
+    assert.equal(first[0], 'entries written', 'child reached its open uncommitted SQL write');
+  } finally { writer.kill('SIGKILL'); await closed; }
+  assert.deepEqual(await state(store), expected(3), 'first read after native writer SIGKILL');
+  await step(store, 4);
+  assert.deepEqual(await state(store), expected(4));
+  await pool.query('TRUNCATE current_transaction_evidence CASCADE');
+  assert.deepEqual(await state(store), [null, undefined]);
 }
 
 async function embeddedTests() {
@@ -211,7 +231,8 @@ async function main() {
     const pool = new Pool({ connectionString: conn.toString(), max: 6 });
     try {
       await pool.query(sql); await sqlOperations(pool); await numericBoundaryRanges(pool);
-      console.log('Native PostgreSQL independent replay transactions, racing writers and original replacement passed.');
+      await killedNativeWriter(conn.toString(), pool);
+      console.log('Native PostgreSQL independent replay transactions, racing writers, original replacement, SIGKILL between derived writes and cursor, and TRUNCATE passed.');
     } finally { await pool.end(); }
   } finally {
     try { if (created) await admin.query('DROP SCHEMA ' + schema + ' CASCADE'); }
