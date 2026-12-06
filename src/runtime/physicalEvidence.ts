@@ -1,3 +1,4 @@
+import { replayCellBoc } from '../data/replayCell';
 import { Address, Cell, beginCell, loadCommonMessageInfo, loadStateInit, loadTransaction, storeMessage, type Message, type Transaction } from '@ton/core';
 import { ChainReadError, type AccountStateResponse, type ChainHead, type ChainSource } from '../data/dataSource';
 import { decodeOriginalTransaction } from '../data/transactionEvidence';
@@ -8,7 +9,7 @@ import type { PostgresOrderStore } from './orderStore';
 export type PhysicalGap = { code: string; account: string; lt?: string };
 export type PhysicalBoundary = { evidence: OrderTransactionEvidence; seqno: number };
 /** `evidenceChain` and `evidenceAfter` are optional: a store without them is read one boundary at a time. */
-export type PhysicalEvidenceStore = Pick<PostgresOrderStore, 'evidenceBoundary' | 'retain'> & Partial<Pick<PostgresOrderStore, 'evidenceChain' | 'evidenceAfter'>>;
+export type PhysicalEvidenceStore = Pick<PostgresOrderStore, 'evidenceBoundary' | 'retain'> & Partial<Pick<PostgresOrderStore, 'evidenceChain' | 'evidenceAfter' | 'replayStore'>>;
 /** Retained rows read ahead per range query during a history walk. */
 const HISTORY_PREFETCH = 16;
 /** Original transaction cells read per page while a lookup walks an account's chain back from a proven state. */
@@ -30,8 +31,8 @@ export function boundaryState(account: string, boc: string, seqno: number): Ledg
   const state: AccountStateResponse = { balance: shard.account?.storage.balance.coins.toString() ?? '0',
     accountState: storage?.type === 'active' ? 'active' : storage?.type === 'frozen' ? 'frozen' : 'uninitialized',
     lastTxLt: shard.lastTransactionLt.toString(), lastTxHash: Buffer.from(boundaryHash(shard.lastTransactionHash), 'hex').toString('base64'),
-    shardAccountBoc: boc, codeBoc: storage?.type === 'active' ? storage.state.code?.toBoc().toString('base64') ?? null : null,
-    dataBoc: storage?.type === 'active' ? storage.state.data?.toBoc().toString('base64') ?? null : null };
+    shardAccountBoc: boc, codeBoc: storage?.type === 'active' ? replayCellBoc(storage.state.code) : null,
+    dataBoc: storage?.type === 'active' ? replayCellBoc(storage.state.data) : null };
   return { seqno, state };
 }
 export const boundaryTransaction = (value: PhysicalBoundary) => decodeOriginalTransaction(orderCell(value.evidence.transactionBoc), Address.parse(value.evidence.account));
@@ -62,7 +63,11 @@ export function createPhysicalEvidenceReader(source: ChainSource, store: Physica
   const retained = async (account: string, lt: string, hash: string, readAhead = 1) => {
     const key = `${account}|${lt}|${hash}`;
     if (!ahead.has(key) && readAhead > 1 && store.evidenceChain) {
-      for (const row of await store.evidenceChain(account, lt, Math.min(readAhead, HISTORY_PREFETCH)))
+      const page = await store.evidenceChain(account, lt, Math.min(readAhead, HISTORY_PREFETCH));
+      // A retained range may include another fork. Only keep this lookahead
+      // window, so skipped neighbors do not accumulate over an account's walk.
+      ahead.clear();
+      for (const row of page)
         ahead.set(`${account}|${row.lt}|${row.hash}`, row);
       options.signal?.throwIfAborted();
     }
@@ -116,12 +121,12 @@ export function createPhysicalEvidenceReader(source: ChainSource, store: Physica
    * accepts. Its cost is the account's traffic since that row: an operation's own accounts and explicit
    * pages are read this way; transactions of shared accounts are reached by the lookups below. */
   const history = async (account: string, state: AccountStateResponse, limit: number,
-    stop?: (boundary: PhysicalBoundary) => boolean) => {
+    stop?: (boundary: PhysicalBoundary) => boolean, beforeSeqno = head.seqno) => {
     options.signal?.throwIfAborted();
     if (!state.shardAccountBoc) throw new ChainReadError('upstream_unavailable');
     const shard = orderShard(state.shardAccountBoc, account).shard, rows: PhysicalBoundary[] = [], gaps: PhysicalGap[] = [];
     let lt = shard.lastTransactionLt, hash = boundaryHash(shard.lastTransactionHash), expected = orderCell(state.shardAccountBoc), stopped = false;
-    let latestSeqno = head.seqno;
+    let latestSeqno = Math.min(head.seqno, beforeSeqno);
     while (lt > 0n && rows.length < limit) {
       options.signal?.throwIfAborted();
       if (rows.length % 16 === 0) { await new Promise<void>(resolve => setImmediate(resolve)); options.signal?.throwIfAborted(); }
@@ -274,7 +279,7 @@ export function createPhysicalEvidenceReader(source: ChainSource, store: Physica
     const wanted = canonicalPhysicalMessage(message).hash().toString('hex'), created = createdLt(message);
     if (store.evidenceAfter) {
       // A retained boundary is itself archived from proven blocks; one that consumed exactly this message is its consumer.
-      for (const row of await store.evidenceAfter(account, created.toString(), 4)) {
+      for (const row of await store.evidenceAfter(account, created.toString(), 4, 'message-probe')) {
         const checked = verifiedOrderTransaction(row.evidence);
         if (!checked.incoming || canonicalPhysicalMessage(checked.incoming).hash().toString('hex') !== wanted) continue;
         try { verify(row, account, row.lt, row.hash, head.seqno); } catch { throw new PhysicalLookupGap('archive_evidence_unavailable', account, row.lt); }
@@ -296,7 +301,7 @@ export function createPhysicalEvidenceReader(source: ChainSource, store: Physica
     const wanted = canonicalPhysicalMessage(incoming).hash().toString('hex'), created = createdLt(incoming);
     const emits = (outgoing: Iterable<Cell>) => [...outgoing].some(cell => canonicalPhysicalMessage(cell).hash().toString('hex') === wanted);
     if (store.evidenceChain && created > 1n) {
-      for (const row of await store.evidenceChain(account, (created - 1n).toString(), 1)) {
+      for (const row of await store.evidenceChain(account, (created - 1n).toString(), 1, 'message-probe')) {
         if (!emits(verifiedOrderTransaction(row.evidence).outgoing.values())) continue;
         try { verify(row, account, row.lt, row.hash, head.seqno); } catch { throw new PhysicalLookupGap('archive_evidence_unavailable', account, row.lt); }
         if (row.seqno > receiver.seqno) throw new PhysicalLookupGap('anchor_mismatch', account, row.lt);
@@ -334,5 +339,5 @@ export function createPhysicalEvidenceReader(source: ChainSource, store: Physica
     options.signal?.throwIfAborted();
     return rows;
   };
-  return { current, history, exact, consumer, sender, firstAfter, retainedAfter };
+  return { current, history, exact, consumer, sender, firstAfter, retainedAfter, clearPrefetch: () => ahead.clear() };
 }

@@ -2071,18 +2071,35 @@ coverage), so there is no limit on the child's history. The response carries onl
 the operation's own rows; at most two holders and 32 candidates. Run
 `npm run test:current-launchpad-holder-recovery:capture`.
 
-Kept replays (the T3 hub and wallet receipt trees, the order factory, the Launchpad
-owed archive and the holder receipt trees) live in one index per store: at most 4,096
-replays holding at most 4 GiB of estimated heap (25 tree nodes of 170 bytes and one
-7.6 KB record per receipt, about 11.8 KB per receipt, measured). Past either bound the
-least recently used idle replay is dropped and its next request starts again from the
-account's first transaction. A single replay past 4 GiB (about 360,000 T3 receipts)
-is dropped and its account answers `replay_memory_limit` until the process restarts.
-A restart rebuilds every replay from stored rows on its first request, at about 15
-rows per CPU second for the T3 hub. `npm run bench:account-replay-scale -- <hub rows>
-<receipts>` (with `NODE_OPTIONS=--expose-gc`) measures the walk back, the first answer
-after a restart, the extension of a kept replay and the memory per receipt on a
-synthetic hub history of stored rows.
+The PostgreSQL ledger persists account replays for the T3 hub, product wallets,
+order factory, Launchpad holders and owed archives. Each committed page records
+its verified LT/hash and containing block alongside the changed receipt bytes,
+indexes and sparse nodes. A process restart opens the existing cursor. Requests
+read the selected records and their sibling hashes at the requested boundary.
+Closed orders and consumed credits leave the live selection indexes.
+
+For an existing deployment, build with `npm run build` and run
+`npm run bootstrap:ledger` with its current release manifest and database
+configuration. Start the indexer normally. The first evidence request or order
+refresh for each binding seeds its replay from the retained genesis-linked
+rows. Retrying a bounded request continues committed progress. Source gaps
+produce the existing incomplete response. Each account and binding has its own
+lock, and each page releases its connection. Other accounts and endpoints can
+continue to use the service subject to the existing pool and admission limits.
+Replacing an underlying original or changing the decoder/build identity starts
+a fresh derived generation. Retain the original transaction evidence.
+
+Run `npm run test:account-replay-store` for transaction/restart checks. The byte
+differential uses a local checkout of reference commit `01e900b` with the same
+Node dependencies and sibling capture repositories. Run
+`npm run test:account-replay-differential -- /absolute/path/to/reference`.
+`npm run bench:account-replay-scale -- 200 10000` measures parsing and receipt
+storage with generated history. For heap measurements run that script with
+`node --expose-gc --require tsx/cjs src/scripts/account-replay-scale-bench.ts 200 10000`.
+`npm run bench:account-replay-history -- 1000 10000 100000` measures incremental
+migration and the first complete mint response in fresh processes using an
+on-disk embedded PostgreSQL database. Its temporary original rows can use
+tens of GiB at 100,000 rows and are removed on completion.
 
 `POST /api/indexer/v1/pools/operation-evidence` accepts current one-bin liquidity
 adds, farm creation/actions, bounded removal and owed claims. Its original owner

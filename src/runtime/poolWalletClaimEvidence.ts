@@ -69,9 +69,13 @@ export async function collectPoolWalletClaimEvidence(manifest: RuntimeReleaseMan
   // the previous request. Only claimable debits get a witness: failed, or journaled as failed, and not cancelled.
   const at = { seqno: head.seqno, state: currentState };
   const indexed = await accountReplays(store).at(`t3-wallet|${wallet.address}|${request.pool}|${binding.hub}|${binding.walletCodeHash}|${binding.proofCodeHash}`, wallet.address,
-    () => new CurrentT3WalletReplay(binding, wallet.address, request.pool), reader, at, replay => replay.settle(at), signal);
+    () => new CurrentT3WalletReplay(binding, wallet.address, request.pool), reader, at, replay => {
+      replay.settle(at);
+      return replay.claims((record, journaled) => !record.burn && record.owner === request.pool && record.recipient === request.owner && !record.cancelled && (record.failed || journaled),
+        causal.filter(r => r.evidence.account === wallet.address).map(r => String(verifyOrderTransaction(r.evidence).tx.lt)));
+    }, signal);
   if (!indexed.replay) { gaps.push(...indexed.gaps, { code: 'wallet_claim_history_unavailable', account: wallet.address }); return finish(); }
-  const claims = indexed.replay.claims((record, journaled) => !record.burn && record.owner === request.pool && record.recipient === request.owner && !record.cancelled && (record.failed || journaled));
+  const claims = indexed.replay;
   const checked = new Map<PhysicalBoundary, ReturnType<typeof verifyOrderTransaction>>();
   const tx = (r: PhysicalBoundary) => { let v = checked.get(r); if (!v) { v = verifyOrderTransaction(r.evidence); checked.set(r, v); } return v; };
   const failureHashes = new Set(claims.failures.map(f => f.attemptHash));

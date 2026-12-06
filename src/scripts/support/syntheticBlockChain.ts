@@ -144,7 +144,7 @@ export function syntheticBlockChain(options: SyntheticChainOptions) {
     if (control.misanchoredRow === key) return { evidence: found.evidence, seqno: found.seqno > 1 ? 1 : head.seqno };
     return found;
   };
-  const store: Required<PhysicalEvidenceStore> = {
+  const store: Required<Omit<PhysicalEvidenceStore, 'replayStore'>> = {
     evidenceBoundary: async (account, lt, hash) => { stats.storeReads++; return answer(account, lt, hash); },
     evidenceChain: async (account, lt, limit) => {
       const list = (byAccount.get(account) ?? []).filter(row => row.lt <= BigInt(lt) && retained.has(`${account}:${row.lt}:${row.hash}`)).reverse().slice(0, limit);
@@ -161,7 +161,7 @@ export function syntheticBlockChain(options: SyntheticChainOptions) {
       if (!original || original.seqno !== seqno) throw Error('Retained boundary does not belong to the synthetic chain');
       if (!retained.has(key)) { retained.set(key, { evidence, seqno }); stats.retained++; }
     },
-  } as Required<PhysicalEvidenceStore>;
+  } as Required<Omit<PhysicalEvidenceStore, 'replayStore'>>;
   const seqnoOf = (account: string, lt: bigint | string, hash: string) => byKey.get(`${account}:${lt}:${hex(hash)}`)?.seqno;
   return { source, store, head, stats, control, seqnoOf, blocks: head.seqno };
 }

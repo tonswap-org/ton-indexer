@@ -19,11 +19,11 @@ async function main(){
     const readState=saleArchiveReader({codeHash:a.manifest.templates[(['SaleFixed','SaleBonding','SaleAuction'] as const)[request.model]],slot:request.slot,
       identity:{factory:request.factory,creator:request.creator,nonce:BigInt(request.nonce),model:request.model,role:0}});
     const ordered=[...rows].sort((x,y)=>verifyOrderTransaction(x.evidence).tx.lt<verifyOrderTransaction(y.evidence).tx.lt?-1:1);
-    const replay=new OwedArchiveReplay(request.sale,request.slot,readState);for(const row of ordered)replay.step(row.evidence);replay.settle(current);
-    const records=replay.owned(request.owner).map(r=>({id:String(r.id),amountRaw:String(r.amount)}));
+    const replay=new OwedArchiveReplay(request.sale,request.slot,readState);for(const row of ordered)await replay.step(row.evidence);replay.settle(current);
+    const records=(await replay.owned(request.owner)).map(r=>({id:String(r.id),amountRaw:String(r.amount)}));
     if(c.archiveExpected){assert.deepEqual(records.map(r=>r.id),c.archiveExpected.ids);assert.deepEqual(records.map(r=>r.amountRaw),c.archiveExpected.amounts);}
     else assert.equal(replay.tree.count,0n,'Nonempty native archive needs independent producer expectations');
-    if(ordered.length>1)assert.throws(()=>new OwedArchiveReplay(request.sale,request.slot,readState).step(ordered[1].evidence),'a replay starts at the first transaction');
+    if(ordered.length>1)await assert.rejects(()=>new OwedArchiveReplay(request.sale,request.slot,readState).step(ordered[1].evidence),'a replay starts at the first transaction');
     const abort=new AbortController();abort.abort();
     let response:unknown=null;
     if(mode!=='--reconstruct-only'){

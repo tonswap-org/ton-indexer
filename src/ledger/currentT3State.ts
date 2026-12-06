@@ -1,3 +1,4 @@
+import { replayCell } from '../data/replayCell';
 import { beginCell, Cell, Dictionary, contractAddress, type Slice } from '@ton/core';
 import { validJettonWalletProfile, type JettonWalletBudget } from '../config/runtimeManifest';
 const ordinary = (cell: Cell) => { if (cell.isExotic)
@@ -27,7 +28,7 @@ const slotValue = readOnly<CurrentT3Slot>(s => {
     return v;
 });
 export function readCurrentT3Hub(data: string | Cell) {
-    const cell = typeof data === 'string' ? Cell.fromBase64(data) : data, s = ordinary(cell);
+    const cell = typeof data === 'string' ? replayCell(data) : data, s = ordinary(cell);
     const configCell = s.loadRef(), ledgerCell = s.loadRef(), economyCell = s.loadRef(), treesCell = s.loadRef();
     s.endParse();
     const c = ordinary(configCell), governance = c.loadAddress().toRawString(), proofCodeHash = hash(c.loadUintBig(256)), amp = c.loadUint(16), rentBits = c.loadUint(32), rentCells = c.loadUint(32), walletCode = c.loadRef(), metadata = c.loadRef();
@@ -55,7 +56,7 @@ export function readCurrentT3Hub(data: string | Cell) {
     return { dataHash: cell.hash().toString('hex'), configHash: configCell.hash().toString('hex'), immutableConfigHash, activity: activity?.toRawString() ?? null, governance, proofCodeHash, amp, rentBits, rentCells, walletCode, walletCodeHash: walletCode.hash().toString('hex'), policies, slots, owed, backing, pending, supply, feeBps, admitted, frozen, withdrawalsOnly, clears, trees };
 }
 export function readCurrentT3Wallet(data: string | Cell) {
-    const cell = typeof data === 'string' ? Cell.fromBase64(data) : data, s = ordinary(cell), c = ordinary(s.loadRef());
+    const cell = typeof data === 'string' ? replayCell(data) : data, s = ordinary(cell), c = ordinary(s.loadRef());
     const owner = c.loadAddress().toRawString(), master = c.loadAddress().toRawString(), proofCodeHash = hash(c.loadUintBig(256));
     c.endParse();
     const balance = s.loadCoins(), nextId = s.loadUintBig(65), root = s.loadUintBig(256), j = ordinary(s.loadRef()), failureCount = j.loadUintBig(64), failureRoot = j.loadUintBig(256), failureFrontier = j.loadDict(Dictionary.Keys.Uint(8), Dictionary.Values.BigUint(256));

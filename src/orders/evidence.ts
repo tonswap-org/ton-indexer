@@ -1,3 +1,4 @@
+import { originalBocCells } from '../data/shardBoc';
 import { Address, Cell, Dictionary, loadAccount, loadShardAccount, loadTransaction } from '@ton/core';
 import { LRUCache } from 'lru-cache';
 import { decodeOriginalTransaction } from '../data/transactionEvidence';
@@ -17,7 +18,7 @@ export function orderCell(boc: string): Cell {
   if (cached) return cached;
   const bytes = Buffer.from(boc, 'base64');
   requireOrder(bytes.toString('base64') === boc, 'noncanonical BOC');
-  const cells = Cell.fromBoc(bytes);
+  const cells = originalBocCells(bytes);
   requireOrder(cells.length === 1 && !cells[0].isExotic, 'ordinary single-root BOC required');
   if (boc.length <= 1024 * 1024) parsedOrderCells.set(boc, cells[0]);
   return cells[0];

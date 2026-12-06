@@ -5,7 +5,7 @@ import { assertFreshHeadTime } from '../data/freshHead';
 import { createJettonWalletReader } from '../data/jettonWallet';
 import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { canonicalLedgerHash } from '../ledger/normalize';
-import { replayBytes } from '../ledger/currentT3Receipts';
+import { ReplayPage, ReplayNodes, readReplayJson, replayJson, replayId, type ReplayMetadata } from './replayPage';
 import type { ProjectionInput } from '../ledger/project';
 import { createPhysicalEvidenceReader, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
 import { accountReplays, type AccountReplay } from './accountReplayIndex';
@@ -48,29 +48,30 @@ export const owedArchiveLeaf = (holder: string, slot: number, id: bigint, owner:
   hash(beginCell().storeUint(1, 8).storeAddress(Address.parse(holder)).storeUint(slot, 8).storeUint(id, 64).storeAddress(Address.parse(owner)).storeUint(amount, 120).endCell());
 const consumedLeaf = (holder: string, slot: number, id: bigint) => hash(beginCell().storeUint(2, 8).storeAddress(Address.parse(holder)).storeUint(slot, 8).storeUint(id, 64).endCell());
 
+const emptyArchiveHashes = [hash(beginCell().storeUint(0, 8).endCell())];
+for (let level = 0; level < 64; level++) emptyArchiveHashes.push(pair(emptyArchiveHashes[level], emptyArchiveHashes[level]));
+
 /** Owed archives use inline domain1/2 leaves and domain3 pairs. T3 receipt
  * trees have different leaf encoding and cannot supply these witnesses. */
 export class CurrentOwedArchiveTree {
-  private levels = Array.from({ length: 65 }, () => new Map<bigint, bigint>());
-  private zero = [hash(beginCell().storeUint(0, 8).endCell())];
-  /** Stored nodes, leaves included. */
-  get nodes() { return this.levels.reduce((n, level) => n + level.size, 0); }
+  readonly storage: ReplayNodes;
   readonly frontier = new Map<number, bigint>();
   count = 0n; total = 0n;
-  constructor(readonly holder: string, readonly slot: number) { for (let i = 0; i < 64; i++) this.zero.push(pair(this.zero[i], this.zero[i])); }
-  get root() { return this.levels[64].get(0n) ?? this.zero[64]; }
+  constructor(readonly holder: string, readonly slot: number, page = new ReplayPage()) { this.storage = new ReplayNodes(page, 'tree'); }
+  private get(level: number, id: bigint) { const value = this.storage.get(level, id); return value ? BigInt('0x' + value.toString('hex')) : emptyArchiveHashes[level]; }
+  get root() { return this.get(64, 0n); }
   private set(id: bigint, leaf: bigint) {
-    this.levels[0].set(id, leaf);
+    this.storage.set(0, id, Buffer.from(hex(leaf), 'hex'));
     for (let level = 0; level < 64; level++) {
       id >>= 1n;
-      this.levels[level + 1].set(id, pair(this.levels[level].get(id << 1n) ?? this.zero[level], this.levels[level].get((id << 1n) | 1n) ?? this.zero[level]));
+      this.storage.set(level + 1, id, Buffer.from(hex(pair(this.get(level, id << 1n), this.get(level, (id << 1n) | 1n))), 'hex'));
     }
   }
   append(id: bigint, owner: string, amount: bigint) {
     check(id === this.count && this.count < 1n << 64n && amount > 0n && this.total + amount < 1n << 120n);
     const leaf = owedArchiveLeaf(this.holder, this.slot, id, owner, amount); let cursor = id, node = leaf, stored = false;
     for (let level = 0; level < 64; level++, cursor >>= 1n) {
-      if (!(cursor & 1n)) { if (!stored) { if (!cursor) this.frontier.clear(); this.frontier.set(level, node); stored = true; } node = pair(node, this.zero[level]); }
+      if (!(cursor & 1n)) { if (!stored) { if (!cursor) this.frontier.clear(); this.frontier.set(level, node); stored = true; } node = pair(node, emptyArchiveHashes[level]); }
       else { const prefix = this.frontier.get(level); check(prefix !== undefined); node = pair(prefix, node); }
     }
     // A count that becomes a power of two keeps only the merged subtree (owed_archive.tolk append).
@@ -92,7 +93,7 @@ export class CurrentOwedArchiveTree {
   }
   proof(id: bigint) {
     check(id >= 0n && id < this.count); const siblings: bigint[] = [];
-    for (let level = 0; level < 64; level++, id >>= 1n) siblings.push(this.levels[level].get(id ^ 1n) ?? this.zero[level]);
+    for (let level = 0; level < 64; level++, id >>= 1n) siblings.push(this.get(level, id ^ 1n));
     let proof: Cell | null = null; for (let level = 63; level >= 0; level--) proof = beginCell().storeUint(siblings[level], 256).storeMaybeRef(proof).endCell(); return proof!;
   }
 }
@@ -138,7 +139,7 @@ async function cooperate(index: number, signal?: AbortSignal) {
   if (index % 16 === 0) await new Promise<void>(resolve => setImmediate(resolve));
   signal?.throwIfAborted();
 }
-type ArchivedCredit = { owner: string; amount: bigint; lt: string; hash: string };
+
 
 /** One holder slot's owed archive replayed forward from the holder's first transaction, kept between requests,
  * so a request replays only the holder's transactions since the previous one. Every step checks the archive in the
@@ -149,17 +150,28 @@ export class OwedArchiveReplay implements AccountReplay {
   private lastTx: { lt: string; hash: string } | null = null;
   private previousSeqno = 0;
   private steps = 0;
-  readonly tree: CurrentOwedArchiveTree;
+  tree: CurrentOwedArchiveTree;
   private readonly empty: ArchiveState;
-  private readonly credits = new Map<bigint, ArchivedCredit>();
-  private readonly owners = new Map<string, Set<bigint>>();
+  private page = new ReplayPage();
+  async open(page: ReplayPage, checkpoint?: Buffer) {
+    this.page = page; this.tree = new CurrentOwedArchiveTree(this.holder, this.slot, page);
+    await page.load([this.tree.storage.rootKey()]);
+    if (checkpoint) {
+      const meta = readReplayJson<ReplayMetadata & { count: string; total: string; frontier: [number, string][] }>(checkpoint);
+      this.lastTx = meta.lastTx; this.previousSeqno = meta.previousSeqno; this.steps = meta.steps;
+      this.tree.count = BigInt(meta.count); this.tree.total = BigInt(meta.total);
+      for (const [level, value] of meta.frontier) this.tree.frontier.set(level, BigInt(value));
+    }
+  }
+  checkpoint() { return replayJson({ lastTx: this.lastTx, previousSeqno: this.previousSeqno, steps: this.steps,
+    count: String(this.tree.count), total: String(this.tree.total), frontier: [...this.tree.frontier].map(([i, v]) => [i, String(v)]) }); }
+  private key(owner: string, id: bigint) { return 'live/' + owner + '/' + replayId(id); }
   constructor(readonly holder: string, readonly slot: number, private readonly readState: ArchiveStateReader) {
     this.tree = new CurrentOwedArchiveTree(holder, slot);
     this.empty = { count: 0n, root: this.tree.root, total: 0n, frontier: new Map() };
   }
   get last() { return this.lastTx; }
   get transactions() { return this.steps; }
-  get bytes() { return replayBytes(this.tree.nodes, this.credits.size); }
   async extend(transactions: readonly RawTransaction[], stateAt: ProjectionInput['stateAt'], headSeqno: number, signal?: AbortSignal) {
     for (const raw of transactions) {
       await cooperate(this.steps, signal);
@@ -167,13 +179,13 @@ export class OwedArchiveReplay implements AccountReplay {
       const after = await stateAt(this.holder, raw.lt, raw.hash), before = await stateAt(this.holder, raw.prevTransactionLt!, raw.prevTransactionHash, raw);
       if (!after?.state.shardAccountBoc || !before?.state.shardAccountBoc || !Number.isSafeInteger(after.seqno) || after.seqno < this.previousSeqno || after.seqno > headSeqno)
         throw Error('original_state_boundary_unavailable');
-      const checked = this.step({ account: this.holder, transactionBoc: raw.rawBoc, beforeShardAccountBoc: before.state.shardAccountBoc, afterShardAccountBoc: after.state.shardAccountBoc });
+      const checked = await this.step({ account: this.holder, transactionBoc: raw.rawBoc, beforeShardAccountBoc: before.state.shardAccountBoc, afterShardAccountBoc: after.state.shardAccountBoc });
       if (checked.tx.lt.toString() !== raw.lt || checked.hash !== hexHash(raw.hash)) throw Error('transaction_evidence_mismatch');
       this.previousSeqno = after.seqno;
     }
   }
   /** Applies one original transaction of the holder; it must follow the last one applied. */
-  step(evidence: OrderTransactionEvidence) {
+  async step(evidence: OrderTransactionEvidence) {
     const t = verifyOrderTransaction(evidence), previous = this.lastTx;
     check(evidence.account === this.holder && (previous ? t.tx.prevTransactionLt.toString() === previous.lt && hex(t.tx.prevTransactionHash) === previous.hash
       : t.tx.prevTransactionLt === 0n && t.tx.prevTransactionHash === 0n));
@@ -183,17 +195,17 @@ export class OwedArchiveReplay implements AccountReplay {
       if (incoming?.info.type === 'internal' && !incoming.info.bounced && incoming.body.bits.length >= 32 && slice(incoming.body).preloadUint(32) === 0x434c4d41) {
         const body = slice(incoming.body); body.loadUint(32); body.loadUintBig(64); const slot = body.loadUint(8), id = body.loadUintBig(64), owner = body.loadAddress().toRawString(), amount = body.loadCoins(), proof = body.loadRef(); body.endParse();
         if (slot === this.slot) {
-          const credit = this.credits.get(id); check(credit && credit.owner === owner && credit.amount === amount);
-          this.tree.consume(id, owner, amount, proof); this.credits.delete(id);
-          const owned = this.owners.get(owner)!; owned.delete(id); if (!owned.size) this.owners.delete(owner);
+          const key = this.key(owner, id); await this.page.load([key, ...this.tree.storage.path(id)]);
+          const credit = this.page.get(key); check(credit && readReplayJson<{ amount: string }>(credit).amount === String(amount));
+          this.tree.consume(id, owner, amount, proof); this.page.put(key, null);
         }
       }
       for (const raw of t.outgoing.values()) {
         const m = loadMessage(slice(raw)); if (m.info.type !== 'external-out' || m.body.bits.length < 32 || slice(m.body).preloadUint(32) !== 0x4a415243) continue;
         const body = slice(m.body); body.loadUint(32); const slot = body.loadUint(8), id = body.loadUintBig(64), owner = body.loadAddress(), amount = body.loadCoins(); body.endParse();
         if (slot !== this.slot) continue; check(m.info.src.toRawString() === this.holder && owner.workChain === 0);
-        this.tree.append(id, owner.toRawString(), amount); this.credits.set(id, { owner: owner.toRawString(), amount, lt: String(t.tx.lt), hash: t.hash });
-        this.owners.set(owner.toRawString(), (this.owners.get(owner.toRawString()) ?? new Set()).add(id));
+        await this.page.load(this.tree.storage.path(id)); this.tree.append(id, owner.toRawString(), amount);
+        this.page.put(this.key(owner.toRawString(), id), replayJson({ amount: String(amount), lt: String(t.tx.lt), hash: t.hash }));
       }
     }
     sameArchive(this.readState(t.after, this.empty, false), this.tree);
@@ -206,8 +218,14 @@ export class OwedArchiveReplay implements AccountReplay {
     sameArchive(this.readState(current, this.empty, false), this.tree);
   }
   /** The owner's unconsumed credits, oldest first, each with its witness against the replayed root. */
-  owned(owner: string) {
-    return [...this.owners.get(owner) ?? []].sort((a, b) => a < b ? -1 : 1).map(id => ({ id, ...this.credits.get(id)!, proof: this.tree.proof(id) }));
+  async owned(owner: string, limit?: number) {
+    const rows = await this.page.scan('live/' + owner + '/', limit), result = [];
+    for (const row of rows) {
+      const id = BigInt('0x' + row.key.split('/').at(-1)), credit = readReplayJson<{ amount: string; lt: string; hash: string }>(row.value);
+      await this.page.load(this.tree.storage.path(id));
+      result.push({ id, owner, ...credit, amount: BigInt(credit.amount), proof: this.tree.proof(id) });
+    }
+    return result;
   }
 }
 
@@ -218,13 +236,12 @@ export class OwedArchiveReplay implements AccountReplay {
 export async function currentOwedArchive(input: { store: PhysicalEvidenceStore; reader: ReturnType<typeof createPhysicalEvidenceReader>; scope: string;
   holder: string; slot: number; owner: string; current: AccountStateResponse; seqno: number; readState: ArchiveStateReader; signal?: AbortSignal }) {
   const shard = orderShard(input.current.shardAccountBoc!, input.holder).shard;
-  let settled: { count: bigint; root: bigint; total: bigint; credits: ReturnType<OwedArchiveReplay['owned']> } | undefined;
   const indexed = await accountReplays(input.store).at(`owed-archive|${input.scope}`, input.holder, () => new OwedArchiveReplay(input.holder, input.slot, input.readState),
-    input.reader, { seqno: input.seqno, state: input.current }, replay => {
-      replay.settle(shard); settled = { count: replay.tree.count, root: replay.tree.root, total: replay.tree.total, credits: replay.owned(input.owner) };
+    input.reader, { seqno: input.seqno, state: input.current }, async replay => {
+      replay.settle(shard); return { count: replay.tree.count, root: replay.tree.root, total: replay.tree.total, credits: await replay.owned(input.owner, OWED_ARCHIVE_LIMITS.records + 1) };
     }, input.signal);
-  if (!indexed.replay || !settled) return { gaps: indexed.gaps ?? [{ code: 'replay_history_unavailable', account: input.holder }] };
-  const { count, root, total, credits } = settled as NonNullable<typeof settled>, records = [];
+  if (!indexed.replay) return { gaps: indexed.gaps };
+  const { count, root, total, credits } = indexed.replay, records = [];
   if (credits.length <= OWED_ARCHIVE_LIMITS.records) for (const credit of credits) {
     input.signal?.throwIfAborted();
     const appendTransaction = (await input.reader.exact(input.holder, credit.lt, credit.hash)).evidence;

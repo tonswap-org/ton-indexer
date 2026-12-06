@@ -102,7 +102,7 @@ async function main() {
   const orderStore = new PostgresOrderStore(pool, release);
   const rows = await orderStore.evidenceChain(wallet, newest.tx.lt.toString(), 3);
   assert.deepEqual(rows.map(r => r.lt), [verifyOrderTransaction(chain.at(-1)!).tx.lt.toString(), verifyOrderTransaction(chain.at(-3)!).tx.lt.toString()]);
-  assert.match(queries[0].text, /lt<=\$3 ORDER BY lt DESC, hash DESC LIMIT \$4/);
+  assert.match(queries[0].text, /lt<=\$3 ORDER BY e\.lt DESC, e\.hash DESC LIMIT \$4/);
   assert.deepEqual(queries[0].values, ['a'.repeat(64), wallet, newest.tx.lt.toString(), 3]);
   for (const bad of [['0', 3], ['01', 3], ['1', 0], ['1', 65]] as const) await assert.rejects(orderStore.evidenceChain(wallet, bad[0], bad[1]), /Invalid evidence chain request/);
   console.log('Parsed-cell and verification reuse, range read-ahead page identity, stop, missing-row gap and range-read identity checks passed.');

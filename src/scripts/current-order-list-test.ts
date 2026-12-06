@@ -10,10 +10,12 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import type { ChainSource } from '../data/dataSource';
-import { orderHash, type OrderRelease } from '../orders/discovery';
+import { orderHash, type OrderCreation, type OrderRelease } from '../orders/discovery';
 import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { decodeOrderState } from '../orders/state';
-import { collectCurrentOrders } from '../runtime/orderChain';
+import { collectCurrentOrders, OrderFactoryReplay } from '../runtime/orderChain';
+import { ReplayPage, replayId, replayJson } from '../runtime/replayPage';
+import { MemoryReplayStore } from '../runtime/replayStore';
 import { createAccountReplayIndex, shareAccountReplays } from '../runtime/accountReplayIndex';
 import { syntheticBlockChain } from './support/syntheticBlockChain';
 
@@ -43,7 +45,43 @@ function children(rows: OrderTransactionEvidence[], factory: string, codeHash: s
 }
 const sorted = (values: Iterable<string>) => [...values].sort();
 
+/** Synthetic storage cardinality. Native rows below independently qualify the
+ * producer and child decoder. More duplicates than a store page can return
+ * must still take two single-row seeks for an open child. */
+async function duplicateCreationPages() {
+  const db = new MemoryReplayStore(), address = '0:' + '3'.repeat(64), owner = '0:' + '4'.repeat(64);
+  const a = 'a'.repeat(64), b = 'b'.repeat(64), position = replayId(1);
+  const pending = { address, owner, nonce: '8', mixedIdentity: false, position, after: replayId(0), last: replayId(5000) };
+  const all = new Map([['pending/' + position, replayJson(pending)], ['child/' + address, Buffer.from(position)]]);
+  for (let i = 1; i <= 5010; i++) {
+    const termsHash = i === 1 || i === 4999 ? a : b;
+    const creation: OrderCreation = { address, owner, nonce: '8', factoryLt: String(i), factoryHash: a, messageHash: b,
+      seqno: i, termsHash, termsBoc: 'synthetic' };
+    const id = replayId(i);
+    all.set('creation/' + address + '/' + id, replayJson(creation));
+    all.set('terms/' + address + '/' + termsHash + '/' + id, Buffer.alloc(0));
+  }
+  await db.transaction('orders', address, 'test', tx => tx.write(all));
+  await db.transaction('orders', address, 'test', async tx => {
+    const sizes: number[] = [], page = new ReplayPage({ ...tx, scan: (prefix, after, limit) => {
+      sizes.push(limit); return tx.scan(prefix, after, limit);
+    } });
+    const match = async (child: typeof pending, terms: string) => (await OrderFactoryReplay.candidates(page, child, terms)).map(c => c.factoryLt);
+    assert.deepEqual(await match(pending, b), ['1', '2']);
+    await OrderFactoryReplay.forget(page, pending, replayId(2500)); await page.flush();
+    const remaining = JSON.parse(page.get('pending/' + position)!.toString());
+    assert.equal(remaining.position, position);
+    assert.deepEqual(await match(remaining, a), ['2501', '4999']);
+    assert.deepEqual(sizes, [1, 1, 1, 1]);
+    assert.deepEqual((await OrderFactoryReplay.creations(page, pending, replayId(4997), 32)).map(c => c.factoryLt), ['4998', '4999', '5000']);
+    await OrderFactoryReplay.forget(page, remaining, replayId(5000)); await page.flush();
+    assert.equal(page.get('pending/' + position), null);
+    assert.deepEqual(await match(pending, b), ['1', '2'], 'a selected immutable range survives retirement and later appends');
+  });
+}
+
 async function main() {
+  await duplicateCreationPages();
   let collections = 0, opened = 0, checked = 0;
   // The cases grow one factory's history: the last one holds every earlier case's order (original, delayed, repaired,
   // rejected and recovered creations), each a head at every one of its rows.

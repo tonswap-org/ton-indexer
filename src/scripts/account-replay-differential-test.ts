@@ -1,0 +1,141 @@
+/** Compare the complete serialized collector results to the actual 01e900b
+ * modules. Pass a local git archive of that revision (only src is needed).
+ * The same recorded originals and frozen head are supplied independently. */
+import assert from 'node:assert/strict';
+import { join, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { brotliDecompressSync, gunzipSync } from 'node:zlib';
+import { createHash } from 'node:crypto';
+import { t3OperationFixture } from './current-t3-operation-evidence-test';
+import { currentT3BasketFixture } from './support/currentT3BasketFixture';
+import { t3BasketCaptureAdapter } from './current-t3-basket-evidence-test';
+import { currentDlmmRecoveryOriginals } from './support/currentDlmmFixture';
+import { poolCaptureAdapter } from './current-pool-operation-evidence-test';
+import { optionsCaptureAdapter } from './current-options-operation-evidence-test';
+import { currentLaunchpadCaptures } from './support/currentLaunchpadCaptures';
+import { launchpadCaptureAdapter } from './current-launchpad-native-evidence-test';
+import { perpsOriginalAdapter, perpsNativeManifest } from './current-perps-native-evidence-test';
+import { currentOwedFixture } from './support/currentOwedFixture';
+import { currentOwedNativeAdapter } from './support/currentOwedNativeAdapter';
+import { syntheticBlockChain } from './support/syntheticBlockChain';
+import { orderHash } from '../orders/discovery';
+import { verifyOrderTransaction } from '../orders/evidence';
+
+type Runtime = (name: string) => Record<string, (...args: any[]) => any>;
+const runtime = (src: string): Runtime => name => require(join(src, 'runtime', name));
+const fixture = (file: string) => readFileSync(join(__dirname, 'fixtures', file));
+const zipped = (file: string) => JSON.parse(gunzipSync(fixture(file)).toString());
+function expandOriginal(x: any, strings: string[]): any {
+  if (!x || typeof x !== 'object') return x;
+  if (Array.isArray(x)) return x.map(value => expandOriginal(value, strings));
+  return Object.hasOwn(x, 'originalString') ? strings[x.originalString] : Object.fromEntries(Object.entries(x).map(([key, value]) => [key, expandOriginal(value, strings)]));
+}
+const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+const reference = runtime(resolve(process.argv[2] ?? '.local/replay/base', 'src')), current = runtime(resolve(__dirname, '..'));
+let checks = 0;
+async function compare(name: string, collect: (r: Runtime) => Promise<unknown>, refusal = false) {
+  const capture = async (r: Runtime) => {
+    try { return JSON.stringify(await collect(r)); }
+    catch (error) {
+      if (!refusal || !(error instanceof Error)) throw error;
+      // Adapter/fixture programming errors can never qualify as matching route refusals.
+      const status = (error as { status?: number }).status;
+      if (status === undefined && !/^Index \d+ > \d+ is out of bounds$/.test(error.message)) throw error;
+      console.log(name, 'refusal', status ?? error.name, error.message);
+      return JSON.stringify({ error: error.message, status: (error as { status?: number }).status });
+    }
+  };
+  const old = await capture(reference), next = await capture(current);
+  assert.equal(digest(next), digest(old), name + ' full response bytes');
+  assert(Buffer.from(old).equals(Buffer.from(next)), name);
+  checks++; console.log(name, Buffer.byteLength(old), digest(old));
+}
+async function main() {
+  const filter = process.argv[3] ?? 'all', enabled = (group: string) => filter === 'all' || filter === group;
+  if (enabled('hub')) {
+    for (const kind of ['mint', 'redeem'] as const) await compare('hub ' + kind, async r => {
+      const f = t3OperationFixture(); Date.now = () => f.unixTime * 1000;
+      return r('t3OperationEvidence').collectT3OperationEvidence(f.manifest, f.source, f.store, f.makeRequest(kind));
+    });
+    for (const { file, capture: c } of currentT3BasketFixture().cases()) await compare(file, async r => {
+      const a = t3BasketCaptureAdapter(c); Date.now = () => c.unixTime * 1000;
+      const p = r('t3OperationRequest').readT3OperationRequest(c.request, c.manifest);
+      return r('t3OperationEvidence').collectT3OperationEvidence(c.manifest, a.source, a.store, p);
+    });
+  }
+  if (enabled('wallets')) {
+    for (const c of currentDlmmRecoveryOriginals().filter(c => c.file.includes('default'))) await compare('pool ' + c.file, async r => {
+      const a = poolCaptureAdapter(c); Date.now = () => c.unixTime * 1000;
+      const m = r('poolWalletClaimEvidence'); return m.collectPoolWalletClaimEvidence(a.manifest, a.source, a.store, m.readPoolWalletClaimRequest(c.request, a.manifest));
+    });
+    for (const file of ['retry-before-mark-default', 'retry-marked-default', 'retry-default']) await compare('options ' + file, async r => {
+      const c = JSON.parse(brotliDecompressSync(fixture('current-options-native/' + file + '.json.br')).toString());
+      const a = optionsCaptureAdapter(c); Date.now = () => c.unixTime * 1000;
+      const m = r('optionsWalletClaimEvidence'); return m.collectOptionsWalletClaimEvidence(a.manifest, a.source, a.store, m.readOptionsWalletClaimRequest(c.request, a.manifest));
+    });
+    // Retained browser transport input includes the current explicit launch-pool
+    // binding. Authenticate the uncompressed original before using its adapter.
+    const bytes = brotliDecompressSync(readFileSync(resolve(__dirname, '../../../tonswap_web/e2e/fixtures/perps-native-transport/close-default.json.br')));
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), '6bef67b5dd797e99c6fa409e1f8e697bf66d826d346f2a486f1bc94c0b7c0a30');
+    const c = JSON.parse(bytes.toString());
+    await compare('perps close', async r => {
+      const a = perpsOriginalAdapter(c), manifest = perpsNativeManifest(c); Date.now = () => a.head.utime * 1000;
+      return r('perpsWalletClaimEvidence').collectPerpsWalletClaimEvidence(manifest, a.source, a.store, r('perpsOperationEvidence').readPerpsOperationRequest(c.request, manifest));
+    }, true);
+  }
+  if (enabled('launchpad')) {
+    const { capture: c, requests } = currentLaunchpadCaptures().next().value!;
+    const request = requests.find((p: any) => p.kind === 'finalize') ?? requests[0];
+    for (const kind of ['holder', 'wallet', 'archive']) await compare('launchpad ' + kind, async r => {
+      const a = launchpadCaptureAdapter(c, request); Date.now = () => a.head.utime * 1000;
+      if (kind === 'wallet') {
+        const m = r('launchpadWalletClaimEvidence'); return m.collectLaunchpadWalletClaimEvidence(a.manifest, a.source, a.store, m.readLaunchpadWalletClaimRequest(request, a.manifest));
+      }
+      if (kind === 'holder') {
+        const m = r('launchpadHolderRecoveryEvidence'); return m.collectLaunchpadHolderRecoveryEvidence(a.manifest, a.source, a.store, m.readLaunchpadHolderRecoveryRequest(request, a.manifest));
+      }
+      const { network, releaseId, manifestHash, owner, factory, sale, creator, nonce, model } = request;
+      const m = r('launchpadOwedArchiveEvidence');
+      const p = m.readLaunchpadOwedArchiveRequest({ network, releaseId, manifestHash, owner, factory, sale, creator, nonce, model, target: sale, slot: 0 }, a.manifest);
+      return m.collectLaunchpadOwedArchiveEvidence(a.manifest, a.source, a.store, p);
+    }, true);
+    // The retained holder-specific capture currently stops in the enclosing
+    // product decoder. Compare the original refusal as well as a working replay.
+    const dir = 'current-launchpad-holder-native/capture/captures/lost-bounce-default/';
+    await compare('native lost-bounce holder response', async r => {
+      const c = zipped(dir + '0-default-complete.json.gz'), { request } = zipped(dir + 'original.json.gz');
+      const a = launchpadCaptureAdapter(c, request); Date.now = () => c.unixTime * 1000;
+      const m = r('launchpadHolderRecoveryEvidence'); return m.collectLaunchpadHolderRecoveryEvidence(a.manifest, a.source, a.store, m.readLaunchpadHolderRecoveryRequest(request, a.manifest));
+    }, true);
+  }
+  if (enabled('owed')) {
+    for (const { file, capture: c } of currentOwedFixture().cases()) {
+      if (!['archive-refused-default.json', 'protected-marked-default.json'].includes(file)) continue;
+      for (const kind of ['discovery', 'wallet']) await compare('owed ' + kind + ' ' + file, async r => {
+        const a = currentOwedNativeAdapter(c), p = c.plan; Date.now = () => a.head.utime * 1000;
+        if (kind === 'discovery') return r('owedEvidence').collectOwedEvidence(a.manifest, a.source, a.store, p.scope);
+        const m = r('owedWalletClaimEvidence'), req = m.readOwedWalletClaimRequest({ ...p.scope, kind: p.kind, queryId: p.queryId,
+          amountRaw: p.amountRaw, bodyBoc: p.bodyBoc, bodyHash: p.bodyHash, valueNano: p.valueNano, dispatch: c.dispatch }, a.manifest);
+        return m.collectOwedWalletClaimEvidence(a.manifest, a.source, a.store, req);
+      }, true);
+    }
+  }
+  if (enabled('orders')) {
+    const pooled = zipped('current-order-expired-native/originals.json.gz');
+    const c = expandOriginal(pooled.cases.at(-1).original, pooled.strings), release = { releaseId: c.manifest.releaseId, manifestHash: orderHash(c.manifest), network: 'ton:localnet',
+      factory: c.original.factory, factoryCodeHash: c.manifest.contracts.SpotOrderFactory.codeHash, orderCodeHash: c.manifest.templates.SpotOrder };
+    const rows = c.completeTransactions.map((row: any) => ({ row, t: verifyOrderTransaction(row) })).sort((a: any, b: any) => a.t.tx.lt < b.t.tx.lt ? -1 : 1);
+    const scripts = [reference, current].map(r => ({ r, index: r('accountReplayIndex').createAccountReplayIndex() }));
+    for (const [i, { row }] of rows.entries()) {
+      if (![release.factory, c.original.order].includes(row.account)) continue;
+      await compare('orders cut ' + i, async r => {
+        const a = syntheticBlockChain({ rows: rows.slice(0, i + 1).map((e: any) => e.row), account: async () => null, getter: async () => { throw Error('unexpected getter'); } });
+        r('accountReplayIndex').shareAccountReplays(a.store, scripts.find(s => s.r === r)!.index);
+        return r('orderChain').collectCurrentOrders(a.source, release, a.store, { now: () => a.head.utime * 1000 });
+      });
+    }
+  }
+  assert(checks > 0); console.log(checks, 'full collector comparisons passed');
+}
+const saved = Date.now;
+main().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => { Date.now = saved; });

@@ -6,12 +6,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { beginCell, type Cell } from '@ton/core';
 import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { t3PathRoot } from '../ledger/currentT3Wire';
 import { createAccountReplayIndex, shareAccountReplays, accountReplays } from '../runtime/accountReplayIndex';
+import { MemoryReplayStore } from '../runtime/replayStore';
 import { createPhysicalEvidenceReader } from '../runtime/physicalEvidence';
 import { HolderReceiptReplay, readHolderReceipt, readHolderRecoveryState } from '../runtime/launchpadHolderRecoveryEvidence';
 import { syntheticBlockChain } from './support/syntheticBlockChain';
@@ -47,6 +48,8 @@ async function main() {
     const code = last.account!.storage.state.type === 'active' ? last.account!.storage.state.state.code!.hash().toString('hex') : '';
     assert(holderRows[0].t.tx.prevTransactionLt === 0n, `${name}: the holder's history starts at its first transaction`);
     const replayKey = `holder-receipts|${holder}|${code}|${factory}`, make = () => new HolderReceiptReplay(holder, code, factory), shared = createAccountReplayIndex();
+    const reference = process.argv[2] && require(resolve(process.argv[2], 'src/runtime/launchpadHolderRecoveryEvidence'));
+    const referenceReplay = reference && new reference.HolderReceiptReplay(holder, code, factory);
     let seenHolderRows = 0, sawRecord = false, sawClaimed = false;
     for (let k = 1; k <= rows.length; k++) {
       if (rows[k - 1].evidence.account !== holder) continue;
@@ -54,9 +57,16 @@ async function main() {
       shareAccountReplays(chain.store, shared);
       const reader = createPhysicalEvidenceReader(chain.source, chain.store, chain.head, { newTransactions: 64 }), current = await reader.current(holder);
       const shard = orderShard(current.shardAccountBoc!, holder).shard;
-      let receipt: ReturnType<HolderReceiptReplay['receipt']> | undefined;
-      const indexed = await accountReplays(chain.store).at(replayKey, holder, make, reader, { seqno: chain.head.seqno, state: current }, replay => { replay.settle(shard); receipt = replay.receipt(key); });
+      let receipt: Awaited<ReturnType<HolderReceiptReplay['receipt']>> | undefined;
+      const indexed = await accountReplays(chain.store).at(replayKey, holder, make, reader, { seqno: chain.head.seqno, state: current }, async replay => { replay.settle(shard); receipt = await replay.receipt(key); });
       assert(indexed.replay && receipt, `${name} cut ${k}: ${JSON.stringify(indexed.gaps)}`);
+      if (referenceReplay) {
+        referenceReplay.step(rows[k - 1].evidence);
+        referenceReplay.settle(shard);
+        const expected = referenceReplay.receipt(key);
+        assert.equal(receipt.record?.toBoc().toString('hex'), expected.record?.toBoc().toString('hex'));
+        assert(receipt.proof.toBoc().equals(expected.proof.toBoc()), name + ' original witness bytes');
+      }
       const newRows = rows.slice(0, k).filter(row => row.evidence.account === holder).length - seenHolderRows; seenHolderRows += newRows;
       assert(chain.stats.archiveReads <= newRows, `${name} cut ${k}: ${chain.stats.archiveReads} archive reads for ${newRows} new holder rows`);
       // The record (or its absence) and its witness prove against the child's recovery root at this head.
@@ -82,8 +92,7 @@ async function main() {
       assert(!indexed.replay && indexed.gaps.length, `${name} ${fault}: no replay`); faults++;
     }
   }
-  // Kept replays are bounded: past the count the least recently used one is dropped and its next request starts over;
-  // one that alone holds more than the byte bound is dropped and its account answers replay_memory_limit from then on.
+  // Recreate the index for every call. The committed receipt and root survive process-local eviction.
   const replayAt = async (index: ReturnType<typeof createAccountReplayIndex>, h: typeof holders[number]) => {
     const chain = syntheticBlockChain({ rows: h.rows, warm: true, account: async () => null, getter: async () => { throw Error('no getter is read'); } });
     shareAccountReplays(chain.store, index);
@@ -92,16 +101,12 @@ async function main() {
     const indexed = await accountReplays(chain.store).at(`${h.replayKey}|${h.name}`, h.holder, h.make, reader, { seqno: chain.head.seqno, state: current }, replay => replay.settle(orderShard(current.shardAccountBoc!, h.holder).shard));
     return { indexed, reads: chain.stats.storeReads };
   };
-  const counted = createAccountReplayIndex({ replays: 2, bytes: 1 << 30 });
-  for (const h of holders) { const { indexed } = await replayAt(counted, h); assert(indexed.replay, `${h.name}: kept ${JSON.stringify(indexed.gaps)}`); }
-  assert.equal(counted.usage.replays, 2, 'two replays kept');
-  const kept = await replayAt(counted, holders.at(-1)!), restarted = await replayAt(counted, holders[0]);
-  assert(kept.indexed.replay && restarted.indexed.replay && restarted.reads > kept.reads, 'a kept replay reads no history again; a dropped one starts over');
-  const small = createAccountReplayIndex({ replays: 8, bytes: 1 });
-  const refused = await replayAt(small, holders[0]), again = await replayAt(small, holders[0]);
-  assert.deepEqual(refused.indexed.gaps, [{ code: 'replay_memory_limit', account: holders[0].holder }]);
-  assert.deepEqual(again.indexed.gaps, refused.indexed.gaps); assert.equal(again.reads, 0, 'an oversized replay is not started again');
-  assert.equal(small.usage.bytes, 0);
+  const durable = new MemoryReplayStore();
+  for (const h of holders) assert((await replayAt(createAccountReplayIndex(durable), h)).indexed.replay);
+  for (const h of holders) {
+    const again = await replayAt(createAccountReplayIndex(durable), h);
+    assert(again.indexed.replay); assert.equal(again.reads, 0, 'reopening a derived holder replay never re-reads history');
+  }
   console.log(`Holder receipt replay: ${claimed} native holders, ${heads} heads matched the child's recovery root with the operation's record or its absence; ${faults} substituted or misplaced holder rows refused.`);
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
