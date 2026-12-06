@@ -21,7 +21,10 @@ const rows = fixture.cases.flatMap(c => c.rows.filter((row: any) => row.after.co
 const sample = rows.find((row: any) => getState(row).props.proposals.size > 0 && !getState(row).props.proposals.values()[0].queued)!;
 assert(sample);
 const defaultParams = fixture.probe.rows.find((row: any) => row.params).params as string[][];
-const manifest = runtimeManifestFixture({ contracts: { ...runtimeManifestFixture().contracts, Governance: { address: sample.account, codeHash: fixture.codeHash } } });
+// The re-captured Governance is bound to its activity relay, which the v2 release declares as its FeeRouter.
+const boundRelay = getState(sample).activityRelay; assert(boundRelay);
+const manifest = runtimeManifestFixture({ contracts: { ...runtimeManifestFixture().contracts, Governance: { address: sample.account, codeHash: fixture.codeHash },
+  FeeRouter: { ...runtimeManifestFixture().contracts.FeeRouter!, address: boundRelay.toRawString() } } });
 let selected = sample, head = fixtureHead(100, sample.utime), reads = 0;
 let mutate: (state: AccountStateResponse) => AccountStateResponse = value => value;
 let badGetter = '', wrongHead = false, hang = false;
@@ -144,11 +147,22 @@ async function main() {
   badGetter = ''; wrongHead = true; await assert.rejects(read(last.account), unavailable); wrongHead = false;
   const badPin = runtimeManifestFixture({ contracts: { ...manifest.contracts, Governance: { address: sample.account, codeHash: 'f'.repeat(64) } } });
   await assert.rejects(createGovernanceSnapshotReader(badPin, source)(sample.account), unavailable);
+  const foreignRelay = runtimeManifestFixture({ contracts: { ...manifest.contracts, FeeRouter: runtimeManifestFixture().contracts.FeeRouter } });
+  await assert.rejects(createGovernanceSnapshotReader(foreignRelay, source)(sample.account), unavailable, 'A release whose FeeRouter is not the bound relay is refused');
   await assert.rejects(read(`0:${'a'.repeat(64)}`), unavailable);
   const empty = beginCell().endCell(), retired = beginCell().storeRef(empty).storeUint(0, 320).storeRef(empty).storeCoins(0).storeCoins(0).storeUint(2, 64).storeRef(empty).storeRef(empty).endCell();
   const originalState = Cell.fromBase64(last.after.dataBoc);
-  const withRelay = (tail: Cell) => new Cell({ bits: originalState.bits, refs: [
-    beginCell().storeSlice(originalState.refs[0].beginParse()).storeSlice(tail.beginParse()).endCell(), ...originalState.refs.slice(1),
+  // The captured state carries its relay (and its proposal wakeup); the layout checks rebuild the same state without
+  // either, then append each tail.
+  const assets = originalState.refs[0].beginParse(), capturedWake = readGovernanceStorage(originalState).props.nextWakeAt;
+  const proposalsCell = originalState.refs.at(-1)!, wakeLess = capturedWake === undefined ? proposalsCell
+    : new Cell({ bits: proposalsCell.bits.substring(0, proposalsCell.bits.length - 32), refs: proposalsCell.refs });
+  const relayLess = new Cell({ bits: originalState.bits, refs: [
+    beginCell().storeRef(assets.loadRef()).storeRef(assets.loadRef()).storeAddress(assets.loadMaybeAddress()).endCell(),
+    ...originalState.refs.slice(1, -1), wakeLess,
+  ] });
+  const withRelay = (tail: Cell) => new Cell({ bits: relayLess.bits, refs: [
+    beginCell().storeSlice(relayLess.refs[0].beginParse()).storeSlice(tail.beginParse()).endCell(), ...relayLess.refs.slice(1),
   ] });
   assert(manifest.contracts.FeeRouter);
   const relay = Address.parse(manifest.contracts.FeeRouter.address);
@@ -156,8 +170,11 @@ async function main() {
     beginCell().storeSlice(state.refs.at(-1)!.beginParse()).storeSlice(wake.beginParse()).endCell()]});
   const next = beginCell().storeUint(900,32).endCell();
   assert.equal(readGovernanceStorage(withWake(withRelay(beginCell().storeAddress(relay).endCell()),next)).props.nextWakeAt,900);
-  assert.throws(() => readGovernanceStorage(withWake(originalState,next)));
-  assert.equal(readGovernanceStorage(originalState).activityRelay, null);
+  assert.throws(() => readGovernanceStorage(withWake(relayLess,next)));
+  assert.equal(readGovernanceStorage(relayLess).activityRelay, null);
+  assert(readGovernanceStorage(originalState).activityRelay?.equals(relay));
+  const recaptured = withRelay(beginCell().storeAddress(relay).endCell());
+  assert((capturedWake === undefined ? recaptured : withWake(recaptured, beginCell().storeUint(capturedWake, 32).endCell())).equals(originalState));
   assert(readGovernanceStorage(withRelay(beginCell().storeAddress(relay).endCell())).activityRelay?.equals(relay));
   assert.throws(() => readGovernanceStorage(withRelay(beginCell().storeAddress(relay).storeBit(false).endCell())));
   assert.throws(() => readGovernanceStorage(withRelay(beginCell().storeAddress(new Address(-1, relay.hash)).endCell())));
