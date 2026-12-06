@@ -412,8 +412,15 @@ export function inspectNativeOptionEvidence(p: NativeOptionEvidenceRequest, b: N
         if (!admitted)
             return { status: 'pending' };
         const prev = vaultState(admitted, b, false), next = vaultState(admitted, b);
-        const intents = [...next.book.intents].filter(([id, i]) => !prev.book.intents.has(id) && intentMatches(i, p));
-        const selected = one(intents);
+        const opened = [...next.book.intents].filter(([id]) => !prev.book.intents.has(id));
+        if (!opened.length) {
+            // The vault refused the credit itself (for a buy, also at or after the series' buy cutoff): no intent,
+            // the same T3 sent straight back from its wallet.
+            check(next.book.nextIntentId === prev.book.nextIntentId && next.book.intentCount === prev.book.intentCount && next.book.totals.intent === prev.book.totals.intent, 'credit-time refund');
+            const amount = BigInt(p.amountRaw), cash = pay({ t: admitted, e: { kind: 3, queryId: BigInt(p.queryId), seriesId, tokenId: 0n, intentId: 0n, amount, party: address(p.owner) } }, p, b, txs, 'refunded');
+            return cash.status === 'pending' ? { ...effect(p, admitted, 'accepted', amount), stage: 'refund', ...('transferOrigins' in cash ? { transferOrigins: cash.transferOrigins } : {}) } : cash;
+        }
+        const selected = one(opened.filter(([, i]) => intentMatches(i, p)));
         if (!selected)
             return { status: 'pending' };
         const [intentId] = selected;
