@@ -6,11 +6,11 @@ type RequestIdentity = { network: string; releaseId: string; manifestHash: strin
 export type CurrentDirectSpotRequest = RequestIdentity & {
   kind: 'direct'; payRoot: string; receiveRoot: string; sourceWallet: string;
   valueNano: string; bodyBoc: string; bodyHash: string;
+  /** Exact source jetton-wallet first hop resolved from the original owner dispatch. */
+  dispatch: { lt: string; hash: string };
 };
 export type CurrentRouteSpotRequest = Omit<CurrentDirectSpotRequest, 'kind'> & {
   kind: 'route'; pool2: string; coordinator: string;
-  /** Exact source jetton-wallet first hop resolved from the original owner dispatch. */
-  dispatch: { lt: string; hash: string };
 };
 export type CurrentOrderCreateSpotRequest = RequestIdentity & {
   kind: 'order-create'; factory: string; order: string; nonce: string;
@@ -89,7 +89,7 @@ export function readSpotOperationRequest(value: unknown, manifest: RuntimeReleas
     requireRequest(x.kind === 'direct' || x.kind === 'route' || x.kind === 'order-create' || x.kind === 'order-settlement');
     const common = ['kind', 'network', 'releaseId', 'manifestHash', 'owner', 'pool'];
     const fields = x.kind === 'direct' || x.kind === 'route'
-      ? ['payRoot', 'receiveRoot', 'sourceWallet', 'valueNano', 'bodyBoc', 'bodyHash', ...(x.kind === 'route' ? ['pool2', 'coordinator', 'dispatch'] : [])]
+      ? ['payRoot', 'receiveRoot', 'sourceWallet', 'valueNano', 'bodyBoc', 'bodyHash', 'dispatch', ...(x.kind === 'route' ? ['pool2', 'coordinator'] : [])]
       : ['factory', 'order', 'nonce', 'inputRoot', 'termsBoc', 'termsHash', ...(x.kind === 'order-settlement' ? ['funding', 'creations'] : [])];
     requireRequest(Object.keys(x).sort().join() === [...common, ...fields].sort().join());
     if (x.network !== manifest.network.slice(4) || x.releaseId !== manifest.releaseId || x.manifestHash !== manifest.manifestHash)
@@ -104,6 +104,10 @@ export function readSpotOperationRequest(value: unknown, manifest: RuntimeReleas
     if (x.kind === 'direct' || x.kind === 'route') {
       const payRoot = address(x.payRoot), receiveRoot = address(x.receiveRoot);
       address(x.sourceWallet); uint(x.valueNano, 120, true);
+      requireRequest(x.dispatch && typeof x.dispatch === 'object' && !Array.isArray(x.dispatch));
+      const dispatch = x.dispatch as Record<string, unknown>;
+      requireRequest(Object.keys(dispatch).sort().join() === 'hash,lt'); uint(dispatch.lt, 64, true);
+      requireRequest(typeof dispatch.hash === 'string' && /^[0-9a-f]{64}$/.test(dispatch.hash));
       const market2 = x.kind === 'route' ? manifest.spotMarkets.find(item => item.pool === address(x.pool2)) : undefined;
       const routeToken = market2 && manifest.tokens.find(token => token.symbol === market2.symbol);
       if (x.kind === 'route') {
@@ -111,10 +115,6 @@ export function readSpotOperationRequest(value: unknown, manifest: RuntimeReleas
           && payRoot === paired.root && receiveRoot === routeToken.root && receiveRoot !== t3.root);
         if (address(x.coordinator) !== manifest.contracts.SwapCoordinator?.address) throw new SpotEvidenceError(409, 'release_mismatch');
         requireRequest(new Set([owner, pool, x.pool2, x.coordinator, t3.root, payRoot, receiveRoot]).size === 7);
-        requireRequest(x.dispatch && typeof x.dispatch === 'object' && !Array.isArray(x.dispatch));
-        const dispatch = x.dispatch as Record<string, unknown>;
-        requireRequest(Object.keys(dispatch).sort().join() === 'hash,lt'); uint(dispatch.lt, 64, true);
-        requireRequest(typeof dispatch.hash === 'string' && /^[0-9a-f]{64}$/.test(dispatch.hash));
       } else requireRequest((payRoot === t3.root && receiveRoot === paired.root) || (payRoot === paired.root && receiveRoot === t3.root));
       const payToken = payRoot === t3.root ? t3 : paired, receiveToken = routeToken ?? (receiveRoot === t3.root ? t3 : paired);
       const body = originalCell(x.bodyBoc, x.bodyHash), transfer = body.beginParse();

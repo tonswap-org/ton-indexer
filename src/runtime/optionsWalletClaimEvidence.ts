@@ -2,15 +2,15 @@ import { Address, beginCell } from '@ton/core';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainSource } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
-import { reconstructCurrentT3WalletClaims, type CurrentT3WalletClaim, type CurrentT3WalletClaimsResult } from '../ledger/currentT3Receipts';
+import { CurrentT3WalletReplay, type CurrentT3WalletClaim, type CurrentT3WalletClaimsResult } from '../ledger/currentT3Receipts';
 import { currentT3WalletAddress, readCurrentT3Wallet } from '../ledger/currentT3State';
-import { canonicalLedgerHash } from '../ledger/normalize';
 import { t3Attempt, t3Delivery } from '../ledger/currentT3Wire';
 import { activeOrderAccount, orderCell, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
-import { boundaryState, boundaryTransaction, canonicalPhysicalMessage, createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
+import { boundaryTransaction, canonicalPhysicalMessage, createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
+import { accountReplays } from './accountReplayIndex';
 import { readOptionsOperationRequest, readOptionsEvidenceContext, type CurrentOptionsEvidenceRequest } from './optionsOperationEvidence';
 import { collectProductPhysicalGraph, ProductEvidenceError, PRODUCT_EVIDENCE_LIMITS } from './productEvidence';
-export const OPTIONS_WALLET_CLAIM_LIMITS = Object.freeze({ history: 10000, candidates: 32, failures: 32, bytes: 8 * 1024 * 1024, newTransactions: 64 });
+export const OPTIONS_WALLET_CLAIM_LIMITS = Object.freeze({ candidates: 32, failures: 32, bytes: 8 * 1024 * 1024, newTransactions: 64 });
 export const readOptionsWalletClaimRequest = readOptionsOperationRequest;
 type Claims = Omit<Extract<CurrentT3WalletClaimsResult, { status: 'ok' }>, 'status' | 'wallet' | 'owner' | 'records'> & {
   records: Array<CurrentT3WalletClaim & { transferTransaction: OrderTransactionEvidence }>;
@@ -30,7 +30,7 @@ const unavailable = () => new ProductEvidenceError(503, 'upstream_unavailable');
 export async function collectOptionsWalletClaimEvidence(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore,
   parsed: ReturnType<typeof readOptionsWalletClaimRequest>, signal?: AbortSignal): Promise<CurrentOptionsWalletClaimEvidence> {
   const { request } = parsed, limits = OPTIONS_WALLET_CLAIM_LIMITS;
-  const context = await readOptionsEvidenceContext(manifest, source, parsed, signal), { head, pins, completeAccounts, vaultWallet } = context;
+  const context = await readOptionsEvidenceContext(manifest, source, parsed, signal), { head, pins, vaultWallet } = context;
   const reader = createPhysicalEvidenceReader(source, store, head, { signal, newTransactions: limits.newTransactions });
   const hub = manifest.contracts.T3Hub!, token = manifest.tokens.find(t => t.root === hub.address);
   if (!token || token.masterCodeHash !== hub.codeHash || token.walletCodeHash !== manifest.templates.T3Wallet) throw unavailable();
@@ -57,21 +57,15 @@ export async function collectOptionsWalletClaimEvidence(manifest: RuntimeRelease
   };
   const causal: PhysicalBoundary[] = [];
   const graph = await collectProductPhysicalGraph(source, store, head, { owner: request.owner, target: parsed.target, body: parsed.body,
-    dispatch: request.dispatch, pins, completeAccounts, reader, onCausal: row => causal.push(row) }, signal);
+    dispatch: request.dispatch, pins, reader, onCausal: row => causal.push(row) }, signal);
   gaps.push(...graph.coverage.gaps); if (!graph.coverage.complete) return finish();
-  // The graph can inspect unselected recipient rows; reserve its entire bounded
-  // history allowance rather than counting only returned envelopes.
-  const history = await reader.history(wallet.address, currentState, limits.history - PRODUCT_EVIDENCE_LIMITS.history);
-  gaps.push(...history.gaps); if (!history.complete) { gaps.push({ code: 'wallet_history_incomplete', account: wallet.address }); return finish(); }
-  const states = new Map<string, ReturnType<typeof boundaryState>>(), key = (account: string, lt: string, hash: string) => `${account}:${lt}:${canonicalLedgerHash(hash)}`;
-  for (const row of history.rows) for (const boc of [row.evidence.beforeShardAccountBoc, row.evidence.afterShardAccountBoc]) {
-    const state = boundaryState(wallet.address, boc, row.seqno), k = key(wallet.address, state.state.lastTxLt!, state.state.lastTxHash!), prior = states.get(k);
-    if (prior && prior.state.shardAccountBoc !== state.state.shardAccountBoc) throw unavailable();
-    if (!prior || state.seqno < prior.seqno) states.set(k, state);
-  }
-  const claims = await reconstructCurrentT3WalletClaims({ binding, wallet: wallet.address, owner: request.vault, transactions: history.rows.map(boundaryTransaction),
-    currentState: { seqno: head.seqno, state: currentState }, stateAt: async (account, lt, hash) => states.get(key(account, lt, hash)) ?? null, maxTransactions: limits.history, signal });
-  if (claims.status !== 'ok') { gaps.push({ code: 'wallet_claim_history_unavailable', account: wallet.address }); return finish(); }
+  // The wallet's record tree comes from its replay kept for this store, extended by the wallet's transactions since
+  // the previous request. Only claimable debits get a witness: failed, or journaled as failed, and not cancelled.
+  const at = { seqno: head.seqno, state: currentState };
+  const indexed = await accountReplays(store).at(`t3-wallet|${wallet.address}|${request.vault}|${binding.hub}|${binding.walletCodeHash}|${binding.proofCodeHash}`, wallet.address,
+    () => new CurrentT3WalletReplay(binding, wallet.address, request.vault), reader, at, replay => replay.settle(at), signal);
+  if (!indexed.replay) { gaps.push(...indexed.gaps, { code: 'wallet_claim_history_unavailable', account: wallet.address }); return finish(); }
+  const claims = indexed.replay.claims((record, journaled) => !record.burn && record.owner === request.vault && !record.cancelled && (record.failed || journaled));
   const checked = new Map<PhysicalBoundary, ReturnType<typeof verifyOrderTransaction>>();
   const tx = (r: PhysicalBoundary) => { let v = checked.get(r); if (!v) { v = verifyOrderTransaction(r.evidence); checked.set(r, v); } return v; };
   const records: Claims['records'] = [];

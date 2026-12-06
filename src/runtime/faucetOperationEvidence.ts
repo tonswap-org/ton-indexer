@@ -33,7 +33,7 @@ export async function collectFaucetOperationEvidence(manifest:RuntimeReleaseMani
   const reader=createJettonWalletReader({source,tokens:[{master:token.root,masterCodeHash:token.masterCodeHash,walletCodeHash:token.walletCodeHash}]});
   const sourceWallet=await reader.identity(token.root,request.faucet,{at:head,signal}), recipientWallet=await reader.identity(token.root,request.owner,{at:head,signal});
   const graph=await collectProductPhysicalGraph(source,store,head,{owner:request.owner,target:request.faucet,body:parsed.body,dispatch:request.dispatch,
-    pins:new Map([[request.faucet,manifest.contracts.TestnetFaucet!.codeHash]]),completeAccounts:[request.faucet,sourceWallet.wallet,recipientWallet.wallet]},signal);
+    pins:new Map([[request.faucet,manifest.contracts.TestnetFaucet!.codeHash]]),products:[request.faucet,sourceWallet.wallet],includeAccounts:[recipientWallet.wallet]},signal);
   try {
     for (const row of graph.transactions) if (row.account === request.faucet) {
       const tx = verifyOrderTransaction(row);

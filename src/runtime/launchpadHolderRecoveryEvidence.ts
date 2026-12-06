@@ -7,7 +7,7 @@ import { t3Attempt, t3PathRoot } from '../ledger/currentT3Wire';
 import { SparseT3Tree } from '../ledger/currentT3Receipts';
 import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { canonicalPhysicalMessage, createPhysicalEvidenceReader, type PhysicalEvidenceStore } from './physicalEvidence';
-import { collectProductPhysicalGraph, ProductEvidenceError, type ProductPhysicalGraph } from './productEvidence';
+import { collectProductPhysicalGraph, PRODUCT_EVIDENCE_LIMITS, ProductEvidenceError, type ProductPhysicalGraph } from './productEvidence';
 import { readLaunchpadEvidenceContext, readLaunchpadOperationRequest } from './launchpadOperationEvidence';
 import { readLaunchChild } from './launchpadEvidenceState';
 
@@ -64,9 +64,18 @@ function currentWallet(shard: ShardAccount, holder: string, manifest: RuntimeRel
  * additionally required to reproduce every receipt-tree transition. */
 export async function collectLaunchpadHolderRecoveryEvidence(manifest:RuntimeReleaseManifest,source:ChainSource,store:PhysicalEvidenceStore,
   parsed:ReturnType<typeof readLaunchpadHolderRecoveryRequest>,signal?:AbortSignal):Promise<CurrentLaunchpadHolderRecoveryEvidence> {
-  const context=await readLaunchpadEvidenceContext(manifest,source,parsed,signal),{head,request:p,pins,completeAccounts}=context;
+  const context=await readLaunchpadEvidenceContext(manifest,source,parsed,signal),{head,request:p,pins,products,ownerAccounts}=context;
   const reader=createPhysicalEvidenceReader(source,store,head,{signal,newTransactions:64});
-  const graph=await collectProductPhysicalGraph(source,store,head,{owner:p.owner,target:parsed.dispatchTarget,body:parsed.body,dispatch:p.dispatch,pins,completeAccounts,reader},signal);
+  const graph=await collectProductPhysicalGraph(source,store,head,{owner:p.owner,target:parsed.dispatchTarget,body:parsed.body,dispatch:p.dispatch,pins,products,includeAccounts:ownerAccounts,reader},signal);
+  // Each receipt-tree transition of a holder child is reproduced from its whole chain (O(the sale's lifetime);
+  // the tree root alone cannot yield a witness).
+  for(const child of context.children.filter(c=>c.role<2&&context.loaded.has(c.role))){
+    if(!graph.coverage.complete)break;
+    const own=await reader.history(child.address,await reader.current(child.address),PRODUCT_EVIDENCE_LIMITS.history);
+    graph.coverage.gaps.push(...own.gaps);if(!own.complete){graph.coverage.gaps.push({code:'complete_history_unavailable',account:child.address});graph.coverage.complete=false;break;}
+    const have=new Set(graph.transactions.map(e=>`${e.account}:${e.transactionBoc}`));
+    for(const row of own.rows)if(!have.has(`${row.evidence.account}:${row.evidence.transactionBoc}`))graph.transactions.push(row.evidence);
+  }
   const response:CurrentLaunchpadHolderRecoveryEvidence={schema:'tonswap-launchpad-holder-recovery-evidence-v1',releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,
     asOf:{masterchainSeqno:head.seqno,unixTime:head.utime,blockRootHash:head.rootHashHex},request:{kind:p.kind,owner:p.owner,bodyHash:p.bodyHash},...graph,holders:[],candidates:[]};
   if(!graph.coverage.complete)return response;

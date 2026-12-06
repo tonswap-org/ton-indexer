@@ -70,6 +70,16 @@ export class PostgresOrderStore implements OrderStore, ArchiveCheckpointStore {
       try { return [{ lt: row.lt, hash: row.hash, ...storedBoundary(row, account, row.lt, row.hash) }]; } catch { return []; }
     });
   }
+  /** Retained rows of one account above `lt`, oldest first: the first transactions after a message was
+   * created, where its consumer is. Same identity checks as `evidenceChain`. */
+  async evidenceAfter(account: string, lt: string, limit: number): Promise<{ lt: string; hash: string; evidence: OrderTransactionEvidence; seqno: number }[]> {
+    if (!/^(0|[1-9][0-9]*)$/.test(lt) || !Number.isSafeInteger(limit) || limit < 1 || limit > 64) throw Error('Invalid evidence range request');
+    const result = await this.pool.query(`SELECT lt::text AS lt, hash, evidence, containing_seqno FROM current_transaction_evidence
+      WHERE manifest_hash=$1 AND account=$2 AND lt>$3 ORDER BY lt ASC, hash ASC LIMIT $4`, [this.release.manifestHash, account, lt, limit]);
+    return result.rows.flatMap((row: { lt: string; hash: string; evidence: unknown; containing_seqno: unknown }) => {
+      try { return [{ lt: row.lt, hash: row.hash, ...storedBoundary(row, account, row.lt, row.hash) }]; } catch { return []; }
+    });
+  }
   async retain(evidence: OrderTransactionEvidence, seqno: number): Promise<void> {
     if (!Number.isSafeInteger(seqno) || seqno < 0) throw Error('Invalid evidence masterchain boundary');
     const checked = verifiedOrderTransaction(evidence), lt = checked.tx.lt.toString();
