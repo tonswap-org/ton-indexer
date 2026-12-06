@@ -1,3 +1,4 @@
+import { Cell } from '@ton/core';
 import type { AccountStateResponse, RawTransaction } from '../data/dataSource';
 import type { LedgerStateSnapshot } from '../ledger/archive';
 import { canonicalLedgerHash } from '../ledger/normalize';
@@ -33,7 +34,9 @@ export function createAccountReplayIndex() {
     const found = new Map<string, LedgerStateSnapshot>();
     for (const row of rows) for (const boc of [row.evidence.beforeShardAccountBoc, row.evidence.afterShardAccountBoc]) {
       const state = boundaryState(account, boc, row.seqno), id = `${state.state.lastTxLt}:${hexHash(state.state.lastTxHash!)}`, previous = found.get(id);
-      if (previous && previous.state.shardAccountBoc !== state.state.shardAccountBoc) throw Error('account_boundary_mismatch');
+      // One boundary may arrive in two serializations (a retained row and an archive read): compare the cells.
+      if (previous && previous.state.shardAccountBoc !== state.state.shardAccountBoc
+        && !Cell.fromBase64(previous.state.shardAccountBoc!).hash().equals(Cell.fromBase64(state.state.shardAccountBoc!).hash())) throw Error('account_boundary_mismatch');
       // A boundary is the state after one transaction and before the next; keep its earliest containing block.
       if (!previous || state.seqno < previous.seqno) found.set(id, state);
     }

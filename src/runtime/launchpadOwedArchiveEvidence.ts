@@ -1,16 +1,19 @@
-import { Address, beginCell, Cell, Dictionary, loadMessage, loadTransaction, storeShardAccount, type ShardAccount, type Slice } from '@ton/core';
+import { Address, beginCell, Cell, Dictionary, loadMessage, type ShardAccount, type Slice } from '@ton/core';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
-import type { ChainSource } from '../data/dataSource';
+import type { AccountStateResponse, ChainSource, RawTransaction } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
 import { createJettonWalletReader } from '../data/jettonWallet';
-import { activeOrderAccount, orderCell, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
-import { createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
+import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
+import { canonicalLedgerHash } from '../ledger/normalize';
+import type { ProjectionInput } from '../ledger/project';
+import { createPhysicalEvidenceReader, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
+import { accountReplays, type AccountReplay } from './accountReplayIndex';
 import { launchAddress, readLaunchChild, readLaunchFactory, readLaunchSaleConfig, readLaunchpadProjectToken } from './launchpadEvidenceState';
 import { orderHash } from '../orders/discovery';
-import { archiveCheckpoint, readArchiveCheckpointHistory, type ArchiveBoundaryCheckpoint, type ArchiveCheckpointStore } from './archiveCheckpoint';
 import { productAddress, productUint, ProductEvidenceError, requireProduct } from './productEvidence';
 
-export const OWED_ARCHIVE_LIMITS = Object.freeze({ history: 10000, newTransactions: 64, records: 32, bytes: 8 * 1024 * 1024 });
+/** Archive reads one request may make, and the owner's unconsumed credits one response may carry. */
+export const OWED_ARCHIVE_LIMITS = Object.freeze({ newTransactions: 64, records: 32, bytes: 8 * 1024 * 1024 });
 export type CurrentLaunchpadOwedArchiveRequest = { network: string; releaseId: string; manifestHash: string; owner: string;
   factory: string; sale: string; target: string; creator: string; nonce: string; model: 0 | 1 | 2; slot: 0 | 1 };
 export function readLaunchpadOwedArchiveRequest(value: unknown, manifest: RuntimeReleaseManifest): CurrentLaunchpadOwedArchiveRequest {
@@ -34,9 +37,6 @@ export type CurrentLaunchpadOwedArchiveEvidence = {
     id: string; owner: string; amountRaw: string; proofBoc: string; appendTransaction: OrderTransactionEvidence;
   }> } | null;
 };
-export class ArchiveReconstructionPending extends ProductEvidenceError {
-  constructor(readonly traversed: number, readonly verified: number) { super(503, 'upstream_unavailable'); }
-}
 const unavailable = () => new ProductEvidenceError(503, 'upstream_unavailable');
 function check(ok: unknown): asserts ok { if (!ok) throw unavailable(); }
 const slice = (c: Cell) => { check(!c.isExotic); return c.beginParse(); };
@@ -116,99 +116,120 @@ function sameArchive(actual: ArchiveState, tree: CurrentOwedArchiveTree) {
   check(actual.count === tree.count && actual.root === tree.root && actual.total === tree.total && actual.frontier.size === tree.frontier.size
     && [...actual.frontier].every(([level, value]) => tree.frontier.get(level) === value));
 }
-type ArchiveReadContext = { identity: ArchiveIdentity; readState?: never } | { identity?: never; readState(shard: ShardAccount, empty: ArchiveState, allowUninitialized: boolean): ArchiveState };
 type ArchiveIdentity = ReturnType<typeof readLaunchChild>['id'];
-type StoredArchiveState = { count: string; root: string; total: string; frontier: [number, string][] };
-type ArchiveEvent = { kind: 'append' | 'consume'; id: string; owner: string; amount: string; proof?: string };
-type ArchiveFacts = { before: StoredArchiveState; after: StoredArchiveState; events: ArchiveEvent[] };
-const storedArchive = (state: ArchiveState): StoredArchiveState => ({ count: String(state.count), root: hex(state.root), total: String(state.total),
-  frontier: [...state.frontier].sort(([a], [b]) => a - b).map(([level, value]) => [level, hex(value)]) });
-function decodedArchive(value: StoredArchiveState): ArchiveState {
-  check(value && /^(0|[1-9][0-9]*)$/.test(value.count) && /^(0|[1-9][0-9]*)$/.test(value.total)
-    && /^[0-9a-f]{64}$/.test(value.root) && Array.isArray(value.frontier) && value.frontier.length <= 64);
-  const count = BigInt(value.count), total = BigInt(value.total), frontier = new Map<number, bigint>();
-  check(count <= 1n << 64n && total < 1n << 120n);
-  for (const [level, hash] of value.frontier) { check(Number.isInteger(level) && level >= 0 && level < 64 && !frontier.has(level) && /^[0-9a-f]{64}$/.test(hash)); frontier.set(level, BigInt('0x' + hash)); }
-  return { count, root: BigInt('0x' + value.root), total, frontier };
+/** The archive of the requested slot in one original state of the holder; `empty` before the holder's first
+ * transaction (allowed only when `allowUninitialized`) and while the slot has no archive. */
+export type ArchiveStateReader = (shard: ShardAccount, empty: ArchiveState, allowUninitialized: boolean) => ArchiveState;
+/** A Sale's archive of `slot`: every active state must be the pinned code with the Sale's own identity. */
+export function saleArchiveReader(input: { codeHash: string; identity: ArchiveIdentity; slot: number }): ArchiveStateReader {
+  return (shard, empty, allowUninitialized) => {
+    if (shard.account?.storage.state.type !== 'active') { check(allowUninitialized && shard.lastTransactionLt === 0n && shard.lastTransactionHash === 0n); return empty; }
+    const data = activeOrderAccount(shard, input.codeHash).data, child = readLaunchChild(data);
+    check(Object.entries(input.identity).every(([key, value]) => child.id[key as keyof typeof child.id] === value));
+    return archivedState(data, input.slot, empty);
+  };
 }
-function saleArchiveState(shard: ShardAccount, input: { codeHash: string; identity: ArchiveIdentity; slot: number }, empty: ArchiveState, allowUninitialized: boolean) {
-  if (shard.account?.storage.state.type !== 'active') { check(allowUninitialized && shard.lastTransactionLt === 0n && shard.lastTransactionHash === 0n); return empty; }
-  const data = activeOrderAccount(shard, input.codeHash).data, child = readLaunchChild(data);
-  check(Object.entries(input.identity).every(([key, value]) => child.id[key as keyof typeof child.id] === value));
-  return archivedState(data, input.slot, empty);
+const hexHash = (value: string) => Buffer.from(canonicalLedgerHash(value), 'base64').toString('hex');
+async function cooperate(index: number, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  if (index % 16 === 0) await new Promise<void>(resolve => setImmediate(resolve));
+  signal?.throwIfAborted();
 }
-function readArchiveState(shard: ShardAccount, input: {codeHash:string;slot:number} & ArchiveReadContext, empty: ArchiveState, allowUninitialized:boolean) {
-  return input.readState ? input.readState(shard,empty,allowUninitialized) : saleArchiveState(shard,{...input,identity:input.identity!},empty,allowUninitialized);
-}
-export function summarizeArchiveBoundary(row: PhysicalBoundary, input: { scope: string; holder: string; slot: number; codeHash: string } & ArchiveReadContext): ArchiveBoundaryCheckpoint {
-  const t = verifyOrderTransaction(row.evidence); check(row.evidence.account === input.holder);
-  const emptyTree = new CurrentOwedArchiveTree(input.holder, input.slot), empty = { count: 0n, root: emptyTree.root, total: 0n, frontier: new Map<number, bigint>() };
-  const facts: ArchiveFacts = { before: storedArchive(readArchiveState(t.before, input, empty, t.tx.prevTransactionLt === 0n)),
-    after: storedArchive(readArchiveState(t.after, input, empty, false)), events: [] };
-  if (t.succeeded) {
-    const incoming = t.tx.inMessage;
-    if (incoming?.info.type === 'internal' && !incoming.info.bounced && incoming.body.bits.length >= 32 && slice(incoming.body).preloadUint(32) === 0x434c4d41) {
-      const body = slice(incoming.body); body.loadUint(32); body.loadUintBig(64); const slot = body.loadUint(8), id = body.loadUintBig(64), owner = body.loadAddress().toRawString(), amount = body.loadCoins(), proof = body.loadRef(); body.endParse();
-      if (slot === input.slot) facts.events.push({ kind: 'consume', id: String(id), owner, amount: String(amount), proof: proof.toBoc().toString('base64') });
-    }
-    for (const raw of t.outgoing.values()) {
-      const m = loadMessage(slice(raw)); if (m.info.type !== 'external-out' || m.body.bits.length < 32 || slice(m.body).preloadUint(32) !== 0x4a415243) continue;
-      const body = slice(m.body); body.loadUint(32); const slot = body.loadUint(8), id = body.loadUintBig(64), owner = body.loadAddress().toRawString(), amount = body.loadCoins(); body.endParse();
-      if (slot !== input.slot) continue; check(m.info.src.toRawString() === input.holder && Address.parse(owner).workChain === 0);
-      facts.events.push({ kind: 'append', id: String(id), owner, amount: String(amount) });
+type ArchivedCredit = { owner: string; amount: bigint; lt: string; hash: string };
+
+/** One holder slot's owed archive replayed forward from the holder's first transaction, kept between requests,
+ * so a request replays only the holder's transactions since the previous one. Every step checks the archive in the
+ * original state before and after the transaction against the replayed tree, applies the consumption a claim
+ * (CLMA) proves and the credits the transaction logs (JARC), and keeps each unconsumed credit with the transaction
+ * that appended it. What it holds is the tree and the credits not yet claimed, never the holder's history. */
+export class OwedArchiveReplay implements AccountReplay {
+  private lastTx: { lt: string; hash: string } | null = null;
+  private previousSeqno = 0;
+  private steps = 0;
+  readonly tree: CurrentOwedArchiveTree;
+  private readonly empty: ArchiveState;
+  private readonly credits = new Map<bigint, ArchivedCredit>();
+  private readonly owners = new Map<string, Set<bigint>>();
+  constructor(readonly holder: string, readonly slot: number, private readonly readState: ArchiveStateReader) {
+    this.tree = new CurrentOwedArchiveTree(holder, slot);
+    this.empty = { count: 0n, root: this.tree.root, total: 0n, frontier: new Map() };
+  }
+  get last() { return this.lastTx; }
+  get transactions() { return this.steps; }
+  async extend(transactions: readonly RawTransaction[], stateAt: ProjectionInput['stateAt'], headSeqno: number, signal?: AbortSignal) {
+    for (const raw of transactions) {
+      await cooperate(this.steps, signal);
+      if (!raw.rawBoc || !raw.prevTransactionHash) throw Error('transaction_evidence_mismatch');
+      const after = await stateAt(this.holder, raw.lt, raw.hash), before = await stateAt(this.holder, raw.prevTransactionLt!, raw.prevTransactionHash, raw);
+      if (!after?.state.shardAccountBoc || !before?.state.shardAccountBoc || !Number.isSafeInteger(after.seqno) || after.seqno < this.previousSeqno || after.seqno > headSeqno)
+        throw Error('original_state_boundary_unavailable');
+      const checked = this.step({ account: this.holder, transactionBoc: raw.rawBoc, beforeShardAccountBoc: before.state.shardAccountBoc, afterShardAccountBoc: after.state.shardAccountBoc });
+      if (checked.tx.lt.toString() !== raw.lt || checked.hash !== hexHash(raw.hash)) throw Error('transaction_evidence_mismatch');
+      this.previousSeqno = after.seqno;
     }
   }
-  return archiveCheckpoint({ scope: input.scope, account: input.holder, lt: String(t.tx.lt), hash: t.hash,
-    previousLt: String(t.tx.prevTransactionLt), previousHash: hex(t.tx.prevTransactionHash),
-    before: orderCell(row.evidence.beforeShardAccountBoc).hash().toString('hex'), after: orderCell(row.evidence.afterShardAccountBoc).hash().toString('hex'),
-    seqno: row.seqno, unixTime: t.tx.now, payload: facts });
-}
-export async function replayArchiveFacts(input: { rows: readonly ArchiveBoundaryCheckpoint[]; holder: string; owner: string; slot: number; codeHash: string;
-  current: ShardAccount; signal?: AbortSignal; evidence(row: ArchiveBoundaryCheckpoint): Promise<OrderTransactionEvidence> } & ArchiveReadContext) {
-  check(input.rows.length > 0 && input.rows.length <= OWED_ARCHIVE_LIMITS.history);
-  const tree = new CurrentOwedArchiveTree(input.holder, input.slot), empty = { count: 0n, root: tree.root, total: 0n, frontier: new Map<number, bigint>() };
-  const records = new Map<bigint, { owner: string; amount: bigint; append: ArchiveBoundaryCheckpoint; consumed: boolean }>();
-  let previous: ArchiveBoundaryCheckpoint | undefined;
-  for (const [i, row] of [...input.rows].reverse().entries()) {
-    input.signal?.throwIfAborted(); if (i % 64 === 0) await new Promise<void>(resolve => setImmediate(resolve));
-    check(row.account === input.holder && (previous ? row.previousLt === previous.lt && row.previousHash === previous.hash && row.before === previous.after : row.previousLt === '0' && row.previousHash === '0'.repeat(64)));
-    const facts = row.payload as ArchiveFacts; check(facts && Array.isArray(facts.events)); sameArchive(decodedArchive(facts.before), tree);
-    for (const event of facts.events) {
-      check(event && /^(0|[1-9][0-9]*)$/.test(event.id) && /^[1-9][0-9]*$/.test(event.amount) && /^0:[0-9a-f]{64}$/.test(event.owner));
-      const id = BigInt(event.id), amount = BigInt(event.amount); check(id < 1n << 64n && amount < 1n << 120n);
-      if (event.kind === 'consume') {
-        const record = records.get(id); check(record && !record.consumed && record.owner === event.owner && record.amount === amount && typeof event.proof === 'string');
-        tree.consume(id, event.owner, amount, orderCell(event.proof)); record.consumed = true;
-      } else {
-        check(event.kind === 'append' && !event.proof && !records.has(id) && records.size < OWED_ARCHIVE_LIMITS.history);
-        tree.append(id, event.owner, amount); records.set(id, { owner: event.owner, amount, append: row, consumed: false });
+  /** Applies one original transaction of the holder; it must follow the last one applied. */
+  step(evidence: OrderTransactionEvidence) {
+    const t = verifyOrderTransaction(evidence), previous = this.lastTx;
+    check(evidence.account === this.holder && (previous ? t.tx.prevTransactionLt.toString() === previous.lt && hex(t.tx.prevTransactionHash) === previous.hash
+      : t.tx.prevTransactionLt === 0n && t.tx.prevTransactionHash === 0n));
+    sameArchive(this.readState(t.before, this.empty, t.tx.prevTransactionLt === 0n), this.tree);
+    if (t.succeeded) {
+      const incoming = t.tx.inMessage;
+      if (incoming?.info.type === 'internal' && !incoming.info.bounced && incoming.body.bits.length >= 32 && slice(incoming.body).preloadUint(32) === 0x434c4d41) {
+        const body = slice(incoming.body); body.loadUint(32); body.loadUintBig(64); const slot = body.loadUint(8), id = body.loadUintBig(64), owner = body.loadAddress().toRawString(), amount = body.loadCoins(), proof = body.loadRef(); body.endParse();
+        if (slot === this.slot) {
+          const credit = this.credits.get(id); check(credit && credit.owner === owner && credit.amount === amount);
+          this.tree.consume(id, owner, amount, proof); this.credits.delete(id);
+          const owned = this.owners.get(owner)!; owned.delete(id); if (!owned.size) this.owners.delete(owner);
+        }
+      }
+      for (const raw of t.outgoing.values()) {
+        const m = loadMessage(slice(raw)); if (m.info.type !== 'external-out' || m.body.bits.length < 32 || slice(m.body).preloadUint(32) !== 0x4a415243) continue;
+        const body = slice(m.body); body.loadUint(32); const slot = body.loadUint(8), id = body.loadUintBig(64), owner = body.loadAddress(), amount = body.loadCoins(); body.endParse();
+        if (slot !== this.slot) continue; check(m.info.src.toRawString() === this.holder && owner.workChain === 0);
+        this.tree.append(id, owner.toRawString(), amount); this.credits.set(id, { owner: owner.toRawString(), amount, lt: String(t.tx.lt), hash: t.hash });
+        this.owners.set(owner.toRawString(), (this.owners.get(owner.toRawString()) ?? new Set()).add(id));
       }
     }
-    sameArchive(decodedArchive(facts.after), tree); previous = row;
+    sameArchive(this.readState(t.after, this.empty, false), this.tree);
+    this.lastTx = { lt: String(t.tx.lt), hash: t.hash }; this.steps++;
+    return t;
   }
-  check(previous!.after === beginCell().store(storeShardAccount(input.current)).endCell().hash().toString('hex'));
-  sameArchive(readArchiveState(input.current, input, empty, false), tree);
-  const selected = [...records].filter(([, record]) => !record.consumed && record.owner === input.owner), result = [];
-  for (const [id, record] of selected.slice(0, OWED_ARCHIVE_LIMITS.records)) {
-    input.signal?.throwIfAborted(); const appendTransaction = await input.evidence(record.append);
-    // A stored summary never substitutes for the original proof returned to clients.
-    check(orderHash(summarizeArchiveBoundary({ evidence: appendTransaction, seqno: record.append.seqno }, { ...input, scope: record.append.scope })) === orderHash(record.append));
-    result.push({ id: String(id), owner: record.owner, amountRaw: String(record.amount), proofBoc: tree.proof(id).toBoc().toString('base64'), appendTransaction });
+  /** Requires the replay to end at the holder's current state, whose archive the witnesses then prove against. */
+  settle(current: ShardAccount) {
+    check(this.lastTx && this.lastTx.lt === String(current.lastTransactionLt) && this.lastTx.hash === hex(current.lastTransactionHash));
+    sameArchive(this.readState(current, this.empty, false), this.tree);
   }
-  return { tree, candidateCount: selected.length, records: result };
-}
-export async function reconstructLaunchpadOwedArchive(input: { rows: readonly PhysicalBoundary[]; holder: string; owner: string; slot: number; codeHash: string;
-  current: ShardAccount; identity: ArchiveIdentity; signal?: AbortSignal }) {
-  const evidence = new Map<string, OrderTransactionEvidence>(), rows: ArchiveBoundaryCheckpoint[] = [];
-  for (const row of input.rows) {
-    input.signal?.throwIfAborted(); if (rows.length % 16 === 0) await new Promise<void>(resolve => setImmediate(resolve));
-    const summary = summarizeArchiveBoundary(row, { ...input, scope: '0'.repeat(64) }); rows.push(summary); evidence.set(summary.hash, row.evidence);
+  /** The owner's unconsumed credits, oldest first, each with its witness against the replayed root. */
+  owned(owner: string) {
+    return [...this.owners.get(owner) ?? []].sort((a, b) => a < b ? -1 : 1).map(id => ({ id, ...this.credits.get(id)!, proof: this.tree.proof(id) }));
   }
-  rows.sort((a, b) => BigInt(a.lt) > BigInt(b.lt) ? -1 : 1);
-  return replayArchiveFacts({ ...input, rows, evidence: async row => evidence.get(row.hash)! });
 }
 
-export async function collectLaunchpadOwedArchiveEvidence(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore & ArchiveCheckpointStore,
+/** The archive of `holder`'s slot at its current state from the kept replay under `scope` (a request replays only the
+ * holder's transactions since the previous request): its summary and the owner's unconsumed credits, each with its
+ * witness and the original transaction that appended it; or the gaps that keep the replay from the current state for
+ * now. The witnesses are taken while the replay is settled at that state, before any other request extends it. */
+export async function currentOwedArchive(input: { store: PhysicalEvidenceStore; reader: ReturnType<typeof createPhysicalEvidenceReader>; scope: string;
+  holder: string; slot: number; owner: string; current: AccountStateResponse; seqno: number; readState: ArchiveStateReader; signal?: AbortSignal }) {
+  const shard = orderShard(input.current.shardAccountBoc!, input.holder).shard;
+  let settled: { count: bigint; root: bigint; total: bigint; credits: ReturnType<OwedArchiveReplay['owned']> } | undefined;
+  const indexed = await accountReplays(input.store).at(`owed-archive|${input.scope}`, input.holder, () => new OwedArchiveReplay(input.holder, input.slot, input.readState),
+    input.reader, { seqno: input.seqno, state: input.current }, replay => {
+      replay.settle(shard); settled = { count: replay.tree.count, root: replay.tree.root, total: replay.tree.total, credits: replay.owned(input.owner) };
+    }, input.signal);
+  if (!indexed.replay || !settled) return { gaps: indexed.gaps ?? [{ code: 'replay_history_unavailable', account: input.holder }] };
+  const { count, root, total, credits } = settled as NonNullable<typeof settled>, records = [];
+  if (credits.length <= OWED_ARCHIVE_LIMITS.records) for (const credit of credits) {
+    input.signal?.throwIfAborted();
+    const appendTransaction = (await input.reader.exact(input.holder, credit.lt, credit.hash)).evidence;
+    check(verifyOrderTransaction(appendTransaction).hash === credit.hash);
+    records.push({ id: String(credit.id), owner: credit.owner, amountRaw: String(credit.amount), proofBoc: credit.proof.toBoc().toString('base64'), appendTransaction });
+  }
+  return { count, root, total, candidateCount: credits.length, records };
+}
+export async function collectLaunchpadOwedArchiveEvidence(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore,
   request: CurrentLaunchpadOwedArchiveRequest, signal?: AbortSignal): Promise<CurrentLaunchpadOwedArchiveEvidence> {
   signal?.throwIfAborted(); check(`ton:${source.network}` === manifest.network); const head = await source.head({ signal }); assertFreshHeadTime(head.utime);
   const { network: _network, releaseId: _releaseId, manifestHash: _hash, ...identity } = request;
@@ -230,21 +251,19 @@ export async function collectLaunchpadOwedArchiveEvidence(manifest: RuntimeRelea
     const token = tokens[request.slot], slot = child.slots.get(request.slot); check(slot?.wallet);
     const wallet = await createJettonWalletReader({ source, tokens: [{ master: token.root, masterCodeHash: token.masterCodeHash, walletCodeHash: token.walletCodeHash }] }).identity(token.root, request.sale, { at: head, signal }); check(wallet.wallet === slot.wallet);
     response.holder = { address: request.sale, shardAccountBoc: current.shardAccountBoc! };
-    const scope = orderHash({ schema: 'tonswap-sale-archive-boundary-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
+    const scope = orderHash({ schema: 'tonswap-sale-owed-archive-replay-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
       holder: request.sale, slot: request.slot, codeHash: factory.pins[request.model], identity: { ...id, nonce: String(id.nonce) } });
-    const history = await readArchiveCheckpointHistory({ scope, account: request.sale, store, signal, historyLimit: OWED_ARCHIVE_LIMITS.history,
-      current: { lt: String(shard.lastTransactionLt), hash: hex(shard.lastTransactionHash), shardHash: orderCell(current.shardAccountBoc!).hash().toString('hex'), seqno: head.seqno, unixTime: head.utime },
-      verify: async (lt, hash) => summarizeArchiveBoundary(await reader.exact(request.sale, lt, hash), { scope, holder: request.sale, slot: request.slot, codeHash: factory.pins[request.model], identity: id }) });
-    if (!history.complete) throw new ArchiveReconstructionPending(history.rows.length, history.verified);
-    {
-      const result = await replayArchiveFacts({ rows: history.rows, holder: request.sale, owner: request.owner, slot: request.slot, codeHash: factory.pins[request.model], current: shard, identity: id, signal,
-        evidence: async row => (await reader.exact(request.sale, row.lt, row.hash)).evidence });
+    const codeHash = factory.pins[request.model];
+    const result = await currentOwedArchive({ store, reader, scope, holder: request.sale, slot: request.slot, owner: request.owner, current, seqno: head.seqno, signal,
+      readState: saleArchiveReader({ codeHash, identity: id, slot: request.slot }) });
+    if (result.gaps) response.coverage.gaps.push(...result.gaps);
+    else {
       const getter = await source.runGetMethod(request.sale, 'get_owed_archive', [{ type: 'int', value: BigInt(request.slot) }], { at: head, signal });
-      const expected = [result.tree.count, result.tree.root, result.tree.total]; check([0,1].includes(getter.exitCode) && getter.stack.length === 3 && getter.stack.every((item, i) => item.type === 'int' && item.value === expected[i]));
+      const expected = [result.count, result.root, result.total]; check([0,1].includes(getter.exitCode) && getter.stack.length === 3 && getter.stack.every((item, i) => item.type === 'int' && item.value === expected[i]));
       if (result.candidateCount > OWED_ARCHIVE_LIMITS.records) response.coverage.gaps.push({ code: 'owed_archive_candidate_limit', account: request.sale });
-      else response.archive = { slot: request.slot, count: result.tree.count.toString(), root: hex(result.tree.root), total: result.tree.total.toString(), records: result.records };
+      else response.archive = { slot: request.slot, count: result.count.toString(), root: hex(result.root), total: result.total.toString(), records: result.records };
     }
-  } catch (error) { if (signal?.aborted || error instanceof ArchiveReconstructionPending) throw error; if (error instanceof ProductEvidenceError && error.status === 400) throw error; response.coverage.gaps.push({ code: 'owed_archive_evidence_unavailable', account: request.sale }); }
+  } catch (error) { if (signal?.aborted) throw error; if (error instanceof ProductEvidenceError && error.status === 400) throw error; response.coverage.gaps.push({ code: 'owed_archive_evidence_unavailable', account: request.sale }); }
   if (Buffer.byteLength(JSON.stringify(response)) > OWED_ARCHIVE_LIMITS.bytes) { response.archive = null; response.holder = null; response.coverage.gaps.push({ code: 'response_size_limit', account: request.sale }); }
   response.coverage.complete = response.coverage.gaps.length === 0; signal?.throwIfAborted(); assertFreshHeadTime(head.utime); return response;
 }

@@ -2059,6 +2059,18 @@ end returns null `nextCursor`. Browser verification independently checks execute
 creation announcements and canonical child state. Run
 `npm run test:current-launchpad-evidence` and the original native capture checks.
 
+`POST /api/indexer/v1/launchpad/holder-recovery-evidence` returns, for each holder
+child the operation reached, the recovery receipt (JREC) of the operation's source
+transaction or its absence, with a witness against the child's recovery root at the
+head. Each holder child's receipt tree is a replay kept between requests: from the
+child's first transaction every original transaction is checked against the
+recovery state before and after it, its receipt logs are recorded and its claims
+(JRCM) mark them claimed. A request replays only the child's transactions since the
+previous one (64 new boundaries per request, otherwise retryable incomplete
+coverage), so there is no limit on the child's history. The response carries only
+the operation's own rows; at most two holders and 32 candidates. Run
+`npm run test:current-launchpad-holder-recovery:capture`.
+
 `POST /api/indexer/v1/pools/operation-evidence` accepts current one-bin liquidity
 adds, farm creation/actions, bounded removal and owed claims. Its original owner
 dispatch and release pool identity bind the physical graph. The same saved
@@ -2108,17 +2120,14 @@ on-chain decimals are required; remote metadata and implicit precision do not
 authorize token funding. The TS master must match the mandatory V21 minter pin.
 Run `npm run test:current-project-token` and `npm run test:runtime-manifest`.
 
-Current Launchpad archive discovery uses `POST /api/indexer/v1/launchpad/owed-archive-evidence` with the exact release and canonical sale identity, owner and slot. Within the Launchpad holder family, the current Sale contract implements CLMA. The collector reconstructs every original archive append and consumption through genesis-linked history, verifies current root/count/total/frontier and `get_owed_archive`, then returns unconsumed owner witnesses and original append transactions. The shared live gate remains20 seconds. Large histories progress through request-driven slices of at most64 newly verified boundaries and8 seconds of slice work. Until genesis and all transitions are verified, the endpoint returns retryable503, with no partial archive or ready witness. Retrying the same request resumes durable immutable boundary facts; current account/getter reads are always performed at the new exact head. Release/decoder identity, original transaction hashes and before/after account hashes isolate reuse across restarts, concurrent requests, advancing anchors and forks. The owning release schema retains checkpoints linked by foreign key to their original evidence; there is no background reconstruction loop or completed current-result cache. Coverage stays incomplete on a missing transition, more than32 candidates,10000 history rows or8MiB. Run `npm run test:current-launchpad-owed-archive`; native capture checks take absolute complete/request directories and a new durable output path via `test:current-launchpad-owed-archive:capture`. A witness does not prove physical payout.
+Current Launchpad archive discovery uses `POST /api/indexer/v1/launchpad/owed-archive-evidence` with the exact release and canonical sale identity, owner and slot. Within the Launchpad holder family, the current Sale contract implements CLMA. The collector keeps a replay of the holder's archive between requests: from the holder's first transaction, each original transaction is checked against the archive in its before and after states, its CLMA consumption and JARC appends are applied, and each unconsumed credit is kept with the transaction that appended it. A request replays only the holder's transactions since the previous request (at most 64 newly verified boundaries; otherwise it returns retryable 503 and the next request continues), settles the replay at the holder's current state, verifies current root/count/total/frontier and `get_owed_archive`, then returns the owner's unconsumed witnesses and their original append transactions. There is no limit on the holder's history; the replay holds the archive tree and the unconsumed credits, never the history. Coverage stays incomplete on a missing or substituted transition, more than 32 of the owner's candidates, or 8 MiB. Release and decoder identity are part of the replay key. Run `npm run test:current-launchpad-owed-archive`; native capture checks take absolute complete/request directories and a new durable output path via `test:current-launchpad-owed-archive:capture`. A witness does not prove physical payout.
 
-
-Archive persistence and orchestration checks use the canonical SQL through
-`npm run test:current-launchpad-owed-archive`. The overflow capture runner
+The overflow capture runner
 `npm run test:current-launchpad-owed-overflow:capture -- <absolute-model-directory> <new-absolute-output.json>`
-executes every request through the unchanged20-second gate and reopens an
-append-only checkpoint journal next to the output between requests. It qualifies
-original native append/consume/append-after-consumption under a synthetic source
-and head, independently of PostgreSQL persistence checks; it is not public chain
-or deployment qualification. Preserve the output and complete journal together.
+executes every request through the unchanged 20-second gate with one kept replay
+index between requests. It qualifies original native append/consume/append-after-
+consumption under a synthetic source and head; it is not public chain or
+deployment qualification.
 Current Perps manifest bindings carry exact engine, RiskVault, proof and market
 identities into the ledger. Each product uses its qualified current decoder and
 refuses missing original evidence independently.
@@ -2325,10 +2334,11 @@ SwapCoordinator, PerpsEngine, RiskVault, OptionVault, FeeRouter,
 BuybackExecutor, EmissionsSplitter, CoverVault and DLMM pools. Unlisted pools require the current pinned factory
 and exact canonical native pool identity before admission. Token
 master code and canonical wallet getters are authenticated at the same head.
-Archive reconstruction reuses the original-boundary checkpoint reader: complete
-genesis-linked append/consume/root/frontier history is mandatory. Its bounded
-64-boundary/8-second slices return retryable 503 until complete; no partial
-witness, stale completed-result cache or getter-only claim is returned.
+Archive reconstruction uses the same kept replay as the Launchpad owed archive:
+complete genesis-linked append/consume/root/frontier history is mandatory, and a
+request replays only the holder's transactions since the previous one (64 new
+boundaries per request; retryable 503 until the replay reaches the current
+state). No partial witness or getter-only claim is returned.
 
 `POST /api/indexer/v1/owed/operation-evidence` binds an exact CLMJ/CLMA body to
 the original owner-wallet dispatch and causal holder/token-wallet graph. The

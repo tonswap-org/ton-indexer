@@ -1,17 +1,20 @@
 import { Address, beginCell, Cell, Dictionary, loadMessage, type ShardAccount } from '@ton/core';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
-import type { ChainSource } from '../data/dataSource';
+import type { ChainSource, RawTransaction } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
 import { currentT3WalletAddress, readCurrentT3Wallet } from '../ledger/currentT3State';
 import { t3Attempt, t3PathRoot } from '../ledger/currentT3Wire';
 import { SparseT3Tree } from '../ledger/currentT3Receipts';
 import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
-import { canonicalPhysicalMessage, createPhysicalEvidenceReader, type PhysicalEvidenceStore } from './physicalEvidence';
-import { collectProductPhysicalGraph, PRODUCT_EVIDENCE_LIMITS, ProductEvidenceError, type ProductPhysicalGraph } from './productEvidence';
+import { canonicalLedgerHash } from '../ledger/normalize';
+import type { ProjectionInput } from '../ledger/project';
+import { accountReplays, type AccountReplay } from './accountReplayIndex';
+import { canonicalPhysicalMessage, createPhysicalEvidenceReader, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
+import { collectProductPhysicalGraph, ProductEvidenceError, type ProductPhysicalGraph } from './productEvidence';
 import { readLaunchpadEvidenceContext, readLaunchpadOperationRequest } from './launchpadOperationEvidence';
 import { readLaunchChild } from './launchpadEvidenceState';
 
-export const HOLDER_RECOVERY_LIMITS = { candidates: 32, holders: 2, transactions: 256, bytes: 8 * 1024 * 1024 } as const;
+export const HOLDER_RECOVERY_LIMITS = { candidates: 32, holders: 2, bytes: 8 * 1024 * 1024 } as const;
 export const readLaunchpadHolderRecoveryRequest = readLaunchpadOperationRequest;
 export type HolderRecoveryCandidate = { key: string; kind: 'notification'|'failure'; holder: string; wallet: string;
   sourceLt: string; sourceHash: string; target: string; targetLt: string; targetHash: string;
@@ -60,25 +63,86 @@ function currentWallet(shard: ShardAccount, holder: string, manifest: RuntimeRel
   check(state.owner===holder&&state.master===manifest.contracts.T3Hub!.address&&state.proofCodeHash===manifest.templates.T3RecoveryProof
     &&currentT3WalletAddress(Address.parse(holder),Address.parse(state.master),state.proofCodeHash,active.code)===address); return state;
 }
-/** The operation graph restricts discovery. Complete linked holder history is
- * additionally required to reproduce every receipt-tree transition. */
+const hexHash = (value: string) => Buffer.from(canonicalLedgerHash(value), 'base64').toString('hex');
+async function cooperate(index: number, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  if (index % 16 === 0) await new Promise<void>(resolve => setImmediate(resolve));
+  signal?.throwIfAborted();
+}
+/** A holder child's receipt tree replayed forward from the child's first transaction, kept between requests, so a
+ * request replays only the child's transactions since the previous one. Every step checks the recovery state before
+ * and after the transaction against the replayed tree, records each receipt the child logs (JREC) and marks each one
+ * a claim (JRCM) proves. It holds the records and the tree, never the child's history. */
+export class HolderReceiptReplay implements AccountReplay {
+  private lastTx: { lt: string; hash: string } | null = null;
+  private previousSeqno = 0;
+  private steps = 0;
+  private lastKey = 0n;
+  private readonly records = new Map<bigint, Cell>();
+  private readonly tree = new SparseT3Tree();
+  constructor(readonly child: string, readonly codeHash: string, readonly factory: string) {}
+  get last() { return this.lastTx; }
+  get transactions() { return this.steps; }
+  async extend(transactions: readonly RawTransaction[], stateAt: ProjectionInput['stateAt'], headSeqno: number, signal?: AbortSignal) {
+    for (const raw of transactions) {
+      await cooperate(this.steps, signal);
+      if (!raw.rawBoc || !raw.prevTransactionHash) throw Error('transaction_evidence_mismatch');
+      const after = await stateAt(this.child, raw.lt, raw.hash), before = await stateAt(this.child, raw.prevTransactionLt!, raw.prevTransactionHash, raw);
+      if (!after?.state.shardAccountBoc || !before?.state.shardAccountBoc || !Number.isSafeInteger(after.seqno) || after.seqno < this.previousSeqno || after.seqno > headSeqno)
+        throw Error('original_state_boundary_unavailable');
+      const checked = this.step({ account: this.child, transactionBoc: raw.rawBoc, beforeShardAccountBoc: before.state.shardAccountBoc, afterShardAccountBoc: after.state.shardAccountBoc });
+      if (checked.tx.lt.toString() !== raw.lt || checked.hash !== hexHash(raw.hash)) throw Error('transaction_evidence_mismatch');
+      this.previousSeqno = after.seqno;
+    }
+  }
+  /** Applies one original transaction of the child; it must follow the last one applied. */
+  step(evidence: OrderTransactionEvidence) {
+    const t = verifyOrderTransaction(evidence), previous = this.lastTx;
+    check(evidence.account === this.child && (previous ? t.tx.prevTransactionLt.toString() === previous.lt && t.tx.prevTransactionHash.toString(16).padStart(64, '0') === previous.hash
+      : t.tx.prevTransactionLt === 0n && t.tx.prevTransactionHash === 0n));
+    this.roots(t.before);
+    if (t.succeeded) {
+      for (const m of t.tx.outMessages.values()) if (m.info.type === 'external-out' && m.body.bits.length >= 32 && m.body.beginParse().preloadUint(32) === 0x4a524543) {
+        const s = ordinary(m.body); s.skip(32); const rec = s.loadRef(); s.endParse(); const r = readHolderReceipt(rec);
+        check(!r.claimed && !this.records.has(r.key)); this.records.set(r.key, rec); this.tree.set(r.key, rec); if (r.key > this.lastKey) this.lastKey = r.key;
+      }
+      const m = t.tx.inMessage;
+      if (m?.info.type === 'internal' && !m.info.bounced && m.body.bits.length >= 32 && m.body.beginParse().preloadUint(32) === 0x4a52434d) {
+        const s = ordinary(m.body); s.skip(32); const rec = s.loadRef(), proof = s.loadRef(); s.endParse(); const r = readHolderReceipt(rec);
+        check(!r.claimed && this.records.get(r.key)?.equals(rec) && t3PathRoot(r.key, rec, proof) === this.tree.root);
+        const claimed = beginCell().storeUint(r.key, 64).storeRef(beginCell().storeBit(r.incoming).storeUint(0, 8).storeCoins(r.amount).storeBit(true).storeRef(r.body)).endCell();
+        this.records.set(r.key, claimed); this.tree.set(r.key, claimed);
+      }
+    }
+    this.roots(t.after);
+    this.lastTx = { lt: String(t.tx.lt), hash: t.hash }; this.steps++;
+    return t;
+  }
+  private roots(shard: ShardAccount) {
+    if (shard.account?.storage.state.type !== 'active') return;
+    const a = activeOrderAccount(shard, this.codeHash), state = readHolderRecoveryState(a.data); check(readLaunchChild(a.data).id.factory === this.factory);
+    if (state) check(state.root === this.tree.root && state.initialized === (this.records.size > 0) && state.lastKey === this.lastKey); else check(this.records.size === 0);
+  }
+  /** Requires the replay to end at the child's current state, whose recovery root the witnesses then prove against. */
+  settle(current: ShardAccount) {
+    check(this.lastTx && this.lastTx.lt === String(current.lastTransactionLt) && this.lastTx.hash === current.lastTransactionHash.toString(16).padStart(64, '0'));
+    this.roots(current);
+  }
+  /** The record under `key`, if the child holds one, and its witness (or its absence) against the replayed root. */
+  receipt(key: bigint) { return { record: this.records.get(key) ?? null, proof: this.tree.proof(key) }; }
+}
+/** The operation graph selects every row the response carries: each candidate's source, target and emitter are
+ * the operation's own linked rows. The receipt tree of each holder child comes from its replay kept between
+ * requests, settled at the child's current state, where it supplies each source's record and witness. */
 export async function collectLaunchpadHolderRecoveryEvidence(manifest:RuntimeReleaseManifest,source:ChainSource,store:PhysicalEvidenceStore,
   parsed:ReturnType<typeof readLaunchpadHolderRecoveryRequest>,signal?:AbortSignal):Promise<CurrentLaunchpadHolderRecoveryEvidence> {
   const context=await readLaunchpadEvidenceContext(manifest,source,parsed,signal),{head,request:p,pins,products,ownerAccounts}=context;
   const reader=createPhysicalEvidenceReader(source,store,head,{signal,newTransactions:64});
   const graph=await collectProductPhysicalGraph(source,store,head,{owner:p.owner,target:parsed.dispatchTarget,body:parsed.body,dispatch:p.dispatch,pins,products,includeAccounts:ownerAccounts,reader},signal);
-  // Each receipt-tree transition of a holder child is reproduced from its whole chain (O(the sale's lifetime);
-  // the tree root alone cannot yield a witness).
-  for(const child of context.children.filter(c=>c.role<2&&context.loaded.has(c.role))){
-    if(!graph.coverage.complete)break;
-    const own=await reader.history(child.address,await reader.current(child.address),PRODUCT_EVIDENCE_LIMITS.history);
-    graph.coverage.gaps.push(...own.gaps);if(!own.complete){graph.coverage.gaps.push({code:'complete_history_unavailable',account:child.address});graph.coverage.complete=false;break;}
-    const have=new Set(graph.transactions.map(e=>`${e.account}:${e.transactionBoc}`));
-    for(const row of own.rows)if(!have.has(`${row.evidence.account}:${row.evidence.transactionBoc}`))graph.transactions.push(row.evidence);
-  }
   const response:CurrentLaunchpadHolderRecoveryEvidence={schema:'tonswap-launchpad-holder-recovery-evidence-v1',releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,
     asOf:{masterchainSeqno:head.seqno,unixTime:head.utime,blockRootHash:head.rootHashHex},request:{kind:p.kind,owner:p.owner,bodyHash:p.bodyHash},...graph,holders:[],candidates:[]};
   if(!graph.coverage.complete)return response;
+  const pending:PhysicalGap[]=[];
   try {
     const txs=graph.transactions.map(e=>({...verifyOrderTransaction(e),account:e.account})).sort((a,b)=>a.tx.lt<b.tx.lt?-1:1),origin=one(txs.filter(t=>t.account===p.owner&&t.tx.lt.toString()===p.dispatch.lt&&t.hash===p.dispatch.hash));
     const first=one(txs.filter(t=>t.account===parsed.dispatchTarget&&linked(origin,t)&&t.tx.inMessage?.body.equals(parsed.body)));
@@ -88,21 +152,17 @@ export async function collectLaunchpadHolderRecoveryEvidence(manifest:RuntimeRel
       check(current.shardAccountBoc); const currentShard=orderShard(current.shardAccountBoc,child.address).shard,active=activeOrderAccount(currentShard,child.hash),native=readLaunchChild(active.data),slot=protectedSlot(active.data),now=readHolderRecoveryState(active.data);
       check(native.id.factory===p.factory&&native.id.creator===p.creator&&native.id.nonce.toString()===p.nonce&&native.id.model===p.model&&native.id.role===child.role);
       if(!slot?.wallet||!now)continue; check(slot.protectedCredit&&raw(slot.master)===context.t3.root);
-      const wallet=raw(slot.wallet);if(!txs.some(t=>t.account===wallet&&causal.has(t.hash)))continue;const walletAccount=await reader.current(wallet); check(walletAccount.shardAccountBoc);
+      const wallet=raw(slot.wallet),sources=txs.filter(t=>t.account===wallet&&causal.has(t.hash));if(!sources.length)continue;const walletAccount=await reader.current(wallet); check(walletAccount.shardAccountBoc);
       currentWallet(orderShard(walletAccount.shardAccountBoc,wallet).shard,child.address,manifest,wallet);
+      // Each source's record and witness are taken while the replay is settled at the child's current state.
+      let receipts:Map<bigint,ReturnType<HolderReceiptReplay['receipt']>>|undefined;
+      const indexed=await accountReplays(store).at(`holder-receipts|${child.address}|${child.hash}|${p.factory}`,child.address,()=>new HolderReceiptReplay(child.address,child.hash,p.factory),reader,
+        {seqno:head.seqno,state:current},replay=>{replay.settle(currentShard);receipts=new Map(sources.map(t=>[t.tx.lt,replay.receipt(t.tx.lt)]));},signal);
+      if(!indexed.replay||!receipts){pending.push(...indexed.gaps??[]);continue;}
+      const settled=receipts as Map<bigint,ReturnType<HolderReceiptReplay['receipt']>>;
       response.holders.push({address:child.address,shardAccountBoc:current.shardAccountBoc,wallet:{address:wallet,shardAccountBoc:walletAccount.shardAccountBoc}});
-      const rows=txs.filter(t=>t.account===child.address),records=new Map<bigint,Cell>(),tree=new SparseT3Tree();let lastKey=0n,previous:Verified|null=null;
-      const roots=(shard:ShardAccount) => {if(shard.account?.storage.state.type!=='active')return;const a=activeOrderAccount(shard,child.hash),state=readHolderRecoveryState(a.data);check(readLaunchChild(a.data).id.factory===p.factory);if(state)check(state.root===tree.root&&state.initialized===(records.size>0)&&state.lastKey===lastKey);else check(records.size===0);};
-      for(const t of rows){
-        check(previous?t.tx.prevTransactionLt===previous.tx.lt&&t.tx.prevTransactionHash===BigInt('0x'+previous.hash):t.tx.prevTransactionLt===0n); roots(t.before);
-        if(t.succeeded){
-          for(const m of t.tx.outMessages.values())if(m.info.type==='external-out'&&m.body.bits.length>=32&&m.body.beginParse().preloadUint(32)===0x4a524543){const s=ordinary(m.body);s.skip(32);const rec=s.loadRef();s.endParse();const r=readHolderReceipt(rec);check(!r.claimed&&!records.has(r.key));records.set(r.key,rec);tree.set(r.key,rec);if(r.key>lastKey)lastKey=r.key;}
-          const m=t.tx.inMessage;if(m?.info.type==='internal'&&!m.info.bounced&&m.body.bits.length>=32&&m.body.beginParse().preloadUint(32)===0x4a52434d){const s=ordinary(m.body);s.skip(32);const rec=s.loadRef(),proof=s.loadRef();s.endParse();const r=readHolderReceipt(rec);check(!r.claimed&&records.get(r.key)?.equals(rec)&&t3PathRoot(r.key,rec,proof)===tree.root);const claimed=beginCell().storeUint(r.key,64).storeRef(beginCell().storeBit(r.incoming).storeUint(0,8).storeCoins(r.amount).storeBit(true).storeRef(r.body)).endCell();records.set(r.key,claimed);tree.set(r.key,claimed);}
-        }
-        roots(t.after);previous=t;
-      }
-      check(previous&&previous.tx.lt===currentShard.lastTransactionLt&&BigInt('0x'+previous.hash)===currentShard.lastTransactionHash);roots(currentShard);
-      for(const src of txs.filter(t=>t.account===wallet&&causal.has(t.hash))){
+      const rows=txs.filter(t=>t.account===child.address);
+      for(const src of sources){
         const incoming=src.tx.inMessage;if(incoming?.info.type!=='internal'||incoming.info.bounced||incoming.body.bits.length<32)continue;
         const op=incoming.body.beginParse().preloadUint(32);let kind:'notification'|'failure',request:Cell,receiptBody:Cell,wire:bigint,amount:bigint,target:Verified;
         if(op===0x5433444c&&src.succeeded){
@@ -120,12 +180,14 @@ export async function collectLaunchpadHolderRecoveryEvidence(manifest:RuntimeRel
           kind='failure';request=incoming.body;receiptBody=request;wire=command.wire;amount=command.amount;
         }else continue;
         check(response.candidates.length<HOLDER_RECOVERY_LIMITS.candidates);
-        const record=records.get(src.tx.lt)??null;if(record){const r=readHolderReceipt(record);check(r.incoming===(kind==='notification')&&r.amount===amount&&r.body.equals(receiptBody));}
+        const{record,proof}=settled.get(src.tx.lt)!;if(record){const r=readHolderReceipt(record);check(r.incoming===(kind==='notification')&&r.amount===amount&&r.body.equals(receiptBody));}
         response.candidates.push({key:`${child.address}:${src.tx.lt}:${src.hash}`,kind,holder:child.address,wallet,sourceLt:String(src.tx.lt),sourceHash:src.hash,target:target.account,targetLt:String(target.tx.lt),targetHash:target.hash,
-          requestBoc:boc(incoming.body),receiverRequestBoc:boc(request),receiptBodyBoc:boc(receiptBody),wire:String(wire),amountRaw:String(amount),recordBoc:record?boc(record):null,proofBoc:boc(tree.proof(src.tx.lt))});
+          requestBoc:boc(incoming.body),receiverRequestBoc:boc(request),receiptBodyBoc:boc(receiptBody),wire:String(wire),amountRaw:String(amount),recordBoc:record?boc(record):null,proofBoc:boc(proof)});
       }
     }
     check(response.holders.length<=HOLDER_RECOVERY_LIMITS.holders&&Buffer.byteLength(JSON.stringify(response))<=HOLDER_RECOVERY_LIMITS.bytes);
+    // A replay not yet at its child's current state leaves the response incomplete; the next request resumes it.
+    if(pending.length){response.coverage.complete=false;response.coverage.gaps.push(...pending);response.holders=[];response.candidates=[];}
   }catch(error){signal?.throwIfAborted();response.coverage.complete=false;response.coverage.gaps.push({code:'holder_recovery_unavailable',account:p.sale});response.candidates=[];}
   signal?.throwIfAborted();assertFreshHeadTime(head.utime);return response;
 }
