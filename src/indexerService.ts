@@ -3,7 +3,7 @@ import { MAX_FUTURE_HEAD_SECONDS } from './data/freshHead';
 import { hasEmptyAccountHistory } from './data/accountState';
 import { readOriginalTransactionEvidence, originalTransactionToToncenter } from './data/transactionEvidence';
 import { isRetiredPerpsGetter } from './data/currentGetters';
-import { Address, Cell, TupleItem, beginCell, parseTuple, serializeTuple } from '@ton/core';
+import { Address, Cell, TupleItem, parseTuple, serializeTuple } from '@ton/core';
 import { Config } from './config';
 import { MemoryStore, type AddressEntry } from './store/memoryStore';
 import {
@@ -28,7 +28,7 @@ import { LRUCache } from 'lru-cache';
 import { readDlmmPoolTrade } from './utils/dlmmPoolTrade';
 import { assertFreshReadBatch, FreshReadUnavailableError, type FreshReadCall } from './data/freshRead';
 
-import { createSnapshotReader, type SnapshotReader, type SnapshotReadOptions } from './api/snapshotReader';
+import { createSnapshotReader, type SnapshotReader } from './api/snapshotReader';
 
 type ServiceReadOptions = { signal?: AbortSignal };
 
@@ -108,39 +108,6 @@ const rawAmountToNumber = (value: string | undefined, decimals: number): number 
   if (raw <= 0n) return null;
   const result = Number(raw) / 10 ** decimals;
   return Number.isFinite(result) && result > 0 ? result : null;
-};
-
-const tupleItemBigInt = (item?: TupleItem): bigint | null => {
-  if (!item) return null;
-  if (item.type === 'int') return item.value;
-  return null;
-};
-
-const tupleItemBigIntString = (item?: TupleItem): string | null => {
-  const value = tupleItemBigInt(item);
-  return value !== null ? value.toString(10) : null;
-};
-
-const tupleItemBool = (item?: TupleItem): boolean => {
-  const value = tupleItemBigInt(item);
-  return value !== null && value !== 0n;
-};
-
-const tupleItemAddress = (item?: TupleItem): string | null => {
-  if (!item || item.type === 'null') return null;
-  if (item.type !== 'cell' && item.type !== 'slice' && item.type !== 'builder') return null;
-  try {
-    const exact = item.cell.beginParse().loadAddress();
-    return exact ? exact.toRawString() : null;
-  } catch {
-    // fall through to maybe-address decoding
-  }
-  try {
-    const maybe = item.cell.beginParse().loadMaybeAddress();
-    return maybe ? maybe.toRawString() : null;
-  } catch {
-    return null;
-  }
 };
 
 // `engine_config` is a canonical, fixed-width getter for the first Perps
@@ -226,48 +193,6 @@ const tupleItemToToncenterStackEntry = (item: TupleItem): ToncenterStackEntry =>
     return ['tuple', { elements: item.items.map(tupleItemToTvmStackEntry) }];
   }
   return ['unknown', null];
-};
-
-const unwrapTupleStack = (stack: TupleItem[]): TupleItem[] => {
-  if (stack.length === 1 && stack[0].type === 'tuple') {
-    return stack[0].items;
-  }
-  return stack;
-};
-
-const buildSliceCell = (addressRaw: string) => beginCell().storeAddress(Address.parse(addressRaw)).endCell();
-
-const DLMM_POOLS_SNAPSHOT_CACHE_TTL_MS = 5_000;
-
-type DlmmPoolsSnapshotRequest = {
-  t3Root: string;
-  dlmmRegistry?: string | null;
-  dlmmFactory?: string | null;
-  tokens: string[];
-};
-
-type DlmmPoolBinReserves = {
-  reserveT: string | null;
-  reserveX: string | null;
-};
-
-type DlmmPoolSnapshotEntry = {
-  token: string;
-  pool: string | null;
-  kind: number | null;
-  status: number | null;
-  activeBinId: number | null;
-  walletCodeHash: string | null;
-  binReserves: DlmmPoolBinReserves | null;
-};
-
-type DlmmPoolsSnapshotResponse = {
-  t3Root: string;
-  registry: string | null;
-  factory: string | null;
-  pools: DlmmPoolSnapshotEntry[];
-  network: Network;
-  updated_at: number;
 };
 
 export class IndexerService {
@@ -455,171 +380,6 @@ export class IndexerService {
     const result = await this.snapshotReader.read({ key, deadlineMs: 5_000, signal: options.signal,
       load: ({head, signal}) => this.source.runGetMethod(address, method, parseTuple(encoded), {at: head, signal}) });
     return { exitCode: result.exitCode, stack: result.stack };
-  }
-
-  private async readSnapshot<T extends object>(options: SnapshotReadOptions<T>): Promise<T> {
-    const {asOfSeqno: _asOfSeqno, ...value} = await this.snapshotReader.read(options);
-    // The reader keeps the execution identity internally; public snapshot bodies
-    // retain their existing contract, including the original cached updated_at.
-    return value as T;
-  }
-
-  private pinnedGetter(head: ChainHead, signal: AbortSignal) {
-    return async (address: string, method: string, args: TupleItem[] = []) => {
-      const result = await this.source.read([{kind: 'getter', address, method, args}], {at: head, signal});
-      const row = result.results[0];
-      if (result.head.seqno !== head.seqno || result.head.rootHashHex !== head.rootHashHex ||
-        result.head.fileHashHex !== head.fileHashHex || result.results.length !== 1 || row?.kind !== 'getter' || row.address !== address)
-        throw new ChainReadError('upstream_unavailable');
-      return {exitCode: row.exitCode, stack: row.stack};
-    };
-  }
-
-  async getDlmmPoolsSnapshot(request: DlmmPoolsSnapshotRequest, readOptions: ServiceReadOptions = {}): Promise<DlmmPoolsSnapshotResponse> {
-    const normalizeValidAddress = (value?: string | null) => {
-      if (!value) return null;
-      const trimmed = value.trim();
-      if (!trimmed) return null;
-      try {
-        return Address.parse(trimmed).toRawString();
-      } catch {
-        return null;
-      }
-    };
-
-    const t3Root = normalizeValidAddress(request.t3Root);
-    if (!t3Root) {
-      throw new Error('Invalid t3Root address.');
-    }
-    const registry = normalizeValidAddress(request.dlmmRegistry ?? null);
-    const factory = normalizeValidAddress(request.dlmmFactory ?? null);
-    const tokens = Array.from(
-      new Set((Array.isArray(request.tokens) ? request.tokens : []).map((token) => normalizeValidAddress(token)).filter((token): token is string => Boolean(token)))
-    ).sort((a, b) => a.localeCompare(b));
-
-    const cacheKey = [t3Root, registry ?? '', factory ?? '', tokens.join(',')].join('|');
-    return this.readSnapshot({ key: 'getDlmmPoolsSnapshot|' + cacheKey, deadlineMs: 10_000, signal: readOptions.signal,
-      reuse: { maxAgeMs: DLMM_POOLS_SNAPSHOT_CACHE_TTL_MS }, load: async ({head, signal}) => {
-      const getter = this.pinnedGetter(head, signal);
-      const decodeRecord = (res: { exitCode: number; stack: TupleItem[] } | null) => {
-        if (!res || res.exitCode !== 0) return null;
-        const stack = unwrapTupleStack(res.stack);
-        const exists = tupleItemBool(stack[0]);
-        if (!exists) {
-          return { exists: false, pool: null as string | null, kind: null as number | null, status: null as number | null };
-        }
-        const pool = tupleItemAddress(stack[1]);
-        const kindRaw = tupleItemBigInt(stack[2]);
-        const statusRaw = tupleItemBigInt(stack[3]);
-        const kind = kindRaw !== null ? Number(kindRaw) : null;
-        const status = statusRaw !== null ? Number(statusRaw) : null;
-        return {
-          exists: true,
-          pool,
-          kind: Number.isFinite(kind ?? NaN) ? kind : null,
-          status: Number.isFinite(status ?? NaN) ? status : null
-        };
-      };
-
-      const poolEntries: DlmmPoolSnapshotEntry[] = [];
-
-      await Promise.all(
-        tokens.map(async (token) => {
-          const [registryRes, factoryRes] = await Promise.all([
-            registry
-              ? getter(registry, 'pool_for', [
-                  { type: 'slice', cell: buildSliceCell(t3Root) },
-                  { type: 'slice', cell: buildSliceCell(token) }
-                ])
-              : Promise.resolve(null),
-            factory
-              ? getter(factory, 'pool_record', [
-                  { type: 'slice', cell: buildSliceCell(t3Root) },
-                  { type: 'slice', cell: buildSliceCell(token) }
-                ])
-              : Promise.resolve(null)
-          ]);
-
-          const registryRecord = decodeRecord(registryRes);
-          const factoryRecord = decodeRecord(factoryRes);
-
-          const registryPool =
-            registryRecord?.exists && (registryRecord.status === null || registryRecord.status === 0)
-              ? registryRecord.pool
-              : null;
-          const factoryPool =
-            factoryRecord?.exists && (factoryRecord.status === null || factoryRecord.status === 0)
-              ? factoryRecord.pool
-              : null;
-
-          const pool = registryPool ?? factoryPool ?? null;
-          const kind = registryPool ? registryRecord?.kind ?? null : factoryPool ? factoryRecord?.kind ?? null : null;
-          const status = registryPool ? registryRecord?.status ?? null : factoryPool ? factoryRecord?.status ?? null : null;
-
-          let resolvedPool: string | null = pool;
-          let activeBinId: number | null = null;
-          let walletCodeHash: string | null = null;
-          let binReserves: DlmmPoolBinReserves | null = null;
-
-          if (resolvedPool) {
-            const activeRes = await getter(resolvedPool, 'active_price_q64', []);
-            if (!activeRes || activeRes.exitCode !== 0) {
-              // Pool address can be deterministic but not actually deployed. Hide it.
-              resolvedPool = null;
-            } else {
-              const stack = unwrapTupleStack(activeRes.stack);
-              const binRaw = tupleItemBigInt(stack[0]);
-              if (binRaw !== null) {
-                const asNumber = Number(binRaw);
-                activeBinId = Number.isFinite(asNumber) ? Math.trunc(asNumber) : null;
-              }
-              if (activeBinId !== null) {
-                const binRes = await getter(resolvedPool, 'bin_state', [
-                  { type: 'int', value: BigInt(activeBinId) }
-                ]);
-                if (binRes && binRes.exitCode === 0) {
-                  const binStack = unwrapTupleStack(binRes.stack);
-                  binReserves = {
-                    reserveT: tupleItemBigIntString(binStack[0]),
-                    reserveX: tupleItemBigIntString(binStack[1])
-                  };
-                }
-              }
-              const walletCodeHashRes = await getter(
-                resolvedPool,
-                'wallet_code_hash',
-                []
-              );
-              if (walletCodeHashRes && walletCodeHashRes.exitCode === 0) {
-                const walletCodeHashStack = unwrapTupleStack(walletCodeHashRes.stack);
-                walletCodeHash = tupleItemBigIntString(walletCodeHashStack[0]);
-              }
-            }
-          }
-
-          poolEntries.push({
-            token,
-            pool: resolvedPool,
-            kind,
-            status,
-            activeBinId,
-            walletCodeHash,
-            binReserves
-          });
-        })
-      );
-
-      poolEntries.sort((a, b) => a.token.localeCompare(b.token));
-
-      return {
-        t3Root,
-        registry,
-        factory,
-        pools: poolEntries,
-        network: this.network,
-        updated_at: Math.floor(Date.now() / 1000)
-      };
-    }});
   }
 
   async getTransactionEvidence(address: string, limit: number, lt?: string, hash?: string, options: ServiceReadOptions = {}) {

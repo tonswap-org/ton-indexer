@@ -843,53 +843,6 @@ const testRunGetMethodRejectsOversizedStackBeforeServiceCall = async () => {
 
 
 
-const testDlmmPoolsSnapshotRejectsInvalidInputsBeforeServiceCall = async () => {
-  let calls = 0;
-  const service = {
-    async getDlmmPoolsSnapshot() {
-      calls += 1;
-      return {};
-    },
-  };
-  const app = fastify({ logger: false });
-  registerRoutes(app, { ...loadConfig() }, service as any, undefined, undefined, undefined, undefined, undefined, runtimeMetadataFixture(({ ...loadConfig() }).network));
-  await app.ready();
-
-  const missingTokens = await app.inject({
-    method: 'POST',
-    url: '/api/indexer/v1/dlmm/pools/snapshot',
-    payload: { t3Root: validAddress, tokens: [] },
-  });
-  assert.equal(missingTokens.statusCode, 400);
-  assert.equal(missingTokens.json().code, 'bad_request');
-
-  const invalidRegistry = await app.inject({
-    method: 'POST',
-    url: '/api/indexer/v1/dlmm/pools/snapshot',
-    payload: { t3Root: validAddress, dlmmRegistry: 'bad-registry', tokens: [validAddress] },
-  });
-  assert.equal(invalidRegistry.statusCode, 400);
-  assert.equal(invalidRegistry.json().code, 'invalid_address');
-
-  const invalidToken = await app.inject({
-    method: 'POST',
-    url: '/api/indexer/v1/dlmm/pools/snapshot',
-    payload: { t3Root: validAddress, tokens: [validAddress, 'bad-token'] },
-  });
-  assert.equal(invalidToken.statusCode, 400);
-  assert.equal(invalidToken.json().code, 'invalid_address');
-
-  const tooManyTokens = await app.inject({
-    method: 'POST',
-    url: '/api/indexer/v1/dlmm/pools/snapshot',
-    payload: { t3Root: validAddress, tokens: Array.from({ length: 65 }, () => validAddress) },
-  });
-  assert.equal(tooManyTokens.statusCode, 400);
-  assert.equal(tooManyTokens.json().code, 'bad_request');
-  assert.equal(calls, 0);
-  await app.close();
-};
-
 const testSnapshotGetRoutesRejectInvalidAddressesBeforeServiceCall = async () => {
   const service = {};
   const app = fastify({ logger: false });
@@ -2054,7 +2007,6 @@ const run = async () => {
   await testLocalnetJsonRpcDoesNotDiscoverPublicEndpoints();
   await testRunGetMethodRejectsMalformedStackBeforeServiceCall();
   await testRunGetMethodRejectsOversizedStackBeforeServiceCall();
-  await testDlmmPoolsSnapshotRejectsInvalidInputsBeforeServiceCall();
   await testSnapshotGetRoutesRejectInvalidAddressesBeforeServiceCall();
   await testSnapshotEndpointsSurfaceLoadErrors();
   await testDebugEndpointReturnsDisabledWithoutService();

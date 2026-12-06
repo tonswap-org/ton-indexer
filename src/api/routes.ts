@@ -1156,62 +1156,6 @@ export const registerRoutes = (
     }
   );
 
-  app.post(
-    '/api/indexer/v1/dlmm/pools/snapshot',
-    {
-      schema: {
-        body: {
-          type: 'object',
-          properties: {
-            t3Root: { type: 'string' },
-            dlmmRegistry: { type: ['string', 'null'] },
-            dlmmFactory: { type: ['string', 'null'] },
-            tokens: { type: 'array', items: { type: 'string' } }
-          },
-          required: ['t3Root', 'tokens']
-        }
-      }
-    },
-    async (request, reply) => {
-      const body = request.body as any;
-      const t3Root = typeof body?.t3Root === 'string' ? body.t3Root.trim() : '';
-      if (!t3Root || !isValidAddress(t3Root)) {
-        return sendError(reply, 400, 'invalid_address', 'invalid t3Root address');
-      }
-      const registry = typeof body?.dlmmRegistry === 'string' ? body.dlmmRegistry.trim() : null;
-      if (registry && !isValidAddress(registry)) {
-        return sendError(reply, 400, 'invalid_address', 'invalid dlmmRegistry address');
-      }
-      const factory = typeof body?.dlmmFactory === 'string' ? body.dlmmFactory.trim() : null;
-      if (factory && !isValidAddress(factory)) {
-        return sendError(reply, 400, 'invalid_address', 'invalid dlmmFactory address');
-      }
-      const tokens = Array.isArray(body?.tokens) ? body.tokens : [];
-      if (!tokens.length) {
-        return sendError(reply, 400, 'bad_request', 'tokens array is required');
-      }
-      if (tokens.length > 64) {
-        return sendError(reply, 400, 'bad_request', 'too many tokens');
-      }
-      for (const token of tokens) {
-        const value = typeof token === 'string' ? token.trim() : '';
-        if (!value || !isValidAddress(value)) {
-          return sendError(reply, 400, 'invalid_address', 'invalid token address');
-        }
-      }
-      try {
-        return await service.getDlmmPoolsSnapshot({
-          t3Root,
-          dlmmRegistry: registry,
-          dlmmFactory: factory,
-          tokens
-        }, { signal: requestDeadline(request, ROUTE_DEADLINE_MS.snapshot) });
-      } catch (error) {
-        return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'DLMM pools snapshot request failed' });
-      }
-    }
-  );
-
   const handleBalanceStream = async (request: FastifyRequest, reply: FastifyReply) => {
     if (closing) return sendError(reply, 503, 'shutting_down', 'server is shutting down');
     const query = asRecord(request.query) ?? {};
