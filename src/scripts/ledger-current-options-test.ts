@@ -8,6 +8,7 @@ import { Address } from '@ton/core';
 import { decodeCurrentOptionsOperations } from '../ledger/currentOptions';
 import { verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { readCurrentCaptureManifest, assertCurrentCaptureTargets, currentCaptureSha256 as sha } from './current-capture-build';
+import { assertPhysicalMovementEvidence } from './support/ledgerMovementEvidence';
 async function main() {
     const root = join(__dirname, 'fixtures/current-options-native'), build = join(__dirname, 'fixtures/current-capture-build');
     const indexBytes = readFileSync(join(root, 'index.json')), index = JSON.parse(indexBytes.toString());
@@ -164,6 +165,10 @@ async function main() {
         const sample = cases.get(name)!, input = currentOptionsProjectionFixture(sample.capture), projected = await projectOwnerLedger(input);
         const event = projected.events.find(e => e.settlement?.currentOptions?.requestBodyHash === sample.capture.request.bodyHash && e.settlement?.currentOptions?.dispatch.hash === sample.capture.request.dispatch.hash);
         assert(event, `${name}: ordinary ledger must retain the inferred current operation`);
+        // A premium or collateral payment is the owner's T3 debit: it names the
+        // original outgoing transfer, like every other physical token debit.
+        const { t3Debits } = assertPhysicalMovementEvidence(name, input, projected.events);
+        assert(t3Debits >= (sample.operation.economics.paidInRaw === '0' ? 0 : 1), `${name}: the paid premium or collateral is a checked T3 debit`);
         const financial = event.movements.filter(m => m.asset.kind === 'jetton' && m.asset.master === input.currentOptionsBinding!.options.t3Root.toRawString());
         const total = (direction: string) => financial.filter(m => m.direction === direction && m.evidence.kind === 'jetton_internal_transfer').reduce((n, m) => n + BigInt(m.amountRaw ?? '0'), 0n).toString();
         assert.equal(total('in'), sample.operation.economics.paidOutRaw, `${name}: one physical cash credit`);

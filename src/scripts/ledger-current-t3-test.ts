@@ -7,6 +7,7 @@ import { CurrentT3ReceiptReplay, currentT3ReceiptWitness, reconstructCurrentT3Wa
 import { projectOwnerLedger, type Node, type ProjectionInput } from '../ledger/project';
 import { readCurrentT3Wallet } from '../ledger/currentT3State';
 import { bodyCell, tokenWire } from '../ledger/wire';
+import { assertPhysicalMovementEvidence } from './support/ledgerMovementEvidence';
 import type { LedgerT3RedemptionBinding } from '../ledger/bindings';
 import type { LedgerStateSnapshot } from '../ledger/archive';
 import type { RawTransaction } from '../data/dataSource';
@@ -141,8 +142,10 @@ async function main() {
     assert.equal(nativeTransactions, 806);
     assert.equal(injectedWalletGaps, 2);
     assert(failureWitnesses > 0, 'original native traces exercise failure-journal proof paths');
+    let t3Debits = 0;
     for (let index = 3; index <= 6; index++) {
         const f = currentT3MintFixture(`case-0${index}.json`), projection = await projectOwnerLedger(f.input), settled = projection.events.filter(e => e.settlement?.protocol === 't3' && e.settlement.status === 'confirmed');
+        t3Debits += assertPhysicalMovementEvidence(`case-0${index}.json`, f.input, projection.events).t3Debits;
         if (index <= 4) {
             const redeemed = settled.filter(e => e.settlement?.t3?.stage === 'redeemed');
             assert.equal(redeemed.length, 1);
@@ -158,6 +161,11 @@ async function main() {
         }
     }
     const f = currentT3MintFixture(), projected = await projectOwnerLedger(f.input), settled = projected.events.filter(e => e.settlement?.protocol === 't3' && e.settlement.status === 'confirmed');
+    // A plain send, the redeemed burn and the later cancelled burn: each debit
+    // names its original outgoing message; mint credits name each transaction once.
+    const evidence = assertPhysicalMovementEvidence('case-01.json', f.input, projected.events);
+    assert.equal(evidence.t3Debits, 3);
+    t3Debits += evidence.t3Debits;
     assert.equal(settled.filter(e => e.settlement?.t3?.stage === 'minted').length, 2, 'pair and direct mint remain separate operations');
     for (const event of settled.filter(e => e.settlement?.t3?.receipt?.slot !== 3 && e.settlement?.t3?.receipt)) {
         const receipt = event.settlement!.t3!.receipt!, request = receipt.request;
@@ -184,7 +192,7 @@ async function main() {
     const missingArchive = currentT3MintFixture(), stateAt = missingArchive.input.stateAt;
     missingArchive.input.stateAt = async (a, l, h) => a === missingArchive.config.vaults[0] ? null : stateAt(a, l, h);
     assert(!(await projectOwnerLedger(missingArchive.input)).events.some(e => e.settlement?.t3?.stage === 'minted' && e.settlement.status === 'confirmed'), 'missing reserve boundary cannot certify collateral');
-    console.log(`current T3 native: ${nativeTransactions} original transactions, ${hubTrees} reconstructed hub trees, ${walletHistories} wallet histories, ${failureWitnesses} independent failure witnesses, ${injectedWalletGaps} explicit injected-state gaps; physical mint/pair/transfer/redeem/refund/cancel and negative evidence checks passed`);
+    console.log(`current T3 native: ${nativeTransactions} original transactions, ${hubTrees} reconstructed hub trees, ${walletHistories} wallet histories, ${failureWitnesses} independent failure witnesses, ${injectedWalletGaps} explicit injected-state gaps, ${t3Debits} T3 debits bound to their original outgoing message; physical mint/pair/transfer/redeem/refund/cancel and negative evidence checks passed`);
     console.log(`current T3: ${commitments} authenticated G14 receipt commitments, ${negative} negative boundaries, sparse witness/update checks passed; exact original 1.5 source/artifact closure and both producer receipts/logs verified; historical TypeScript producer/compiler-binary locks are not claimed`);
 }
 void main().catch(e => { console.error(e); process.exitCode = 1; });

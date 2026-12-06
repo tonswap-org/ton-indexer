@@ -4,6 +4,7 @@ import { currentLaunchpadBindingFromManifest, verifyLaunchpadTransaction } from 
 import { projectOwnerLedger } from '../ledger/project';
 import { currentLaunchpadCaptures } from './support/currentLaunchpadCaptures';
 import { currentLaunchpadProjectionFixture } from './support/currentLaunchpadFixture';
+import { assertPhysicalMovementEvidence } from './support/ledgerMovementEvidence';
 
 async function main() {
   let checks = 0;
@@ -42,6 +43,8 @@ async function main() {
       if (file.endsWith('-default-complete.json')) {
         const input = currentLaunchpadProjectionFixture({ ...c, binding, request: { owner } });
         const projected = await projectOwnerLedger(input);
+        // A contribution is the owner's T3 debit: it names its original outgoing transfer.
+        assertPhysicalMovementEvidence(file, input, projected.events); checks++;
         for (const { economics: e } of operations.filter(o => ['delivered', 'refunded'].includes(o.economics.outcome))) {
           const event = projected.events.find(event => event.settlement?.currentLaunchpad?.dispatch.hash === e.dispatch.hash && event.settlement.currentLaunchpad.requestBodyHash === e.requestBodyHash);
           assert(event, `${file}: ordinary projection ${e.kind}`);
