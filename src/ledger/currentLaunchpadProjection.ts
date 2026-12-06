@@ -1,6 +1,7 @@
 import { decodeCurrentLaunchpadOperations } from './currentLaunchpad';
 import { currentT3OriginalBoundary } from './currentT3Proof';
-import { canonicalLedgerHash } from './normalize';
+import { canonicalLedgerAddress, canonicalLedgerHash } from './normalize';
+import { INTERNAL, tokenWire } from './wire';
 import { chainCoversTransaction, type Node, type ProjectionInput } from './project';
 import type { OrderTransactionEvidence } from '../orders/evidence';
 import type { LedgerEvent, LedgerEvidenceRef, LedgerMovement } from './types';
@@ -11,6 +12,7 @@ export type CurrentLaunchpadLedgerOperation = {
 };
 const ref = (node: Node): LedgerEvidenceRef => ({ account: node.account, lt: node.raw.lt,
   hash: canonicalLedgerHash(node.raw.hash), utime: node.raw.utime });
+const rawAddress = (value?: string) => { try { return value ? canonicalLedgerAddress(value) : null; } catch { return null; } };
 
 /** Allocation rights, LP funding and creator/fee splits are accounting facts.
  * Only independently verified wallet debits/credits create token movements. */
@@ -58,14 +60,21 @@ export async function projectCurrentLaunchpad(input: ProjectionInput, nodes: Nod
       // its hub/original-history qualification is unavailable.
       if (leg.root === binding.manifest.contracts.T3Hub!.address) { cashProjected = false; continue; }
       const wallet = direction === 'in' ? leg.targetWallet : leg.sourceWallet;
-      const asset = input.wallets.get(wallet);
+      const asset = input.wallets.get(wallet), debit = byHash.get(leg.debitTransaction);
+      // Like every token transfer, the leg is numbered by the debit's outgoing
+      // internal transfer. A debit that cannot name it is not published.
+      const sent = debit?.raw.outMessages.flatMap((m, i) => {
+        const wire = tokenWire(m);
+        return wire?.op === INTERNAL && rawAddress(m.destination) === leg.targetWallet && wire.amountRaw === leg.amountRaw && wire.owner === leg.from ? [i] : [];
+      }) ?? [];
+      if (direction === 'out' && sent.length !== 1) { cashProjected = false; continue; }
       // The Launchpad proof independently authenticated this approved paired
       // project-token family and canonical wallet. Precision remains optional.
       node.event.movements.push({ id: `${node.id}:current-launchpad-cash:${direction}:${leg.root}`, direction,
         ...(purpose ? { purpose } : {}), amountRaw: leg.amountRaw,
         asset: { ...(asset ?? {}), kind: 'jetton', id: `${input.network}:jetton:${leg.root}`, master: leg.root, wallet, owner: input.owner },
         source: leg.from, destination: leg.to,
-        evidence: { kind: 'jetton_internal_transfer', requestBodyHash: economics.requestBodyHash, transactions: [byHash.get(leg.debitTransaction), byHash.get(leg.creditTransaction)].filter((n): n is Node => !!n).map(ref) } });
+        evidence: { kind: 'jetton_internal_transfer', ...(sent.length === 1 ? { messageIndex: sent[0] } : {}), requestBodyHash: economics.requestBodyHash, transactions: [debit, byHash.get(leg.creditTransaction)].filter((n): n is Node => !!n).map(ref) } });
     }
     const pending = Object.values(economics.pendingOut).some(amount => amount !== '0');
     const complete = covered && cashProjected && ['delivered', 'refunded'].includes(economics.outcome) && !pending;
