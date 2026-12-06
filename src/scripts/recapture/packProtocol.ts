@@ -6,7 +6,7 @@ import { sha256 } from './pool';
 import { json, resetFixture } from './packRun';
 import { repin } from './pins';
 
-const GEOMETRY = 'contracts/generated/t3_wallet_geometry.tolk';
+const GEOMETRY = 'contracts/generated/t3_wallet_geometry.tolk', VENDORED = 'contracts/vendor/jetton-v2.1/PROVENANCE.json';
 
 /** One contracts `npm run capture -- <producer> <dir>` run: the capture directory and the `<dir>.log` next to it. */
 export function readCapture(runs: string, producer: string) {
@@ -21,9 +21,12 @@ export function readCapture(runs: string, producer: string) {
  * The retained source closure of a set of capture producers: the capture build's manifest, the artifacts of every bound
  * target (and of T3Wallet when a bound target's closure imports the wallet's generated code geometry), every physical
  * compiler input of those targets, contracts/targets.ts, config/opcodes.json and the vendored jetton sources and cells.
+ * The vendored jetton targets are always included: the verifier compiles their artifacts into every closure as virtual
+ * sources (current-capture-build.ts virtualSources), whichever targets the producers bound.
  */
 export function writeSourceClosure(build: string, closure: string, roles: string[]) {
-  const manifest = JSON.parse(readFileSync(join(build, 'manifest.json'), 'utf8')), selected = new Set<string>(), pending = [...roles];
+  const manifest = JSON.parse(readFileSync(join(build, 'manifest.json'), 'utf8')), selected = new Set<string>();
+  const vendored = Object.keys(JSON.parse(readFileSync(join(build, 'source', VENDORED), 'utf8')).targets), pending = [...roles, ...vendored];
   while (pending.length) {
     const role = pending.shift()!; if (selected.has(role)) continue; selected.add(role);
     assert(manifest.targets[role], role); if (Object.hasOwn(manifest.targets[role].inputs, GEOMETRY)) pending.push('T3Wallet');
