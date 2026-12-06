@@ -2,6 +2,8 @@ import type { LedgerSqlPool } from '../ledger/store';
 import { orderHash, orderJson, type OrderRelease } from '../orders/discovery';
 import { verifiedOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { pageOpenOrders, type OpenOrderSnapshot } from '../orders/openOrders';
+import { PostgresReplayStore } from './pgReplayStore';
+import type { ReplayStore } from './replayStore';
 
 function storedBoundary(row: { evidence: unknown; containing_seqno: unknown }, account: string, lt: string, hash: string) {
   const evidence = row.evidence as OrderTransactionEvidence, checked = verifiedOrderTransaction(evidence);
@@ -23,7 +25,13 @@ export interface OrderStore {
 /** Release namespace and full manifest hash both bind persisted evidence. Only
  * immutable original transaction boundaries are reused across current reads. */
 export class PostgresOrderStore implements OrderStore {
-  constructor(private pool: LedgerSqlPool, private release: OrderRelease) {}
+  readonly replayStore: ReplayStore;
+  /** The same store, with its garbage collection for the runtime. */
+  readonly replays: PostgresReplayStore;
+  private bytewiseLtOrder?: boolean;
+  constructor(private pool: LedgerSqlPool, private release: OrderRelease) {
+    this.replayStore = this.replays = new PostgresReplayStore(pool, release.manifestHash);
+  }
   async evidence(account: string, lt: string, hash: string): Promise<OrderTransactionEvidence | null> {
     return (await this.evidenceBoundary(account, lt, hash))?.evidence ?? null;
   }
@@ -37,20 +45,51 @@ export class PostgresOrderStore implements OrderStore {
    * leads with manifest, account, lt) instead of one lookup per step of a history walk. Each returned row
    * passed the same identity checks as `evidenceBoundary`; one that fails them is left out, so a single
    * lookup still reports it when a walk reaches it. Callers link every row to the next themselves. */
-  async evidenceChain(account: string, lt: string, limit: number): Promise<{ lt: string; hash: string; evidence: OrderTransactionEvidence; seqno: number }[]> {
+  async evidenceChain(account: string, lt: string, limit: number, purpose?: 'message-probe'): Promise<{ lt: string; hash: string; evidence: OrderTransactionEvidence; seqno: number }[]> {
     if (!/^[1-9][0-9]*$/.test(lt) || !Number.isSafeInteger(limit) || limit < 1 || limit > 64) throw Error('Invalid evidence chain request');
-    const result = await this.pool.query(`SELECT lt::text AS lt, hash, evidence, containing_seqno FROM current_transaction_evidence
-      WHERE manifest_hash=$1 AND account=$2 AND lt<=$3 ORDER BY lt DESC, hash DESC LIMIT $4`, [this.release.manifestHash, account, lt, limit]);
-    return result.rows.flatMap((row: { lt: string; hash: string; evidence: unknown; containing_seqno: unknown }) => {
-      try { return [{ lt: row.lt, hash: row.hash, ...storedBoundary(row, account, row.lt, row.hash) }]; } catch { return []; }
-    });
+    return this.evidenceRange(account, lt, limit, 'DESC', purpose);
   }
-  /** Retained rows of one account above `lt`, oldest first: the first transactions after a message was
-   * created, where its consumer is. Same identity checks as `evidenceChain`. */
-  async evidenceAfter(account: string, lt: string, limit: number): Promise<{ lt: string; hash: string; evidence: OrderTransactionEvidence; seqno: number }[]> {
+  /** Retained rows of one account above `lt`, oldest first. */
+  async evidenceAfter(account: string, lt: string, limit: number, purpose?: 'message-probe'): Promise<{ lt: string; hash: string; evidence: OrderTransactionEvidence; seqno: number }[]> {
     if (!/^(0|[1-9][0-9]*)$/.test(lt) || !Number.isSafeInteger(limit) || limit < 1 || limit > 64) throw Error('Invalid evidence range request');
-    const result = await this.pool.query(`SELECT lt::text AS lt, hash, evidence, containing_seqno FROM current_transaction_evidence
-      WHERE manifest_hash=$1 AND account=$2 AND lt>$3 ORDER BY lt ASC, hash ASC LIMIT $4`, [this.release.manifestHash, account, lt, limit]);
+    return this.evidenceRange(account, lt, limit, 'ASC', purpose);
+  }
+
+  private async bytewiseLt() {
+    if (this.bytewiseLtOrder === undefined) {
+      // Pre-15 databases always used libc and have no datlocprovider column.
+      const value = await this.pool.query(`SELECT coalesce(to_jsonb(d)->>'datlocprovider','c')='c'
+        AND datcollate IN ('C','POSIX','C.UTF-8','C.utf8') AS bytewise
+        FROM pg_database d WHERE datname=current_database()`);
+      this.bytewiseLtOrder = value.rows[0]?.bytewise === true;
+    }
+    return this.bytewiseLtOrder;
+  }
+
+  private async evidenceRange(account: string, lt: string, limit: number, direction: 'ASC' | 'DESC', purpose?: 'message-probe') {
+    const bound = direction === 'ASC' ? '>' : '<=';
+    const order = purpose === 'message-probe' ? 'e.lt::text' : 'e.lt';
+    let query = `SELECT e.lt::text AS lt,e.hash,e.evidence,e.containing_seqno FROM current_transaction_evidence e
+      WHERE e.manifest_hash=$1 AND e.account=$2 AND e.lt${bound}$3 ORDER BY ${order} ${direction}, e.hash ${direction} LIMIT $4`;
+    // A bounded message probe historically sorts the decimal TEXT projection.
+    // A hit and its exact-read fallback can have different wire key order. In
+    // bytewise collations, decimal strings of any one width sort numerically.
+    // The first limit keys of each width therefore contain the complete answer.
+    // Merge only keys, then fetch at most limit original JSONB rows. Other
+    // collations keep the database's own text comparator throughout.
+    if (purpose === 'message-probe' && await this.bytewiseLt()) {
+      query = `SELECT picked.lt::text AS lt,picked.hash,original.evidence,original.containing_seqno FROM (
+        SELECT candidate.lt,candidate.hash FROM generate_series(0,19) exponent CROSS JOIN LATERAL (
+          SELECT e.lt,e.hash FROM current_transaction_evidence e WHERE e.manifest_hash=$1 AND e.account=$2 AND e.lt${bound}$3
+          AND e.lt>=power(10::numeric,exponent) AND e.lt<power(10::numeric,exponent+1)
+          ORDER BY e.lt ${direction},e.hash ${direction} LIMIT $4
+        ) candidate ORDER BY candidate.lt::text ${direction},candidate.hash ${direction} LIMIT $4
+      ) picked CROSS JOIN LATERAL (
+        SELECT evidence,containing_seqno FROM current_transaction_evidence e
+        WHERE e.manifest_hash=$1 AND e.account=$2 AND e.lt=picked.lt AND e.hash=picked.hash LIMIT 1
+      ) original ORDER BY picked.lt::text ${direction},picked.hash ${direction}`;
+    }
+    const result = await this.pool.query(query, [this.release.manifestHash, account, lt, limit]);
     return result.rows.flatMap((row: { lt: string; hash: string; evidence: unknown; containing_seqno: unknown }) => {
       try { return [{ lt: row.lt, hash: row.hash, ...storedBoundary(row, account, row.lt, row.hash) }]; } catch { return []; }
     });

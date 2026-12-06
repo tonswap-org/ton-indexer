@@ -637,3 +637,13 @@ earlier rejected creation or a duplicate first hop. Collect original factory
 history through the winner and every selected cursor, plus full pre-init child
 history; keep missing evidence incomplete under the existing aggregate bounds.
 Run the native expired-order collector, strict request/API and OpenAPI gates.
+
+
+The T3 hub and wallet, Launchpad holder and owed archive, and open-order factory
+replays use the release ledger's authenticated source rows and durable cursors.
+Store changes to sparse nodes, index entries and the applied original cursor in
+one transaction. Preserve decoder/build and source revision isolation, numeric
+LT chronology and original response byte ordering. A restart reads the
+request-selected witnesses from the committed generation. Run
+`test:account-replay-store`, the reference differential and the affected native
+collector suites when changing this boundary.

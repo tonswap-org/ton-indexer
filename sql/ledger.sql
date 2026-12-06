@@ -248,3 +248,63 @@ CREATE TABLE IF NOT EXISTS current_order_publication (
   snapshot_id text NOT NULL,
   FOREIGN KEY (manifest_hash, snapshot_id) REFERENCES current_order_snapshots(manifest_hash, snapshot_id)
 );
+
+-- A replay refers to one release's retained evidence. Replacing or removing
+-- ANY original row invalidates all derived scopes of that account, including
+-- ones resumed in another process. Ordinary immutable inserts leave existing
+-- prefixes valid. Epochs allow invalidation without deleting a lifetime tree.
+CREATE TABLE IF NOT EXISTS current_replay_sources (
+  manifest_hash text NOT NULL,
+  account text NOT NULL,
+  revision uuid NOT NULL DEFAULT gen_random_uuid(),
+  PRIMARY KEY(manifest_hash,account)
+);
+CREATE OR REPLACE FUNCTION invalidate_account_replay() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+DECLARE change_revision text;
+BEGIN
+  IF TG_OP = 'TRUNCATE' THEN
+    EXECUTE format('UPDATE %I.current_replay_sources SET revision=gen_random_uuid()',TG_TABLE_SCHEMA);
+  ELSE
+    change_revision := format('INSERT INTO %I.current_replay_sources(manifest_hash,account) VALUES ($1,$2)
+      ON CONFLICT(manifest_hash,account) DO UPDATE SET revision=gen_random_uuid()',TG_TABLE_SCHEMA);
+    EXECUTE change_revision USING OLD.manifest_hash, OLD.account;
+    IF TG_OP = 'UPDATE' AND (OLD.manifest_hash,OLD.account) IS DISTINCT FROM (NEW.manifest_hash,NEW.account) THEN
+      EXECUTE change_revision USING NEW.manifest_hash, NEW.account;
+    END IF;
+  END IF;
+  RETURN NULL;
+END
+$$;
+CREATE OR REPLACE TRIGGER invalidate_replays_on_replacement AFTER UPDATE OR DELETE ON current_transaction_evidence
+  FOR EACH ROW EXECUTE FUNCTION invalidate_account_replay();
+CREATE OR REPLACE TRIGGER invalidate_replays_on_truncate AFTER TRUNCATE ON current_transaction_evidence
+  FOR EACH STATEMENT EXECUTE FUNCTION invalidate_account_replay();
+
+CREATE TABLE IF NOT EXISTS current_account_replays (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  manifest_hash text NOT NULL,
+  account text NOT NULL,
+  scope text NOT NULL,
+  decoder_version text NOT NULL,
+  source_revision uuid NOT NULL,
+  active boolean NOT NULL DEFAULT true,
+  -- Refreshed at most hourly by a transaction that selects the head. A head of
+  -- another decoder is collected only after a day unused (rollback window).
+  used_at timestamptz NOT NULL DEFAULT now(),
+  last_lt numeric(20,0),
+  last_hash text,
+  last_seqno bigint,
+  CHECK ((last_lt IS NULL AND last_hash IS NULL AND last_seqno IS NULL) OR
+         (last_lt IS NOT NULL AND last_hash IS NOT NULL AND last_seqno IS NOT NULL AND last_seqno >= 0)),
+  FOREIGN KEY(manifest_hash,account,last_lt,last_hash)
+    REFERENCES current_transaction_evidence(manifest_hash,account,lt,hash) ON DELETE CASCADE ON UPDATE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS current_account_replays_active
+  ON current_account_replays(manifest_hash,account,scope,decoder_version,source_revision) WHERE active;
+CREATE TABLE IF NOT EXISTS current_account_replay_entries (
+  replay_id uuid NOT NULL REFERENCES current_account_replays(id) ON DELETE CASCADE,
+  key text COLLATE "C" NOT NULL,
+  value bytea NOT NULL,
+  PRIMARY KEY(replay_id,key)
+);

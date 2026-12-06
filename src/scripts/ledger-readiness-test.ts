@@ -114,6 +114,8 @@ async function main() {
       ALTER TABLE ledger_accounts ADD CONSTRAINT ledger_accounts_network_check CHECK (network='testnet')`);
     await rejectsMutation('ALTER TABLE ledger_perps_ranges DROP CONSTRAINT ledger_perps_ranges_generation_order_key');
     await rejectsMutation('ALTER TABLE ledger_membership DISABLE TRIGGER ALL');
+    await rejectsMutation(`CREATE OR REPLACE FUNCTION invalidate_account_replay() RETURNS trigger
+      LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'`);
     await rejectsMutation('DROP INDEX ledger_projection_page');
     await rejectsMutation(`DROP INDEX ledger_perps_ranges_active; CREATE UNIQUE INDEX ledger_perps_ranges_active
       ON ledger_perps_ranges(network,account,from_utime,to_utime,binding) WHERE status = 'pending'`);

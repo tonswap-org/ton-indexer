@@ -147,7 +147,7 @@ export function spotEvidenceFixtureAdapter(manifest: RuntimeReleaseManifest, acc
     .map(row => { const checked = verifyOrderTransaction(row.evidence); return { lt: checked.tx.lt, hash: checked.hash }; })
     .sort((a, b) => a.lt < b.lt ? -1 : a.lt > b.lt ? 1 : 0)
     .flatMap(({ lt, hash }) => { const row = answer(account, lt.toString(), hash); return row ? [{ lt: lt.toString(), hash, ...row }] : []; });
-  const store: Required<PhysicalEvidenceStore> = { evidenceBoundary: async (account, lt, hash) => answer(account, lt, hash),
+  const store: Required<Omit<PhysicalEvidenceStore, 'replayStore'>> = { evidenceBoundary: async (account, lt, hash) => answer(account, lt, hash),
     evidenceChain: async (account, lt, limit) => ordered(account).filter(row => BigInt(row.lt) <= BigInt(lt)).reverse().slice(0, limit),
     evidenceAfter: async (account, lt, limit) => ordered(account).filter(row => BigInt(row.lt) > BigInt(lt)).slice(0, limit),
     retain: async () => { throw Error('Read-only retained evidence'); } };

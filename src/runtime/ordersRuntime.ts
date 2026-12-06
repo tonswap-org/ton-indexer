@@ -10,6 +10,7 @@ import { runningLedgerBuild } from '../ledger/buildIdentity';
 import { errorDiagnostic } from '../utils/logger';
 import type { RuntimeDeps } from './worker';
 import { collectCurrentOrders } from './orderChain';
+import { ACCOUNT_REPLAY_VERSION } from './accountReplayIndex';
 import { PostgresOrderStore, type OrderStore } from './orderStore';
 import { collectT3OperationEvidence, type CurrentT3OperationEvidence } from './t3OperationEvidence';
 import { T3EvidenceError, type readT3OperationRequest } from './t3OperationRequest';
@@ -114,6 +115,9 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
         await assertLedgerDatabaseReady(pool, native.manifestHash, catalog);
         store = new PostgresOrderStore(pool, release);
       }
+      // Every cycle, also one that later fails or times out (a long seeding),
+      // removes a bounded batch of replay state no request can select again.
+      await store.replays.collectGarbage(ACCOUNT_REPLAY_VERSION).catch(error => logger.warn('replay garbage collection failed', { error: errorDiagnostic(error) }));
       controller = new AbortController();
       const timeout = setTimeout(() => controller?.abort(new DOMException('Order collection deadline', 'TimeoutError')), 20_000); timeout.unref();
       try {

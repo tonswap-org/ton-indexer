@@ -59,7 +59,8 @@ export async function readLedgerCatalog(client: LedgerSqlClient, schema: string)
     FROM pg_sequence s JOIN pg_class c ON c.oid=s.seqrelid JOIN pg_namespace n ON n.oid=c.relnamespace
     WHERE n.nspname=$1 ORDER BY c.relname`, [schema]);
   const triggers = await client.query(`SELECT c.relname AS relation,t.tgname AS name,t.tgenabled AS enabled,
-    pg_get_triggerdef(t.oid,false) AS definition FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+    pg_get_triggerdef(t.oid,false) AS definition, pg_get_functiondef(t.tgfoid) AS "triggerFunction"
+    FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
     JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=$1 AND NOT t.tgisinternal ORDER BY c.relname,t.tgname`, [schema]);
   // FK enforcement uses internal triggers whose generated names contain OIDs.
   // Bind their stable constraint/function/event roles, including enabled state.

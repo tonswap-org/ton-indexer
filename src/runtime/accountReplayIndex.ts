@@ -1,151 +1,192 @@
-import { Cell } from '@ton/core';
 import type { AccountStateResponse, RawTransaction } from '../data/dataSource';
 import type { LedgerStateSnapshot } from '../ledger/archive';
 import { canonicalLedgerHash } from '../ledger/normalize';
 import type { ProjectionInput } from '../ledger/project';
-import { verifyOrderTransaction } from '../orders/evidence';
+import { orderCell, verifiedOrderTransaction } from '../orders/evidence';
 import { boundaryHash, boundaryState, boundaryTransaction, type createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
+import { ReplayPage, readReplayJson, replayJson, type ReplayPoint } from './replayPage';
+import { MemoryReplayStore, type ReplayStore, type ReplayTransaction } from './replayStore';
 
 type Reader = ReturnType<typeof createPhysicalEvidenceReader>;
-/** A forward replay of one account's transactions that resumes where it stopped. `extend` takes the transactions
- * that follow `last`, oldest first; a step either completes or throws, and the signal is checked only between
- * steps, so after an abort the replay is still consistent at `last`. After any other error it is discarded. */
 export interface AccountReplay {
-  readonly last: { lt: string; hash: string } | null;
-  /** Estimated heap bytes the replay holds. */
-  readonly bytes: number;
+  readonly last: ReplayPoint | null;
+  open(page: ReplayPage, checkpoint?: Buffer): Promise<void>;
+  checkpoint(): Buffer;
   extend(transactions: readonly RawTransaction[], stateAt: ProjectionInput['stateAt'], headSeqno: number, signal?: AbortSignal): Promise<void>;
 }
-/** Account transactions one history call walks back, and one forward page replays; replays kept at once, and the
- * estimated bytes they may hold together. */
-export const ACCOUNT_REPLAY_LIMITS = Object.freeze({ walk: 1024, page: 64, replays: 4096, bytes: 4 * 1024 ** 3 });
-export type AccountReplayLimits = { replays: number; bytes: number };
+/** Original rows one backward history page reads, which is also the forward page applied in one store transaction. */
+export const ACCOUNT_REPLAY_LIMITS = Object.freeze({ walk: 32 });
+export type AccountReplayLimits = { walk: number };
+export const ACCOUNT_REPLAY_VERSION = 'authenticated-account-replay-v1';
 export type AccountReplayIndex = ReturnType<typeof createAccountReplayIndex>;
-
+type Tip = { lt: string; hash: string; shard: string };
+type Walk = { tip: Tip; beforeBoc?: string; beforeSeqno?: number; ready?: boolean };
+const segmentKey = (tip: Tip, from: ReplayPoint | null) => ['segment', tip.hash, from?.hash ?? 'genesis'].join('/');
 const hexHash = (value: string) => Buffer.from(canonicalLedgerHash(value), 'base64').toString('hex');
-const rowBytes = (row: PhysicalBoundary | null) => row ? row.evidence.transactionBoc.length + row.evidence.beforeShardAccountBoc.length + row.evidence.afterShardAccountBoc.length : 0;
-class ReplayMemoryLimit extends Error {}
+const same = (a: ReplayPoint | null, b: ReplayPoint | null) => a?.lt === b?.lt && a?.hash === b?.hash;
+const shardHash = (boc: string) => orderCell(boc).hash().toString('hex');
+const gap = (code: string, account: string) => ({ gaps: [{ code, account }] });
+type Result<T> = { replay: T; gaps?: undefined } | { replay?: undefined; gaps: PhysicalGap[] };
 
-/** Replays kept between requests, one per account and purpose. A request replays only the account's transactions
- * since the replay's last one, so its cost is the account's traffic since the previous request, never the account's
- * lifetime. The first request walks back from the current state to the account's first transaction (the walk's
- * progress is kept across requests, and every row it reads is retained in the store), then replays forward a page
- * of retained transactions at a time. Each replay applies every check of a full replay, and the web verifies each
- * witness against the account's current state, so nothing kept here is trusted by it.
- *
- * At most `limits.replays` replays are kept, holding at most `limits.bytes` estimated bytes together; past either, the
- * least recently used idle replay is dropped (its next request starts over from the account's first transaction). A
- * replay that alone grows past `limits.bytes` is dropped and not started again: its account's evidence stays
- * unavailable (`replay_memory_limit`) for the life of the index. */
-export function createAccountReplayIndex(limits: AccountReplayLimits = ACCOUNT_REPLAY_LIMITS) {
-  type Point = { lt: string; hash: string };
-  type Entry = { replay: AccountReplay | null; lastRow: PhysicalBoundary | null; walk: { target: Point | null; from: AccountStateResponse } | null;
-    queue: Promise<unknown>; pending: number; oversized: boolean };
-  const entries = new Map<string, Entry>();
-  const held = (entry: Entry) => (entry.replay?.bytes ?? 0) + rowBytes(entry.lastRow);
-  /** Drops least recently used idle replays until the kept ones fit both limits. */
-  const fit = () => {
-    let total = 0;
-    for (const entry of entries.values()) total += held(entry);
-    for (const [key, entry] of entries) {
-      if (entries.size <= limits.replays && total <= limits.bytes) break;
-      if (entry.pending || entry.oversized) continue;
-      total -= held(entry); entries.delete(key);
+function states(account: string, rows: PhysicalBoundary[], previousSeqno: number) {
+  const found = new Map<string, LedgerStateSnapshot>();
+  for (const [i, row] of rows.entries()) {
+    const before = boundaryState(account, row.evidence.beforeShardAccountBoc, i === 0 && previousSeqno >= 0 ? previousSeqno : row.seqno);
+    const after = boundaryState(account, row.evidence.afterShardAccountBoc, row.seqno);
+    for (const state of [before, after]) {
+      const id = state.state.lastTxLt + ':' + hexHash(state.state.lastTxHash!), existing = found.get(id);
+      if (existing && existing.state.shardAccountBoc !== state.state.shardAccountBoc &&
+          shardHash(existing.state.shardAccountBoc!) !== shardHash(state.state.shardAccountBoc!)) throw Error('account_boundary_mismatch');
+      if (!existing || state.seqno < existing.seqno) found.set(id, state);
     }
-  };
-  const states = (account: string, rows: readonly PhysicalBoundary[]) => {
-    const found = new Map<string, LedgerStateSnapshot>();
-    for (const row of rows) for (const boc of [row.evidence.beforeShardAccountBoc, row.evidence.afterShardAccountBoc]) {
-      const state = boundaryState(account, boc, row.seqno), id = `${state.state.lastTxLt}:${hexHash(state.state.lastTxHash!)}`, previous = found.get(id);
-      // One boundary may arrive in two serializations (a retained row and an archive read): compare the cells.
-      if (previous && previous.state.shardAccountBoc !== state.state.shardAccountBoc
-        && !Cell.fromBase64(previous.state.shardAccountBoc!).hash().equals(Cell.fromBase64(state.state.shardAccountBoc!).hash())) throw Error('account_boundary_mismatch');
-      // A boundary is the state after one transaction and before the next; keep its earliest containing block.
-      if (!previous || state.seqno < previous.seqno) found.set(id, state);
-    }
-    return async (at: string, lt: string, hash: string) => at === account ? found.get(`${lt}:${hexHash(hash)}`) ?? null : null;
-  };
-  const read = async <R extends AccountReplay>(entry: Entry, account: string, make: () => R, reader: Reader, current: LedgerStateSnapshot,
-    settle: (replay: R) => void, signal?: AbortSignal): Promise<{ replay: R; gaps?: undefined } | { replay?: undefined; gaps: PhysicalGap[] }> => {
-    const at = { lt: current.state.lastTxLt!, hash: hexHash(current.state.lastTxHash!) };
-    const reached = () => entry.replay?.last?.lt === at.lt && entry.replay.last.hash === at.hash;
-    const extend = async (rows: PhysicalBoundary[]) => {
-      const replay = entry.replay ?? make(), lastRow = entry.lastRow;
-      entry.replay = replay;
-      await replay.extend(rows.map(boundaryTransaction), states(account, lastRow ? [lastRow, ...rows] : rows), current.seqno, signal);
-      entry.lastRow = rows.at(-1) ?? lastRow;
-      if (replay.bytes > limits.bytes) throw new ReplayMemoryLimit();
-    };
-    if (entry.oversized) return { gaps: [{ code: 'replay_memory_limit', account }] };
-    try {
-      for (let round = 0; round < 2 && !reached(); round++) {
-        const target = entry.replay?.last ?? null;
-        // A concurrent request already replayed past this request's head; this one answers at its next poll.
-        if (target && BigInt(target.lt) > BigInt(at.lt)) return { gaps: [{ code: 'replay_ahead_of_head', account }] };
-        // Every transaction between the replay's last one and the current state is read back and retained.
-        if (!entry.walk || entry.walk.target?.lt !== target?.lt || entry.walk.target?.hash !== target?.hash) entry.walk = { target, from: current.state };
-        let rows: PhysicalBoundary[] | null = null;
-        for (let pages = 0; ; pages++) {
-          const page = await reader.history(account, entry.walk.from, ACCOUNT_REPLAY_LIMITS.walk,
-            target ? row => verifyOrderTransaction(row.evidence).tx.prevTransactionLt <= BigInt(target.lt) : undefined);
-          const gaps = page.gaps.filter(gap => gap.code !== 'archive_history_limit');
-          if (gaps.length) return { gaps: [...gaps, { code: 'replay_history_incomplete', account }] };
-          if (page.complete) { if (pages === 0) rows = page.rows.reverse(); break; }
-          entry.walk.from = { shardAccountBoc: page.rows.at(-1)!.evidence.beforeShardAccountBoc } as AccountStateResponse;
-        }
-        entry.walk = null;
-        if (rows) {
-          // One walk read them all: replay from memory.
-          const first = verifyOrderTransaction(rows[0].evidence).tx;
-          if (target && (first.prevTransactionLt.toString() !== target.lt || boundaryHash(first.prevTransactionHash) !== target.hash)) throw Error('account_history_fork');
-          await extend(rows);
-          break;
-        }
-        // Otherwise the retained rows are replayed forward a page at a time, never past this request's head.
-        while (!reached()) {
-          const from = entry.replay?.last ?? { lt: '0', hash: '0'.repeat(64) };
-          const page = (await reader.retainedAfter(account, from.lt, from.hash, ACCOUNT_REPLAY_LIMITS.page))
-            .filter(row => verifyOrderTransaction(row.evidence).tx.lt <= BigInt(at.lt));
-          if (!page.length) break;
-          await extend(page);
-        }
-      }
-      if (!reached()) return { gaps: [{ code: 'replay_history_incomplete', account }] };
-      const replay = entry.replay as R;
-      settle(replay);
-      return { replay };
-    } catch (error) {
-      if (signal?.aborted) throw error;
-      // A replay that failed a step, or an account chain that does not continue it, is never extended again.
-      entry.replay = null; entry.lastRow = null; entry.walk = null;
-      if (error instanceof ReplayMemoryLimit) { entry.oversized = true; return { gaps: [{ code: 'replay_memory_limit', account }] }; }
-      return { gaps: [{ code: 'replay_history_unavailable', account }] };
-    }
-  };
+  }
+  return async (at: string, lt: string, hash: string) => at === account ? found.get(lt + ':' + hexHash(hash)) ?? null : null;
+}
+
+/** Store transactions serialize pages across processes. No database connection is
+ * held while original rows are fetched. An interrupted backwards walk or forward
+ * page resumes from durable progress. Selection runs against one committed tip. */
+export function createAccountReplayIndex(store: ReplayStore = new MemoryReplayStore(), limits: AccountReplayLimits = ACCOUNT_REPLAY_LIMITS) {
+  if (!Number.isSafeInteger(limits.walk) || limits.walk < 1 || limits.walk > ACCOUNT_REPLAY_LIMITS.walk) throw Error('Invalid replay page size');
   return {
-    /** The replay under `key` of `account` at `current`, settled there, or the gaps that keep it from there for now.
-     * `key` names the account and everything `make` binds the replay to. Requests for one key run one at a time. */
-    at<R extends AccountReplay>(key: string, account: string, make: () => R, reader: Reader, current: LedgerStateSnapshot,
-      settle: (replay: R) => void, signal?: AbortSignal) {
-      const entry = entries.get(key) ?? { replay: null, lastRow: null, walk: null, queue: Promise.resolve(), pending: 0, oversized: false };
-      // Most recently used last.
-      entries.delete(key); entries.set(key, entry); entry.pending++;
-      const run = entry.queue.then(() => read(entry, account, make, reader, current, settle, signal)).finally(() => { entry.pending--; fit(); });
-      entry.queue = run.catch(() => undefined);
-      return run;
+    // Continuations use immutable append-only entries capped by the selected LT.
+    // Generation changes invalidate them even if the replacement has the same cursor.
+    readView<T>(key: string, account: string, generation: string, read: (page: ReplayPage) => Promise<T>) {
+      return store.transaction(key, account, ACCOUNT_REPLAY_VERSION, async tx => {
+        if (generation !== tx.generation) throw Error('replay_generation_changed');
+        return read(new ReplayPage(tx));
+      });
     },
-    /** Kept replays and their estimated bytes. */
-    get usage() { let bytes = 0; for (const entry of entries.values()) bytes += held(entry); return { replays: entries.size, bytes }; },
+    async editAt(key: string, account: string, point: ReplayPoint, revision: string | undefined, edit: (page: ReplayPage) => Promise<void>, generation?: string) {
+      await store.transaction(key, account, ACCOUNT_REPLAY_VERSION, async tx => {
+        if (!same(tx.cursor, point) || revision !== tx.sourceRevision || generation !== undefined && tx.generation !== generation) return;
+        const page = new ReplayPage(tx); await edit(page); await page.flush();
+      });
+    },
+    async at<R extends AccountReplay, T>(key: string, account: string, make: () => R, reader: Reader, current: LedgerStateSnapshot,
+      select: (replay: R) => T | Promise<T>, signal?: AbortSignal): Promise<Result<T extends void ? true : T>> {
+      const run = <V>(fn: (tx: ReplayTransaction) => Promise<V>) => store.transaction(key, account, ACCOUNT_REPLAY_VERSION, fn);
+      let available: PhysicalBoundary[] = [], initialRevision: string | undefined;
+      let resetGeneration: string | undefined;
+      let resetPoint: ReplayPoint | null | undefined;
+      try {
+        const at: Tip = { lt: current.state.lastTxLt!, hash: hexHash(current.state.lastTxHash!), shard: shardHash(current.state.shardAccountBoc!) };
+        for (;;) {
+          signal?.throwIfAborted();
+          const snapshot = await run(async tx => {
+            const cursor = tx.cursor, revision = tx.sourceRevision;
+            if (initialRevision === undefined) { initialRevision = revision; reader.clearPrefetch(); }
+            if (revision !== initialRevision) throw Error('replay_source_changed');
+            resetPoint = cursor; resetGeneration = tx.generation;
+            if (cursor?.lt === at.lt && cursor.hash !== at.hash) throw Error('account_history_fork');
+            if (cursor && BigInt(cursor.lt) > BigInt(at.lt)) return { answer: gap('replay_ahead_of_head', account) };
+            if (same(cursor, at)) {
+              if (cursor!.seqno > current.seqno) throw Error('account_boundary_mismatch');
+              const meta = await tx.get(['checkpoint', 'shard']);
+              if (meta.get('shard')?.toString() !== at.shard || !meta.has('checkpoint')) throw Error('account_boundary_mismatch');
+              const page = new ReplayPage(tx), replay = make();
+              await replay.open(page, meta.get('checkpoint'));
+              if (!same(replay.last, cursor)) throw Error('replay_cursor_mismatch');
+              const value = await select(replay);
+              signal?.throwIfAborted();
+              return { answer: { replay: (value ?? true) as T extends void ? true : T } };
+            }
+            const progress = (await tx.get(['walk'])).get('walk');
+            const walk = progress && readReplayJson<Walk>(progress);
+            // Finish an older authenticated work target before extending to a newer one.
+            // Otherwise a busy account can change tip on every poll and starve bootstrap.
+            const resume = walk && (same(walk.tip, at) && walk.tip.shard === at.shard || BigInt(walk.tip.lt) < BigInt(at.lt));
+            const segment = resume && walk.ready ? (await tx.get([segmentKey(walk.tip, cursor)])).get(segmentKey(walk.tip, cursor)) : null;
+            return { cursor, revision, generation: tx.generation, walk: resume ? walk : undefined, segment, progress };
+          });
+          if (snapshot.answer) return snapshot.answer;
+          const { cursor, revision, walk } = snapshot;
+          const tip = walk?.tip ?? at;
+          const unchanged = async (tx: ReplayTransaction) => {
+            if (tx.sourceRevision !== revision || !same(tx.cursor, cursor) || tx.generation !== snapshot.generation) return false;
+            const prior = (await tx.get(['walk'])).get('walk');
+            return prior ? !!snapshot.progress?.equals(prior) : !snapshot.progress;
+          };
+          if (!walk?.ready) {
+            const from = walk?.beforeBoc ? { shardAccountBoc: walk.beforeBoc } as AccountStateResponse : current.state;
+            const page = await reader.history(account, from, limits.walk, cursor ?
+              row => verifiedOrderTransaction(row.evidence).tx.prevTransactionLt <= BigInt(cursor.lt) : undefined, walk?.beforeSeqno);
+            const gaps = page.gaps.filter(g => g.code !== 'archive_history_limit');
+            if (page.complete && page.rows.length) {
+              const first = verifiedOrderTransaction(page.rows.at(-1)!.evidence).tx;
+              if (first.prevTransactionLt !== BigInt(cursor?.lt ?? '0') || boundaryHash(first.prevTransactionHash) !== (cursor?.hash ?? '0'.repeat(64)))
+                throw Error('account_history_fork');
+            }
+            if (!page.rows.length) {
+              if (!gaps.length) throw Error('empty_account_history');
+              return { gaps: [...gaps, { code: 'replay_history_incomplete', account }] };
+            }
+            const oldest = page.rows.at(-1)!, predecessor = verifiedOrderTransaction(oldest.evidence).tx;
+            const start = predecessor.prevTransactionLt === 0n ? null : { lt: String(predecessor.prevTransactionLt), hash: boundaryHash(predecessor.prevTransactionHash) };
+            const points = page.rows.map(row => {
+              const checked = verifiedOrderTransaction(row.evidence); return { lt: String(checked.tx.lt), hash: checked.hash };
+            }).reverse();
+            const next: Walk = page.complete ? { tip, ready: true } : { tip, beforeBoc: oldest.evidence.beforeShardAccountBoc, beforeSeqno: oldest.seqno };
+            const installed = await run(async tx => {
+              if (!await unchanged(tx)) return false;
+              await tx.write(new Map([['walk', replayJson(next)], [segmentKey(tip, start), replayJson(points)]])); return true;
+            });
+            if (!installed) { available = []; continue; }
+            if (gaps.length) return { gaps: [...gaps, { code: 'replay_history_incomplete', account }] };
+            if (page.complete && !walk?.beforeBoc) available = page.rows.reverse();
+            continue;
+          }
+          if (!snapshot.segment) throw Error('replay_segment_missing');
+          const points = readReplayJson<ReplayPoint[]>(snapshot.segment);
+          const matches = (row: PhysicalBoundary, i: number) => {
+            const checked = verifiedOrderTransaction(row.evidence);
+            return String(checked.tx.lt) === points[i].lt && checked.hash === points[i].hash;
+          };
+          let rows = available.length === points.length && available.every(matches) ? available
+            : await reader.retainedAfter(account, cursor?.lt ?? '0', cursor?.hash ?? '0'.repeat(64), points.length);
+          available = [];
+          // A range can contain another retained fork. Follow only the exact
+          // original cursors authenticated by the backward walk.
+          if (rows.length !== points.length || !rows.every(matches)) {
+            rows = [];
+            for (const point of points) rows.push(await reader.exact(account, point.lt, point.hash));
+          }
+          await run(async tx => {
+            if (!await unchanged(tx)) { available = []; return; }
+            const meta = await tx.get(['checkpoint', 'shard']);
+            if (cursor && (!meta.has('checkpoint') || meta.get('shard')?.toString() !== shardHash(rows[0].evidence.beforeShardAccountBoc)))
+              throw Error('account_boundary_mismatch');
+            const replay = make(), page = new ReplayPage(tx);
+            await replay.open(page, meta.get('checkpoint'));
+            if (!same(replay.last, cursor)) throw Error('replay_cursor_mismatch');
+            await replay.extend(rows.map(boundaryTransaction), states(account, rows, cursor?.seqno ?? -1), current.seqno, signal);
+            const last = rows.at(-1)!, shard = shardHash(last.evidence.afterShardAccountBoc);
+            if (!replay.last || same(replay.last, tip) && shard !== tip.shard) throw Error('account_boundary_mismatch');
+            page.put('checkpoint', replay.checkpoint()); page.put('shard', Buffer.from(shard));
+            page.put(segmentKey(tip, cursor), null);
+            if (same(replay.last, tip)) page.put('walk', null);
+            await page.flush();
+            signal?.throwIfAborted();
+            await tx.advance({ ...replay.last, seqno: last.seqno });
+          });
+        }
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (error instanceof Error && ['account_history_fork', 'account_boundary_mismatch', 'replay_cursor_mismatch', 'replay_segment_missing'].includes(error.message)) {
+          await run(async tx => {
+            if (tx.generation === resetGeneration && resetPoint !== undefined && same(tx.cursor, resetPoint) && tx.sourceRevision === initialRevision) await tx.reset();
+          });
+        }
+        return gap('replay_history_unavailable', account);
+      }
+    },
   };
 }
 
 const indexes = new WeakMap<PhysicalEvidenceStore, AccountReplayIndex>();
-/** The replays kept for one evidence store. They are built only from rows that store retains or that requests read
- * through it, and live as long as it: for the server, as long as its runtime. */
 export function accountReplays(store: PhysicalEvidenceStore): AccountReplayIndex {
   let index = indexes.get(store);
-  if (!index) { index = createAccountReplayIndex(); indexes.set(store, index); }
+  if (!index) { index = createAccountReplayIndex(store.replayStore); indexes.set(store, index); }
   return index;
 }
-/** Tests that cut one growing chain into several synthetic stores give them one index, as one long-lived store has. */
 export function shareAccountReplays(store: PhysicalEvidenceStore, index: AccountReplayIndex) { indexes.set(store, index); }

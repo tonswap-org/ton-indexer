@@ -1,3 +1,4 @@
+import { replayCell } from '../data/replayCell';
 import { isDeepStrictEqual } from 'node:util';
 import { Address, Cell, beginCell, storeStateInit } from '@ton/core';
 import { decodeOriginalTransaction } from '../data/transactionEvidence';
@@ -13,7 +14,7 @@ export function authenticT3Node(node: Node) {
     try {
         if (!node.raw.rawBoc)
             return false;
-        const raw = decodeOriginalTransaction(Cell.fromBase64(node.raw.rawBoc), Address.parse(node.account));
+        const raw = decodeOriginalTransaction(replayCell(node.raw.rawBoc), Address.parse(node.account));
         return isDeepStrictEqual(JSON.parse(JSON.stringify(raw)), JSON.parse(JSON.stringify(node.raw)));
     }
     catch {
@@ -28,7 +29,7 @@ function match(snapshot: LedgerStateSnapshot | null, lt: string, hash: string, c
         return true;
     if (frozen && s.accountState === 'frozen' && !s.codeBoc && !s.dataBoc)
         return true;
-    return s.accountState === 'active' && !!s.codeBoc && !!s.dataBoc && !Cell.fromBase64(s.codeBoc).isExotic && Cell.fromBase64(s.codeBoc).hash().toString('hex') === codeHash;
+    return s.accountState === 'active' && !!s.codeBoc && !!s.dataBoc && !replayCell(s.codeBoc).isExotic && replayCell(s.codeBoc).hash().toString('hex') === codeHash;
 }
 export function currentT3OriginalBoundary(node: Node, before: LedgerStateSnapshot, after: LedgerStateSnapshot) {
     if (!authenticT3Node(node) || !before.state.shardAccountBoc || !after.state.shardAccountBoc)
@@ -42,7 +43,7 @@ export function currentT3OriginalBoundary(node: Node, before: LedgerStateSnapsho
             throw Error('state_snapshot_cursor_mismatch');
         if (snapshot.state.accountState !== (state?.type === 'active' ? 'active' : state?.type === 'frozen' ? 'frozen' : 'uninitialized') || snapshot.state.balance !== (shard.account?.storage.balance.coins ?? 0n).toString())
             throw Error('state_snapshot_mismatch');
-        if (state?.type === 'active' && (!state.state.code || !state.state.data || !snapshot.state.codeBoc || !snapshot.state.dataBoc || !state.state.code.equals(Cell.fromBase64(snapshot.state.codeBoc)) || !state.state.data.equals(Cell.fromBase64(snapshot.state.dataBoc))))
+        if (state?.type === 'active' && (!state.state.code || !state.state.data || !snapshot.state.codeBoc || !snapshot.state.dataBoc || !state.state.code.equals(replayCell(snapshot.state.codeBoc)) || !state.state.data.equals(replayCell(snapshot.state.dataBoc))))
             throw Error('state_snapshot_mismatch');
         if (state?.type !== 'active' && (snapshot.state.codeBoc || snapshot.state.dataBoc))
             throw Error('state_snapshot_mismatch');
@@ -126,7 +127,7 @@ export async function currentT3ReserveDelta(input: ProjectionInput, node: Node, 
         if (!boundary)
             return null;
         const read = (boc: string) => {
-            const c = Cell.fromBase64(boc);
+            const c = replayCell(boc);
             if (c.isExotic)
                 throw Error('Exotic reserve');
             const s = c.beginParse();

@@ -31,11 +31,15 @@ export async function collectCurrentWalletClaimSelection(input: {
     claims: { root: hex(current.root), count: String(current.nextId), records: [], failureRoot: hex(current.failureRoot), failureCount: String(current.failureCount), failures: [] }, gaps: [] };
   const at = { seqno: head.seqno, state: currentState };
   const indexed = await accountReplays(input.store).at(`t3-wallet|${address}|${owner}|${binding.hub}|${binding.walletCodeHash}|${binding.proofCodeHash}`, address,
-    () => new CurrentT3WalletReplay(binding, address, owner), reader, at, replay => replay.settle(at), signal);
+    () => new CurrentT3WalletReplay(binding, address, owner), reader, at, replay => {
+      replay.settle(at);
+      return replay.claims((record, journaled) => !record.burn && record.owner === owner && !record.cancelled && (record.failed || journaled)
+    && (input.recipient === undefined || record.recipient === input.recipient),
+        input.causal.filter(r => r.evidence.account === address).map(r => String(verifyOrderTransaction(r.evidence).tx.lt)));
+    }, signal);
   if (!indexed.replay) { result.gaps.push(...indexed.gaps, { code: 'wallet_claim_history_unavailable', account: address }); return result; }
   // Only claimable debits of this owner get a witness: failed, or journaled as failed, and not cancelled.
-  const claims = indexed.replay.claims((record, journaled) => !record.burn && record.owner === owner && !record.cancelled && (record.failed || journaled)
-    && (input.recipient === undefined || record.recipient === input.recipient));
+  const claims = indexed.replay;
   const checked = new Map<PhysicalBoundary, ReturnType<typeof verifyOrderTransaction>>();
   const tx = (r: PhysicalBoundary) => { let v = checked.get(r); if (!v) { v = verifyOrderTransaction(r.evidence); checked.set(r, v); } return v; };
   const records: SelectedCurrentWalletClaims['records'] = [];

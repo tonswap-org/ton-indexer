@@ -1,3 +1,5 @@
+import { ReplayPage, ReplayNodes, replayId, readReplayJson, replayJson, type ReplayMetadata } from '../runtime/replayPage';
+import { replayCell } from '../data/replayCell';
 import { Address, beginCell, Cell, storeStateInit } from '@ton/core';
 import { bodyCell } from './wire';
 import type { RawTransaction } from '../data/dataSource';
@@ -17,38 +19,38 @@ async function cooperate(index: number, signal?: AbortSignal) {
 function validSnapshot(snapshot: LedgerStateSnapshot | null, headSeqno: number, codeHash: string, previousSeqno = 0): snapshot is LedgerStateSnapshot {
     if (!snapshot || !Number.isSafeInteger(snapshot.seqno) || snapshot.seqno < previousSeqno || !Number.isSafeInteger(headSeqno) || snapshot.seqno > headSeqno || headSeqno < 0 || snapshot.state.accountState !== 'active' || !snapshot.state.codeBoc || !snapshot.state.dataBoc)
         return false;
-    const code = Cell.fromBase64(snapshot.state.codeBoc);
+    const code = replayCell(snapshot.state.codeBoc);
     return !code.isExotic && code.hash().toString('hex') === codeHash;
 }
-/** Estimated heap bytes a kept replay holds for one sparse-tree node, and for one record with the entries that index
- * it (its cell, owner and emitter), measured by `account-replay-scale-bench`. */
-export const REPLAY_MEMORY = Object.freeze({ node: 170, record: 7569 });
-export const replayBytes = (nodes: number, records: number) => nodes * REPLAY_MEMORY.node + records * REPLAY_MEMORY.record;
 export class SparseT3Tree {
-    private levels = Array.from({ length: 65 }, () => new Map<bigint, Buffer>());
-    /** Stored nodes, leaves included. */
-    get nodes() { return this.levels.reduce((n, level) => n + level.size, 0); }
-    private zero: Buffer[] = [beginCell().storeUint(0, 8).endCell().hash()];
-    constructor(private domain = 3) {
-        for (let i = 0; i < 64; i++)
-            this.zero.push(this.pair(this.zero[i], this.zero[i]));
+    readonly storage: ReplayNodes;
+    private static readonly empty = new Map<number, Buffer[]>();
+    private readonly zero: Buffer[];
+    constructor(private domain = 3, page = new ReplayPage(), prefix = 'tree') {
+        this.storage = new ReplayNodes(page, prefix);
+        const cached = SparseT3Tree.empty.get(domain);
+        if (cached) { this.zero = cached; return; }
+        this.zero = [beginCell().storeUint(0, 8).endCell().hash()];
+        for (let i = 0; i < 64; i++) this.zero.push(this.pair(this.zero[i], this.zero[i]));
+        SparseT3Tree.empty.set(domain, this.zero);
     }
+    get nodes() { return this.storage.page.local(this.storage.prefix + '/').length; }
     private pair(a: Buffer, b: Buffer) { return beginCell().storeUint(this.domain + 1, 8).storeBuffer(a).storeBuffer(b).endCell().hash(); }
     set(key: bigint, record: Cell) {
         if (key < 0n || key >= 1n << 64n)
             throw Error('invalid_receipt_key');
-        this.levels[0].set(key, beginCell().storeUint(this.domain, 8).storeRef(record).endCell().hash());
+        this.storage.set(0, key, beginCell().storeUint(this.domain, 8).storeRef(record).endCell().hash());
         for (let i = 0; i < 64; i++) {
             const parent = key >> 1n;
-            this.levels[i + 1].set(parent, this.pair(this.levels[i].get(parent << 1n) ?? this.zero[i], this.levels[i].get((parent << 1n) | 1n) ?? this.zero[i]));
+            this.storage.set(i + 1, parent, this.pair(this.storage.get(i, parent << 1n) ?? this.zero[i], this.storage.get(i, (parent << 1n) | 1n) ?? this.zero[i]));
             key = parent;
         }
     }
-    get root() { return BigInt('0x' + (this.levels[64].get(0n) ?? this.zero[64]).toString('hex')); }
+    get root() { return BigInt('0x' + (this.storage.get(64, 0n) ?? this.zero[64]).toString('hex')); }
     proof(key: bigint) {
         const siblings: Buffer[] = [];
         for (let i = 0; i < 64; i++) {
-            siblings.push(this.levels[i].get(key ^ 1n) ?? this.zero[i]);
+            siblings.push(this.storage.get(i, key ^ 1n) ?? this.zero[i]);
             key >>= 1n;
         }
         let proof: Cell | null = null;
@@ -76,6 +78,15 @@ export type CurrentT3ReceiptCandidate = {
 type StateAt = ProjectionInput['stateAt'];
 /** A transaction or state hash as 64 hex digits, from either encoding. */
 const hexHash = (value: string) => Buffer.from(canonicalLedgerHash(value), 'base64').toString('hex');
+// Historical checks only read this parsed state. Keep it private so callers
+// receiving a live hub model cannot mutate the snapshot reused by another row.
+const historicalHubs = new WeakMap<Cell, ReturnType<typeof readCurrentT3Hub>>();
+function historicalHub(dataBoc: string) {
+    const cell = replayCell(dataBoc);
+    let state = historicalHubs.get(cell);
+    if (!state) { state = readCurrentT3Hub(cell); historicalHubs.set(cell, state); }
+    return state;
+}
 /** The hub's receipt trees replayed forward from its first transaction, with every original state boundary,
  * config and receipt commitment checked at each step exactly as a full replay checks them. A replay resumes:
  * `extend` takes the hub transactions that follow the last one it replayed, so an index keeps one per hub and
@@ -89,15 +100,51 @@ export class CurrentT3ReceiptReplay {
     private dataHash: string | null = null;
     private bound = false;
     private steps = 0;
-    private readonly records = Array.from({ length: 4 }, () => new Map<bigint, Cell>());
-    private readonly trees = Array.from({ length: 4 }, () => new SparseT3Tree());
-    private readonly owners = new Map<string, Set<bigint>>();
-    private readonly emitters = new Map<string, Array<{ lt: string; hash: string }>>();
-    constructor(readonly binding: LedgerT3RedemptionBinding) { }
-    /** The last hub transaction replayed, hash in hex, or null before the first. */
+    private trees: SparseT3Tree[];
+    private page = new ReplayPage();
+    constructor(readonly binding: LedgerT3RedemptionBinding) { this.trees = this.makeTrees(); }
+    private makeTrees() { return Array.from({ length: 4 }, (_, i) => new SparseT3Tree(3, this.page, 'tree' + i)); }
+    async open(page: ReplayPage, checkpoint?: Buffer) {
+        this.page = page; this.trees = this.makeTrees();
+        if (checkpoint) {
+            const meta = readReplayJson<ReplayMetadata & { dataHash: string; bound: boolean }>(checkpoint);
+            this.lastTx = meta.lastTx; this.steps = meta.steps; this.previousSeqno = meta.previousSeqno;
+            this.dataHash = meta.dataHash; this.bound = meta.bound;
+        }
+        await page.load(this.trees.map(t => t.storage.rootKey()));
+    }
+    checkpoint() { return replayJson({ lastTx: this.lastTx, steps: this.steps, previousSeqno: this.previousSeqno, dataHash: this.dataHash, bound: this.bound }); }
     get last() { return this.lastTx; }
     get transactions() { return this.steps; }
-    get bytes() { return replayBytes(this.trees.reduce((n, tree) => n + tree.nodes, 0), this.records.reduce((n, records) => n + records.size, 0)); }
+    get generation() { return this.page.generation; }
+    private recordKey(slot: number, key: bigint) { return 'record/' + slot + '/' + replayId(key); }
+    private async putReceipt(slot: number, key: bigint, cell: Cell, lt: string, hash: string, ordinal: number) {
+        const recordKey = this.recordKey(slot, key), id = replayId(key);
+        const fields = (record: Cell) => {
+            const r = t3Receipt(slot, record), item = r.kind === 'credit' ? r.credit : r.attempt;
+            const intent = r.kind === 'credit' ? r.credit.intent : r.attempt.customPayload;
+            return { owner: item.owner, suffix: [item.queryId, item.amount, intent?.hash().toString('hex') ?? 'none'].join('/') };
+        };
+        const receipt = fields(cell), ownerPrefix = 'owners/' + slot + '/' + id + '/', ownerKey = ownerPrefix + receipt.owner;
+        await this.page.load([...this.trees[slot].storage.path(key), ownerKey, recordKey]);
+        const order = this.page.get(ownerKey) ?? Buffer.from(replayId(lt) + '/' + replayId(ordinal) + '/' + id);
+        const indexKey = (who: string, suffix: string, rank: Buffer) => ['intent', slot, who, suffix, rank.toString()].join('/');
+        const old = this.page.get(recordKey), previous = old && fields(Cell.fromBoc(old)[0]);
+        // Preserve the original Set insertion order for every owner that has held
+        // this key. A status update can replace the current record under it.
+        if (previous && previous.suffix !== receipt.suffix) {
+            for (const alias of await this.page.scan(ownerPrefix)) {
+                const who = alias.key.slice(ownerPrefix.length);
+                this.page.put(indexKey(who, previous.suffix, alias.value), null);
+                this.page.put(indexKey(who, receipt.suffix, alias.value), Buffer.from(id));
+            }
+        }
+        this.page.put(ownerKey, order);
+        this.page.put(indexKey(receipt.owner, receipt.suffix, order), Buffer.from(id));
+        this.page.put(recordKey, cell.toBoc());
+        this.page.put(['emit',slot,id,replayId(lt),replayId(ordinal)].join('/'), replayJson({ lt, hash }));
+        this.trees[slot].set(key, cell);
+    }
     async extend(transactions: readonly RawTransaction[], stateAt: StateAt, headSeqno: number, signal?: AbortSignal) {
         const { binding } = this;
         for (const raw of transactions) {
@@ -117,21 +164,15 @@ export class CurrentT3ReceiptReplay {
             if (!before)
                 throw Error('original_state_boundary_unavailable');
             currentT3OriginalBoundary(n, before, after);
-            const state = readCurrentT3Hub(after.state.dataBoc!), bound = currentT3HistoricalConfig(state, binding, binding.configHash, this.bound);
+            const state = historicalHub(after.state.dataBoc!), bound = currentT3HistoricalConfig(state, binding, binding.configHash, this.bound);
             const logs = raw.outMessages.map(t3ReceiptLog).filter((r): r is NonNullable<typeof r> => !!r);
             if (logs.length) {
                 const boundary = await currentT3HubBoundary({ stateAt } as ProjectionInput, n, binding);
                 if (!boundary)
                     throw Error('receipt_state_boundary_unavailable');
-                for (const r of logs) {
-                    if (!currentT3ReceiptCommitted(r, n, boundary))
-                        throw Error('receipt_commitment_mismatch');
-                    this.records[r.slot].set(r.key, r.cell);
-                    this.trees[r.slot].set(r.key, r.cell);
-                    const receipt = t3Receipt(r.slot, r.cell), owner = `${r.slot}:${receipt.kind === 'credit' ? receipt.credit.owner : receipt.attempt.owner}`;
-                    this.owners.set(owner, (this.owners.get(owner) ?? new Set()).add(r.key));
-                    const id = `${r.slot}:${r.key}`;
-                    this.emitters.set(id, [...(this.emitters.get(id) ?? []), { lt: raw.lt, hash: hexHash(raw.hash) }]);
+                for (const [ordinal, r] of logs.entries()) {
+                    if (!currentT3ReceiptCommitted(r, n, boundary)) throw Error('receipt_commitment_mismatch');
+                    await this.putReceipt(r.slot, r.key, r.cell, raw.lt, hexHash(raw.hash), ordinal);
                 }
             }
             for (let slot = 0; slot < 4; slot++)
@@ -154,21 +195,46 @@ export class CurrentT3ReceiptReplay {
         const hub = readCurrentT3Hub(current.state.dataBoc!);
         if (hub.configHash !== binding.configHash)
             throw Error('current_config_mismatch');
-        if (this.dataHash !== hub.dataHash)
+        if (this.dataHash !== hub.dataHash || this.trees.some((tree, i) => tree.root !== hub.trees[i].root))
             throw Error('current_hub_state_mismatch');
         return hub;
     }
     /** Receipts in `slot`, only those of `owner` that `accept` takes when they are given, each with its witness
      * against the replayed tree. */
-    candidates(slot: number, owner?: string, accept: (record: Cell) => boolean = () => true): CurrentT3ReceiptCandidate[] {
-        const keys = owner === undefined ? [...this.records[slot].keys()] : [...(this.owners.get(`${slot}:${owner}`) ?? [])];
-        return keys.filter(key => accept(this.records[slot].get(key)!)).map(key => {
-            const record = this.records[slot].get(key)!, r = t3Receipt(slot, record), proof = this.trees[slot].proof(key);
-            return { slot, key: String(key), recordBoc: record.toBoc().toString('base64'), recordHash: record.hash().toString('hex'), witnessBoc: beginCell().storeRef(record).storeRef(proof).endCell().toBoc().toString('base64'), owner: r.kind === 'credit' ? r.credit.owner : r.attempt.owner, kind: r.kind, phase: r.kind === 'credit' ? r.phase : null };
+    private candidate(slot: number, key: bigint, record: Cell): CurrentT3ReceiptCandidate {
+        const r = t3Receipt(slot, record), proof = this.trees[slot].proof(key);
+        if (t3PathRoot(key, record, proof) !== this.trees[slot].root) throw Error('replay_receipt_proof_mismatch');
+        return { slot, key: String(key), recordBoc: record.toBoc().toString('base64'), recordHash: record.hash().toString('hex'),
+            witnessBoc: beginCell().storeRef(record).storeRef(proof).endCell().toBoc().toString('base64'),
+            owner: r.kind === 'credit' ? r.credit.owner : r.attempt.owner, kind: r.kind, phase: r.kind === 'credit' ? r.phase : null };
+    }
+    candidates(slot: number, owner?: string, accept: (record: Cell) => boolean = () => true) {
+        const records = this.page.local('record/' + slot + '/', false);
+        const keys = owner === undefined ? records.map(row => row.key.split('/').at(-1)!)
+            : this.page.local('owners/' + slot + '/', false).filter(row => row.key.endsWith('/' + owner)).map(row => row.key.split('/')[2]);
+        return keys.flatMap(id => {
+            const key = BigInt('0x' + id), record = Cell.fromBoc(this.page.get(this.recordKey(slot, key))!)[0];
+            return accept(record) ? [this.candidate(slot, key, record)] : [];
         });
     }
-    /** The hub transactions that emitted a log for this receipt, oldest first, hashes in hex. */
-    emitted(slot: number, key: bigint) { return [...(this.emitters.get(`${slot}:${key}`) ?? [])]; }
+    emitted(slot: number, key: bigint) {
+        return this.page.local(['emit', slot, replayId(key), ''].join('/')).map(row => readReplayJson<{ lt: string; hash: string }>(row.value));
+    }
+    firstEmitters(slot: number, key: bigint) {
+        return CurrentT3ReceiptReplay.emitters(this.page, slot, key, null, this.last!.lt);
+    }
+    async selected(slot: number, owner: string, query: string, amount: string, intent: Cell, limit: number) {
+        const prefix = ['intent', slot, owner, query, amount, intent.hash().toString('hex'), ''].join('/');
+        const selected = await this.page.scan(prefix, limit);
+        const keys = selected.map(row => BigInt('0x' + row.value.toString()));
+        await this.page.load(keys.flatMap(key => [this.recordKey(slot, key), ...this.trees[slot].storage.path(key)]));
+        return keys.map(key => this.candidate(slot, key, Cell.fromBoc(this.page.get(this.recordKey(slot, key))!)[0]));
+    }
+    static async emitters(page: ReplayPage, slot: number, key: bigint, after: string | null, through: string) {
+        const size = 64, rows = await page.range(['emit', slot, replayId(key), ''].join('/'), after, size);
+        const selected = rows.map(row => readReplayJson<{ lt: string; hash: string }>(row.value)).filter(p => BigInt(p.lt) <= BigInt(through));
+        return { selected, after: selected.length === size ? rows.at(-1)!.key : null };
+    }
 }
 export type CurrentT3WalletClaim = {
     id: string;
@@ -219,25 +285,47 @@ const walletRecord = (cell: Cell) => {
 export class CurrentT3WalletReplay {
     private lastTx: { lt: string; hash: string } | null = null;
     private steps = 0;
-    private readonly records = new Map<bigint, Cell>();
-    private readonly tree = new SparseT3Tree();
-    private readonly failureTree = new SparseT3Tree(1);
-    private readonly failures: Cell[] = [];
-    private readonly journaled = new Set<string>();
+    private page = new ReplayPage();
+    private tree = new SparseT3Tree(3, this.page, 'claim');
+    private failureTree = new SparseT3Tree(1, this.page, 'failure');
+    private recordCount = 0;
+    private failureCount = 0;
     private previousRoot: bigint;
     private previousSeqno = 0;
-    private current: ReturnType<typeof readCurrentT3Wallet> | null = null;
-    private previousShard: Cell | null = null;
-    private lastActiveInit: Cell | null = null;
+    private current: { dataHash: string; failureRoot: bigint } | null = null;
+    private previousShard: string | null = null;
+    private lastActiveInit: string | null = null;
     private lastOriginalActive = false;
     constructor(readonly binding: WalletBinding, readonly wallet: string, readonly owner: string) { this.previousRoot = this.tree.root; }
     get last() { return this.lastTx; }
     get transactions() { return this.steps; }
-    get bytes() { return replayBytes(this.tree.nodes + this.failureTree.nodes, this.records.size + this.failures.length); }
-    private put(attempt: ReturnType<typeof t3Attempt>, failed = false, cancelled = false) {
+    async open(page: ReplayPage, checkpoint?: Buffer) {
+        this.page = page; this.tree = new SparseT3Tree(3, page, 'claim'); this.failureTree = new SparseT3Tree(1, page, 'failure');
+        await page.load([this.tree.storage.rootKey(), this.failureTree.storage.rootKey()]);
+        if (!checkpoint) return;
+        const meta = readReplayJson<ReplayMetadata & { recordCount: number; failureCount: number; dataHash: string | null;
+            previousShard: string; lastActiveInit: string | null; lastOriginalActive: boolean }>(checkpoint);
+        this.lastTx = meta.lastTx; this.steps = meta.steps; this.previousSeqno = meta.previousSeqno;
+        this.recordCount = meta.recordCount; this.failureCount = meta.failureCount; this.previousRoot = this.tree.root;
+        this.previousShard = meta.previousShard; this.lastActiveInit = meta.lastActiveInit; this.lastOriginalActive = meta.lastOriginalActive;
+        this.current = meta.dataHash ? { dataHash: meta.dataHash, failureRoot: this.failureCount ? this.failureTree.root : 0n } : null;
+    }
+    checkpoint() { return replayJson({ lastTx: this.lastTx, steps: this.steps, previousSeqno: this.previousSeqno, recordCount: this.recordCount,
+        failureCount: this.failureCount, dataHash: this.current?.dataHash ?? null, previousShard: this.previousShard,
+        lastActiveInit: this.lastActiveInit, lastOriginalActive: this.lastOriginalActive }); }
+    private key(id: bigint) { return 'record/' + replayId(id); }
+    private async record(id: bigint) {
+        const key = this.key(id); await this.page.load([key]); const boc = this.page.get(key);
+        return boc ? Cell.fromBoc(boc)[0] : null;
+    }
+    private async put(attempt: ReturnType<typeof t3Attempt>, failed = false, cancelled = false) {
         const cell = beginCell().storeBit(failed).storeBit(cancelled).storeRef(attempt.cell).endCell();
-        this.records.set(attempt.id, cell);
-        this.tree.set(attempt.id, cell);
+        if (!await this.record(attempt.id)) {
+            this.recordCount++;
+            this.page.put('origin/' + replayId(attempt.originLt) + '/' + replayId(attempt.id), Buffer.from(String(attempt.id)));
+        }
+        this.page.put(this.key(attempt.id), cell.toBoc());
+        await this.page.load(this.tree.storage.path(attempt.id)); this.tree.set(attempt.id, cell);
     }
     async extend(transactions: readonly RawTransaction[], stateAt: StateAt, headSeqno: number, signal?: AbortSignal) {
         const { binding, wallet, owner } = this;
@@ -261,20 +349,20 @@ export class CurrentT3WalletReplay {
             if (!before)
                 throw Error('original_state_boundary_unavailable');
             const physical = currentT3OriginalBoundary(node, before, after);
-            if (this.previousShard && !this.previousShard.equals(Cell.fromBase64(before.state.shardAccountBoc!)))
+            if (this.previousShard && this.previousShard !== replayCell(before.state.shardAccountBoc!).hash().toString('hex'))
                 throw Error('wallet_original_state_gap');
-            this.previousShard = Cell.fromBase64(after.state.shardAccountBoc!);
+            this.previousShard = replayCell(after.state.shardAccountBoc!).hash().toString('hex');
             this.previousSeqno = after.seqno;
             this.lastTx = { lt: raw.lt, hash: hexHash(raw.hash) };
             this.steps++;
             const priorStorage = physical.before.account?.storage.state, storage = physical.after.account?.storage.state;
             this.lastOriginalActive = storage?.type === 'active';
             if (priorStorage?.type === 'frozen') {
-                if (!this.lastActiveInit || BigInt('0x' + this.lastActiveInit.hash().toString('hex')) !== priorStorage.stateHash)
+                if (!this.lastActiveInit || BigInt('0x' + this.lastActiveInit) !== priorStorage.stateHash)
                     throw Error('frozen_wallet_commitment_mismatch');
                 if (storage?.type === 'active') {
                     const init = physical.tx.inMessage?.init;
-                    if (!init || !beginCell().store(storeStateInit(init)).endCell().equals(this.lastActiveInit))
+                    if (!init || beginCell().store(storeStateInit(init)).endCell().hash().toString('hex') !== this.lastActiveInit)
                         throw Error('frozen_wallet_thaw_mismatch');
                 }
             }
@@ -282,14 +370,14 @@ export class CurrentT3WalletReplay {
                 // No frozen row is omitted. Its original state commitment must
                 // preserve the last authenticated code/data, and no VM action
                 // may have changed either sparse tree while execution skipped.
-                if (!this.lastActiveInit || BigInt('0x' + this.lastActiveInit.hash().toString('hex')) !== storage.stateHash
+                if (!this.lastActiveInit || BigInt('0x' + this.lastActiveInit) !== storage.stateHash
                     || physical.succeeded || physical.tx.description.type !== 'generic' || physical.tx.description.computePhase.type !== 'skipped')
                     throw Error('frozen_wallet_commitment_mismatch');
                 continue;
             }
             if (storage?.type !== 'active') throw Error('wallet_state_unavailable');
-            this.lastActiveInit = beginCell().store(storeStateInit(storage.state)).endCell();
-            const code = Cell.fromBase64(after.state.codeBoc!);
+            this.lastActiveInit = beginCell().store(storeStateInit(storage.state)).endCell().hash().toString('hex');
+            const code = replayCell(after.state.codeBoc!);
             if (code.isExotic || code.hash().toString('hex') !== binding.walletCodeHash || currentT3WalletAddress(Address.parse(owner), Address.parse(binding.hub), binding.proofCodeHash, code) !== wallet)
                 throw Error('wallet_code_or_address_mismatch');
             const current = this.current = readCurrentT3Wallet(after.state.dataBoc!);
@@ -320,9 +408,11 @@ export class CurrentT3WalletReplay {
                                 const attempt = t3Attempt(a.loadRef());
                                 a.endParse();
                                 const evidence = beginCell().storeAddress(Address.parse(wallet)).storeRef(attempt.cell).endCell();
-                                this.failureTree.set(BigInt(this.failures.length), evidence);
-                                this.failures.push(evidence);
-                                this.journaled.add(attempt.cell.hash().toString('hex'));
+                                const index = BigInt(this.failureCount++), hash = attempt.cell.hash().toString('hex');
+                                await this.page.load(this.failureTree.storage.path(index));
+                                this.failureTree.set(index, evidence);
+                                this.page.put('journal/' + hash + '/' + replayId(index), evidence.toBoc());
+
                             }
                         }
                     }
@@ -339,12 +429,12 @@ export class CurrentT3WalletReplay {
                             payload = p.beginParse();
                         }
                         const priorCell = payload.loadRef(), proof = payload.loadRef(), prior = walletRecord(priorCell);
-                        if (!this.records.get(prior.attempt.id)?.equals(priorCell) || t3PathRoot(prior.attempt.id, priorCell, proof) !== this.previousRoot)
+                        if (!(await this.record(prior.attempt.id))?.equals(priorCell) || t3PathRoot(prior.attempt.id, priorCell, proof) !== this.previousRoot)
                             throw Error('wallet_record_history_mismatch');
                         if (op === 0x54335758)
-                            this.put(prior.attempt, false, true);
+                            await this.put(prior.attempt, false, true);
                         else if (op !== 0x54335759)
-                            this.put(prior.attempt, true, false);
+                            await this.put(prior.attempt, true, false);
                     }
                     for (const outgoing of raw.outMessages) {
                         const attempt = t3Delivery(outgoing) ?? t3Burn(outgoing);
@@ -352,19 +442,19 @@ export class CurrentT3WalletReplay {
                             continue;
                         if (attempt.owner !== owner || attempt.amount <= 0n)
                             throw Error('wallet_attempt_mismatch');
-                        if (attempt.attempt === 0n && (attempt.id !== BigInt(this.records.size) || attempt.originLt !== BigInt(raw.lt)))
+                        if (attempt.attempt === 0n && (attempt.id !== BigInt(this.recordCount) || attempt.originLt !== BigInt(raw.lt)))
                             throw Error('wallet_append_history_mismatch');
                         if (attempt.attempt > 0n) {
-                            const old = this.records.get(attempt.id);
+                            const old = await this.record(attempt.id);
                             const prior = old ? walletRecord(old).attempt : null;
                             if (!prior || prior.attempt + 1n !== attempt.attempt || !t3SameRequest(prior, attempt))
                                 throw Error('wallet_retry_history_mismatch');
                         }
-                        this.put(attempt);
+                        await this.put(attempt);
                     }
                 }
             }
-            if (current.nextId !== BigInt(this.records.size) || current.root !== this.tree.root || current.failureCount !== BigInt(this.failures.length) || current.failureRoot !== (this.failures.length ? this.failureTree.root : 0n))
+            if (current.nextId !== BigInt(this.recordCount) || current.root !== this.tree.root || current.failureCount !== BigInt(this.failureCount) || current.failureRoot !== (this.failureCount ? this.failureTree.root : 0n))
                 throw Error('wallet_history_commitment_mismatch');
             this.previousRoot = this.tree.root;
         }
@@ -376,33 +466,52 @@ export class CurrentT3WalletReplay {
             throw Error('history_not_at_boundary');
         if (!validSnapshot(currentState, currentState.seqno, this.binding.walletCodeHash))
             throw Error('current_wallet_identity_unavailable');
+        const wallet = readCurrentT3Wallet(currentState.state.dataBoc!);
+        if (wallet.root !== this.tree.root || wallet.nextId !== BigInt(this.recordCount) || wallet.failureCount !== BigInt(this.failureCount)
+            || wallet.failureRoot !== (this.failureCount ? this.failureTree.root : 0n)) throw Error('wallet_history_commitment_mismatch');
         if (!this.current || !this.lastOriginalActive || !currentState.state.shardAccountBoc
-            || !this.previousShard?.equals(Cell.fromBase64(currentState.state.shardAccountBoc))
-            || !currentState.state.dataBoc || readCurrentT3Wallet(currentState.state.dataBoc).dataHash !== this.current.dataHash)
+            || this.previousShard !== replayCell(currentState.state.shardAccountBoc).hash().toString('hex')
+            || wallet.dataHash !== this.current.dataHash)
             throw Error('current_wallet_state_mismatch');
     }
     /** The trees at the settled state with the records `accept` takes, each with its witness, and the journaled
      * failures of those records. `journaled` says whether the record's attempt is in the failure journal. */
-    claims(accept: (claim: Omit<CurrentT3WalletClaim, 'proofBoc'>, journaled: boolean) => boolean): Extract<CurrentT3WalletClaimsResult, { status: 'ok' }> {
+    async claims(accept: (claim: Omit<CurrentT3WalletClaim, 'proofBoc'>, journaled: boolean) => boolean, origins?: string[]): Promise<Extract<CurrentT3WalletClaimsResult, { status: 'ok' }>> {
         const current = this.current;
-        if (!current)
-            throw Error('current_wallet_state_mismatch');
-        const records: CurrentT3WalletClaim[] = [], hashes = new Set<string>();
-        for (const [id, cell] of this.records) {
-            const r = walletRecord(cell), a = r.attempt, attemptHash = a.cell.hash().toString('hex');
-            const claim = { id: String(id), recordBoc: cell.toBoc().toString('base64'), recordHash: cell.hash().toString('hex'), failed: r.failed, cancelled: r.cancelled, attempt: String(a.attempt), originLt: String(a.originLt), owner: a.owner, recipient: a.recipient, queryId: String(a.queryId), amountRaw: String(a.amount), burn: a.burn };
-            if (!accept(claim, this.journaled.has(attemptHash)))
-                continue;
-            records.push({ ...claim, proofBoc: this.tree.proof(id).toBoc().toString('base64') });
-            hashes.add(attemptHash);
+        if (!current) throw Error('current_wallet_state_mismatch');
+        const records: CurrentT3WalletClaim[] = [], failures: Extract<CurrentT3WalletClaimsResult, { status: 'ok' }>['failures'] = [];
+        const selectedIds = origins && (await Promise.all([...new Set(origins)].map(lt => this.page.scan('origin/' + replayId(lt) + '/')))).flat().map(row => BigInt(row.value.toString()));
+        const ids = selectedIds ? [...new Set(selectedIds)].sort((a, b) => a < b ? -1 : 1) : Array.from({ length: this.recordCount }, (_, i) => BigInt(i));
+        await this.page.load(ids.map(id => this.key(id)));
+        const allFailures = new Map<string, Array<{ key: string; value: Buffer }>>();
+        if (!origins) for (const row of await this.page.scan('journal/')) {
+            const hash = row.key.split('/')[1], group = allFailures.get(hash);
+            if (group) group.push(row); else allFailures.set(hash, [row]);
         }
-        const failures = this.journal(hash => hashes.has(hash));
-        return { status: 'ok', wallet: this.wallet, owner: this.owner, root: this.tree.root.toString(16).padStart(64, '0'), count: String(this.records.size), records, failureRoot: current.failureRoot.toString(16).padStart(64, '0'), failureCount: String(this.failures.length), failures };
+        for (const id of ids) {
+            const cell = await this.record(id); if (!cell) continue;
+            const r = walletRecord(cell), a = r.attempt, hash = a.cell.hash().toString('hex');
+            const claim = { id: String(id), recordBoc: cell.toBoc().toString('base64'), recordHash: cell.hash().toString('hex'), failed: r.failed, cancelled: r.cancelled, attempt: String(a.attempt), originLt: String(a.originLt), owner: a.owner, recipient: a.recipient, queryId: String(a.queryId), amountRaw: String(a.amount), burn: a.burn };
+            const journal = origins ? await this.page.scan('journal/' + hash + '/', 33) : allFailures.get(hash) ?? [];
+            if (!accept(claim, !!journal.length)) continue;
+            await this.page.load(this.tree.storage.path(id));
+            records.push({ ...claim, proofBoc: this.tree.proof(id).toBoc().toString('base64') });
+            failures.push(...await this.proveFailures(journal));
+        }
+        failures.sort((a, b) => BigInt(a.index) < BigInt(b.index) ? -1 : 1);
+        return { status: 'ok', wallet: this.wallet, owner: this.owner, root: this.tree.root.toString(16).padStart(64, '0'), count: String(this.recordCount), records, failureRoot: current.failureRoot.toString(16).padStart(64, '0'), failureCount: String(this.failureCount), failures };
     }
-    /** Journaled failures whose attempt hash `accept` takes, each with its witness. */
-    journal(accept: (attemptHash: string) => boolean = () => true) {
-        return this.failures.flatMap((cell, index) => accept(cell.refs[0].hash().toString('hex'))
-            ? [{ index: String(index), evidenceBoc: cell.toBoc().toString('base64'), proofBoc: this.failureTree.proof(BigInt(index)).toBoc().toString('base64'), attemptHash: cell.refs[0].hash().toString('hex') }] : []);
+    private async proveFailures(rows: Array<{ key: string; value: Buffer }>) {
+        const failures = [];
+        for (const row of rows) {
+            const [, attemptHash, id] = row.key.split('/'), index = BigInt('0x' + id);
+            await this.page.load(this.failureTree.storage.path(index));
+            failures.push({ index: String(index), evidenceBoc: row.value.toString('base64'), proofBoc: this.failureTree.proof(index).toBoc().toString('base64'), attemptHash });
+        }
+        return failures;
+    }
+    async journal() {
+        return (await this.proveFailures(await this.page.scan('journal/'))).sort((a, b) => BigInt(a.index) < BigInt(b.index) ? -1 : 1);
     }
 }
 /** A wallet's claims from its complete history, for wallets whose history is the operation's own (an order's child
@@ -426,7 +535,7 @@ export async function reconstructCurrentT3WalletClaims(input: {
         await replay.extend(transactions, input.stateAt, input.currentState.seqno, input.signal);
         replay.settle(input.currentState);
         // Every record, and every journaled failure, including those of records retried since.
-        return { ...replay.claims(() => true), failures: replay.journal() };
+        return { ...await replay.claims(() => true), failures: await replay.journal() };
     }
     catch (error) {
         input.signal?.throwIfAborted();

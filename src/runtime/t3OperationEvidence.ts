@@ -5,7 +5,6 @@ import { assertFreshHeadTime } from '../data/freshHead';
 import { createJettonWalletReader } from '../data/jettonWallet';
 import { deriveT3RedemptionBinding } from '../ledger/runtimeT3Binding';
 import { CurrentT3ReceiptReplay, type CurrentT3ReceiptCandidate } from '../ledger/currentT3Receipts';
-import { t3Receipt } from '../ledger/currentT3Wire';
 import { readCurrentT3Hub } from '../ledger/currentT3State';
 import { orderCell, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { createPhysicalEvidenceReader, PhysicalLookupGap, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
@@ -66,20 +65,25 @@ export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifes
     if (selectedWallet.wallet !== sourceAddress) throw new T3EvidenceError(400, 'bad_request');
   }
   const current = { seqno: head.seqno, state: hubState };
-  const indexed = await accountReplays(store).at(`t3-receipts|${binding.hub}|${binding.hubCodeHash}|${binding.configHash}`, binding.hub,
-    () => new CurrentT3ReceiptReplay(binding), reader, current, replay => replay.settle(current), signal);
+  const scope = `t3-receipts|${binding.hub}|${binding.hubCodeHash}|${binding.configHash}`, index = accountReplays(store);
+  const indexed = await index.at(scope, binding.hub,
+    () => new CurrentT3ReceiptReplay(binding), reader, current, async replay => {
+      replay.settle(current);
+      const candidates: CurrentT3ReceiptCandidate[] = [];
+      for (const { request: deposit, intent } of deposits) {
+        const slot = deposit.kind === 'redeem' ? 3 : deposit.input;
+        candidates.push(...await replay.selected(slot, deposit.owner, deposit.queryId, deposit.amountRaw, intent, limits.receiptCandidates + 1));
+      }
+      const receipts = candidates.slice(0, limits.receiptCandidates);
+      const emitters = [];
+      for (const receipt of receipts) emitters.push(await replay.firstEmitters(receipt.slot, BigInt(receipt.key)));
+      return { receipts, emitters, generation: replay.generation, through: replay.last!.lt,
+        overflow: candidates.length > limits.receiptCandidates };
+    }, signal);
   if (!indexed.replay) { gaps.push(...indexed.gaps); return finish(); }
   const replay = indexed.replay;
-  // Only this owner's receipts in the deposit's slot are read, and only matching ones get a witness.
-  const candidates = deposits.flatMap(({ request: deposit, intent }) => replay.candidates(deposit.kind !== 'redeem' ? deposit.input : 3, deposit.owner, record => {
-    const receipt = t3Receipt(deposit.kind !== 'redeem' ? deposit.input : 3, record);
-    return receipt.kind === 'credit' ? deposit.kind !== 'redeem' && receipt.credit.queryId.toString() === deposit.queryId
-      && receipt.credit.amount.toString() === deposit.amountRaw && receipt.credit.intent.equals(intent)
-      : deposit.kind === 'redeem' && receipt.attempt.queryId.toString() === deposit.queryId
-      && receipt.attempt.amount.toString() === deposit.amountRaw && !!receipt.attempt.customPayload?.equals(intent);
-  }));
-  if (candidates.length > limits.receiptCandidates) gaps.push({ code: 'receipt_candidate_limit', account: binding.hub });
-  response.receipts = candidates.slice(0, limits.receiptCandidates);
+  if (replay.overflow) gaps.push({ code: 'receipt_candidate_limit', account: binding.hub });
+  response.receipts = replay.receipts;
   const pending: PhysicalBoundary[] = [], selected = new Map<string, PhysicalBoundary>(), origins: PhysicalBoundary[] = [];
   for (const { request: deposit, body } of deposits) {
     const sourceAddress = deposit.kind !== 'redeem' ? deposit.sourceWallet : deposit.wallet;
@@ -112,15 +116,30 @@ export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifes
       gaps.push({ code: 'original_owner_dispatch_unavailable', account: request.owner });
     }
   }
-  for (const candidate of response.receipts) {
-    // Credit keys name the reserve-wallet receiving LT, not the hub LT. The hub
-    // transactions that logged this receipt, its updates included, are read exactly.
-    const emitted = replay.emitted(candidate.slot, BigInt(candidate.key));
-    if (!emitted.length) gaps.push({ code: 'receipt_transaction_unavailable', account: binding.hub });
-    for (const { lt, hash } of emitted) {
-      try { pending.push(await reader.exact(binding.hub, lt, hash)); }
-      catch (error) { if (signal?.aborted) throw error; gaps.push({ code: 'receipt_transaction_unavailable', account: binding.hub, lt }); }
-    }
+  const enqueued = new Set(pending.map(identity));
+  for (const [i, candidate] of response.receipts.entries()) {
+    // Emitters are immutable. Pin both the generation and the upper LT so an
+    // extension during the operation cannot add a future emitter to this head.
+    let after: string | null = null, found = false;
+    do {
+      signal?.throwIfAborted();
+      const batch: Awaited<ReturnType<typeof CurrentT3ReceiptReplay.emitters>> = after === null ? replay.emitters[i]
+        : await index.readView(scope, binding.hub, replay.generation,
+          page => CurrentT3ReceiptReplay.emitters(page, candidate.slot, BigInt(candidate.key), after, replay.through)).catch(() => {
+            signal?.throwIfAborted(); throw new T3EvidenceError(503, 'upstream_unavailable');
+          });
+      for (const { lt, hash } of batch.selected) {
+        found = true;
+        try {
+          const row = await reader.exact(binding.hub, lt, hash), id = identity(row);
+          // The first distinct excess row triggers the existing FIFO limit.
+          // Later original lookups can still contribute their usual gaps.
+          if (!enqueued.has(id) && !selected.has(id) && enqueued.size <= limits.relatedTransactions) { enqueued.add(id); pending.push(row); }
+        } catch (error) { if (signal?.aborted) throw error; gaps.push({ code: 'receipt_transaction_unavailable', account: binding.hub, lt }); }
+      }
+      after = batch.after;
+    } while (after);
+    if (!found) gaps.push({ code: 'receipt_transaction_unavailable', account: binding.hub });
   }
   while (pending.length) {
     signal?.throwIfAborted(); const boundary = pending.shift()!, id = identity(boundary); if (selected.has(id)) continue;

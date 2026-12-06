@@ -18,8 +18,8 @@ import type { AccountStateResponse, ChainHead } from '../data/dataSource';
 
 /** This adapter uses original retained native cells and synthetic chain/getter
  * responses. It tests collection/correlation only, never consensus or live admission. */
-async function main() {
-  const root = process.argv[2]; assert(root && isAbsolute(root), 'Supply retained native t3Recovery capture directory');
+export function t3OperationFixture(root = resolve(__dirname, 'fixtures/current-t3/recovery'), beforeLt?: string) {
+  assert(isAbsolute(root), 'Supply retained native t3Recovery capture directory');
   const bytes = (name: string) => readFileSync(resolve(root, name));
   const receipt = JSON.parse(bytes('producer-receipt.json').toString()); assert.equal(receipt.exitCode, 0);
   for (const [name, expected] of Object.entries(receipt.artifacts))
@@ -28,7 +28,7 @@ async function main() {
   for (const [role, value] of Object.entries(receipt.compiled) as [string, any][])
     assert.equal(code(role).hash().toString('hex'), value.codeHash);
   const captured = JSON.parse(bytes('case-01.json').toString());
-  const beforeLt = process.argv[4]; if (beforeLt) assert(/^[1-9][0-9]*$/.test(beforeLt));
+  if (beforeLt) assert(/^[1-9][0-9]*$/.test(beforeLt));
   const rows: PhysicalBoundary[] = captured.transactions.map((row: any) => ({ seqno: 1, evidence: { account: row.account,
     transactionBoc: row.boc, beforeShardAccountBoc: row.before.originalShardAccount, afterShardAccountBoc: row.after.originalShardAccount } }));
   if (beforeLt) for (let index = rows.length - 1; index >= 0; index--)
@@ -67,12 +67,12 @@ async function main() {
   const unixTime = Math.max(...rows.map(row => verifyOrderTransaction(row.evidence).tx.now)) + 1;
   const head: ChainHead = { workchain: -1, shard: '-9223372036854775808', seqno: 1, rootHashHex: '1'.repeat(64), fileHashHex: '2'.repeat(64), utime: unixTime };
   const addr = (raw: string): TupleItem => ({ type: 'slice', cell: beginCell().storeAddress(Address.parse(raw)).endCell() });
-  let reads = 0, missingHubHistory = false, corruptCurrent = false, missingWalletHistory = false;
+  const control = { reads: 0, missingHubHistory: false, corruptCurrent: false, missingWalletHistory: false };
   const source = fakeChainSource({ network: 'localnet', head: async () => head,
     getAccountState: async (account, options): Promise<AccountStateResponse> => {
-      assert.equal(options?.at, head); reads++;
+      assert.equal(options?.at, head); control.reads++;
       const current = states.get(account);
-      if (current) return { ...current, ...(corruptCurrent && account === hub ? { shardAccountBoc: undefined } : {}), anchor: { shardBlock: { ...head, workchain: 0 }, genUtime: unixTime } };
+      if (current) return { ...current, ...(control.corruptCurrent && account === hub ? { shardAccountBoc: undefined } : {}), anchor: { shardBlock: { ...head, workchain: 0 }, genUtime: unixTime } };
       const token = tokens.find(t => t.root === account);
       if (token) return { balance: '0', accountState: 'active', codeBoc: masterCodes[['USDT', 'USDC', 'KUSD'].indexOf(token.symbol)].toBoc().toString('base64') };
       return { balance: '0', accountState: 'uninitialized', lastTxLt: '0', lastTxHash: '0'.repeat(64) };
@@ -95,7 +95,11 @@ async function main() {
   });
   const retained = new Map(rows.map(row => { const tx = verifyOrderTransaction(row.evidence); return [`${row.evidence.account}:${tx.tx.lt}:${tx.hash}`, row]; }));
   const storeReads = new Map<string, number>();
-  const store: PhysicalEvidenceStore = { evidenceBoundary: async (account, lt, hash) => (storeReads.set(account, (storeReads.get(account) ?? 0) + 1), missingHubHistory && account === hub || missingWalletHistory && wallets.get(account)?.master === hub) ? null : retained.get(`${account}:${lt}:${hash}`) ?? null,
+  const store: PhysicalEvidenceStore = { evidenceBoundary: async (account, lt, hash) => {
+    storeReads.set(account, (storeReads.get(account) ?? 0) + 1);
+    if (control.missingHubHistory && account === hub || control.missingWalletHistory && wallets.get(account)?.master === hub) return null;
+    return retained.get(`${account}:${lt}:${hash}`) ?? null;
+  },
     retain: async () => { throw Error('This test reads retained original facts only'); } };
   const makeRequest = (kind: 'mint' | 'redeem', wanted = 0) => {
     let found = 0;
@@ -150,6 +154,14 @@ async function main() {
     }
     states.set(account, boundaryState(account, previous.evidence.afterShardAccountBoc, 1).state);
   };
+  return { manifest, source, store, makeRequest, rows, hub, head, unixTime, retained, control, state, code, masterCodes, walletCodes, tokens, bytes, storeReads, busy };
+}
+
+async function main() {
+  const root = process.argv[2], beforeLt = process.argv[4];
+  assert(root && isAbsolute(root), 'Supply retained native t3Recovery capture directory');
+  const { manifest, source, store, makeRequest, rows, hub, head, unixTime, retained, control, state, code, masterCodes, walletCodes, tokens, bytes, storeReads, busy }
+    = t3OperationFixture(root, beforeLt);
   const originalNow = Date.now; Date.now = () => unixTime * 1000;
   const exported: unknown[] = [];
   try {
@@ -181,7 +193,7 @@ async function main() {
     const discontinuous = await physical.history(discontinuity.evidence.account, await physical.current(discontinuity.evidence.account), 256);
     assert.equal(discontinuous.complete, false);
     assert(discontinuous.gaps.some(gap => gap.code === 'archive_evidence_unavailable'), 'Out-of-transaction balance changes never become continuous physical history');
-    const before = reads; await collectT3OperationEvidence(manifest, source, store, makeRequest('mint')); assert(reads > before, 'current account reads are never cached');
+    const before = control.reads; await collectT3OperationEvidence(manifest, source, store, makeRequest('mint')); assert(control.reads > before, 'current account reads are never cached');
     const walletRequest = readT3WalletClaimRequest(makeRequest('redeem').request, manifest);
     const claims = await collectT3WalletClaimEvidence(manifest, source, store, walletRequest);
     assert.equal(claims.coverage.complete, true, JSON.stringify(claims.coverage));
@@ -190,11 +202,11 @@ async function main() {
       assert.equal(record.burn, true); assert.equal(record.recipient, walletRequest.request.owner);
       assert.equal(t3PathRoot(BigInt(record.id), orderCell(record.recordBoc), orderCell(record.proofBoc)).toString(16).padStart(64, '0'), claims.claims.root);
     }
-    const claimReads = reads; await collectT3WalletClaimEvidence(manifest, source, store, walletRequest); assert(reads > claimReads);
-    missingWalletHistory = true;
+    const claimReads = control.reads; await collectT3WalletClaimEvidence(manifest, source, store, walletRequest); assert(control.reads > claimReads);
+    control.missingWalletHistory = true;
     const missingClaims = await collectT3WalletClaimEvidence(manifest, source, store, walletRequest);
     assert.equal(missingClaims.coverage.complete, false); assert.equal(missingClaims.claims.records.length, 0);
-    assert(missingClaims.coverage.gaps.some(gap => gap.code === 'wallet_history_incomplete')); missingWalletHistory = false;
+    assert(missingClaims.coverage.gaps.some(gap => gap.code === 'wallet_history_incomplete')); control.missingWalletHistory = false;
     const absentRequest = { ...walletRequest, body: beginCell().storeUint(0, 32).endCell() };
     const absentClaims = await collectT3WalletClaimEvidence(manifest, source, store, absentRequest);
     assert.equal(absentClaims.coverage.complete, false); assert.equal(absentClaims.claims.records.length, 0);
@@ -251,9 +263,9 @@ async function main() {
     }
     delete store.evidenceAfter;
     // A process that starts without the hub's retained history has no receipt replay to extend.
-    missingHubHistory = true; shareAccountReplays(store, createAccountReplayIndex()); const missing = await collectT3OperationEvidence(manifest, source, store, makeRequest('mint'));
+    control.missingHubHistory = true; shareAccountReplays(store, createAccountReplayIndex()); const missing = await collectT3OperationEvidence(manifest, source, store, makeRequest('mint'));
     assert.equal(missing.coverage.complete, false); assert(missing.coverage.gaps.some(gap => gap.code === 'replay_history_incomplete')); assert.equal(missing.receipts.length, 0);
-    missingHubHistory = false; corruptCurrent = true; await assert.rejects(collectT3OperationEvidence(manifest, source, store, makeRequest('mint')));
+    control.missingHubHistory = false; control.corruptCurrent = true; await assert.rejects(collectT3OperationEvidence(manifest, source, store, makeRequest('mint')));
     if (process.argv[3]) {
       assert(isAbsolute(process.argv[3])); writeFileSync(process.argv[3], JSON.stringify({ schema: 'tonswap-t3-collector-test-v1',
         scope: 'Original case-01 native bytes; synthetic consensus/getter adapter and all-stablecoin reserve configuration. Selected operation graphs do not cross sandbox treasury top-ups; full physical histories across those top-ups are rejected. No live deployment or release qualification.',
@@ -262,4 +274,4 @@ async function main() {
     console.log('Original native T3 mint/redeem collection, receipt-log correlation, immutable physical facts, current reads, sandbox balance-discontinuity and missing-history refusal passed.');
   } finally { Date.now = originalNow; }
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

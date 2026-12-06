@@ -1,10 +1,11 @@
+import { ReplayPage, readReplayJson, replayJson, replayId, type ReplayMetadata } from './replayPage';
 import { Address, beginCell, Cell, Dictionary, loadMessage, type ShardAccount } from '@ton/core';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainSource, RawTransaction } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
 import { currentT3WalletAddress, readCurrentT3Wallet } from '../ledger/currentT3State';
 import { t3Attempt, t3PathRoot } from '../ledger/currentT3Wire';
-import { replayBytes, SparseT3Tree } from '../ledger/currentT3Receipts';
+import { SparseT3Tree } from '../ledger/currentT3Receipts';
 import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { canonicalLedgerHash } from '../ledger/normalize';
 import type { ProjectionInput } from '../ledger/project';
@@ -78,12 +79,23 @@ export class HolderReceiptReplay implements AccountReplay {
   private previousSeqno = 0;
   private steps = 0;
   private lastKey = 0n;
-  private readonly records = new Map<bigint, Cell>();
-  private readonly tree = new SparseT3Tree();
+  private page = new ReplayPage();
+  private count = 0;
+  private tree = new SparseT3Tree(3, this.page);
+  private key(id: bigint) { return 'record/' + replayId(id); }
+  async open(page: ReplayPage, checkpoint?: Buffer) {
+    this.page = page; this.tree = new SparseT3Tree(3, page);
+    await page.load([this.tree.storage.rootKey()]);
+    if (checkpoint) {
+      const meta = readReplayJson<ReplayMetadata & { count: number; lastKey: string }>(checkpoint);
+      this.lastTx = meta.lastTx; this.steps = meta.steps; this.previousSeqno = meta.previousSeqno;
+      this.count = meta.count; this.lastKey = BigInt(meta.lastKey);
+    }
+  }
+  checkpoint() { return replayJson({ lastTx: this.lastTx, previousSeqno: this.previousSeqno, steps: this.steps, count: this.count, lastKey: String(this.lastKey) }); }
   constructor(readonly child: string, readonly codeHash: string, readonly factory: string) {}
   get last() { return this.lastTx; }
   get transactions() { return this.steps; }
-  get bytes() { return replayBytes(this.tree.nodes, this.records.size); }
   async extend(transactions: readonly RawTransaction[], stateAt: ProjectionInput['stateAt'], headSeqno: number, signal?: AbortSignal) {
     for (const raw of transactions) {
       await cooperate(this.steps, signal);
@@ -91,13 +103,13 @@ export class HolderReceiptReplay implements AccountReplay {
       const after = await stateAt(this.child, raw.lt, raw.hash), before = await stateAt(this.child, raw.prevTransactionLt!, raw.prevTransactionHash, raw);
       if (!after?.state.shardAccountBoc || !before?.state.shardAccountBoc || !Number.isSafeInteger(after.seqno) || after.seqno < this.previousSeqno || after.seqno > headSeqno)
         throw Error('original_state_boundary_unavailable');
-      const checked = this.step({ account: this.child, transactionBoc: raw.rawBoc, beforeShardAccountBoc: before.state.shardAccountBoc, afterShardAccountBoc: after.state.shardAccountBoc });
+      const checked = await this.step({ account: this.child, transactionBoc: raw.rawBoc, beforeShardAccountBoc: before.state.shardAccountBoc, afterShardAccountBoc: after.state.shardAccountBoc });
       if (checked.tx.lt.toString() !== raw.lt || checked.hash !== hexHash(raw.hash)) throw Error('transaction_evidence_mismatch');
       this.previousSeqno = after.seqno;
     }
   }
   /** Applies one original transaction of the child; it must follow the last one applied. */
-  step(evidence: OrderTransactionEvidence) {
+  async step(evidence: OrderTransactionEvidence) {
     const t = verifyOrderTransaction(evidence), previous = this.lastTx;
     check(evidence.account === this.child && (previous ? t.tx.prevTransactionLt.toString() === previous.lt && t.tx.prevTransactionHash.toString(16).padStart(64, '0') === previous.hash
       : t.tx.prevTransactionLt === 0n && t.tx.prevTransactionHash === 0n));
@@ -105,14 +117,17 @@ export class HolderReceiptReplay implements AccountReplay {
     if (t.succeeded) {
       for (const m of t.tx.outMessages.values()) if (m.info.type === 'external-out' && m.body.bits.length >= 32 && m.body.beginParse().preloadUint(32) === 0x4a524543) {
         const s = ordinary(m.body); s.skip(32); const rec = s.loadRef(); s.endParse(); const r = readHolderReceipt(rec);
-        check(!r.claimed && !this.records.has(r.key)); this.records.set(r.key, rec); this.tree.set(r.key, rec); if (r.key > this.lastKey) this.lastKey = r.key;
+        await this.page.load([this.key(r.key), ...this.tree.storage.path(r.key)]);
+        check(!r.claimed && !this.page.get(this.key(r.key))); this.count++; this.page.put(this.key(r.key), rec.toBoc()); this.tree.set(r.key, rec); if (r.key > this.lastKey) this.lastKey = r.key;
       }
       const m = t.tx.inMessage;
       if (m?.info.type === 'internal' && !m.info.bounced && m.body.bits.length >= 32 && m.body.beginParse().preloadUint(32) === 0x4a52434d) {
         const s = ordinary(m.body); s.skip(32); const rec = s.loadRef(), proof = s.loadRef(); s.endParse(); const r = readHolderReceipt(rec);
-        check(!r.claimed && this.records.get(r.key)?.equals(rec) && t3PathRoot(r.key, rec, proof) === this.tree.root);
+        await this.page.load([this.key(r.key), ...this.tree.storage.path(r.key)]);
+        const old = this.page.get(this.key(r.key));
+        check(!r.claimed && old && Cell.fromBoc(old)[0].equals(rec) && t3PathRoot(r.key, rec, proof) === this.tree.root);
         const claimed = beginCell().storeUint(r.key, 64).storeRef(beginCell().storeBit(r.incoming).storeUint(0, 8).storeCoins(r.amount).storeBit(true).storeRef(r.body)).endCell();
-        this.records.set(r.key, claimed); this.tree.set(r.key, claimed);
+        this.page.put(this.key(r.key), claimed.toBoc()); this.tree.set(r.key, claimed);
       }
     }
     this.roots(t.after);
@@ -122,7 +137,7 @@ export class HolderReceiptReplay implements AccountReplay {
   private roots(shard: ShardAccount) {
     if (shard.account?.storage.state.type !== 'active') return;
     const a = activeOrderAccount(shard, this.codeHash), state = readHolderRecoveryState(a.data); check(readLaunchChild(a.data).id.factory === this.factory);
-    if (state) check(state.root === this.tree.root && state.initialized === (this.records.size > 0) && state.lastKey === this.lastKey); else check(this.records.size === 0);
+    if (state) check(state.root === this.tree.root && state.initialized === (this.count > 0) && state.lastKey === this.lastKey); else check(this.count === 0);
   }
   /** Requires the replay to end at the child's current state, whose recovery root the witnesses then prove against. */
   settle(current: ShardAccount) {
@@ -130,7 +145,10 @@ export class HolderReceiptReplay implements AccountReplay {
     this.roots(current);
   }
   /** The record under `key`, if the child holds one, and its witness (or its absence) against the replayed root. */
-  receipt(key: bigint) { return { record: this.records.get(key) ?? null, proof: this.tree.proof(key) }; }
+  async receipt(key: bigint) {
+    await this.page.load([this.key(key), ...this.tree.storage.path(key)]);
+    const boc = this.page.get(this.key(key)); return { record: boc ? Cell.fromBoc(boc)[0] : null, proof: this.tree.proof(key) };
+  }
 }
 /** The operation graph selects every row the response carries: each candidate's source, target and emitter are
  * the operation's own linked rows. The receipt tree of each holder child comes from its replay kept between
@@ -156,11 +174,15 @@ export async function collectLaunchpadHolderRecoveryEvidence(manifest:RuntimeRel
       const wallet=raw(slot.wallet),sources=txs.filter(t=>t.account===wallet&&causal.has(t.hash));if(!sources.length)continue;const walletAccount=await reader.current(wallet); check(walletAccount.shardAccountBoc);
       currentWallet(orderShard(walletAccount.shardAccountBoc,wallet).shard,child.address,manifest,wallet);
       // Each source's record and witness are taken while the replay is settled at the child's current state.
-      let receipts:Map<bigint,ReturnType<HolderReceiptReplay['receipt']>>|undefined;
       const indexed=await accountReplays(store).at(`holder-receipts|${child.address}|${child.hash}|${p.factory}`,child.address,()=>new HolderReceiptReplay(child.address,child.hash,p.factory),reader,
-        {seqno:head.seqno,state:current},replay=>{replay.settle(currentShard);receipts=new Map(sources.map(t=>[t.tx.lt,replay.receipt(t.tx.lt)]));},signal);
-      if(!indexed.replay||!receipts){pending.push(...indexed.gaps??[]);continue;}
-      const settled=receipts as Map<bigint,ReturnType<HolderReceiptReplay['receipt']>>;
+        {seqno:head.seqno,state:current},async replay=>{
+          replay.settle(currentShard);
+          const receipts = new Map<bigint, Awaited<ReturnType<HolderReceiptReplay['receipt']>>>();
+          for (const source of sources) receipts.set(source.tx.lt, await replay.receipt(source.tx.lt));
+          return receipts;
+        },signal);
+      if(!indexed.replay){pending.push(...indexed.gaps);continue;}
+      const settled=indexed.replay;
       response.holders.push({address:child.address,shardAccountBoc:current.shardAccountBoc,wallet:{address:wallet,shardAccountBoc:walletAccount.shardAccountBoc}});
       const rows=txs.filter(t=>t.account===child.address);
       for(const src of sources){
