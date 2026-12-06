@@ -23,9 +23,11 @@ import { perpsWalletAddress } from "../ledger/perpsWire";
 import {
   TRANSFER,
   INTERNAL,
-  SETTLEMENT_INTERNAL,
   NOTIFY,
 } from "../ledger/wire";
+// The pre-candidate typed settlement this synthetic legacy fixture encodes;
+// TEP-74-only tokenWire no longer decodes it.
+const LEGACY_TYPED_SETTLEMENT = 0x4a534954;
 import {
   optionSettlementKey,
   optionPositionClaimIdentity,
@@ -779,7 +781,7 @@ function cash(
     source,
     destination,
     beginCell()
-      .storeUint(SETTLEMENT_INTERNAL, 32)
+      .storeUint(LEGACY_TYPED_SETTLEMENT, 32)
       .storeUint(wire, 64)
       .storeCoins(amount)
       .storeAddress(A(controller))

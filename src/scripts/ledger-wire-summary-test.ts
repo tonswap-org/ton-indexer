@@ -90,7 +90,7 @@ check('LRU eviction bounds entry count and exact encoded source bytes', () => {
 check('valid token payloads remain independent fresh Cell graphs', () => {
   const payload = cell(0x34567890);
   const value = beginCell().storeUint(NOTIFY, 32).storeUint(1, 64).storeCoins(5)
-    .storeAddress(Address.parse(source)).storeAddress(Address.parse(destination)).storeCoins(0).storeRef(payload).endCell();
+    .storeAddress(Address.parse(source)).storeBit(true).storeRef(payload).endCell();
   const raw = message(value), key = messageKey(raw), first = tokenWire(raw)!;
   assert.equal(first.amountRaw, '5');
   first.amountRaw = '999';

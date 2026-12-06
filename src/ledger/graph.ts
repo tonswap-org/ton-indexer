@@ -41,7 +41,6 @@ import { canonicalLedgerAddress, canonicalLedgerHash } from "./normalize";
 import {
   INTERNAL,
   NOTIFY,
-  SETTLEMENT_INTERNAL,
   TRANSFER,
   opcode,
   businessOpcode,
@@ -248,7 +247,7 @@ export class LedgerGraphBuilder {
             for (const msg of [tx.inMessage, ...tx.outMessages]) {
               if (!msg) continue;
               const wire = tokenWire(msg), privateDelivery=t3Delivery(msg);
-              if ((!wire || ![INTERNAL, SETTLEMENT_INTERNAL].includes(wire.op)) && !(privateDelivery&&this.t3RedemptionBinding&&wallets.get(chain.account)?.master===this.t3RedemptionBinding.hub))
+              if ((!wire || wire.op !== INTERNAL) && !(privateDelivery&&this.t3RedemptionBinding&&wallets.get(chain.account)?.master===this.t3RedemptionBinding.hub))
                 continue;
               const counterpart =
                 addr(msg.source) === chain.account

@@ -280,7 +280,6 @@ export async function projectOwnerLedger(
       });
   const creditedNodes = new Set<string>();
   const flows: Flow[] = [];
-  const settlementSeen = new Map<string, Flow>();
   const touched = new Set<string>();
   for (const source of nodes) {
     const sourceAsset = wallets.get(source.account);
@@ -293,36 +292,15 @@ export async function projectOwnerLedger(
         if (physical.recipient) mark(physical.recipient, physical.issue);
         continue;
       }
-      const { wire, request, destination, recipientAsset, recipient, typed } = physical;
+      const { wire, request, destination, recipientAsset, recipient } = physical;
       if (!ownsAsset(sourceAsset) && !ownsAsset(recipientAsset)) continue;
       if (sourceAsset.decimals === undefined) {
         mark(source, "jetton_decimals_unresolved");
         mark(recipient, "jetton_decimals_unresolved");
       }
-      const id = sha(
-        `${network}:${source.account}:${destination}:${typed ? "settlement:" + wire.queryId : messageKey(msg)}`,
-      );
-      const previous = typed ? settlementSeen.get(id) : null;
+      // Each physical internal_transfer is its own flow, identified by its exact message.
+      const id = sha(`${network}:${source.account}:${destination}:${messageKey(msg)}`);
       creditedNodes.add(recipient.id);
-      if (previous) {
-        if (
-          previous.wire.amountRaw !== wire.amountRaw ||
-          previous.wire.forward.hash().compare(wire.forward.hash()) !== 0
-        ) {
-          mark(previous.source, "jetton_replay_conflict");
-          mark(previous.recipient, "jetton_replay_conflict");
-          previous.confirmed = false;
-        }
-        if (source.event) {
-          merge(previous.source, source);
-          touched.add(source.id);
-        }
-        if (recipient.event) {
-          merge(previous.recipient, recipient);
-          touched.add(recipient.id);
-        }
-        continue;
-      }
       const confirmed = Boolean(
         chainCoversTransaction(chains.get(source.account), source.raw) &&
           chainCoversTransaction(chains.get(recipient.account), recipient.raw),
@@ -338,7 +316,6 @@ export async function projectOwnerLedger(
         confirmed,
       };
       flows.push(flow);
-      if (typed) settlementSeen.set(id, flow);
       const evidence = {
         kind: "jetton_transfer" as const,
         messageIndex: index,

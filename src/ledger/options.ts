@@ -212,8 +212,6 @@ export async function decodeOptionPurchases(
             notify.queryId === flow.wire.queryId &&
             notify.amountRaw === flow.wire.amountRaw &&
             notify.owner === input.owner &&
-            (notify.senderWallet === undefined ||
-              notify.senderWallet === flow.source.account) &&
             notify.forward.hash().equals(flow.wire.forward.hash())
           );
         })(),

@@ -6,7 +6,7 @@ import { Address, beginCell, Cell } from '@ton/core';
 import { decodeOriginalTransaction } from '../data/transactionEvidence';
 import type { RawMessage } from '../data/dataSource';
 import { decodeNativeFundingBody, decodeNativeFundingBounce, NATIVE_FUNDING, NATIVE_REFUND } from '../ledger/nativeFunding';
-import { bodyCell, businessBodyCell, businessOpcode, nativeFundingRefund, messageKey, tokenWire, SETTLEMENT_INTERNAL } from '../ledger/wire';
+import { bodyCell, businessBodyCell, businessOpcode, nativeFundingRefund, messageKey, tokenWire, TRANSFER } from '../ledger/wire';
 import { perpsControl } from '../ledger/perpsWire';
 import { matchPhysicalJettonFlow } from '../ledger/jettonFlow';
 import { normalizeLedgerEvent } from '../ledger/normalize';
@@ -14,6 +14,9 @@ import type { LedgerAsset } from '../ledger/types';
 import { loadOpcodes } from '../utils/opcodes';
 
 const directory = join(__dirname, 'fixtures/native-funding-wallet-current');
+// Fixture fact: this pre-candidate capture funds the retired typed settlement
+// (0x4a534954) and a cell-ref transfer request, neither of which is TEP-74.
+const CAPTURED_TYPED_SETTLEMENT = 0x4a534954;
 const provenance = JSON.parse(readFileSync(join(directory, 'provenance.json'), 'utf8'));
 function fixture(name: string) {
   const bytes = readFileSync(join(directory, name));
@@ -29,8 +32,8 @@ function fixture(name: string) {
 }
 const transfer = fixture('transfer.json'), bounce = fixture('bounce.json');
 const opcodes = loadOpcodes();
-const source = transfer.nodes.find(n => n.account === transfer.capture.source.address && tokenWire(n.raw.inMessage)?.op === 0x0f8a7ea5)!;
-const index = source.raw.outMessages.findIndex(m => tokenWire(m)?.op === SETTLEMENT_INTERNAL);
+const source = transfer.nodes.find(n => n.account === transfer.capture.source.address && businessOpcode(n.raw.inMessage) === TRANSFER)!;
+const index = source.raw.outMessages.findIndex(m => businessOpcode(m) === CAPTURED_TYPED_SETTLEMENT);
 const output = source.raw.outMessages[index];
 const recipient = transfer.nodes.find(n => n.account === transfer.capture.recipient.address)!;
 const envelope = bodyCell(output)!;
@@ -45,16 +48,15 @@ async function main() {
   await check('original compiled wallet graph preserves full outer identity and strict inner token semantics', () => {
     assert.equal(output.op, NATIVE_FUNDING); assert.equal(output.extraFlagsRaw, '3');
     assert.equal(decoded.funding?.correlationId, '11');
-    assert.equal(decoded.businessBody.beginParse().preloadUint(32), SETTLEMENT_INTERNAL);
-    assert.equal(businessOpcode(output), SETTLEMENT_INTERNAL);
+    assert.equal(decoded.businessBody.beginParse().preloadUint(32), CAPTURED_TYPED_SETTLEMENT);
+    assert.equal(businessOpcode(output), CAPTURED_TYPED_SETTLEMENT);
     assert(bodyCell(output)!.equals(envelope)); assert(businessBodyCell(output)!.equals(decoded.businessBody));
     assert.equal(messageKey(output), messageKey(recipient.raw.inMessage));
     const changed = message(wrap(decoded.businessBody));
     assert.notEqual(messageKey(output), messageKey(changed));
-    const canonical = (m: RawMessage) => { const wire = tokenWire(m)!;
-      return { ...wire, forward: wire.forward.hash().toString('hex'), custom: wire.custom?.hash().toString('hex') }; };
-    assert.deepEqual(canonical(output), canonical(changed));
-    assert.equal(bodyCell({ ...output, op: SETTLEMENT_INTERNAL }), null);
+    assert(businessBodyCell(changed)!.equals(businessBodyCell(output)!), 'A new envelope keeps the exact inner business body.');
+    assert.equal(tokenWire(output), null, 'Token decoding is TEP-74 only; the retired typed settlement is not a token message.');
+    assert.equal(bodyCell({ ...output, op: CAPTURED_TYPED_SETTLEMENT }), null);
   });
   await check('typed cash returns and wallet control tuples decode without inventing values or granting authority', () => {
     const refund = transfer.nodes.flatMap(n => n.raw.outMessages).find(m => m.op === NATIVE_REFUND)!;
@@ -65,16 +67,12 @@ async function main() {
     const accepted = transfer.nodes.flatMap(n => n.raw.outMessages).find(m => businessOpcode(m) === 0x4a534143)!;
     assert.deepEqual(perpsControl(accepted, 0x4a534143), { queryId: '1', amountRaw: '10', destination: recipient.account });
   });
-  await check('physical token flow requires exact original funded edge, endpoints, full request and successful receipt', () => {
-    const request = tokenWire(source.raw.inMessage)!, wire = tokenWire(output)!;
+  await check('the funded retired typed settlement is never matched as a physical token flow', () => {
     const asset = (wallet: string, owner: string): LedgerAsset => ({ kind: 'jetton', id: 'localnet:test-fixture-root', master: 'fixture-root', wallet, owner });
-    const wallets = new Map([[source.account, asset(source.account, wire.owner!)], [recipient.account, asset(recipient.account, request.owner!)]]);
-    const matched = matchPhysicalJettonFlow(source, index, wallets, recipient);
-    assert.equal(matched.kind, 'matched');
-    if (matched.kind === 'matched') { assert.equal(matched.wire.amountRaw, '10'); assert.equal(matched.typed, true); }
-    const forged = { ...recipient, raw: { ...recipient.raw, inMessage: message(wrap(decoded.businessBody)) } };
-    assert.equal(matchPhysicalJettonFlow(source, index, wallets, forged).kind, 'unresolved');
-    assert.equal(matchPhysicalJettonFlow(source, index, wallets, { ...recipient, raw: { ...recipient.raw, status: 'failed', success: false } }).kind, 'unresolved');
+    // Both endpoints are known wallets, so only the wire format decides the outcome.
+    const wallets = new Map([[source.account, asset(source.account, 'fixture-sender')], [recipient.account, asset(recipient.account, 'fixture-recipient')]]);
+    assert.equal(matchPhysicalJettonFlow(source, index, wallets, recipient).kind, 'irrelevant');
+    assert.equal(tokenWire(source.raw.inMessage), null, 'The cell-ref transfer request is not TEP-74.');
   });
   await check('native ledger exactly conserves actual wallet balances for success and real rich-bounce graphs', async () => {
     let flags = 0n;
@@ -96,7 +94,7 @@ async function main() {
     const bounced = bounce.nodes.flatMap(n => [n.raw.inMessage, ...n.raw.outMessages]).find(m => m?.bounced)!;
     const result = decodeNativeFundingBounce(bodyCell(bounced)!);
     assert.equal(result.funding!.correlationId, '11');
-    assert.equal(result.businessBody.beginParse().preloadUint(32), SETTLEMENT_INTERNAL);
+    assert.equal(result.businessBody.beginParse().preloadUint(32), CAPTURED_TYPED_SETTLEMENT);
     assert(result.businessBody.refs.length > 0);
     const original = bounce.nodes.flatMap(n => n.raw.outMessages).find(m => bodyCell(m)?.equals(result.originalBody));
     assert(original); assert.equal(original.extraFlagsRaw, '3');

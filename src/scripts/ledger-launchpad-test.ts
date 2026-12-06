@@ -10,7 +10,10 @@ import type { LedgerStateSnapshot } from '../ledger/archive';
 import type { LedgerAsset } from '../ledger/types';
 import { readFixedSaleState } from '../ledger/launchpadState';
 import { launchpadCommand, launchpadSettlementTuple, launchpadSettlementTransfer, launchpadInternalSettlementTransfer } from '../ledger/launchpadWire';
-import { TRANSFER, INTERNAL, SETTLEMENT_INTERNAL } from '../ledger/wire';
+import { TRANSFER, INTERNAL } from '../ledger/wire';
+// The pre-candidate typed settlement this synthetic legacy fixture encodes;
+// TEP-74-only tokenWire no longer decodes it.
+const LEGACY_TYPED_SETTLEMENT = 0x4a534954;
 import { loadOpcodes } from '../utils/opcodes';
 
 const fixturePath = resolve(__dirname, 'fixtures/launchpad-fixed-refund.json');
@@ -98,7 +101,7 @@ async function guardedTransfers() {
   for(const[name,payload,outgoing]of payloads){
     const sourceOwner=outgoing?owner:sale,recipientOwner=outgoing?sale:owner,source=outgoing?ownerWallet:saleWallet,dest=outgoing?saleWallet:ownerWallet;
     const request=beginCell().storeUint(TRANSFER,32).storeUint(7,64).storeCoins(1234567890123456789n).storeAddress(Address.parse(recipientOwner)).storeAddress(Address.parse(sourceOwner)).storeRef(outgoing?Cell.EMPTY:beginCell().storeUint(0x4a535454,32).endCell()).storeCoins(0).storeRef(payload).endCell();
-    const credit=beginCell().storeUint(outgoing?INTERNAL:SETTLEMENT_INTERNAL,32).storeUint(7,64).storeCoins(1234567890123456789n).storeAddress(Address.parse(sourceOwner)).storeAddress(Address.parse(outgoing?sourceOwner:source)).storeCoins(0).storeRef(payload).endCell();
+    const credit=beginCell().storeUint(outgoing?INTERNAL:LEGACY_TYPED_SETTLEMENT,32).storeUint(7,64).storeCoins(1234567890123456789n).storeAddress(Address.parse(sourceOwner)).storeAddress(Address.parse(outgoing?sourceOwner:source)).storeCoins(0).storeRef(payload).endCell();
     const requestMsg=msg(sourceOwner,source,request,'100'),creditMsg=msg(source,dest,credit,'200');
     const chains=new Map<string,LedgerChain>([[owner,{account:owner,role:'owner',generation:hash('owner'),historyComplete:true,transactions:outgoing?[tx('100',undefined,[requestMsg],'10')]:[]}],
       [source,{account:source,role:outgoing?'owned_jetton_wallet':'counterparty',generation:hash(source),historyComplete:true,transactions:[tx('200',requestMsg,[creditMsg],'5')]}],

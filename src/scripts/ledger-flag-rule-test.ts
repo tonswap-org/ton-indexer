@@ -23,12 +23,13 @@ function depositFixture(mint = true) {
   const payload = mint ? beginCell().storeUint(T3_MINT,32).storeCoins(0).storeAddress(Address.parse(owner)).endCell() : Cell.EMPTY;
   const msg = (source: string, destination: string, body: Cell): RawMessage => ({ source, destination, body: body.toBoc().toString('base64'),
     op: body.beginParse().preloadUint(32), createdLt: String(++lt), value: '100', bounced: false });
+  // TEP-74 bodies: no custom payload, forward payload by reference.
   const request = msg(owner, wallet, beginCell().storeUint(TRANSFER, 32).storeUint(1, 64).storeCoins(10)
-    .storeAddress(Address.parse(hub)).storeAddress(Address.parse(owner)).storeRef(Cell.EMPTY).storeCoins(1).storeRef(payload).endCell());
+    .storeAddress(Address.parse(hub)).storeAddress(Address.parse(owner)).storeBit(false).storeCoins(1).storeBit(true).storeRef(payload).endCell());
   const internal = msg(wallet, vault, beginCell().storeUint(INTERNAL, 32).storeUint(1, 64).storeCoins(10)
-    .storeAddress(Address.parse(owner)).storeAddress(Address.parse(owner)).storeCoins(1).storeRef(payload).endCell());
+    .storeAddress(Address.parse(owner)).storeAddress(Address.parse(owner)).storeCoins(1).storeBit(true).storeRef(payload).endCell());
   const notification = msg(vault, hub, beginCell().storeUint(NOTIFY, 32).storeUint(1, 64).storeCoins(10)
-    .storeAddress(Address.parse(owner)).storeAddress(Address.parse(wallet)).storeCoins(1).storeRef(payload).endCell());
+    .storeAddress(Address.parse(owner)).storeBit(true).storeRef(payload).endCell());
   function add(account: string, inMessage: RawMessage | undefined, outMessages: RawMessage[]) {
     const raw: RawTransaction = { lt: String(++lt), hash: createHash('sha256').update(String(lt)).digest('base64'), prevTransactionLt: '0',
       prevTransactionHash: Buffer.alloc(32).toString('base64'), utime: 1700000000 + lt, status: 'success', success: true, totalFeesRaw: '1', inMessage, outMessages };

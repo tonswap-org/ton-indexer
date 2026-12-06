@@ -2,7 +2,7 @@ import { chainCoversTransaction } from "./project";
 import type { Node, ProjectionInput } from "./project";
 import type { LedgerOptionFactory } from "./options";
 import { perpsControl, perpsWalletAddress } from "./perpsWire";
-import { SETTLEMENT_INTERNAL, TRANSFER, tokenWire } from "./wire";
+import { TRANSFER, tokenWire } from "./wire";
 import { canonicalLedgerAddress, canonicalLedgerHash } from "./normalize";
 export const optionTransactionSucceeded = (n: Node) =>
   n.raw.success &&
@@ -86,24 +86,14 @@ export function proveOptionCash(
       : [];
   });
   if (dispatches.length !== 1) return null;
-  const { source, request } = dispatches[0];
-  const credits = source.raw.outMessages.flatMap((m, i) => {
-    const w = tokenWire(m),
-      next = receiptFor(source, i);
-    return addr(m.source) === sourceWallet &&
-      addr(m.destination) === destinationWallet &&
-      !m.bounced &&
-      w?.op === SETTLEMENT_INTERNAL &&
-      w.owner === start.account &&
-      w.queryId === wireId &&
-      w.amountRaw === amountRaw &&
-      w.response === sourceWallet &&
-      w.forward.hash().equals(request.forward.hash()) &&
-      next &&
-      optionNodeOk(next)
-      ? [next]
-      : [];
-  });
+  const { source } = dispatches[0];
+  // Not ported. This credit leg was the legacy typed settlement (0x4a534954),
+  // followed by the JSAC/JSUC/JSFN/JSFK handshake below. Candidate contracts send
+  // neither: the options vault pays T3, whose wallet delivers by T3DL
+  // (currentOptionsProjection proves that path). TEP-74-only tokenWire cannot
+  // decode the typed credit, so this proof fails closed, as it already did on
+  // candidate data.
+  const credits: Node[] = [];
   if (credits.length !== 1) return null;
   const credit = credits[0];
   const edge = (n: Node, destination: string, op: number) => {

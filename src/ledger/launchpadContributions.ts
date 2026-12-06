@@ -113,7 +113,7 @@ function exactNotification(input: ProjectionInput, flow: Flow, sale: LedgerLaunc
     const wire = tokenWire(message), node = receiptFor(flow.recipient, index);
     return address(message.source) === sale.paymentWallet && address(message.destination) === sale.address && !message.bounced &&
       node?.account === sale.address && ok(node) && wire?.op === NOTIFY && wire.queryId === flow.wire.queryId && wire.amountRaw === flow.wire.amountRaw &&
-      wire.owner === input.owner && wire.senderWallet === flow.source.account && wire.forward.hash().equals(flow.wire.forward.hash()) && BigInt(node.raw.lt) > BigInt(flow.recipient.raw.lt)
+      wire.owner === input.owner && wire.forward.hash().equals(flow.wire.forward.hash()) && BigInt(node.raw.lt) > BigInt(flow.recipient.raw.lt)
       ? [node] : [];
   }));
   requireEvidence(match, 'launchpad_acceptance_notification_unverified'); return match;

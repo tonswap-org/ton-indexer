@@ -2,27 +2,14 @@ import { Address, Cell, Slice } from '@ton/core';
 import type { RawMessage } from '../data/dataSource';
 import { decodeNativeFundingBody, decodeNativeFundingRefund } from './nativeFunding';
 import { WireBodySummaryCache } from './wireBodySummary';
+/** TEP-74 jetton operations: transfer, internal_transfer, transfer_notification, burn, burn_notification. */
 export const TRANSFER = 0x0f8a7ea5,
   INTERNAL = 0x178d4519,
-  SETTLEMENT_INTERNAL = 0x4a534954,
   NOTIFY = 0x7362d09c,
   BURN = 0x595f07bc,
-  BURN_NOTIFY = 0x7bdd97de;
-export const TOKEN_CONTROL_OPS = new Set([
-  TRANSFER,
-  INTERNAL,
-  SETTLEMENT_INTERNAL,
-  NOTIFY,
-  BURN,
-  BURN_NOTIFY,
-  0xd53276db,
-  0x4a534143,
-  0x4a535543,
-  0x4a53464e,
-  0x4a53464b,
-  0x4a535250,
-  0x4a544246,
-]);
+  BURN_NOTIFY = 0x7bdd97de,
+  EXCESSES = 0xd53276db;
+export const TOKEN_CONTROL_OPS = new Set([TRANSFER, INTERNAL, NOTIFY, BURN, BURN_NOTIFY, EXCESSES]);
 export const uint = (v: unknown): v is string =>
   typeof v === 'string' && /^(0|[1-9][0-9]*)$/.test(v);
 const bodySummaries = new WireBodySummaryCache();
@@ -82,6 +69,10 @@ const forward = (s: Slice) => {
   }
   return s.asCell();
 };
+/** One decoded TEP-74 body. `owner` is the body's first address: the transfer
+ * destination owner (transfer), `from` (internal_transfer), or the transfer
+ * initiator (transfer_notification, burn_notification). `custom` is the
+ * transfer's Maybe ^Cell custom_payload and is absent on every other op. */
 export type TokenWire = {
   op: number;
   queryId: string;
@@ -91,109 +82,36 @@ export type TokenWire = {
   forwardTonRaw: string;
   forward: Cell;
   custom?: Cell | null;
-  senderWallet?: string | null;
 };
-/** Current TONSWAP cell-ref ABI and standard TEP-74 are distinct wire formats.
- * Accept a format only when it consumes the complete envelope; ambiguous parses fail closed. */
+/** Standard TEP-74 bodies only:
+ * transfer: op, query u64, amount coins, destination, response, Maybe ^custom, forward_ton coins, Either payload;
+ * internal_transfer: op, query, amount, from, response, forward_ton, Either payload;
+ * transfer_notification: op, query, amount, sender, Either payload;
+ * burn_notification: op, query, amount, sender, response. */
 export function tokenWire(message?: RawMessage): TokenWire | null {
   const op = businessOpcode(message);
-  if (op === null || ![TRANSFER, INTERNAL, SETTLEMENT_INTERNAL, NOTIFY, BURN_NOTIFY].includes(op)) return null;
+  if (op === null || ![TRANSFER, INTERNAL, NOTIFY, BURN_NOTIFY].includes(op)) return null;
   const cell = businessBodyCell(message);
   if (!cell) return null;
-  const parse = (canonical: boolean): TokenWire | null => {
-    try {
-      const s = cell.beginParse(),
-        op = s.loadUint(32);
-      if (
-        ![
-          TRANSFER,
-          INTERNAL,
-          SETTLEMENT_INTERNAL,
-          NOTIFY,
-          BURN_NOTIFY,
-        ].includes(op) ||
-        (!canonical && op === SETTLEMENT_INTERNAL)
-      )
-        return null;
-      const queryId = s.loadUintBig(64).toString(),
-        amountRaw = s.loadCoins().toString(),
-        owner = s.loadMaybeAddress()?.toRawString() ?? null;
-      if (op === NOTIFY) {
-        if (!canonical)
-          return {
-            op,
-            queryId,
-            amountRaw,
-            owner,
-            response: null,
-            forwardTonRaw: '0',
-            forward: forward(s),
-          };
-        const senderWallet = s.loadMaybeAddress()?.toRawString() ?? null,
-          forwardTonRaw = s.loadCoins().toString(),
-          payload = s.loadRef();
-        end(s);
-        return {
-          op,
-          queryId,
-          amountRaw,
-          owner,
-          response: null,
-          senderWallet,
-          forwardTonRaw,
-          forward: payload,
-        };
-      }
-      const response = s.loadMaybeAddress()?.toRawString() ?? null;
-      if (op === BURN_NOTIFY) {
-        const custom = canonical ? s.loadRef() : undefined;
-        end(s);
-        return {
-          op,
-          queryId,
-          amountRaw,
-          owner,
-          response,
-          forwardTonRaw: '0',
-          forward: Cell.EMPTY,
-          custom,
-        };
-      }
-      const custom =
-        op === TRANSFER
-          ? canonical
-            ? s.loadRef()
-            : s.loadMaybeRef()
-          : undefined;
-      const forwardTonRaw = s.loadCoins().toString(),
-        payload = canonical ? s.loadRef() : forward(s);
-      if (canonical) end(s);
-      return {
-        op,
-        queryId,
-        amountRaw,
-        owner,
-        response,
-        forwardTonRaw,
-        forward: payload,
-        custom,
-      };
-    } catch {
-      return null;
+  try {
+    const s = cell.beginParse();
+    if (s.loadUint(32) !== op) return null;
+    const queryId = s.loadUintBig(64).toString(),
+      amountRaw = s.loadCoins().toString(),
+      owner = s.loadMaybeAddress()?.toRawString() ?? null;
+    if (op === NOTIFY)
+      return { op, queryId, amountRaw, owner, response: null, forwardTonRaw: '0', forward: forward(s) };
+    const response = s.loadMaybeAddress()?.toRawString() ?? null;
+    if (op === BURN_NOTIFY) {
+      end(s);
+      return { op, queryId, amountRaw, owner, response, forwardTonRaw: '0', forward: Cell.EMPTY, custom: undefined };
     }
-  };
-  const a = parse(true),
-    b = parse(false);
-  if (a && b) {
-    const key = (wire: TokenWire) =>
-      JSON.stringify({
-        ...wire,
-        forward: wire.forward.hash().toString('hex'),
-        custom: wire.custom?.hash().toString('hex') ?? null,
-      });
-    return key(a) === key(b) ? a : null;
+    const custom = op === TRANSFER ? s.loadMaybeRef() : undefined;
+    const forwardTonRaw = s.loadCoins().toString();
+    return { op, queryId, amountRaw, owner, response, forwardTonRaw, forward: forward(s), custom };
+  } catch {
+    return null;
   }
-  return a ?? b;
 }
 /** Known perps funding envelopes are product intents, not proof of position acceptance.
  * Decode only the family boundary here; engine rejection/refund remains unresolved. */
