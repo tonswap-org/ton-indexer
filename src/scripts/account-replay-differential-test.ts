@@ -175,12 +175,17 @@ async function groups() {
     // Order-wallet claims use the same reconstructCurrentT3WalletClaims.
     const f = t3OperationFixture();
     for (let index = 0; index < 32; index++) {
-      let request: unknown;
+      let request: ReturnType<typeof f.makeRequest>['request'];
       try { request = f.makeRequest('redeem', index).request; }
       catch (error) { if (String(error).includes('No original redeem request found')) break; throw error; }
       await compare('t3 wallet claim ' + index, async r => {
         const g = t3OperationFixture(); Date.now = () => g.unixTime * 1000;
-        const m = r('t3WalletClaimEvidence'); return m.collectT3WalletClaimEvidence(g.manifest, g.source, g.store, m.readT3WalletClaimRequest(request, g.manifest));
+        // The older strict request decoder derives this same retained burn
+        // without the explicit source-wallet dispatch carried by the current API.
+        const { dispatch: _dispatch, ...legacyRequest } = request;
+        const m = r('t3WalletClaimEvidence');
+        const parsed = m.readT3WalletClaimRequest(r === reference ? legacyRequest : request, g.manifest);
+        return m.collectT3WalletClaimEvidence(g.manifest, g.source, g.store, parsed);
       });
     }
   }
