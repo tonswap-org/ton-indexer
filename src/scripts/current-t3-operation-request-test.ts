@@ -17,7 +17,7 @@ export function operationRequestFixture(kind: 'mint' | 'pair' | 'swap' | 'redeem
     recipient: owner, minimumRaw: '5', bodyBoc: body.toBoc().toString('base64'), bodyHash: body.hash().toString('hex') };
   const deposit={ ...common, collateralRoot: manifest.tokens.find(t => t.symbol === 'USDT')!.root,input:0 as const,sourceWallet:wallet,valueNano:'1000',submittedAt:Date.now()};
   const counterpartBody=beginCell().storeUint(0x0f8a7ea5,32).storeUint(43,64).storeCoins(11n).storeAddress(Address.parse(hub)).storeAddress(Address.parse(owner)).storeMaybeRef(null).storeCoins(100n).storeBit(true).storeRef(terms).endCell();
-  const request:CurrentT3Request=kind==='redeem'?{...common,kind,wallet,single:true,outputToken:1,createdAt:Date.now()}:kind==='mint'?{...deposit,kind}:kind==='swap'?{...deposit,kind,outputToken:1,dispatch:null}:{...deposit,kind,dispatch:null,counterpart:{queryId:'43',amountRaw:'11',bodyBoc:counterpartBody.toBoc().toString('base64'),bodyHash:counterpartBody.hash().toString('hex'),collateralRoot:manifest.tokens.find(t=>t.symbol==='USDC')!.root,input:1,sourceWallet:`0:${'9'.repeat(64)}`,valueNano:'1000',dispatch:null}};
+  const request:CurrentT3Request=kind==='redeem'?{...common,kind,wallet,single:true,outputToken:1,createdAt:Date.now(),dispatch:null}:kind==='mint'?{...deposit,kind,dispatch:null}:kind==='swap'?{...deposit,kind,outputToken:1,dispatch:null}:{...deposit,kind,dispatch:null,counterpart:{queryId:'43',amountRaw:'11',bodyBoc:counterpartBody.toBoc().toString('base64'),bodyHash:counterpartBody.hash().toString('hex'),collateralRoot:manifest.tokens.find(t=>t.symbol==='USDC')!.root,input:1,sourceWallet:`0:${'9'.repeat(64)}`,valueNano:'1000',dispatch:null}};
   return { request, manifest, body, intent: terms };
 }
 function main() {
@@ -31,6 +31,14 @@ function main() {
       assert.throws(() => readT3OperationRequest(changed, f.manifest), error => error instanceof T3EvidenceError && error.status === 400);
     for (const changed of [{ ...f.request, network: 'mainnet' }, { ...f.request, manifestHash: '0'.repeat(64) }, { ...f.request, releaseId: 'other' }])
       assert.throws(() => readT3OperationRequest(changed, f.manifest), error => error instanceof T3EvidenceError && error.status === 409);
+    // Every kind names its exact dispatch (or null before the web has proven it); a request without the field, or with
+    // a malformed one, is refused instead of being looked up by walking the source wallet.
+    const { dispatch: _dispatch, ...withoutDispatch } = f.request;
+    for (const changed of [withoutDispatch, { ...f.request, dispatch: undefined }, { ...f.request, dispatch: { lt: '1', hash: '0'.repeat(64) } },
+      { ...f.request, dispatch: { lt: '-1', hash: '1'.repeat(64) } }, { ...f.request, dispatch: { lt: '1', hash: '1'.repeat(64), extra: true } }])
+      assert.throws(() => readT3OperationRequest(changed, f.manifest), error => error instanceof T3EvidenceError && error.status === 400);
+    const dispatched = { ...f.request, dispatch: { lt: '123', hash: 'a'.repeat(64) } };
+    assert.deepEqual(readT3OperationRequest(dispatched, f.manifest).request, dispatched);
   }
   const mint = operationRequestFixture();
   assert.throws(() => readT3OperationRequest({ ...mint.request, input: 2 }, mint.manifest), T3EvidenceError);

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve, isAbsolute } from 'node:path';
 import { createHash } from 'node:crypto';
-import { Address, Cell, beginCell, contractAddress, loadMessage, type TupleItem } from '@ton/core';
+import { Address, Cell, Dictionary, beginCell, contractAddress, loadMessage, storeShardAccount, storeTransaction, type Message, type TupleItem } from '@ton/core';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 import { hashReleaseManifest } from '../config/releaseManifest';
 import { readCurrentT3Hub, readCurrentT3Wallet } from '../ledger/currentT3State';
@@ -12,7 +12,7 @@ import { createAccountReplayIndex, shareAccountReplays } from '../runtime/accoun
 import { collectT3WalletClaimEvidence, readT3WalletClaimRequest } from '../runtime/t3WalletClaimEvidence';
 import { t3PathRoot } from '../ledger/currentT3Wire';
 import { boundaryState, createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore } from '../runtime/physicalEvidence';
-import { orderCell, verifyOrderTransaction } from '../orders/evidence';
+import { orderCell, orderShard, verifyOrderTransaction } from '../orders/evidence';
 import { fakeChainSource } from './support/fakeChainSource';
 import type { AccountStateResponse, ChainHead } from '../data/dataSource';
 
@@ -94,7 +94,8 @@ async function main() {
     getTransactions: async () => { throw Error('Missing retained evidence stays unavailable in this adapter'); },
   });
   const retained = new Map(rows.map(row => { const tx = verifyOrderTransaction(row.evidence); return [`${row.evidence.account}:${tx.tx.lt}:${tx.hash}`, row]; }));
-  const store: PhysicalEvidenceStore = { evidenceBoundary: async (account, lt, hash) => (missingHubHistory && account === hub || missingWalletHistory && wallets.get(account)?.master === hub) ? null : retained.get(`${account}:${lt}:${hash}`) ?? null,
+  const storeReads = new Map<string, number>();
+  const store: PhysicalEvidenceStore = { evidenceBoundary: async (account, lt, hash) => (storeReads.set(account, (storeReads.get(account) ?? 0) + 1), missingHubHistory && account === hub || missingWalletHistory && wallets.get(account)?.master === hub) ? null : retained.get(`${account}:${lt}:${hash}`) ?? null,
     retain: async () => { throw Error('This test reads retained original facts only'); } };
   const makeRequest = (kind: 'mint' | 'redeem', wanted = 0) => {
     let found = 0;
@@ -111,7 +112,9 @@ async function main() {
         if (kind === 'redeem') assert.equal(terms.loadBit(), false);
         const minimumRaw = terms.loadCoins().toString(), recipient = terms.loadAddress().toRawString(); terms.endParse();
         const common = { network: 'localnet', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash, owner: message.info.src.toRawString(), hub,
-          queryId, amountRaw, recipient, minimumRaw, bodyBoc: message.body.toBoc().toString('base64'), bodyHash: message.body.hash().toString('hex') };
+          queryId, amountRaw, recipient, minimumRaw, bodyBoc: message.body.toBoc().toString('base64'), bodyHash: message.body.hash().toString('hex'),
+          // The web names the exact source-wallet transaction that executed the request (its wallet request's first hop).
+          dispatch: { lt: checked.tx.lt.toString(), hash: checked.hash } };
         const master = wallets.get(row.evidence.account)!.master, input = tokens.findIndex(t => t.root === master) - 1;
         const request: CurrentT3Request = kind === 'mint' ? { ...common, kind, collateralRoot: master, input: input as 0 | 1 | 2,
           sourceWallet: row.evidence.account, valueNano: message.info.value.coins.toString(), submittedAt: unixTime * 1000 }
@@ -121,6 +124,31 @@ async function main() {
       } catch { /* Another original operation is outside the requested shape. */ }
     }
     throw Error('No original ' + kind + ' request found');
+  };
+  /** Append `count` later transactions to `account`'s retained original chain and make the last one its current state:
+   * each is a structurally valid successor (predecessor pointer, account-state hash update, after-state identity) with
+   * an empty-bodied incoming message, so it is ordinary later traffic, never another request. */
+  const busy = (account: string, count: number) => {
+    let previous = rows.filter(row => row.evidence.account === account)
+      .sort((a, b) => Number(verifyOrderTransaction(a.evidence).tx.lt - verifyOrderTransaction(b.evidence).tx.lt)).at(-1)!;
+    const template = verifyOrderTransaction(previous.evidence).tx; assert(template.inMessage);
+    for (let index = 0; index < count; index++) {
+      const prior = verifyOrderTransaction(previous.evidence), before = orderShard(previous.evidence.afterShardAccountBoc, account);
+      const lt = prior.tx.lt + 10n, holder = before.shard.account!;
+      const account2 = { ...holder, storage: { ...holder.storage, lastTransLt: lt + 1n } };
+      const draft = (lastTransactionHash: bigint) => beginCell().store(storeShardAccount({ account: account2, lastTransactionLt: lt, lastTransactionHash })).endCell();
+      const newHash = Buffer.from(orderShard(draft(0n).toBoc().toString('base64'), account).accountHash, 'hex');
+      const transaction = beginCell().store(storeTransaction({ ...template, lt, now: prior.tx.now, prevTransactionLt: prior.tx.lt,
+        prevTransactionHash: BigInt('0x' + prior.hash), inMessage: { ...template.inMessage, body: Cell.EMPTY },
+        outMessagesCount: 0, outMessages: Dictionary.empty<number, Message>(),
+        stateUpdate: { oldHash: Buffer.from(before.accountHash, 'hex'), newHash } })).endCell();
+      const row: PhysicalBoundary = { seqno: 1, evidence: { account, transactionBoc: transaction.toBoc().toString('base64'),
+        beforeShardAccountBoc: previous.evidence.afterShardAccountBoc,
+        afterShardAccountBoc: draft(BigInt('0x' + transaction.hash().toString('hex'))).toBoc().toString('base64') } };
+      const checked = verifyOrderTransaction(row.evidence); assert.equal(checked.tx.lt, lt);
+      rows.push(row); retained.set(`${account}:${checked.tx.lt}:${checked.hash}`, row); previous = row;
+    }
+    states.set(account, boundaryState(account, previous.evidence.afterShardAccountBoc, 1).state);
   };
   const originalNow = Date.now; Date.now = () => unixTime * 1000;
   const exported: unknown[] = [];
@@ -189,6 +217,39 @@ async function main() {
       exported.push({ walletClaimRequest: next.request, walletClaimResponse: result, burnTransaction: origins.length === 1 ? origins[0].evidence : null });
       console.log('wallet-claim', index, result.claims.records.map(record => ({ id: record.id, failed: record.failed, cancelled: record.cancelled, attempt: record.attempt })), result.claims.failures.length);
     }
+    // A busy source wallet: 300 original transactions after the request's own dispatch. The bounded walk back from the
+    // wallet's current state (255 rows, the related-read budget left after the dispatch) never reaches the request; the
+    // exact dispatch is read at its own block and the operation collects completely without reading later traffic.
+    // This adapter has one block, so a message the operation sends back to the busy wallet (a redemption's) cannot be
+    // found by the block-bounded forward search; the store's retained-after index answers it, as the deployed store does.
+    store.evidenceAfter = async (account, lt, limit) => rows.map(row => ({ row, checked: verifyOrderTransaction(row.evidence) }))
+      .filter(({ row, checked }) => row.evidence.account === account && checked.tx.lt > BigInt(lt)).sort((a, b) => Number(a.checked.tx.lt - b.checked.tx.lt))
+      .slice(0, limit).map(({ row, checked }) => ({ lt: checked.tx.lt.toString(), hash: checked.hash, evidence: row.evidence, seqno: row.seqno }));
+    for (const kind of ['mint', 'redeem'] as const) {
+      const request = makeRequest(kind), wallet = request.request.kind !== 'redeem' ? request.request.sourceWallet : request.request.wallet;
+      const dispatch = request.request.dispatch!; busy(wallet, 300);
+      const physical = createPhysicalEvidenceReader(source, store, head, { newTransactions: 0 });
+      const walk = await physical.history(wallet, await physical.current(wallet), 255);
+      assert.equal(walk.rows.length, 255); assert.equal(walk.complete, false);
+      assert(!walk.rows.some(row => verifyOrderTransaction(row.evidence).tx.lt.toString() === dispatch.lt), 'the request lies beyond the bounded walk');
+      storeReads.clear();
+      const result = await collectT3OperationEvidence(manifest, source, store, request);
+      assert.equal(result.coverage.complete, true, JSON.stringify(result.coverage));
+      assert(result.transactions.some(row => row.account === wallet && verifyOrderTransaction(row).tx.lt.toString() === dispatch.lt));
+      assert(result.receipts.length > 0 && result.receipts.every(row => row.owner === request.request.owner));
+      assert((storeReads.get(wallet) ?? 0) <= 2, `source wallet rows read: ${storeReads.get(wallet)}`);
+      console.log('busy', kind, { laterTransactions: 300, sourceWalletRowsRead: storeReads.get(wallet) ?? 0, transactions: result.transactions.length });
+      const unresolved = readT3OperationRequest({ ...request.request, dispatch: null }, manifest);
+      const missing = await collectT3OperationEvidence(manifest, source, store, unresolved);
+      assert.equal(missing.coverage.complete, false); assert(missing.coverage.gaps.some(gap => gap.code === 'original_request_unobserved' && gap.account === wallet));
+      const other = rows.find(row => row.evidence.account === wallet && verifyOrderTransaction(row.evidence).tx.lt.toString() !== dispatch.lt)!;
+      const otherTx = verifyOrderTransaction(other.evidence);
+      const wrong = await collectT3OperationEvidence(manifest, source, store, readT3OperationRequest({ ...request.request,
+        dispatch: { lt: otherTx.tx.lt.toString(), hash: otherTx.hash } }, manifest));
+      assert.equal(wrong.coverage.complete, false, 'a dispatch that is not the request is refused');
+      assert(wrong.coverage.gaps.some(gap => gap.code === 'original_request_unobserved'));
+    }
+    delete store.evidenceAfter;
     // A process that starts without the hub's retained history has no receipt replay to extend.
     missingHubHistory = true; shareAccountReplays(store, createAccountReplayIndex()); const missing = await collectT3OperationEvidence(manifest, source, store, makeRequest('mint'));
     assert.equal(missing.coverage.complete, false); assert(missing.coverage.gaps.some(gap => gap.code === 'replay_history_incomplete')); assert.equal(missing.receipts.length, 0);

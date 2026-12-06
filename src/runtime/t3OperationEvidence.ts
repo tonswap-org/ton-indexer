@@ -8,7 +8,7 @@ import { CurrentT3ReceiptReplay, type CurrentT3ReceiptCandidate } from '../ledge
 import { t3Receipt } from '../ledger/currentT3Wire';
 import { readCurrentT3Hub } from '../ledger/currentT3State';
 import { orderCell, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
-import { canonicalPhysicalMessage, createPhysicalEvidenceReader, PhysicalLookupGap, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
+import { createPhysicalEvidenceReader, PhysicalLookupGap, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
 import { accountReplays } from './accountReplayIndex';
 import { T3EvidenceError, t3DepositRequests, type readT3OperationRequest } from './t3OperationRequest';
 
@@ -24,8 +24,9 @@ const identity = (boundary: PhysicalBoundary) => {
 /** Membership candidates and original physical boundaries only. This service
  * never converts receipt status, counters or logs into a cash conclusion. Receipt
  * witnesses come from the hub's replay kept for this store, which a request extends
- * by the hub's transactions since the previous request; every other row is reached
- * from the operation's own messages. */
+ * by the hub's transactions since the previous request; the request's own source-wallet
+ * transaction is the exact dispatch the web names, and every other row is reached
+ * from the operation's own messages at the block that holds them. */
 export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore,
   parsed: ReturnType<typeof readT3OperationRequest>, signal?: AbortSignal): Promise<CurrentT3OperationEvidence> {
   const { request } = parsed, deposits = t3DepositRequests(parsed), limits = T3_EVIDENCE_LIMITS;
@@ -79,35 +80,25 @@ export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifes
   }));
   if (candidates.length > limits.receiptCandidates) gaps.push({ code: 'receipt_candidate_limit', account: binding.hub });
   response.receipts = candidates.slice(0, limits.receiptCandidates);
-  let remainingRelatedReads: number = limits.relatedTransactions;
-  const accountHistory = new Map<string, PhysicalBoundary[]>();
   const pending: PhysicalBoundary[] = [], selected = new Map<string, PhysicalBoundary>(), origins: PhysicalBoundary[] = [];
   for (const { request: deposit, body } of deposits) {
-    if((deposit.kind==='pair'||deposit.kind==='swap')&&!deposit.dispatch)continue;
     const sourceAddress = deposit.kind !== 'redeem' ? deposit.sourceWallet : deposit.wallet;
+    // A paired side whose transfer the web has not proven yet has no origin; its other side still collects.
+    if (!deposit.dispatch) { if (deposit.kind !== 'pair' && deposit.kind !== 'swap') gaps.push({ code: 'original_request_unobserved', account: sourceAddress }); continue; }
     const isOrigin = (boundary: PhysicalBoundary) => {
       const row = verifyOrderTransaction(boundary.evidence); if (!row.incoming) return false;
-      if((deposit.kind==='pair'||deposit.kind==='swap')&&(row.tx.lt.toString()!==deposit.dispatch?.lt||row.hash!==deposit.dispatch?.hash))return false;
+      if (row.tx.lt.toString() !== deposit.dispatch?.lt || row.hash !== deposit.dispatch?.hash) return false;
       const message = loadMessage(row.incoming.beginParse());
       return message.info.type === 'internal' && message.info.src.toRawString() === deposit.owner && !message.info.bounced
         && message.body.equals(body) && (deposit.kind === 'redeem' || message.info.value.coins.toString() === deposit.valueNano);
     };
-    if (deposit.kind === 'pair' || deposit.kind === 'swap') {
-      // The web names the exact original source hop; it is proven at its own block.
-      try {
-        const origin = await reader.exact(sourceAddress, deposit.dispatch!.lt, deposit.dispatch!.hash);
-        if (isOrigin(origin)) { origins.push(origin); pending.push(origin); continue; }
-      } catch (error) { if (signal?.aborted) throw error; }
-      gaps.push({ code: 'original_request_unobserved', account: sourceAddress }); continue;
-    }
-    // Mint and redeem start from the owner's own wallet, walked back to the original request.
-    if (remainingRelatedReads <= 0) { gaps.push({ code: 'related_transaction_limit', account: sourceAddress }); continue; }
-    const sourceState = await reader.current(sourceAddress);
-    const history = await reader.history(sourceAddress, sourceState, remainingRelatedReads, isOrigin);
-    remainingRelatedReads -= history.rows.length; accountHistory.set(sourceAddress, history.rows); gaps.push(...history.gaps);
-    const origin = history.rows.find(isOrigin);
-    if (origin) { origins.push(origin); pending.push(origin); }
-    else gaps.push({ code: 'original_request_unobserved', account: sourceAddress });
+    // The web names the exact source-wallet transaction of the request; it is proven at its own block, so the
+    // source wallet's later traffic is never read.
+    try {
+      const origin = await reader.exact(sourceAddress, deposit.dispatch.lt, deposit.dispatch.hash);
+      if (isOrigin(origin)) { origins.push(origin); pending.push(origin); continue; }
+    } catch (error) { if (signal?.aborted) throw error; }
+    gaps.push({ code: 'original_request_unobserved', account: sourceAddress });
   }
   if (!origins.length) return finish();
   if (request.kind === 'pair' || request.kind === 'swap') {
@@ -139,21 +130,13 @@ export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifes
       const message = loadMessage(raw.beginParse()); if (message.info.type !== 'internal') continue;
       const account = message.info.dest.toRawString();
       if (message.info.dest.workChain !== 0) { gaps.push({ code: 'related_workchain_unavailable', account }); continue; }
-      const history = accountHistory.get(account);
-      if (!history) {
-        // Shared accounts (reserve wallets, owner wallets) are reached at the block that holds the message.
-        try { pending.push(await reader.consumer(account, raw, boundary)); }
-        catch (error) {
-          if (signal?.aborted) throw error;
-          gaps.push(error instanceof PhysicalLookupGap ? { code: error.code, account, lt: message.info.createdLt.toString() }
-            : { code: 'related_account_unavailable', account });
-        }
-        continue;
+      // Every account, shared or the person's own, is reached at the block that holds the message.
+      try { pending.push(await reader.consumer(account, raw, boundary)); }
+      catch (error) {
+        if (signal?.aborted) throw error;
+        gaps.push(error instanceof PhysicalLookupGap ? { code: error.code, account, lt: message.info.createdLt.toString() }
+          : { code: 'related_account_unavailable', account });
       }
-      const matches = history.filter(row => { const tx = verifyOrderTransaction(row.evidence);
-        return tx.tx.lt > verifyOrderTransaction(boundary.evidence).tx.lt && tx.incoming
-          && canonicalPhysicalMessage(tx.incoming).equals(canonicalPhysicalMessage(raw)); });
-      if (matches.length === 1) pending.push(matches[0]); else gaps.push({ code: matches.length ? 'ambiguous_related_transaction' : 'related_transaction_unobserved', account, lt: message.info.createdLt.toString() });
     }
   }
   response.transactions = [...selected.values()].sort((a, b) => a.evidence.account.localeCompare(b.evidence.account)
