@@ -14,6 +14,9 @@ The spec names every path, so one runner serves every corpus and any checkout:
      "inputs": {"TONSWAP_X_INPUT": "<file>"},  # optional; files an earlier step produced, locked like sources
      "outputs": ["captures", ...],            # directories whose files the receipt lists (default: the env values)
      "patches": [{"repo": "contracts", "file": "...", "find": "...", "replace": "..."}],  # optional producer variant
+     "timeoutScale": 12,                      # optional, 1..100: TONSWAP_CAPTURE_TIMEOUT_SCALE for the suite's own time
+                                              # limits (web captureTimeLimit, contracts captureTimeoutEnvironment.cjs);
+                                              # recorded in the receipt when above 1
      "lockSchema": "...", "receiptSchema": "...", "log": "native.log"}
 
 Steps, as in the producers that made the committed corpora:
@@ -23,7 +26,8 @@ Steps, as in the producers that made the committed corpora:
    registries and every compiler input of the build (virtual inputs rendered by the build's own knownSources).
 2. Copies each file to <out>/source/{web,contracts,indexer}/<path> and each virtual input to <out>/virtual/<input>, and
    writes <out>/source-lock.json with the sha256 of each.
-3. Runs the suite with only the spec's TONSWAP_* variables, logs to <out>/<log>.
+3. Runs the suite with only the spec's TONSWAP_* variables (and TONSWAP_CAPTURE_TIMEOUT_SCALE when the spec scales the
+   suite's time limits), logs to <out>/<log>.
 4. Re-hashes every locked file and writes <out>/completion.json: command, times, exit code, changed sources,
    every output (path, bytes, sha256) and the log digest. Exits non-zero if the suite failed or a source changed.
 Installed npm dependency bytes are not reconstructed from the locks; the receipt says so.
@@ -167,6 +171,10 @@ def main():
         (out / folder).parent.mkdir(parents=True, exist_ok=True)  # a value may name a file the suite writes
     for name, value in spec.get('inputs', {}).items():
         env[name] = str(Path(value).resolve())
+    scale = spec.get('timeoutScale', 1)
+    assert isinstance(scale, int) and not isinstance(scale, bool) and 1 <= scale <= 100, 'timeoutScale is an integer from 1 to 100'
+    if scale > 1:
+        env['TONSWAP_CAPTURE_TIMEOUT_SCALE'] = str(scale)
     command = spec.get('command') or [str(NODE), './node_modules/vitest/vitest.mjs', '--configLoader', 'runner', 'run', *spec['tests'],
                                       '--maxWorkers=1', '--no-file-parallelism', '--testTimeout=3600000', '--hookTimeout=3600000']
     print(json.dumps({'startedAt': started, 'command': command, 'cwd': str(repo), 'sourceLockSha256': sha(out / 'source-lock.json'),
@@ -182,6 +190,8 @@ def main():
                'completedAt': datetime.datetime.now(datetime.timezone.utc).isoformat(), 'exitCode': result.returncode,
                'sourceLockSha256': sha(out / 'source-lock.json'), 'changedSources': changed, 'outputs': outputs,
                'logSha256': sha(out / log_name), 'patches': patches}
+    if scale > 1:
+        receipt['timeoutScale'] = scale
     (out / 'completion.json').write_text(json.dumps(receipt, indent=2) + '\n')
     print(json.dumps({k: v for k, v in receipt.items() if k != 'outputs'} | {'outputs': len(outputs)}, indent=2))
     sys.exit(result.returncode or bool(changed))

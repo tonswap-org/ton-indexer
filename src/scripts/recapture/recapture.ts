@@ -19,9 +19,11 @@
  *    any failed. Both checkouts are left with uncommitted changes to commit.
  *
  * Environment: RECAPTURE_JOBS (parallel producers, default 3), RECAPTURE_WRAP (a command prefix for every heavy step,
- * for example a load limiter), RECAPTURE_ATTEMPTS (runs of a failing suite, default 2), RECAPTURE_CONTRACTS_TIMEOUT_SCALE
- * (default 1: passed to every contracts capture as `--timeout-scale=<N>`, which multiplies each Jest test and hook time
- * limit by N and records N in the capture log; the contracts checkout must support it), RECAPTURE_CONTRACTS_MAX_LOAD (start
+ * for example a load limiter), RECAPTURE_ATTEMPTS (runs of a failing suite, default 2), RECAPTURE_TIMEOUT_SCALE (default
+ * 1; an integer up to 100 that multiplies every capture suite's own time limits, so a run finishes on a loaded machine:
+ * contracts captures get `--timeout-scale=<N>`, recorded as their log's first line; producer-runner suites get
+ * TONSWAP_CAPTURE_TIMEOUT_SCALE, recorded as `timeoutScale` in their completion receipt; both checkouts must support it),
+ * RECAPTURE_CONTRACTS_MAX_LOAD (start
  * a contracts capture only below this one- and five-minute load average), RECAPTURE_RESUME=1 (continue an
  * interrupted run in its directory: producers, captures and collector exports that finished there are kept; the
  * commits and capture build must be unchanged), RECAPTURE_ONLY_TESTS=1 (skip 1-4 and only run the consuming tests).
@@ -131,6 +133,19 @@ const PROTOCOL = ['claims', 'remint', 'route', 'gasVault', 'owed'], GOVERNANCE =
 const T3 = ['hub', 't3Recovery'];
 
 const ATTEMPTS = Math.max(1, Number(process.env.RECAPTURE_ATTEMPTS ?? 2)), RESUME = process.env.RECAPTURE_RESUME === '1';
+/** RECAPTURE_TIMEOUT_SCALE: every capture suite's own time limits are multiplied by it, and each producer records it. */
+const TIMEOUT_SCALE = Number(process.env.RECAPTURE_TIMEOUT_SCALE ?? 1);
+assert(/^[1-9][0-9]*$/.test(String(process.env.RECAPTURE_TIMEOUT_SCALE ?? 1)) && TIMEOUT_SCALE <= 100, 'RECAPTURE_TIMEOUT_SCALE is an integer from 1 to 100');
+const SCALE = TIMEOUT_SCALE === 1 ? [] : [`--timeout-scale=${TIMEOUT_SCALE}`];
+/** A contracts suite run through producer-runner (lp-automatic) scales its Jest limits in the capture timeout environment. */
+const TIMEOUT_ENVIRONMENT = 'tests/helpers/captureTimeoutEnvironment.cjs';
+function scaled(spec: Spec): Spec & { timeoutScale?: number } {
+  if (TIMEOUT_SCALE === 1) return spec;
+  if (spec.repo !== 'contracts') return { ...spec, timeoutScale: TIMEOUT_SCALE };
+  assert(spec.command, 'a contracts producer names its Jest command');
+  return { ...spec, timeoutScale: TIMEOUT_SCALE, command: [...spec.command, '--testEnvironment', TIMEOUT_ENVIRONMENT],
+    seeds: [...(spec.seeds ?? []), `contracts:${TIMEOUT_ENVIRONMENT}`] };
+}
 /** With RECAPTURE_RESUME=1, a step whose receipt shows it finished in this run directory is kept. */
 const finished = (receipt: string) => RESUME && existsSync(receipt) && JSON.parse(readFileSync(receipt, 'utf8')).exitCode === 0;
 /**
@@ -153,11 +168,11 @@ async function producer(name: string) {
   if (finished(join(runs(name), 'completion.json'))) return say(`kept producer ${name}`);
   rmSync(runs(name), { recursive: true, force: true });
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify({ web, contracts, indexer: INDEXER, out: runs(name), ...spec }, null, 2) + '\n');
+  writeFileSync(file, JSON.stringify({ web, contracts, indexer: INDEXER, out: runs(name), ...scaled(spec) }, null, 2) + '\n');
   await attempts(`${name}.runner`, runs(name), [join(runs(name), spec.log)], log => must(`producer ${name}`, ['python3', RUNNER, file], INDEXER, log));
 }
 /**
- * The contracts' Jest suites have a fixed 300 s per-test limit; RECAPTURE_CONTRACTS_TIMEOUT_SCALE multiplies it (and every
+ * The contracts' Jest suites have a fixed 300 s per-test limit; RECAPTURE_TIMEOUT_SCALE multiplies it (and every
  * other Jest test and hook limit) inside the capture. With RECAPTURE_CONTRACTS_MAX_LOAD set, each attempt
  * starts only once both the machine's one-minute and five-minute load averages are below it (checked every 30 s): a
  * one-minute dip inside a busy stretch is not a quiet machine, and an attempt started there times out.
@@ -168,9 +183,6 @@ async function quietEnough(name: string) {
   for (let said = 0; busy() >= limit; await new Promise(r => setTimeout(r, 30_000)))
     if (Date.now() - start >= said * 600_000) { say(`${name}: load ${busy().toFixed(0)} >= ${limit}; waiting`); said++; }
 }
-const TIMEOUT_SCALE = process.env.RECAPTURE_CONTRACTS_TIMEOUT_SCALE ?? '1';
-assert(/^[1-9][0-9]*$/.test(TIMEOUT_SCALE) && Number(TIMEOUT_SCALE) <= 100, 'RECAPTURE_CONTRACTS_TIMEOUT_SCALE is an integer from 1 to 100');
-const SCALE = TIMEOUT_SCALE === '1' ? [] : [`--timeout-scale=${TIMEOUT_SCALE}`];
 async function contractsCapture(name: string) {
   mkdirSync(join(root, 'contracts'), { recursive: true });
   const out = join(root, 'contracts', name);
