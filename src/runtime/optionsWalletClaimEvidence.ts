@@ -30,7 +30,7 @@ const unavailable = () => new ProductEvidenceError(503, 'upstream_unavailable');
 export async function collectOptionsWalletClaimEvidence(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore,
   parsed: ReturnType<typeof readOptionsWalletClaimRequest>, signal?: AbortSignal): Promise<CurrentOptionsWalletClaimEvidence> {
   const { request } = parsed, limits = OPTIONS_WALLET_CLAIM_LIMITS;
-  const context = await readOptionsEvidenceContext(manifest, source, parsed, signal), { head, pins, completeAccounts, vaultWallet } = context;
+  const context = await readOptionsEvidenceContext(manifest, source, parsed, signal), { head, pins, vaultWallet } = context;
   const reader = createPhysicalEvidenceReader(source, store, head, { signal, newTransactions: limits.newTransactions });
   const hub = manifest.contracts.T3Hub!, token = manifest.tokens.find(t => t.root === hub.address);
   if (!token || token.masterCodeHash !== hub.codeHash || token.walletCodeHash !== manifest.templates.T3Wallet) throw unavailable();
@@ -57,7 +57,7 @@ export async function collectOptionsWalletClaimEvidence(manifest: RuntimeRelease
   };
   const causal: PhysicalBoundary[] = [];
   const graph = await collectProductPhysicalGraph(source, store, head, { owner: request.owner, target: parsed.target, body: parsed.body,
-    dispatch: request.dispatch, pins, completeAccounts, reader, onCausal: row => causal.push(row) }, signal);
+    dispatch: request.dispatch, pins, reader, onCausal: row => causal.push(row) }, signal);
   gaps.push(...graph.coverage.gaps); if (!graph.coverage.complete) return finish();
   // The graph can inspect unselected recipient rows; reserve its entire bounded
   // history allowance rather than counting only returned envelopes.

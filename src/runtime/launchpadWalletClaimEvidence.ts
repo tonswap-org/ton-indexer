@@ -28,7 +28,7 @@ export async function collectLaunchpadWalletClaimEvidence(manifest: RuntimeRelea
     request: { kind: p.kind, owner: p.owner, bodyHash: p.bodyHash }, coverage: { complete: false, gaps: [] }, wallets: [],
   };
   const graph = await collectProductPhysicalGraph(source, store, c.head, { owner: p.owner, target: parsed.dispatchTarget, body: parsed.body,
-    dispatch: p.dispatch, pins: c.pins, completeAccounts: c.completeAccounts, reader, onCausal: row => causal.push(row) }, signal);
+    dispatch: p.dispatch, pins: c.pins, reader, onCausal: row => causal.push(row) }, signal);
   response.coverage.gaps.push(...graph.coverage.gaps);
   const binding = { hub: c.t3.root, walletCodeHash: manifest.templates.T3Wallet, proofCodeHash: manifest.templates.T3RecoveryProof };
   if (c.t3.masterCodeHash !== manifest.contracts.T3Hub!.codeHash || c.t3.walletCodeHash !== binding.walletCodeHash) throw new ProductEvidenceError(503, 'upstream_unavailable');

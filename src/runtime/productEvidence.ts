@@ -79,14 +79,21 @@ export function verifyFrozenProductHistory(rows: readonly Pick<PhysicalBoundary,
  * still decides business acceptance and actual independent token delivery. */
 export async function collectProductPhysicalGraph(source: ChainSource, store: PhysicalEvidenceStore, head: ChainHead,
   input: { owner: string; target: string; body: Cell; dispatch: ProductDispatch; pins: ReadonlyMap<string, string>;
-    completeAccounts: readonly string[]; includeAccounts?: readonly string[]; historyOnlyAccounts?: readonly string[]; historyLimit?: number; reader?: ReturnType<typeof createPhysicalEvidenceReader>;
+    includeAccounts?: readonly string[]; historyOnlyAccounts?: readonly string[]; historyLimit?: number; reader?: ReturnType<typeof createPhysicalEvidenceReader>;
     activity?: { manifest: RuntimeReleaseManifest; sources: string[] };
+    /** Shared accounts of the product. When one of them sent the message a returned row consumed (a retried
+     * delivery or a claim payout credited to the owner's wallet), its sending transaction is returned too,
+     * and so on back through product accounts. Each is found at its own block, never by walking the account. */
+    products?: readonly string[];
+    /** Product accounts whose own chain is returned whole between a bounce this operation sent them and the
+     * latest returned row of that account (the web requires that owed-liability interval to be gap-free). */
+    continuity?: readonly string[];
     onCausal?: (row: PhysicalBoundary) => void; allowFrozenPins?: ReadonlySet<string> }, signal?: AbortSignal): Promise<ProductPhysicalGraph> {
   const limits = PRODUCT_EVIDENCE_LIMITS, reader = input.reader ?? createPhysicalEvidenceReader(source, store, head, { signal, newTransactions: limits.newTransactions });
   const gaps: PhysicalGap[] = [], histories = new Map<string, PhysicalBoundary[]>(), selected = new Map<string, PhysicalBoundary>();
   const historyLimit=input.historyLimit??limits.history;
   if(!Number.isSafeInteger(historyLimit)||historyLimit<1||historyLimit>10000||historyLimit>limits.history&&!input.historyOnlyAccounts?.length)throw new ProductEvidenceError(503,'upstream_unavailable');
-  const fullHistory=(account:string)=>input.completeAccounts.includes(account)||!!input.historyOnlyAccounts?.includes(account);
+  const fullHistory=(account:string)=>!!input.historyOnlyAccounts?.includes(account);
   let remaining = historyLimit - 1, edges = 0;
   const checked = new Map<PhysicalBoundary, ReturnType<typeof verifyOrderTransaction>>();
   const tx = (row: PhysicalBoundary) => { let result = checked.get(row); if (!result) { result = verifyOrderTransaction(row.evidence); checked.set(row, result); } return result; };
@@ -110,10 +117,9 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
       const currentShard = orderShard(state.shardAccountBoc!, account).shard;
       const frozen = currentShard.account?.storage.state.type === 'frozen' && input.allowFrozenPins?.has(account) && fullHistory(account);
       if (pin && !frozen) activeOrderAccount(currentShard, pin);
-      // Product/source-wallet histories are complete from initialization. A
-      // causal recipient/GRAM-return account only needs its uninterrupted
-      // current-to-dispatch interval; unrelated older owner activity is not a
-      // prerequisite for proving the exact message delivery.
+      // A frozen owner wallet is read from initialization to prove its frozen
+      // state commitment. An included owner account only needs its
+      // uninterrupted current-to-dispatch interval.
       const result = await reader.history(account, state, remaining, fullHistory(account) ? undefined
         : row => tx(row).tx.prevTransactionLt < BigInt(input.dispatch.lt)); remaining -= result.rows.length;
       gaps.push(...result.gaps); if (!result.complete) gaps.push({ code: 'complete_history_unavailable', account });
@@ -140,15 +146,13 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
   });
   if (!tx(dispatch).succeeded || sent.length !== 1) { gaps.push({ code: 'original_owner_dispatch_mismatch', account: input.owner, lt: input.dispatch.lt }); return finish(); }
   add(dispatch);
-  // Explicit recipient intervals retain later retry credits without demanding
-  // unrelated lifetime history. Their current-to-dispatch chain remains exact.
-  // Full provenance can be required without returning unrelated pre-dispatch
-  // activity. Every causal row and requested current-to-dispatch interval stays
-  // selected, with the same fixed response limit. Existing completeAccounts
-  // deliberately retains its original all-history response semantics.
-  for (const account of new Set([...input.completeAccounts, ...(input.includeAccounts ?? []), ...(input.historyOnlyAccounts??[])]))
-    for (const row of await history(account))if(input.completeAccounts.includes(account)||!input.historyOnlyAccounts?.includes(account)||tx(row).tx.lt>=BigInt(input.dispatch.lt))add(row);
-  const read = new Set([...input.completeAccounts, ...(input.includeAccounts ?? []), ...(input.historyOnlyAccounts ?? [])]);
+  // The owner's own accounts are returned from the current state back to the
+  // dispatch, so later retry and claim credits to them are present. Shared
+  // product accounts are never walked: their rows are found at the blocks that
+  // hold them (consumer, sender) and their cost is the operation's own.
+  for (const account of new Set([...(input.includeAccounts ?? []), ...(input.historyOnlyAccounts??[])]))
+    for (const row of await history(account))if(!input.historyOnlyAccounts?.includes(account)||tx(row).tx.lt>=BigInt(input.dispatch.lt))add(row);
+  const read = new Set([...(input.includeAccounts ?? []), ...(input.historyOnlyAccounts ?? [])]);
   const pinned = (row: PhysicalBoundary) => {
     const pin = input.pins.get(row.evidence.account);
     if (pin) for (const shard of [tx(row).before, tx(row).after]) if (shard.account?.storage.state.type === 'active') activeOrderAccount(shard, pin);
@@ -188,6 +192,38 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
       const found = await consumer(account, raw, row, 'related_transaction_unobserved', 'ambiguous_related_transaction', message.info.createdLt.toString());
       if (found) queue.push(found);
     }
+  }
+  const products = new Set(input.products ?? []);
+  // Senders in product accounts of every returned row: a retried delivery, a claim payout and its
+  // product-side origin. Each lookup reads that account only around the block of the row it credits.
+  const emitted = new Set([...selected.values()].flatMap(row => [...tx(row).outgoing.values()].map(messageHash)));
+  for (let index = 0, rows = [...selected.values()]; index < rows.length; index++) {
+    signal?.throwIfAborted();
+    const incoming = tx(rows[index]).incoming; if (!incoming || emitted.has(messageHash(incoming))) continue;
+    const message = loadMessage(incoming.beginParse()); if (message.info.type !== 'internal') continue;
+    const account = message.info.src.toRawString(); if (!products.has(account)) continue;
+    try {
+      const found = pinned(await reader.sender(account, rows[index])); if (!add(found)) break;
+      for (const cell of tx(found).outgoing.values()) emitted.add(messageHash(cell));
+      rows.push(found);
+    }
+    catch (error) {
+      if (signal?.aborted) throw error;
+      gaps.push(error instanceof PhysicalLookupGap ? { code: error.code, account, ...(error.lt ? { lt: error.lt } : {}) } : { code: 'current_or_historical_account_unavailable', account });
+    }
+  }
+  // A bounce this operation sent to a continuity account and every later transaction of that account up to
+  // its latest returned row: the web accepts an owed-liability claim only over that gap-free interval.
+  for (const account of input.continuity ?? []) {
+    const own = [...selected.values()].filter(row => row.evidence.account === account).sort((a, b) => tx(a).tx.lt < tx(b).tx.lt ? -1 : 1);
+    const bounce = own.find(row => { const m = tx(row).incoming && loadMessage(tx(row).incoming!.beginParse()); return !!m && m.info.type === 'internal' && m.info.bounced; });
+    const latest = own.at(-1);
+    if (!bounce || !latest || latest === bounce) continue;
+    const floor = tx(bounce).tx.lt;
+    const interval = await reader.history(account, { shardAccountBoc: latest.evidence.afterShardAccountBoc } as AccountStateResponse, limits.transactions,
+      row => tx(row).tx.lt <= floor);
+    gaps.push(...interval.gaps); if (!interval.complete) gaps.push({ code: 'continuity_interval_unavailable', account, lt: floor.toString() });
+    for (const row of interval.rows) if (!add(pinned(row))) break;
   }
   return finish();
 }

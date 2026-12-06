@@ -74,8 +74,11 @@ export async function collectOwedEvidence(manifest:RuntimeReleaseManifest,source
 export async function collectOwedOperationEvidence(manifest:RuntimeReleaseManifest,source:ChainSource,store:PhysicalEvidenceStore,parsed:ReturnType<typeof readOwedOperationRequest>,signal?:AbortSignal){
   const p=parsed.request,c=await readOwedEvidenceContext(manifest,source,p,signal),pins=new Map([[p.holder,c.pin.codeHash],[c.holderWallet.wallet,c.token.walletCodeHash],[c.ownerWallet.wallet,c.token.walletCodeHash]]);
   const reader=createPhysicalEvidenceReader(source,store,c.head,{signal,newTransactions:64}),historyOnlyAccounts:string[]=[];
-  for(const address of [c.holderWallet.wallet,c.ownerWallet.wallet]){const state=await reader.current(address);if(orderShard(state.shardAccountBoc!,address).shard.account?.storage.state.type==='frozen')historyOnlyAccounts.push(address);}
-  const graph=await collectProductPhysicalGraph(source,store,c.head,{owner:p.owner,target:p.holder,body:parsed.body,dispatch:p.dispatch,pins,reader,completeAccounts:[],historyOnlyAccounts,historyLimit:historyOnlyAccounts.length?10000:256,includeAccounts:[p.holder,c.holderWallet.wallet,c.ownerWallet.wallet],allowFrozenPins:new Set([c.holderWallet.wallet,c.ownerWallet.wallet])},signal);
+  // The owner's wallet is read back to the dispatch (from its first transaction when frozen, to prove its
+  // frozen commitment); the holder and its wallet are shared and found at the blocks of the operation's rows.
+  const ownerState=await reader.current(c.ownerWallet.wallet);if(orderShard(ownerState.shardAccountBoc!,c.ownerWallet.wallet).shard.account?.storage.state.type==='frozen')historyOnlyAccounts.push(c.ownerWallet.wallet);
+  const graph=await collectProductPhysicalGraph(source,store,c.head,{owner:p.owner,target:p.holder,body:parsed.body,dispatch:p.dispatch,pins,reader,historyOnlyAccounts,historyLimit:historyOnlyAccounts.length?10000:256,
+    products:[p.holder,c.holderWallet.wallet],includeAccounts:historyOnlyAccounts.length?[]:[c.ownerWallet.wallet],allowFrozenPins:new Set([c.ownerWallet.wallet])},signal);
   for(const row of graph.transactions)if(row.account===p.holder){const tx=verifyOrderTransaction(row);for(const shard of [tx.before,tx.after])if(shard.account?.storage.state.type==='active')c.readState(shard,emptyOwedArchive(),false);}
   signal?.throwIfAborted();assertFreshHeadTime(c.head.utime);
   return boundProductResponse({schema:'tonswap-owed-operation-evidence-v1' as const,releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,asOf:{masterchainSeqno:c.head.seqno,unixTime:c.head.utime,blockRootHash:c.head.rootHashHex},request:{kind:p.kind,owner:p.owner,holder:p.holder,slot:p.slot,bodyHash:p.bodyHash},...graph},p.holder);

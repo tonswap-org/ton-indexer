@@ -61,7 +61,7 @@ export async function collectOwedWalletClaimEvidence(manifest: RuntimeReleaseMan
   const frozenRecipient = orderShard(recipientState.shardAccountBoc!, c.ownerWallet.wallet).shard.account?.storage.state.type === 'frozen';
   const causal: PhysicalBoundary[] = [];
   const graph = await collectProductPhysicalGraph(source, store, c.head, { owner: p.owner, target: p.holder, body: parsed.body, dispatch: p.dispatch,
-    pins, reader, completeAccounts: [], historyOnlyAccounts: frozenRecipient ? [c.ownerWallet.wallet] : [], allowFrozenPins: new Set([c.ownerWallet.wallet]),
+    pins, reader, historyOnlyAccounts: frozenRecipient ? [c.ownerWallet.wallet] : [], allowFrozenPins: new Set([c.ownerWallet.wallet]),
     onCausal: row => causal.push(row) }, signal);
   response.coverage.gaps.push(...graph.coverage.gaps);
   if (!graph.coverage.complete) return finish();

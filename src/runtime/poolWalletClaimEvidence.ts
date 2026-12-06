@@ -30,7 +30,7 @@ const unavailable = () => new ProductEvidenceError(503, 'upstream_unavailable');
 export async function collectPoolWalletClaimEvidence(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore,
   parsed: ReturnType<typeof readPoolWalletClaimRequest>, signal?: AbortSignal): Promise<CurrentPoolWalletClaimEvidence> {
   const { request } = parsed, limits = POOL_WALLET_CLAIM_LIMITS;
-  const context = await readPoolEvidenceContext(manifest, source, parsed, signal), { head, pins, completeAccounts } = context;
+  const context = await readPoolEvidenceContext(manifest, source, parsed, signal), { head, pins } = context;
   const poolWallet = context.poolWallets[0];
   const reader = createPhysicalEvidenceReader(source, store, head, { signal, newTransactions: limits.newTransactions });
   const hub = manifest.contracts.T3Hub!, token = manifest.tokens.find(t => t.root === hub.address);
@@ -58,7 +58,7 @@ export async function collectPoolWalletClaimEvidence(manifest: RuntimeReleaseMan
   };
   const causal: PhysicalBoundary[] = [];
   const graph = await collectProductPhysicalGraph(source, store, head, { owner: request.owner, target: parsed.target, body: parsed.body,
-    dispatch: request.dispatch, pins, completeAccounts, reader, onCausal: row => causal.push(row) }, signal);
+    dispatch: request.dispatch, pins, reader, onCausal: row => causal.push(row) }, signal);
   gaps.push(...graph.coverage.gaps); if (!graph.coverage.complete) return finish();
   try { for (const row of graph.transactions) if (row.account === request.pool) {
     const original = verifyOrderTransaction(row);

@@ -112,15 +112,15 @@ export async function readOptionsEvidenceContext(manifest: RuntimeReleaseManifes
   const ownerWallet = await walletReader.identity(token.root, request.owner, { at: head, signal });
   const vaultWallet = await walletReader.identity(token.root, request.vault, { at: head, signal });
   if (request.sourceWallet !== null && request.sourceWallet !== ownerWallet.wallet) throw new ProductEvidenceError(400, 'bad_request');
-  return { head, pins, ownerWallet, vaultWallet, completeAccounts: [request.factory, request.vault, ...(child ? [child] : []), ownerWallet.wallet, vaultWallet.wallet] };
+  return { head, pins, ownerWallet, vaultWallet, products: [request.factory, request.vault, ...(child ? [child] : []), vaultWallet.wallet], includeAccounts: [ownerWallet.wallet] };
 }
 export async function collectOptionsOperationEvidence(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore,
   parsed: ReturnType<typeof readOptionsOperationRequest>, signal?: AbortSignal): Promise<CurrentOptionsOperationEvidence> {
-  const { request } = parsed, { head, pins, completeAccounts } = await readOptionsEvidenceContext(manifest, source, parsed, signal);
+  const { request } = parsed, { head, pins, products, includeAccounts } = await readOptionsEvidenceContext(manifest, source, parsed, signal);
   // Wallet execution and any subsequent failure are physical facts even when
   // their latest account is frozen. Client decoders enforce each wallet ABI.
   const graph = await collectProductPhysicalGraph(source, store, head, { owner: request.owner, target: parsed.target,
-    body: parsed.body, dispatch: request.dispatch, pins, completeAccounts }, signal);
+    body: parsed.body, dispatch: request.dispatch, pins, products, includeAccounts }, signal);
   assertFreshHeadTime(head.utime); signal?.throwIfAborted();
   return boundProductResponse<CurrentOptionsOperationEvidence>({ schema:'tonswap-options-operation-evidence-v1', releaseId:manifest.releaseId, manifestHash:manifest.manifestHash,
     asOf:{masterchainSeqno:head.seqno,unixTime:head.utime,blockRootHash:head.rootHashHex}, request:{kind:request.kind,owner:request.owner,bodyHash:request.bodyHash}, ...graph }, request.factory);

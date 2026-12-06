@@ -19,7 +19,7 @@ export async function collectPerpsWalletClaimEvidence(manifest: RuntimeReleaseMa
   const response: CurrentPerpsWalletClaimEvidence = { schema: 'tonswap-perps-wallet-claim-evidence-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
     asOf: { masterchainSeqno: c.head.seqno, unixTime: c.head.utime, blockRootHash: c.head.rootHashHex }, request: { kind: p.kind, owner: p.owner, bodyHash: p.bodyHash }, coverage: { complete: false, gaps: [] }, wallets: [] };
   const graph = await collectProductPhysicalGraph(source, store, c.head, { owner: p.owner, target: p.sourceWallet ?? p.engine, body: parsed.body, dispatch: p.dispatch,
-    pins: c.pins, completeAccounts: c.completeAccounts, allowFrozenPins: c.allowFrozenPins, reader: c.reader, onCausal: row => causal.push(row) }, signal);
+    pins: c.pins, historyOnlyAccounts: c.historyOnlyAccounts, allowFrozenPins: c.allowFrozenPins, reader: c.reader, onCausal: row => causal.push(row) }, signal);
   verifyPerpsEvidenceHistory(manifest, c, graph.transactions);
   response.coverage.gaps.push(...graph.coverage.gaps);
   const binding = { hub: c.t3.root, walletCodeHash: manifest.templates.T3Wallet, proofCodeHash: manifest.templates.T3RecoveryProof };

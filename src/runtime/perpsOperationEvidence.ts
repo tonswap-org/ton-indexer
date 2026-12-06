@@ -69,7 +69,9 @@ export async function readPerpsEvidenceContext(manifest: RuntimeReleaseManifest,
   return { head, reader, pins, t3, allowFrozenPins: new Set(frozenRisk ? [p.riskVault] : []), wallets: [
     { role: 'engine' as const, owner: p.engine, address: engineWallet.wallet }, { role: 'risk-vault' as const, owner: p.riskVault, address: riskWallet.wallet },
     { role: 'owner' as const, owner: p.owner, address: ownerWallet.wallet }],
-    completeAccounts: [p.engine, p.riskVault, engineWallet.wallet, riskWallet.wallet], includeAccounts: [ownerWallet.wallet] };
+    // A frozen RiskVault's identity is its frozen state commitment, proven over its whole chain (exceptional; O(its lifetime)).
+    historyOnlyAccounts: frozenRisk ? [p.riskVault] : [], products: [p.engine, p.riskVault, engineWallet.wallet, riskWallet.wallet],
+    continuity: [p.engine, p.riskVault], includeAccounts: [ownerWallet.wallet] };
 }
 export function verifyPerpsEvidenceHistory(manifest: RuntimeReleaseManifest, context: Awaited<ReturnType<typeof readPerpsEvidenceContext>>, rows: ProductPhysicalGraph['transactions']) {
   for (const row of rows) if (row.account === manifest.contracts.PerpsEngine?.address || row.account === manifest.contracts.RiskVault?.address) {
@@ -88,7 +90,8 @@ export async function collectPerpsOperationEvidence(manifest: RuntimeReleaseMani
   parsed: ReturnType<typeof readPerpsOperationRequest>, signal?: AbortSignal): Promise<CurrentPerpsOperationEvidence> {
   const p = parsed.request, c = await readPerpsEvidenceContext(manifest, source, store, parsed, signal);
   const graph = await collectProductPhysicalGraph(source, store, c.head, { activity: { manifest, sources: [p.engine] }, owner: p.owner, target: p.sourceWallet ?? p.engine, body: parsed.body, dispatch: p.dispatch,
-    pins: c.pins, completeAccounts: c.completeAccounts, includeAccounts: c.includeAccounts, allowFrozenPins: c.allowFrozenPins, reader: c.reader }, signal);
+    pins: c.pins, products: c.products, continuity: c.continuity, includeAccounts: c.includeAccounts, historyOnlyAccounts: c.historyOnlyAccounts,
+    allowFrozenPins: c.allowFrozenPins, reader: c.reader }, signal);
   verifyPerpsEvidenceHistory(manifest, c, graph.transactions);
   assertFreshHeadTime(c.head.utime); signal?.throwIfAborted(); return boundProductResponse<CurrentPerpsOperationEvidence>({ schema: 'tonswap-perps-operation-evidence-v1',
     releaseId: manifest.releaseId, manifestHash: manifest.manifestHash, asOf: { masterchainSeqno: c.head.seqno, unixTime: c.head.utime, blockRootHash: c.head.rootHashHex },

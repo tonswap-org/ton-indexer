@@ -35,8 +35,9 @@ async function main(){
   if(file.includes('refused')){
    const sourceRows=c.completeTransactions.filter((row:any)=>row.account===p.from.address).map((row:any)=>({row,t:verifyOrderTransaction(row)})).sort((x:any,y:any)=>x.t.tx.lt<y.t.tx.lt?-1:1);assert(sourceRows.length>256,'Real shared source history must exceed response bound');const old=sourceRows.find((r:any)=>r.t.tx.lt<BigInt(c.dispatch.lt));assert(old);a.control.missingBoundary=`${p.from.address}:${old.t.tx.lt}:${old.t.hash}`;const missingHistory=await collectOwedOperationEvidence(a.manifest,a.source,a.store,parsed);assert.equal(missingHistory.coverage.complete,false,'Missing pre-dispatch frozen provenance must refuse');a.control.missingBoundary='';
    const pins=new Map([[p.scope.holder,context.pin.codeHash],[p.from.address,context.token.walletCodeHash],[p.to.address,context.token.walletCodeHash]]);
-   const complete=await collectProductPhysicalGraph(a.source,a.store,a.head,{owner:p.scope.owner,target:p.scope.holder,body:Cell.fromBase64(p.bodyBoc),dispatch:c.dispatch,pins,completeAccounts:[p.from.address],historyOnlyAccounts:[p.from.address],historyLimit:10000,includeAccounts:[p.scope.holder,p.to.address],allowFrozenPins:new Set([p.from.address])});
-   assert.equal(complete.coverage.complete,false,'completeAccounts still returns full history and enforces response cap');assert(complete.coverage.gaps.some(g=>g.code==='returned_transaction_limit'));
+   // The shared source wallet's history exceeds the response bound; it is never walked, only its rows of this claim are found.
+   const shared=await collectProductPhysicalGraph(a.source,a.store,a.head,{owner:p.scope.owner,target:p.scope.holder,body:Cell.fromBase64(p.bodyBoc),dispatch:c.dispatch,pins,products:[p.scope.holder,p.from.address],includeAccounts:[p.to.address]});
+   assert(!shared.transactions.some(row=>row.account===p.from.address&&verifyOrderTransaction(row).tx.lt<BigInt(c.dispatch.lt)),'shared source wallet history is not returned');
   }
   cases++;console.log(file,result.transactions.length,'exact causal rows; missing originals/provenance refused');
  }}finally{Date.now=now;}
