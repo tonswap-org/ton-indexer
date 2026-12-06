@@ -1,6 +1,6 @@
 import { projectCurrentLaunchpad } from './currentLaunchpadProjection';
 import { projectCurrentProtocolObservations } from './currentProtocolEvents';
-import { projectCurrentDlmm } from './currentDlmmProjection';
+import { currentDlmmMessage, projectCurrentDlmm } from './currentDlmmProjection';
 import { projectCurrentPerps, type CurrentPerpsLedgerOperation } from './currentPerpsProjection';
 import { CURRENT_OPTIONS_USER_OPS } from './currentOptions';
 import { projectCurrentOptions, type CurrentOptionLedgerOperation } from './currentOptionsProjection';
@@ -969,6 +969,8 @@ export async function projectOwnerLedger(
           (groupOps.some((op) => op.kind === "launchpad_refund") && opcode(msg) === 0x434c414d) ||
           (groupOps.some((op) => op.settlement?.currentPerps) &&
             knownCurrentPerpsMessage(msg)) ||
+          (input.currentDlmmBinding !== undefined && groupOps.some((op) => op.settlement?.currentDlmm) &&
+            currentDlmmMessage(msg, input.currentDlmmBinding)) ||
           (groupOps.some(
             (op) => op.settlement?.protocol === "t3",
           ) &&
