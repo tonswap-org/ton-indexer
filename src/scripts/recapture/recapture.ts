@@ -143,7 +143,7 @@ function scaled(spec: Spec): Spec & { timeoutScale?: number } {
   if (TIMEOUT_SCALE === 1) return spec;
   if (spec.repo !== 'contracts') return { ...spec, timeoutScale: TIMEOUT_SCALE };
   assert(spec.command, 'a contracts producer names its Jest command');
-  return { ...spec, timeoutScale: TIMEOUT_SCALE, command: [...spec.command, '--testEnvironment', TIMEOUT_ENVIRONMENT],
+  return { ...spec, timeoutScale: TIMEOUT_SCALE, command: [...spec.command, '--testEnvironment', join(contracts, TIMEOUT_ENVIRONMENT)],
     seeds: [...(spec.seeds ?? []), `contracts:${TIMEOUT_ENVIRONMENT}`] };
 }
 /** With RECAPTURE_RESUME=1, a step whose receipt shows it finished in this run directory is kept. */
