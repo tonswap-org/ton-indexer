@@ -29,7 +29,7 @@ const route = z.object({
 }).strict();
 export const currentDlmmSchema = z.object({
   ...common, kind: z.enum(['add', 'farm-create', 'farm-action', 'remove', 'owed', 'swap', 'order']), outcome,
-  pool: address, side: z.union([z.literal(0), z.literal(1)]), paidInRaw: uint,
+  pool: address, t3Root: address, side: z.union([z.literal(0), z.literal(1)]), paidInRaw: uint,
   paidOutT3Raw: uint, paidOutXRaw: uint, pendingOutT3Raw: uint, pendingOutXRaw: uint,
   grossFeeT3Raw: uint, protocolFeeT3Raw: uint, lpFeeT3Raw: uint, farmId: uint.nullable(),
   shares: z.array(shares).max(1000),

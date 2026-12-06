@@ -39,13 +39,15 @@ const currentDlmmRouteHop = strict(
     reason: { type: "integer", minimum: 0, maximum: 255 }, amountInRaw: rawAmount, amountOutRaw: rawAmount, grossFeeT3Raw: rawAmount, protocolFeeT3Raw: rawAmount },
   "One pool of a route, as that pool's SWE3 log and committed reserves record it. side 1 pays the pool's X token, side 0 pays T3.");
 const currentDlmmEconomics = strict(
-  [...productCommonRequired, "kind", "outcome", "pool", "side", "paidInRaw", "paidOutT3Raw", "paidOutXRaw", "pendingOutT3Raw", "pendingOutXRaw",
+  [...productCommonRequired, "kind", "outcome", "pool", "t3Root", "side", "paidInRaw", "paidOutT3Raw", "paidOutXRaw", "pendingOutT3Raw", "pendingOutXRaw",
     "grossFeeT3Raw", "protocolFeeT3Raw", "lpFeeT3Raw", "farmId", "shares", "cash"],
   { ...productCommon,
     kind: { type: "string", enum: ["add", "farm-create", "farm-action", "remove", "owed", "swap", "order"] },
     outcome: { type: "string", enum: ["unresolved", "accepted", "delivered", "refunded"],
       description: "delivered: the swap output (or a withdrawal payout) reached the owner; refunded: the input came back, or a route stopped at its second pool and the owner holds T3; accepted: a deposit, farm or order operation was accepted; unresolved: evidence is missing or pending and must never be shown as success." },
-    pool: productAddress, side, paidInRaw: rawAmount, paidOutT3Raw: rawAmount, paidOutXRaw: rawAmount,
+    pool: productAddress,
+    t3Root: { ...productAddress, description: "The pool's T3 root, from the release binding that buckets the credits: the owner credits (cash legs with direction in) whose root equals t3Root sum to paidOutT3Raw, all other credits to paidOutXRaw. Every route hop trades against the same T3." },
+    side, paidInRaw: rawAmount, paidOutT3Raw: rawAmount, paidOutXRaw: rawAmount,
     pendingOutT3Raw: rawAmount, pendingOutXRaw: rawAmount, grossFeeT3Raw: rawAmount, protocolFeeT3Raw: rawAmount, lpFeeT3Raw: rawAmount,
     farmId: nullableRaw,
     shares: { type: "array", maxItems: 1000, items: strict(["binId", "beforeRaw", "afterRaw", "deltaRaw"], shareChange) },

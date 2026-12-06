@@ -4,7 +4,7 @@ import { Address, Cell, beginCell } from '@ton/core';
 import { fixtureChainSource } from './support/chainFixture';
 import { currentDlmmFixtureBinding, currentDlmmRecoveryOriginals, currentDlmmSpotOriginals } from './support/currentDlmmFixture';
 import { currentDlmmMarketGraphFixture } from './support/currentDlmmMarketGraphFixture';
-import { currentDlmmProjectionFixture } from './support/currentDlmmProjectionFixture';
+import { currentDlmmLedgerInput as ledgerInput, currentDlmmRouteBinding as routeBinding } from './support/currentDlmmLedger';
 import { currentRouteFixture } from './support/currentRouteFixture';
 import type { RawMessage, RawTransaction } from '../data/dataSource';
 import { createJettonWalletReader } from '../data/jettonWallet';
@@ -153,24 +153,6 @@ const originalHash = (e: CurrentT3TransactionEvidence) => verifyCurrentT3Transac
 const originalLt = (e: CurrentT3TransactionEvidence) => verifyCurrentT3Transaction(e).tx.lt;
 const rawTransaction = (e: CurrentT3TransactionEvidence): RawTransaction => decodeOriginalTransaction(Cell.fromBase64(e.transactionBoc), Address.parse(e.account));
 
-/** A route binds both pools and the coordinator's T3 wallet, as the ledger graph does. */
-function routeBinding(c: any): CurrentDlmmProofBinding {
-  const r = c.request, w = c.binding.wallets, release = c.binding.identity.release;
-  const pool = (address: string) => currentDlmmBindingFromManifest(release).pools.find(p => p.pool === address)!;
-  return { release, routeWallet: w.coordinatorT3, pools: [
-    { ...pool(r.pool), wallets: [w.pay, w.refundT3, w.pool1Pay, w.pool1T3] },
-    { ...pool(r.pool2), wallets: [w.refundT3, w.receive, w.pool2T3, w.pool2Receive] }] };
-}
-/** The archive adapter registers the first pool's wallets; a route needs every bound pool's. */
-function ledgerInput(binding: CurrentDlmmProofBinding, owner: string, transactions: CurrentT3TransactionEvidence[]) {
-  const input = currentDlmmProjectionFixture({ binding, request: { owner }, transactions });
-  for (const p of binding.pools) for (const w of p.wallets) {
-    const token = w.root === p.t3.root ? p.t3 : p.x;
-    input.wallets.set(w.address, { kind: 'jetton', id: `localnet:jetton:${w.root}`, master: w.root, owner: w.owner, wallet: w.address, decimals: token.decimals, symbol: token.symbol });
-    if (w.owner === owner && input.chains.has(w.address)) input.chains.get(w.address)!.role = 'owned_jetton_wallet';
-  }
-  return input;
-}
 const projections = new Map<string, ReturnType<typeof projectOwnerLedger>>();
 const ledgerOf = (key: string, binding: CurrentDlmmProofBinding, owner: string, transactions: CurrentT3TransactionEvidence[]) => {
   if (!projections.has(key)) projections.set(key, projectOwnerLedger(ledgerInput(binding, owner, transactions)));
