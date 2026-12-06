@@ -35,6 +35,7 @@ function absentRoot(key: bigint, proof: Cell) {
 
 async function main() {
   let heads = 0, claimed = 0, faults = 0;
+  const holders: Array<{ name: string; holder: string; replayKey: string; make: () => HolderReceiptReplay; rows: OrderTransactionEvidence[] }> = [];
   for (const name of ['lost-bounce-default', 'lost-bounce-x6', 'notification-default', 'notification-x6']) {
     const config = name.split('-').at(-1)!, capture = fixture(`capture/captures/${name}/0-${config}-complete.json.gz`), original = fixture(`capture/captures/${name}/original.json.gz`);
     const proof = fixture(`proof/captures/${name}.json.gz`), holder: string = original.boundaries.holder, key = BigInt(original.boundaries.sourceLt), factory: string = original.request.factory;
@@ -68,6 +69,7 @@ async function main() {
       heads++;
     }
     assert(sawRecord && sawClaimed, `${name}: the operation's receipt is recorded and then claimed`); claimed++;
+    holders.push({ name, holder, replayKey, make, rows: rows.map(row => row.evidence) });
     // A substituted holder row, or one whose block is not the one that holds it, stops a fresh replay with a gap.
     const target = holderRows[Math.floor(holderRows.length / 2)];
     for (const fault of ['foreignRow', 'misanchoredRow'] as const) {
@@ -80,6 +82,26 @@ async function main() {
       assert(!indexed.replay && indexed.gaps.length, `${name} ${fault}: no replay`); faults++;
     }
   }
+  // Kept replays are bounded: past the count the least recently used one is dropped and its next request starts over;
+  // one that alone holds more than the byte bound is dropped and its account answers replay_memory_limit from then on.
+  const replayAt = async (index: ReturnType<typeof createAccountReplayIndex>, h: typeof holders[number]) => {
+    const chain = syntheticBlockChain({ rows: h.rows, warm: true, account: async () => null, getter: async () => { throw Error('no getter is read'); } });
+    shareAccountReplays(chain.store, index);
+    const reader = createPhysicalEvidenceReader(chain.source, chain.store, chain.head, { newTransactions: 64 }), current = await reader.current(h.holder);
+    // The four captures are separate chains on which one holder address can recur: each gets its own key here.
+    const indexed = await accountReplays(chain.store).at(`${h.replayKey}|${h.name}`, h.holder, h.make, reader, { seqno: chain.head.seqno, state: current }, replay => replay.settle(orderShard(current.shardAccountBoc!, h.holder).shard));
+    return { indexed, reads: chain.stats.storeReads };
+  };
+  const counted = createAccountReplayIndex({ replays: 2, bytes: 1 << 30 });
+  for (const h of holders) { const { indexed } = await replayAt(counted, h); assert(indexed.replay, `${h.name}: kept ${JSON.stringify(indexed.gaps)}`); }
+  assert.equal(counted.usage.replays, 2, 'two replays kept');
+  const kept = await replayAt(counted, holders.at(-1)!), restarted = await replayAt(counted, holders[0]);
+  assert(kept.indexed.replay && restarted.indexed.replay && restarted.reads > kept.reads, 'a kept replay reads no history again; a dropped one starts over');
+  const small = createAccountReplayIndex({ replays: 8, bytes: 1 });
+  const refused = await replayAt(small, holders[0]), again = await replayAt(small, holders[0]);
+  assert.deepEqual(refused.indexed.gaps, [{ code: 'replay_memory_limit', account: holders[0].holder }]);
+  assert.deepEqual(again.indexed.gaps, refused.indexed.gaps); assert.equal(again.reads, 0, 'an oversized replay is not started again');
+  assert.equal(small.usage.bytes, 0);
   console.log(`Holder receipt replay: ${claimed} native holders, ${heads} heads matched the child's recovery root with the operation's record or its absence; ${faults} substituted or misplaced holder rows refused.`);
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

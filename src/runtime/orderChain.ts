@@ -3,6 +3,7 @@ import type { AccountStateResponse, ChainHead, ChainSource, RawTransaction } fro
 import { ChainReadError } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
 import { canonicalLedgerHash } from '../ledger/normalize';
+import { replayBytes } from '../ledger/currentT3Receipts';
 import type { ProjectionInput } from '../ledger/project';
 import { factoryOrderCreation, type OrderCreation, type OrderGap, type OrderRelease } from '../orders/discovery';
 import { activeOrderAccount, orderShard, verifyOrderTransaction } from '../orders/evidence';
@@ -41,6 +42,7 @@ export class OrderFactoryReplay implements AccountReplay {
   constructor(readonly release: OrderRelease) {}
   get last() { return this.lastTx; }
   get transactions() { return this.steps; }
+  get bytes() { let held = this.refused.length; for (const list of this.creations.values()) held += list.length; return replayBytes(0, held); }
   async extend(transactions: readonly RawTransaction[], stateAt: ProjectionInput['stateAt'], headSeqno: number, signal?: AbortSignal) {
     const factory = this.release.factory;
     for (const raw of transactions) {

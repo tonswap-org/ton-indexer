@@ -4,7 +4,7 @@ import type { ChainSource, RawTransaction } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
 import { currentT3WalletAddress, readCurrentT3Wallet } from '../ledger/currentT3State';
 import { t3Attempt, t3PathRoot } from '../ledger/currentT3Wire';
-import { SparseT3Tree } from '../ledger/currentT3Receipts';
+import { replayBytes, SparseT3Tree } from '../ledger/currentT3Receipts';
 import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { canonicalLedgerHash } from '../ledger/normalize';
 import type { ProjectionInput } from '../ledger/project';
@@ -83,6 +83,7 @@ export class HolderReceiptReplay implements AccountReplay {
   constructor(readonly child: string, readonly codeHash: string, readonly factory: string) {}
   get last() { return this.lastTx; }
   get transactions() { return this.steps; }
+  get bytes() { return replayBytes(this.tree.nodes, this.records.size); }
   async extend(transactions: readonly RawTransaction[], stateAt: ProjectionInput['stateAt'], headSeqno: number, signal?: AbortSignal) {
     for (const raw of transactions) {
       await cooperate(this.steps, signal);

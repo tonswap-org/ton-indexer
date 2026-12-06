@@ -2071,6 +2071,19 @@ coverage), so there is no limit on the child's history. The response carries onl
 the operation's own rows; at most two holders and 32 candidates. Run
 `npm run test:current-launchpad-holder-recovery:capture`.
 
+Kept replays (the T3 hub and wallet receipt trees, the order factory, the Launchpad
+owed archive and the holder receipt trees) live in one index per store: at most 4,096
+replays holding at most 4 GiB of estimated heap (25 tree nodes of 170 bytes and one
+7.6 KB record per receipt, about 11.8 KB per receipt, measured). Past either bound the
+least recently used idle replay is dropped and its next request starts again from the
+account's first transaction. A single replay past 4 GiB (about 360,000 T3 receipts)
+is dropped and its account answers `replay_memory_limit` until the process restarts.
+A restart rebuilds every replay from stored rows on its first request, at about 15
+rows per CPU second for the T3 hub. `npm run bench:account-replay-scale -- <hub rows>
+<receipts>` (with `NODE_OPTIONS=--expose-gc`) measures the walk back, the first answer
+after a restart, the extension of a kept replay and the memory per receipt on a
+synthetic hub history of stored rows.
+
 `POST /api/indexer/v1/pools/operation-evidence` accepts current one-bin liquidity
 adds, farm creation/actions, bounded removal and owed claims. Its original owner
 dispatch and release pool identity bind the physical graph. The same saved

@@ -18,6 +18,7 @@
     "dev:localnet": "TON_NETWORK=localnet tsx src/index.ts",
     "build": "node scripts/clean-dist.cjs && tsc && node dist/scripts/build-ledger-identity.js",
     "bench:endpoints": "tsx src/scripts/endpoint-bench.ts",
+    "bench:account-replay-scale": "tsx src/scripts/account-replay-scale-bench.ts",
     "start": "node dist/index.js",
     "smoke:production": "tsx src/scripts/production-smoke.ts",
     "bootstrap:ledger": "tsx src/scripts/bootstrap-ledger.ts",

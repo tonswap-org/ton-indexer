@@ -12,24 +12,47 @@ type Reader = ReturnType<typeof createPhysicalEvidenceReader>;
  * steps, so after an abort the replay is still consistent at `last`. After any other error it is discarded. */
 export interface AccountReplay {
   readonly last: { lt: string; hash: string } | null;
+  /** Estimated heap bytes the replay holds. */
+  readonly bytes: number;
   extend(transactions: readonly RawTransaction[], stateAt: ProjectionInput['stateAt'], headSeqno: number, signal?: AbortSignal): Promise<void>;
 }
-/** Account transactions one history call walks back, and one forward page replays. */
-export const ACCOUNT_REPLAY_LIMITS = Object.freeze({ walk: 1024, page: 64 });
+/** Account transactions one history call walks back, and one forward page replays; replays kept at once, and the
+ * estimated bytes they may hold together. */
+export const ACCOUNT_REPLAY_LIMITS = Object.freeze({ walk: 1024, page: 64, replays: 4096, bytes: 4 * 1024 ** 3 });
+export type AccountReplayLimits = { replays: number; bytes: number };
 export type AccountReplayIndex = ReturnType<typeof createAccountReplayIndex>;
 
 const hexHash = (value: string) => Buffer.from(canonicalLedgerHash(value), 'base64').toString('hex');
+const rowBytes = (row: PhysicalBoundary | null) => row ? row.evidence.transactionBoc.length + row.evidence.beforeShardAccountBoc.length + row.evidence.afterShardAccountBoc.length : 0;
+class ReplayMemoryLimit extends Error {}
 
 /** Replays kept between requests, one per account and purpose. A request replays only the account's transactions
  * since the replay's last one, so its cost is the account's traffic since the previous request, never the account's
  * lifetime. The first request walks back from the current state to the account's first transaction (the walk's
  * progress is kept across requests, and every row it reads is retained in the store), then replays forward a page
  * of retained transactions at a time. Each replay applies every check of a full replay, and the web verifies each
- * witness against the account's current state, so nothing kept here is trusted by it. */
-export function createAccountReplayIndex() {
+ * witness against the account's current state, so nothing kept here is trusted by it.
+ *
+ * At most `limits.replays` replays are kept, holding at most `limits.bytes` estimated bytes together; past either, the
+ * least recently used idle replay is dropped (its next request starts over from the account's first transaction). A
+ * replay that alone grows past `limits.bytes` is dropped and not started again: its account's evidence stays
+ * unavailable (`replay_memory_limit`) for the life of the index. */
+export function createAccountReplayIndex(limits: AccountReplayLimits = ACCOUNT_REPLAY_LIMITS) {
   type Point = { lt: string; hash: string };
-  type Entry = { replay: AccountReplay | null; lastRow: PhysicalBoundary | null; walk: { target: Point | null; from: AccountStateResponse } | null; queue: Promise<unknown> };
+  type Entry = { replay: AccountReplay | null; lastRow: PhysicalBoundary | null; walk: { target: Point | null; from: AccountStateResponse } | null;
+    queue: Promise<unknown>; pending: number; oversized: boolean };
   const entries = new Map<string, Entry>();
+  const held = (entry: Entry) => (entry.replay?.bytes ?? 0) + rowBytes(entry.lastRow);
+  /** Drops least recently used idle replays until the kept ones fit both limits. */
+  const fit = () => {
+    let total = 0;
+    for (const entry of entries.values()) total += held(entry);
+    for (const [key, entry] of entries) {
+      if (entries.size <= limits.replays && total <= limits.bytes) break;
+      if (entry.pending || entry.oversized) continue;
+      total -= held(entry); entries.delete(key);
+    }
+  };
   const states = (account: string, rows: readonly PhysicalBoundary[]) => {
     const found = new Map<string, LedgerStateSnapshot>();
     for (const row of rows) for (const boc of [row.evidence.beforeShardAccountBoc, row.evidence.afterShardAccountBoc]) {
@@ -51,7 +74,9 @@ export function createAccountReplayIndex() {
       entry.replay = replay;
       await replay.extend(rows.map(boundaryTransaction), states(account, lastRow ? [lastRow, ...rows] : rows), current.seqno, signal);
       entry.lastRow = rows.at(-1) ?? lastRow;
+      if (replay.bytes > limits.bytes) throw new ReplayMemoryLimit();
     };
+    if (entry.oversized) return { gaps: [{ code: 'replay_memory_limit', account }] };
     try {
       for (let round = 0; round < 2 && !reached(); round++) {
         const target = entry.replay?.last ?? null;
@@ -93,6 +118,7 @@ export function createAccountReplayIndex() {
       if (signal?.aborted) throw error;
       // A replay that failed a step, or an account chain that does not continue it, is never extended again.
       entry.replay = null; entry.lastRow = null; entry.walk = null;
+      if (error instanceof ReplayMemoryLimit) { entry.oversized = true; return { gaps: [{ code: 'replay_memory_limit', account }] }; }
       return { gaps: [{ code: 'replay_history_unavailable', account }] };
     }
   };
@@ -101,12 +127,15 @@ export function createAccountReplayIndex() {
      * `key` names the account and everything `make` binds the replay to. Requests for one key run one at a time. */
     at<R extends AccountReplay>(key: string, account: string, make: () => R, reader: Reader, current: LedgerStateSnapshot,
       settle: (replay: R) => void, signal?: AbortSignal) {
-      const entry = entries.get(key) ?? { replay: null, lastRow: null, walk: null, queue: Promise.resolve() };
-      entries.set(key, entry);
-      const run = entry.queue.then(() => read(entry, account, make, reader, current, settle, signal));
+      const entry = entries.get(key) ?? { replay: null, lastRow: null, walk: null, queue: Promise.resolve(), pending: 0, oversized: false };
+      // Most recently used last.
+      entries.delete(key); entries.set(key, entry); entry.pending++;
+      const run = entry.queue.then(() => read(entry, account, make, reader, current, settle, signal)).finally(() => { entry.pending--; fit(); });
       entry.queue = run.catch(() => undefined);
       return run;
     },
+    /** Kept replays and their estimated bytes. */
+    get usage() { let bytes = 0; for (const entry of entries.values()) bytes += held(entry); return { replays: entries.size, bytes }; },
   };
 }
 

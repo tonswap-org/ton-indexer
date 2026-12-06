@@ -5,6 +5,7 @@ import { assertFreshHeadTime } from '../data/freshHead';
 import { createJettonWalletReader } from '../data/jettonWallet';
 import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { canonicalLedgerHash } from '../ledger/normalize';
+import { replayBytes } from '../ledger/currentT3Receipts';
 import type { ProjectionInput } from '../ledger/project';
 import { createPhysicalEvidenceReader, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
 import { accountReplays, type AccountReplay } from './accountReplayIndex';
@@ -52,6 +53,8 @@ const consumedLeaf = (holder: string, slot: number, id: bigint) => hash(beginCel
 export class CurrentOwedArchiveTree {
   private levels = Array.from({ length: 65 }, () => new Map<bigint, bigint>());
   private zero = [hash(beginCell().storeUint(0, 8).endCell())];
+  /** Stored nodes, leaves included. */
+  get nodes() { return this.levels.reduce((n, level) => n + level.size, 0); }
   readonly frontier = new Map<number, bigint>();
   count = 0n; total = 0n;
   constructor(readonly holder: string, readonly slot: number) { for (let i = 0; i < 64; i++) this.zero.push(pair(this.zero[i], this.zero[i])); }
@@ -156,6 +159,7 @@ export class OwedArchiveReplay implements AccountReplay {
   }
   get last() { return this.lastTx; }
   get transactions() { return this.steps; }
+  get bytes() { return replayBytes(this.tree.nodes, this.credits.size); }
   async extend(transactions: readonly RawTransaction[], stateAt: ProjectionInput['stateAt'], headSeqno: number, signal?: AbortSignal) {
     for (const raw of transactions) {
       await cooperate(this.steps, signal);
