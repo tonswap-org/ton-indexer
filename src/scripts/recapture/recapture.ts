@@ -366,6 +366,10 @@ async function main() {
     else writeFileSync(runFile, JSON.stringify(run, null, 2) + '\n');
     const manifestSha256 = run.manifestSha256;
     await pool({
+      // The contracts captures are long single-threaded Jest suites: two chains, each holding one slot for its captures
+      // in turn, listed first so they take their slots before the web producers (slots go to tasks in this order).
+      'contracts-protocol': { work: async () => { for (const n of PROTOCOL) await contractsCapture(n); } },
+      'contracts-governance-t3': { work: async () => { for (const n of [GOVERNANCE, ...T3]) await contractsCapture(n); } },
       ...Object.fromEntries(Object.keys(SPECS).filter(n => !['holder-proof'].includes(n)).map(n => [n, { work: () => producer(n) }])),
       'pool-collector': { after: ['liquidity'], work: () => collector('pool operation collector', join(root, 'collectors/pool-collector.json'),
         tsx('current-pool-operation-evidence-test.ts', join(runs('liquidity'), 'captures'), join(root, 'collectors/pool-collector.json'), '^(add|farm|remove|public-outside)-')) },
@@ -374,7 +378,7 @@ async function main() {
       'holder-proof': { after: ['holder-collector'], work: () => producer('holder-proof') },
       // T3 wallet-claim evidence over the t3Recovery capture, complete and before the refused burn's mark and cancel (the
       // web's fresh-t3/captured-wallet-claim.json).
-      't3-wallet-claims': { after: ['contracts-t3Recovery'], work: async () => {
+      't3-wallet-claims': { after: ['contracts-governance-t3'], work: async () => {
         const capture = join(root, 'contracts', 't3Recovery'), c = (stage: string) => join(root, 'collectors', 't3', `${stage}.json`);
         mkdirSync(join(root, 'collectors', 't3'), { recursive: true });
         await collector('T3 wallet-claim collector', c('cancelled'), tsx('current-t3-operation-evidence-test.ts', capture, c('cancelled')));
@@ -401,10 +405,7 @@ async function main() {
         await collector('launchpad wallet recovery collector', c('launchpad-wallet-recovery.json'),
           tsx('current-launchpad-wallet-recovery-capture-test.ts', join(runs('launchpad-wallet'), 'captures'), c('launchpad-wallet-recovery.json')));
       } },
-      // The contracts captures are long single-threaded Jest suites: two chains, one capture at a time in each.
-      ...Object.fromEntries([PROTOCOL, [GOVERNANCE, ...T3]].flatMap(chain => chain.map((n, i) =>
-        [`contracts-${n}`, { after: i ? [`contracts-${chain[i - 1]}`] : [], work: () => contractsCapture(n) }]))),
-      'governance-probe': { after: [`contracts-${GOVERNANCE}`], work: governanceProbe },
+      'governance-probe': { after: ['contracts-governance-t3'], work: governanceProbe },
       // Storage cells the contracts' own code writes (contract-layouts-native.json.gz), from the checkout the capture build just built.
       'contract-layouts': { work: () => must('contract layouts', tsx('contract-layouts-native-test.ts', '--refresh'), INDEXER, join(root, 'logs', 'contract-layouts.log'), { TONSWAP_TOLK_DIR: contracts }) },
     });
