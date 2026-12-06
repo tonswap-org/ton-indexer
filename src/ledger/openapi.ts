@@ -12,6 +12,96 @@ const evidenceRef = {
 };
 const hash256 = { type: "string", pattern: "^[0-9a-f]{64}$" };
 const nullableHash256 = { ...hash256, type: ["string", "null"] };
+const signedAmount = { type: "string", pattern: "^(0|-?[1-9][0-9]*)$" };
+const productAddress = { type: "string", maxLength: 100 };
+const nullableAddress = { type: ["string", "null"], maxLength: 100 };
+const nullableRaw = { type: ["string", "null"], pattern: "^(0|[1-9][0-9]*)$" };
+const side = { type: "integer", enum: [0, 1] };
+const strict = (required: string[], properties: Record<string, unknown>, description?: string) =>
+  ({ type: "object", additionalProperties: false, ...(description ? { description } : {}), required, properties });
+/** Fields every current product economics record carries. */
+const productCommon = {
+  owner: productAddress, queryId: rawAmount, requestBodyHash: hash256,
+  dispatch: strict(["lt", "hash"], { lt: rawAmount, hash: hash256 }),
+  evidenceHashes: { type: "array", maxItems: 1000, items: hash256 },
+  aggregateOwed: { type: "boolean" },
+};
+const productCommonRequired = ["owner", "queryId", "requestBodyHash", "dispatch", "evidenceHashes", "aggregateOwed"];
+const cashLegProperties = {
+  direction: { type: "string", enum: ["in", "out"] }, amountRaw: rawAmount, ownerTransaction: hash256,
+  debitTransaction: hash256, creditTransaction: hash256, wallet: productAddress, otherOwner: productAddress,
+};
+const cashLegRequired = ["direction", "amountRaw", "ownerTransaction", "debitTransaction", "creditTransaction", "wallet", "otherOwner"];
+const shareChange = { binId: { type: "integer", minimum: -200000, maximum: 200000 }, beforeRaw: rawAmount, afterRaw: rawAmount, deltaRaw: signedAmount };
+const currentDlmmRouteHop = strict(
+  ["pool", "side", "poolTransactionHash", "status", "reason", "amountInRaw", "amountOutRaw", "grossFeeT3Raw", "protocolFeeT3Raw"],
+  { pool: productAddress, side, poolTransactionHash: hash256, status: { type: "string", enum: ["executed", "refunded", "owed"] },
+    reason: { type: "integer", minimum: 0, maximum: 255 }, amountInRaw: rawAmount, amountOutRaw: rawAmount, grossFeeT3Raw: rawAmount, protocolFeeT3Raw: rawAmount },
+  "One pool of a route, as that pool's SWE3 log and committed reserves record it. side 1 pays the pool's X token, side 0 pays T3.");
+const currentDlmmEconomics = strict(
+  [...productCommonRequired, "kind", "outcome", "pool", "side", "paidInRaw", "paidOutT3Raw", "paidOutXRaw", "pendingOutT3Raw", "pendingOutXRaw",
+    "grossFeeT3Raw", "protocolFeeT3Raw", "lpFeeT3Raw", "farmId", "shares", "cash"],
+  { ...productCommon,
+    kind: { type: "string", enum: ["add", "farm-create", "farm-action", "remove", "owed", "swap", "order"] },
+    outcome: { type: "string", enum: ["unresolved", "accepted", "delivered", "refunded"],
+      description: "delivered: the swap output (or a withdrawal payout) reached the owner; refunded: the input came back, or a route stopped at its second pool and the owner holds T3; accepted: a deposit, farm or order operation was accepted; unresolved: evidence is missing or pending and must never be shown as success." },
+    pool: productAddress, side, paidInRaw: rawAmount, paidOutT3Raw: rawAmount, paidOutXRaw: rawAmount,
+    pendingOutT3Raw: rawAmount, pendingOutXRaw: rawAmount, grossFeeT3Raw: rawAmount, protocolFeeT3Raw: rawAmount, lpFeeT3Raw: rawAmount,
+    farmId: nullableRaw,
+    shares: { type: "array", maxItems: 1000, items: strict(["binId", "beforeRaw", "afterRaw", "deltaRaw"], shareChange) },
+    cash: { type: "array", maxItems: 1000, items: strict([...cashLegRequired, "root", "originTransaction"],
+      { ...cashLegProperties, root: productAddress, originTransaction: hash256 }) },
+    order: strict(["address", "nonce", "fundedInRaw", "consumedInRaw", "receivedOutRaw", "refundedInRaw", "executedSlices", "closeReason"],
+      { address: productAddress, nonce: rawAmount, fundedInRaw: rawAmount, consumedInRaw: rawAmount, receivedOutRaw: rawAmount,
+        refundedInRaw: rawAmount, executedSlices: { type: "integer", minimum: 0 }, closeReason: { type: "integer", minimum: 0 } }),
+    route: strict(["coordinator", "pool2", "outputRoot", "minIntermediateRaw", "minOutRaw", "stage", "hops"],
+      { coordinator: productAddress, pool2: productAddress, outputRoot: productAddress, minIntermediateRaw: rawAmount, minOutRaw: rawAmount,
+        stage: { type: "string", enum: ["pending", "delivered", "first-refunded", "second-refunded"],
+          description: "delivered: the second pool paid outputRoot to the owner; first-refunded: the first pool returned the input; second-refunded: the first hop executed and the second pool returned its T3 to the owner (outcome refunded); pending: a step is not yet proved, including a refund by the SwapCoordinator itself." },
+        hops: { type: "array", maxItems: 2, items: currentDlmmRouteHop } },
+      "Present on a swap sent through the release SwapCoordinator: the first pool swaps into T3, the coordinator forwards it, the second pool swaps T3 into outputRoot.") },
+  "Current DLMM economics from the owner's original dispatch, each pool's notification, SWE3 log and committed reserves, and the physical wallet credits. Cash entries annotate the same LedgerMovement values and must never be added to them. Missing evidence remains unresolved.");
+const perpsPosition = { type: ["object", "null"], additionalProperties: false,
+  required: ["generation", "sizeRaw", "marginRaw", "entryNotionalRaw", "lastFundingIndexRaw", "reservedRaw", "pendingFundingRaw", "collectedLossRaw", "remainingEntitlementRaw"],
+  properties: { generation: rawAmount, sizeRaw: signedAmount, marginRaw: rawAmount, entryNotionalRaw: rawAmount, lastFundingIndexRaw: signedAmount,
+    reservedRaw: rawAmount, pendingFundingRaw: rawAmount, collectedLossRaw: rawAmount, remainingEntitlementRaw: rawAmount } };
+const currentPerpsEconomics = strict(
+  [...productCommonRequired, "kind", "outcome", "engine", "riskVault", "marketId", "generation", "positionBefore", "positionAfter", "depositRaw", "feeRaw",
+    "fundingAccruedRaw", "fundingCollectedRaw", "fundingCancelledRaw", "unpaidLossRaw", "realizedLossRaw", "fillPriceRaw", "entryNotionalDeltaRaw",
+    "lpPayoutRaw", "localPayoutRaw", "paidInRaw", "paidOutRaw", "pendingOutRaw", "cash"],
+  { ...productCommon,
+    kind: { type: "string", enum: ["open", "increase", "close", "addMargin", "removeMargin", "funding"] },
+    outcome: { type: "string", enum: ["unresolved", "accepted", "confirmed", "refunded", "rejected"] },
+    engine: productAddress, riskVault: productAddress, marketId: { type: "integer", minimum: 1, maximum: 4 }, generation: nullableRaw,
+    positionBefore: perpsPosition, positionAfter: perpsPosition, depositRaw: rawAmount, feeRaw: rawAmount, fundingAccruedRaw: signedAmount,
+    fundingCollectedRaw: rawAmount, fundingCancelledRaw: rawAmount, unpaidLossRaw: rawAmount, realizedLossRaw: rawAmount, fillPriceRaw: rawAmount,
+    entryNotionalDeltaRaw: signedAmount, lpPayoutRaw: rawAmount, localPayoutRaw: rawAmount, paidInRaw: rawAmount, paidOutRaw: rawAmount, pendingOutRaw: rawAmount,
+    cash: { type: "array", maxItems: 1000, items: strict([...cashLegRequired, "aggregateOwed"], { ...cashLegProperties, aggregateOwed: { type: "boolean" } }) },
+    issue: { type: "string", maxLength: 2048 } },
+  "Current native Perps economics from the owner's original dispatch, the engine and RiskVault boundaries and the physical T3 payments. Position fields are the engine's committed state before and after. Cash entries annotate the same LedgerMovement values and must never be added to them.");
+const tokenAmounts = { type: "object", maxProperties: 32, additionalProperties: rawAmount, description: "Atomic amounts keyed by token root." };
+const currentLaunchpadEconomics = strict(
+  [...productCommonRequired, "kind", "outcome", "factory", "child", "creator", "nonce", "model", "role", "projectRoot", "contributionRaw",
+    "allocationAcquiredRaw", "allocationRetiredRaw", "contributionRetiredRaw", "inventorySuppliedRaw", "feeAllocatedRaw", "lpFundingAllocatedRaw",
+    "creatorProceedsAllocatedRaw", "recoveredAccountingRaw", "owedRetiredRaw", "recoveryBeneficiary", "lpShares", "paidIn", "paidOut", "pendingOut", "cash", "issues"],
+  { ...productCommon,
+    kind: { type: "string", enum: ["vest-supply", "contribute", "supply", "claim", "finalize", "cancel", "owed", "lp-seed", "lp-release", "vest-claim", "vest-return", "archive-claim", "holder-claim"] },
+    outcome: { type: "string", enum: ["unresolved", "accepted", "delivered", "refunded"] },
+    factory: productAddress, child: productAddress, creator: nullableAddress, nonce: nullableRaw,
+    model: { type: ["integer", "null"], minimum: 0, maximum: 2 }, role: { type: ["integer", "null"], minimum: 0, maximum: 2 },
+    projectRoot: nullableAddress, contributionRaw: rawAmount, allocationAcquiredRaw: rawAmount, allocationRetiredRaw: rawAmount,
+    contributionRetiredRaw: rawAmount, inventorySuppliedRaw: rawAmount, feeAllocatedRaw: rawAmount, lpFundingAllocatedRaw: rawAmount,
+    creatorProceedsAllocatedRaw: rawAmount, recoveredAccountingRaw: rawAmount, owedRetiredRaw: rawAmount, recoveryBeneficiary: nullableAddress,
+    lpShares: { type: "array", maxItems: 1000, items: strict(["owner", "pool", "binId", "beforeRaw", "afterRaw", "deltaRaw"], { owner: productAddress, pool: productAddress, ...shareChange }) },
+    lpSeed: strict(["beneficiary", "unlockAt", "side", "amountRaw", "reserveBeforeRaw", "reserveAfterDispatchRaw"],
+      { beneficiary: productAddress, unlockAt: { type: "integer", minimum: 0 }, side, amountRaw: rawAmount, reserveBeforeRaw: rawAmount, reserveAfterDispatchRaw: rawAmount },
+      "Present on a proved automatic LP seed: the side and amount the sale's automation sent to the pool, and its fund before and after."),
+    paidIn: tokenAmounts, paidOut: tokenAmounts, pendingOut: tokenAmounts,
+    cash: { type: "array", maxItems: 1000, items: strict(["root", "from", "to", "amountRaw", "debitTransaction", "creditTransaction", "sourceWallet", "targetWallet"],
+      { root: productAddress, from: productAddress, to: productAddress, amountRaw: rawAmount, debitTransaction: hash256, creditTransaction: hash256,
+        sourceWallet: productAddress, targetWallet: productAddress }) },
+    issues: { type: "array", maxItems: 100, items: { type: "string", maxLength: 2048 } } },
+  "Current native Launchpad economics from the owner's original dispatch, the factory and sale child boundaries and the physical token payments. Accounting fields and cash are independent facts; cash entries annotate the same LedgerMovement values and must never be added to them.");
 const t3RecoveryWallet = {
   type: "object",
   required: ["balanceRaw", "owner", "root", "journal", "dataHash"],
@@ -322,7 +412,7 @@ export const ledgerSchemas = {
           status: { type: "string", enum: ["confirmed", "incomplete"] },
           protocol: {
             type: "string",
-            enum: ["dlmm", "jetton", "options", "t3", "perps"],
+            enum: ["dlmm", "jetton", "options", "t3", "perps", "launchpad"],
           },
           operation: {
             type: "string",
@@ -335,8 +425,13 @@ export const ledgerSchemas = {
               "t3_mint",
               "t3_redeem",
               "perps_operation",
+              "dlmm_operation",
+              "launchpad_operation",
             ],
           },
+          currentDlmm: currentDlmmEconomics,
+          currentPerps: currentPerpsEconomics,
+          currentLaunchpad: currentLaunchpadEconomics,
           currentOptions: {
             type: "object", additionalProperties: false,
             description: "Current native Options economics from original authenticated owner dispatch and factory/vault/child boundaries. Right retirement, protocol accounting and physical T3 delivery are independent facts. Cash entries annotate the same LedgerMovement values and must never be added to them. aggregateOwed identifies a combined claim without inventing its original economic source. Missing evidence or the bounded proof limit remains incomplete.",
