@@ -42,9 +42,12 @@ async function runMount(mount:string,template:string,body:Buffer){
     const values:Record<string,string>={PUBLIC_MOUNT:mount,LISTEN:`127.0.0.1:${port}`,BACKEND:`127.0.0.1:${backendPort}`,ERROR_ROOT:prefix};
     const rendered=template.replace(/\{\{([A-Z_]+)\}\}/g,(_,key)=>{assert(values[key],`unknown template variable ${key}`);return values[key];});
     const file=join(prefix,'nginx.conf');
-    await writeFile(file,`worker_processes 1;\npid "${join(prefix,'nginx.pid')}";\nerror_log stderr;\nevents { worker_connections 128; }\nhttp { access_log off;\n${rendered}\n}\n`);
-    const syntax=spawnSync('nginx',['-p',`${prefix}/`,'-c',file,'-t'],{encoding:'utf8'});assert.equal(syntax.status,0,syntax.stderr);
-    child=spawn('nginx',['-p',`${prefix}/`,'-c',file,'-g','daemon off; master_process off;'],{stdio:['ignore','ignore','pipe']});
+    const tempPaths = ['client_body', 'proxy', 'fastcgi', 'uwsgi', 'scgi']
+      .map(name => `${name}_temp_path ${name}_temp;`).join('\n');
+    await writeFile(file,`worker_processes 1;\npid "${join(prefix,'nginx.pid')}";\nerror_log stderr;\nevents { worker_connections 128; }\nhttp { access_log off;\n${tempPaths}\n${rendered}\n}\n`);
+    const args = ['-e','stderr','-p',`${prefix}/`,'-c',file];
+    const syntax=spawnSync('nginx',[...args,'-t'],{encoding:'utf8'});assert.equal(syntax.status,0,syntax.stderr);
+    child=spawn('nginx',[...args,'-g','daemon off; master_process off;'],{stdio:['ignore','ignore','pipe']});
     child.stderr!.on('data',chunk=>{log+=chunk.toString();});
     const get=(path:string,extra:Record<string,string>={})=>fetch(`http://127.0.0.1:${port}${path}`,{headers:{origin:'https://test.tonswap.org',...extra},signal:AbortSignal.timeout(3000)});
     let ready=false;for(let attempt=0;attempt<50;attempt++){try{await get('/');ready=true;break;}catch{if(child.exitCode!==null)break;await delay(20);}}
