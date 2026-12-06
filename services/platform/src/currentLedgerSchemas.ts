@@ -19,6 +19,14 @@ const cash = z.object({
   debitTransaction: hash, creditTransaction: hash, wallet: address, otherOwner: address,
 }).strict();
 const outcome = z.enum(['unresolved', 'accepted', 'delivered', 'refunded']);
+const routeHop = z.object({
+  pool: address, side: z.union([z.literal(0), z.literal(1)]), poolTransactionHash: hash, status: z.enum(['executed', 'refunded', 'owed']),
+  reason: z.number().int().min(0).max(255), amountInRaw: uint, amountOutRaw: uint, grossFeeT3Raw: uint, protocolFeeT3Raw: uint,
+}).strict();
+const route = z.object({
+  coordinator: address, pool2: address, outputRoot: address, minIntermediateRaw: uint, minOutRaw: uint,
+  stage: z.enum(['pending', 'delivered', 'first-refunded', 'second-refunded']), hops: z.array(routeHop).max(2),
+}).strict();
 export const currentDlmmSchema = z.object({
   ...common, kind: z.enum(['add', 'farm-create', 'farm-action', 'remove', 'owed', 'swap', 'order']), outcome,
   pool: address, side: z.union([z.literal(0), z.literal(1)]), paidInRaw: uint,
@@ -28,6 +36,7 @@ export const currentDlmmSchema = z.object({
   cash: z.array(cash.extend({ root: address, originTransaction: hash }).strict()).max(1000),
   order: z.object({ address, nonce: uint, fundedInRaw: uint, consumedInRaw: uint, receivedOutRaw: uint,
     refundedInRaw: uint, executedSlices: z.number().int().nonnegative(), closeReason: z.number().int().nonnegative() }).strict().optional(),
+  route: route.optional(),
 }).strict();
 const position = z.object({
   generation: uint, sizeRaw: int, marginRaw: uint, entryNotionalRaw: uint, lastFundingIndexRaw: int,

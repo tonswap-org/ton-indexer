@@ -9,6 +9,7 @@ import { readLaunchpadProjectToken } from '../runtime/launchpadEvidenceState';
 import { createJettonWalletReader } from '../data/jettonWallet';
 import { assertPoolIdentity } from '../runtime/spotOperationEvidence';
 import { verifySpotPoolData } from './currentDlmmPhysical';
+import { decodeRouteCont, decodeSwap } from './currentDlmmState';
 import { verifyFrozenProductHistory } from '../runtime/productEvidence';
 import { readBoundCurrentPerpsEngine, decodeNativePerpsRiskState } from './currentPerpsProof';
 import { activeOrderAccount, orderShard, verifyOrderTransaction } from '../orders/evidence';
@@ -706,8 +707,15 @@ export class LedgerGraphBuilder {
           else bindings[orderKey!]=true;
         }catch{issues.add('dlmm_current_order_discovery_unavailable');}
       }
+      // A coordinator route names its second pool only inside the owner's SWP3
+      // continuation; that pool and the coordinator's T3 wallet are route evidence.
+      const coordinator=configured.release.contracts.SwapCoordinator?.address,routePools=new Set<string>();
+      if(coordinator)for(const tx of chains.get(owner)?.transactions??[])for(const message of tx.outMessages){
+        const transfer=tokenWire(message);if(transfer?.op!==TRANSFER)continue;
+        try{const swap=decodeSwap(transfer.forward),route=swap?.recipient.toRawString()===coordinator&&swap.fwdPayload?decodeRouteCont(swap.fwdPayload):null;if(route)routePools.add(route.pool.toRawString());}catch{/* Not a route request. */}
+      }
       for(const pool of configured.pools){
-        if(!references(pool.pool)&&![...orderCandidates.values()].some(c=>c.pool===pool.pool))continue;
+        if(!references(pool.pool)&&!routePools.has(pool.pool)&&![...orderCandidates.values()].some(c=>c.pool===pool.pool))continue;
         const key=`current-dlmm:${pool.pool}`;bindings[key]=false;
         try{
           const account=await source.getAccountState(pool.pool);if(!account.shardAccountBoc)throw Error('Original current pool unavailable');
@@ -727,7 +735,17 @@ export class LedgerGraphBuilder {
           qualified.push({...pool,wallets:selected});bindings[key]=true;
         }catch{issues.add('dlmm_current_discovery_unavailable');}
       }
-      currentDlmmBinding={release:configured.release,pools:qualified};
+      let routeWallet:import('./currentDlmmPhysical').CurrentDlmmWallet|undefined;
+      if(coordinator&&routePools.size&&qualified.length){
+        const t3=qualified[0].t3,key=`wallet:${coordinator}:${t3.root}`;bindings[key]=false;
+        try{
+          const identity=await this.identities.reader.identity(t3.root,coordinator,options);
+          if(identity.walletCode.hash().toString('hex')!==t3.walletCodeHash)throw Error('Current DLMM wallet pin');
+          routeWallet={address:identity.wallet,owner:coordinator,root:t3.root,codeHash:t3.walletCodeHash};
+          await load(coordinator,'counterparty');await load(identity.wallet,'counterparty');bindings[key]=true;
+        }catch{issues.add('dlmm_current_discovery_unavailable');}
+      }
+      currentDlmmBinding={release:configured.release,pools:qualified,...(routeWallet?{routeWallet}:{})};
       if(orderFactory&&orderCandidates.size){
         try{
           const originals:import('../orders/evidence').OrderTransactionEvidence[]=[];
