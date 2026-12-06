@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { packEvidenceCells } from '../runtime/evidenceCells';
 import Fastify from 'fastify';
 import { beginCell, Dictionary } from '@ton/core';
 import { ChainReadError, type ChainHead, type ChainSource } from '../data/dataSource';
@@ -85,11 +86,12 @@ async function main() {
         wallets: { pay: request.sourceWallet, receive: request.owner, pool1Pay: request.pool, pool1T3: request.pool,
           coordinatorT3: request.coordinator, pool2T3: request.pool2, pool2Receive: request.pool2, refundT3: request.owner } };
     }
-    return request.kind === 'direct' ? { ...common, request: { kind: 'direct' as const, owner: request.owner, bodyHash: request.bodyHash },
+    const packed = { ...common, ...packEvidenceCells([]) };
+    return request.kind === 'direct' ? { ...packed, request: { kind: 'direct' as const, owner: request.owner, bodyHash: request.bodyHash },
       wallets: { pay: request.sourceWallet, receive: request.owner, poolPay: request.pool, poolReceive: request.pool } }
-      : request.kind === 'order-create' ? { ...common, request: { kind: 'order-create' as const, owner: request.owner, nonce: request.nonce, termsHash: request.termsHash },
+      : request.kind === 'order-create' ? { ...packed, request: { kind: 'order-create' as const, owner: request.owner, nonce: request.nonce, termsHash: request.termsHash },
         factory: { address: request.factory, codeBoc: '', dataBoc: '' }, order: { address: request.order, codeBoc: '', dataBoc: '' } }
-      : { ...common, request: { kind: 'order-settlement' as const, owner: request.owner, nonce: request.nonce, termsHash: request.termsHash, fundingBodyHash: request.funding?.bodyHash ?? null },
+      : { ...packed, request: { kind: 'order-settlement' as const, owner: request.owner, nonce: request.nonce, termsHash: request.termsHash, fundingBodyHash: request.funding?.bodyHash ?? null },
         factory: { address: request.factory, codeBoc: '', dataBoc: '' }, order: { address: request.order, codeBoc: '', dataBoc: '' }, absentAccounts: [],
         wallets: { ownerPay: request.owner, ownerReceive: request.owner, orderPay: request.order, poolPay: request.pool, poolReceive: request.pool } };
   } };

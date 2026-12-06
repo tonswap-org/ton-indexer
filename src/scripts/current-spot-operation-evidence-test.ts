@@ -10,7 +10,7 @@ import { hashReleaseManifest, type RuntimeReleaseManifest } from '../config/runt
 import { readCurrentT3Wallet } from '../ledger/currentT3State';
 import { orderCell, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { canonicalOrderTerms, orderInitialData, orderTermsToCell, parseOrderTerms } from '../orders/state';
-import { collectSpotOperationEvidence, SPOT_EVIDENCE_LIMITS } from '../runtime/spotOperationEvidence';
+import { collectSpotOperationEvidence, SPOT_EVIDENCE_LIMITS, spotEvidenceTransactions } from '../runtime/spotOperationEvidence';
 import { readSpotOperationRequest, type CurrentSpotRequest, type SpotOrderCreation } from '../runtime/spotOperationRequest';
 import { boundaryState, canonicalPhysicalMessage, createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore } from '../runtime/physicalEvidence';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
@@ -181,13 +181,15 @@ async function main() {
       assert(origin); const message = verifyOrderTransaction(origin).tx.inMessage!; assert(message.info.type === 'internal');
       const request: CurrentSpotRequest = { kind: 'direct', network: 'localnet', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
         owner: c.owner, pool: c.pool.address, payRoot: c.tokens[c.side].root, receiveRoot: c.tokens[1 - c.side].root,
-        sourceWallet: origin.account, valueNano: message.info.value.coins.toString(), bodyBoc: message.body.toBoc().toString('base64'), bodyHash: digest(message.body) };
+        sourceWallet: origin.account, valueNano: message.info.value.coins.toString(), bodyBoc: message.body.toBoc().toString('base64'), bodyHash: digest(message.body),
+        dispatch: { lt: verifyOrderTransaction(origin).tx.lt.toString(), hash: verifyOrderTransaction(origin).hash } };
       const parsed = readSpotOperationRequest(request, manifest), response = await collectSpotOperationEvidence(manifest, a.source, a.store, parsed);
-      assert.equal(response.coverage.complete, true, JSON.stringify(response.coverage)); response.transactions.forEach(verifyOrderTransaction);
-      assert(response.transactions.length > 0 && response.transactions.length <= SPOT_EVIDENCE_LIMITS.returnedTransactions);
+      const responseRows = spotEvidenceTransactions(response);
+      assert.equal(response.coverage.complete, true, JSON.stringify(response.coverage)); responseRows.forEach(verifyOrderTransaction);
+      assert(responseRows.length > 0 && responseRows.length <= SPOT_EVIDENCE_LIMITS.returnedTransactions);
       assert(Buffer.byteLength(JSON.stringify(response)) <= SPOT_EVIDENCE_LIMITS.responseBytes);
-      for (const row of response.transactions) { const checked = verifyOrderTransaction(row);
-        for (const outgoing of checked.outgoing.values()) for (const next of response.transactions) {
+      for (const row of responseRows) { const checked = verifyOrderTransaction(row);
+        for (const outgoing of checked.outgoing.values()) for (const next of responseRows) {
           const incoming = verifyOrderTransaction(next).incoming;
           if (incoming && canonicalPhysicalMessage(outgoing).equals(canonicalPhysicalMessage(incoming))) {
             canonicalLinks++; if (!outgoing.equals(incoming)) differentOriginalEncodings++;
@@ -213,7 +215,7 @@ async function main() {
       a.control.wrongCode = request.payRoot; await assert.rejects(collectSpotOperationEvidence(manifest, a.source, a.store, parsed)); a.control.wrongCode = '';
       await assert.rejects(collectSpotOperationEvidence({ ...manifest, templates: { ...manifest.templates, DlmmPool: '0'.repeat(64) } }, a.source, a.store, parsed));
       exported.push({ index, side: c.side, refund: c.refund, expectedOutput: c.expectedOutput, request, manifest, response });
-      console.log('direct', index, c.side, c.refund, response.transactions.length);
+      console.log('direct', index, c.side, c.refund, responseRows.length);
     }
     assert(canonicalLinks > 0); assert(differentOriginalEncodings > 0, 'Retain real legal message placement differences');
 
@@ -253,8 +255,9 @@ async function main() {
       .concat(latestAccounts([creation, child]));
     const initial = spotEvidenceFixtureAdapter(manifest, initialAccounts, [creation, child], now);
     const response = await collectSpotOperationEvidence(manifest, initial.source, initial.store, parsed);
-    assert.equal(response.coverage.complete, true, JSON.stringify(response.coverage)); assert.equal(response.transactions.length, 2);
-    const initialized = verifyOrderTransaction(response.transactions[1]);
+    const responseRows = spotEvidenceTransactions(response);
+    assert.equal(response.coverage.complete, true, JSON.stringify(response.coverage)); assert.equal(responseRows.length, 2);
+    const initialized = verifyOrderTransaction(responseRows[1]);
     assert(!initialized.before.account || initialized.before.account.storage.state.type === 'uninit');
     const init = initialized.tx.inMessage!.body.beginParse(); assert.equal(init.loadUint(32), 0x4f494e49); init.loadUintBig(64);
     assert(init.loadRef().equals(canonicalOrderTerms(termsCell, message.info.src, tx.tx.now))); init.endParse();

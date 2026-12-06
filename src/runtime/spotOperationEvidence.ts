@@ -6,10 +6,11 @@ import { assertFreshHeadTime } from '../data/freshHead';
 import { createJettonWalletReader } from '../data/jettonWallet';
 import { activeOrderAccount, orderCell, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { canonicalOrderTerms, parseOrderTerms, decodeOrderFactoryData, matchesOrderFactoryIdentity, decodeOrderState, orderInitialData } from '../orders/state';
-import { canonicalPhysicalMessage, createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
+import { canonicalPhysicalMessage, createPhysicalEvidenceReader, PhysicalLookupGap, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
 import { SpotEvidenceError, type ParsedDirectSpotOperationRequest, type ParsedRouteSpotOperationRequest, type ParsedSpotOperationRequest } from './spotOperationRequest';
 import { collectSpotRouteEvidence, type CurrentSpotRouteEvidence } from './spotRouteEvidence';
 import { assertPoolIdentity, isPlatformActivityNotice, SPOT_EVIDENCE_LIMITS } from './spotEvidenceIdentity';
+import { packEvidenceCells, unpackEvidenceCells, type PackedTransactions } from './evidenceCells';
 export { assertPoolIdentity, SPOT_EVIDENCE_LIMITS } from './spotEvidenceIdentity';
 
 type PinnedAccount = { address: string; codeBoc: string; dataBoc: string };
@@ -17,13 +18,20 @@ type CommonEvidence = { schema: 'tonswap-spot-operation-evidence-v1'; releaseId:
   asOf: { masterchainSeqno: number; unixTime: number; blockRootHash: string };
   coverage: { complete: boolean; gaps: PhysicalGap[] }; pool: PinnedAccount;
   accounts: Array<{ address: string; shardAccountBoc: string }>; transactions: OrderTransactionEvidence[] };
-type SinglePoolSpotOperationEvidence = CommonEvidence & (
+type CollectedSpotOperationEvidence = CommonEvidence & (
   { request: { kind: 'direct'; owner: string; bodyHash: string }; wallets: { pay: string; receive: string; poolPay: string; poolReceive: string } }
   | { request: { kind: 'order-create'; owner: string; nonce: string; termsHash: string }; factory: PinnedAccount; order: PinnedAccount }
   | { request: { kind: 'order-settlement'; owner: string; nonce: string; termsHash: string; fundingBodyHash: string | null };
     factory: PinnedAccount; order: PinnedAccount; absentAccounts: string[];
     wallets: { ownerPay: string; ownerReceive: string; orderPay: string; poolPay: string; poolReceive: string } });
+/** On the wire the original transactions travel packed: one BOC of distinct cells and rows of leaf indices. */
+type Packed<T> = T extends unknown ? Omit<T, 'transactions'> & PackedTransactions : never;
+type SinglePoolSpotOperationEvidence = Packed<CollectedSpotOperationEvidence>;
 export type CurrentSpotOperationEvidence = SinglePoolSpotOperationEvidence | CurrentSpotRouteEvidence;
+/** The original rows of a response, unpacked for in-process readers. */
+export function spotEvidenceTransactions(response: CurrentSpotOperationEvidence): OrderTransactionEvidence[] {
+  return response.schema === 'tonswap-spot-route-evidence-v1' ? response.transactions : unpackEvidenceCells(response);
+}
 const unavailable = () => new SpotEvidenceError(503, 'upstream_unavailable');
 function pinnedAccount(address: string, state: AccountStateResponse, hash: string): PinnedAccount {
   if (!state.shardAccountBoc) throw unavailable();
@@ -40,7 +48,8 @@ export async function collectSpotOperationEvidence(manifest: RuntimeReleaseManif
   if (`ton:${source.network}` !== manifest.network) throw unavailable();
   signal?.throwIfAborted();
   const head = await source.head({ signal }); assertFreshHeadTime(head.utime);
-  const limits = SPOT_EVIDENCE_LIMITS, reader = createPhysicalEvidenceReader(source, store, head, { signal, newTransactions: limits.newTransactions });
+  const limits = SPOT_EVIDENCE_LIMITS, reader = createPhysicalEvidenceReader(source, store, head,
+    { signal, newTransactions: limits.newTransactions, lookups: limits.lookups, window: limits.lookupWindow });
   const states = new Map<string, AccountStateResponse>(), histories = new Map<string, PhysicalBoundary[]>(), gaps: PhysicalGap[] = [];
   let remaining = limits.historyTransactions;
   const verified = new Map<PhysicalBoundary, ReturnType<typeof verifyOrderTransaction>>();
@@ -63,31 +72,51 @@ export async function collectSpotOperationEvidence(manifest: RuntimeReleaseManif
     }
     return state;
   };
-  const history = async (address: string, stop?: (row: PhysicalBoundary) => boolean) => {
+  /** Complete history of one of the operation's own accounts (the order and its input wallet). */
+  const history = async (address: string) => {
     const cached = histories.get(address); if (cached) return cached;
     if (remaining <= 0) { gaps.push({ code: 'history_transaction_limit', account: address }); return []; }
     try {
-      const collected = await reader.history(address, await current(address), remaining, stop);
+      const collected = await reader.history(address, await current(address), remaining);
       remaining -= collected.rows.length; histories.set(address, collected.rows); gaps.push(...collected.gaps);
       if (!collected.complete) gaps.push({ code: 'anchored_history_incomplete', account: address });
       return collected.rows;
     } catch (error) { if (signal?.aborted) throw error; gaps.push({ code: 'current_account_unavailable', account: address }); return []; }
+  };
+  /** A block-anchored lookup; a lookup that cannot finish becomes a coverage gap. */
+  const lookup = async (run: () => Promise<PhysicalBoundary>, code: string, account: string, lt?: string): Promise<PhysicalBoundary | null> => {
+    try { return await run(); } catch (error) {
+      if (signal?.aborted) throw error;
+      gaps.push(error instanceof PhysicalLookupGap ? { code: error.code, account: error.account, ...(error.lt ? { lt: error.lt } : {}) } : { code, account, ...(lt ? { lt } : {}) });
+      return null;
+    }
+  };
+  const consumers = new Map<string, PhysicalBoundary | null>();
+  /** The transaction of `address` that consumed `cell`, which `row` emitted. */
+  const consumer = async (address: string, cell: Cell, row: PhysicalBoundary) => {
+    const id = `${address}:${messageHash(cell)}`;
+    if (!consumers.has(id)) consumers.set(id, await lookup(() => reader.consumer(address, cell, row), 'related_transaction_unobserved', address));
+    const found = consumers.get(id) ?? null;
+    return found && checked(found).tx.lt > checked(row).tx.lt ? found : null;
   };
   const pool = pinnedAccount(parsed.market.pool, await current(parsed.market.pool), manifest.templates.DlmmPool);
   await assertPoolIdentity(manifest, source, head, parsed.market, signal);
   const common: CommonEvidence = { schema: 'tonswap-spot-operation-evidence-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
     asOf: { masterchainSeqno: head.seqno, unixTime: head.utime, blockRootHash: head.rootHashHex },
     coverage: { complete: false, gaps }, pool, accounts: [], transactions: [] };
-  const finish = (response: SinglePoolSpotOperationEvidence) => {
+  const finish = (collected: CollectedSpotOperationEvidence): SinglePoolSpotOperationEvidence => {
     signal?.throwIfAborted(); assertFreshHeadTime(head.utime);
     const unique = [...new Map(gaps.map(gap => [JSON.stringify(gap), gap])).values()];
-    response.coverage.gaps = unique.length <= limits.gaps ? unique : [...unique.slice(0, limits.gaps - 1), { code: 'coverage_gap_limit', account: pool.address }];
-    response.coverage.complete = response.coverage.gaps.length === 0;
-    response.accounts = [...states].map(([address, state]) => ({ address, shardAccountBoc: state.shardAccountBoc! }));
+    collected.coverage.gaps = unique.length <= limits.gaps ? unique : [...unique.slice(0, limits.gaps - 1), { code: 'coverage_gap_limit', account: pool.address }];
+    collected.coverage.complete = collected.coverage.gaps.length === 0;
+    collected.accounts = [...states].map(([address, state]) => ({ address, shardAccountBoc: state.shardAccountBoc! }));
+    const { transactions, ...rest } = collected;
+    const response = { ...rest, ...packEvidenceCells(transactions) } as SinglePoolSpotOperationEvidence;
     if (Buffer.byteLength(JSON.stringify(response)) > limits.responseBytes) {
+      // Never a truncated complete publication: the bound is reported and no original rows are returned.
       response.coverage.complete = false;
       response.coverage.gaps = [...response.coverage.gaps.slice(0, limits.gaps - 1), { code: 'response_size_limit', account: pool.address }];
-      while (response.transactions.length && Buffer.byteLength(JSON.stringify(response)) > limits.responseBytes) response.transactions.pop();
+      Object.assign(response, packEvidenceCells([]));
       if (Buffer.byteLength(JSON.stringify(response)) > limits.responseBytes) throw unavailable();
     }
     return response;
@@ -105,16 +134,17 @@ export async function collectSpotOperationEvidence(manifest: RuntimeReleaseManif
     // dictionary absence has no original ShardAccount envelope to manufacture.
     // Every wallet reached by the physical graph still needs its actual history.
     await Promise.all([...new Set([request.owner, ...selected.filter(wallet => wallet.status === 'ok').map(wallet => wallet.wallet!)])].map(current));
-    const response: SinglePoolSpotOperationEvidence = { ...common, request: { kind: 'direct', owner: request.owner, bodyHash: request.bodyHash },
+    const response: CollectedSpotOperationEvidence = { ...common, request: { kind: 'direct', owner: request.owner, bodyHash: request.bodyHash },
       wallets: { pay: addresses[0], receive: addresses[1], poolPay: addresses[2], poolReceive: addresses[3] } };
     const isOrigin = (row: PhysicalBoundary) => {
       const message = checked(row).tx.inMessage;
       return message?.info.type === 'internal' && !message.info.bounced && message.info.src.toRawString() === request.owner
         && message.body.equals(direct.body) && message.info.value.coins.toString() === request.valueNano;
     };
-    const sourceHistory = await history(request.sourceWallet, isOrigin), origin = sourceHistory.find(isOrigin);
-    if (!origin) { gaps.push({ code: 'original_request_unobserved', account: request.sourceWallet }); return finish(response); }
-    const originLt = checked(origin).tx.lt, allowed = new Set([request.owner, request.pool, ...addresses]);
+    // The request names the source wallet's first hop; it is read at its own block, never searched from the head.
+    const origin = await lookup(() => reader.exact(request.sourceWallet, request.dispatch.lt, request.dispatch.hash), 'original_request_unobserved', request.sourceWallet, request.dispatch.lt);
+    if (!origin || !isOrigin(origin)) { if (origin) gaps.push({ code: 'original_request_unobserved', account: request.sourceWallet }); return finish(response); }
+    const allowed = new Set([request.owner, request.pool, ...addresses]);
     const queue: PhysicalBoundary[] = [origin], chosen = new Map<string, PhysicalBoundary>();
     let edges = 0;
     while (queue.length) {
@@ -128,10 +158,7 @@ export async function collectSpotOperationEvidence(manifest: RuntimeReleaseManif
         const address = message.info.dest.toRawString();
         if (isPlatformActivityNotice(manifest, message, row.evidence.account, [request.pool])) continue;
         if (!allowed.has(address)) { gaps.push({ code: 'related_account_outside_operation', account: address }); continue; }
-        const candidates = await history(address, candidate => checked(candidate).tx.prevTransactionLt < originLt);
-        const matches = candidates.filter(candidate => { const tx = checked(candidate); return tx.tx.lt > checked(row).tx.lt && tx.incoming && sameMessage(cell, tx.incoming); });
-        if (matches.length === 1) queue.push(matches[0]);
-        else gaps.push({ code: matches.length ? 'ambiguous_related_transaction' : 'related_transaction_unobserved', account: address, lt: message.info.createdLt.toString() });
+        const next = await consumer(address, cell, row); if (next) queue.push(next);
       }
     }
     response.transactions = [...chosen.values()].map(row => row.evidence); return finish(response);
@@ -146,7 +173,7 @@ export async function collectSpotOperationEvidence(manifest: RuntimeReleaseManif
   const order = pinnedAccount(request.order, await current(request.order), manifest.templates.SpotOrder);
   const currentOrder = decodeOrderState(orderCell(order.dataBoc));
   if (currentOrder.factory.toRawString() !== request.factory || currentOrder.owner.toRawString() !== request.owner || currentOrder.nonce.toString() !== request.nonce) throw unavailable();
-  let response: SinglePoolSpotOperationEvidence;
+  let response: CollectedSpotOperationEvidence;
   const absent = new Set<string>();
   if (request.kind === 'order-settlement') {
     const t3 = manifest.tokens.find(token => token.symbol === 'T3')!, x = manifest.tokens.find(token => token.symbol === parsed.market.symbol)!;
@@ -180,18 +207,12 @@ export async function collectSpotOperationEvidence(manifest: RuntimeReleaseManif
     const before = tx.before.account?.storage.state;
     return !before || before.type === 'uninit' || before.type === 'active' && !!before.state.data && before.state.data.equals(orderInitialData(Address.parse(request.factory), Address.parse(request.owner), BigInt(request.nonce)));
   };
-  const childHistory = await history(request.order, request.kind === 'order-settlement' ? undefined : isInitialization), child = childHistory.find(isInitialization);
+  const childHistory = await history(request.order), child = childHistory.find(isInitialization);
   if (!child) { gaps.push({ code: 'original_initialization_unobserved', account: request.order }); return finish(response); }
-  const incoming = checked(child).incoming!;
-  const emitsInitialization = (row: PhysicalBoundary) => checked(row).outgoing.values().some(cell => sameMessage(cell, incoming));
-  const retained = new Set(request.kind === 'order-settlement' ? request.creations.map(c => `${c.lt}:${c.hash}`) : []);
-  let foundInitialization = false;
-  const factoryHistory = await history(request.factory, row => {
-    const tx = checked(row); retained.delete(`${tx.tx.lt}:${tx.hash}`);
-    foundInitialization ||= emitsInitialization(row);
-    return foundInitialization && retained.size === 0;
-  }), origin = factoryHistory.find(emitsInitialization);
-  if (!origin) { gaps.push({ code: 'original_creation_unobserved', account: request.factory }); return finish(response); }
+  // The factory transaction that initialized the order is the sender of the child's initialization,
+  // read at the child's block; the factory's later traffic is never walked.
+  const origin = await lookup(() => reader.sender(request.factory, child), 'original_creation_unobserved', request.factory);
+  if (!origin) return finish(response);
   try {
     const tx = checked(origin), message = tx.tx.inMessage;
     if (!tx.succeeded || message?.info.type !== 'internal' || message.info.bounced || message.info.src.toRawString() !== request.owner) throw unavailable();
@@ -221,13 +242,13 @@ export async function collectSpotOperationEvidence(manifest: RuntimeReleaseManif
     response.transactions = [origin.evidence, child.evidence];
   } catch { gaps.push({ code: 'creation_request_mismatch', account: request.factory }); }
   if (request.kind === 'order-settlement' && response.request.kind === 'order-settlement') {
-    const settlement = response as Extract<CurrentSpotOperationEvidence, { absentAccounts: string[] }>;
+    const settlement = response as Extract<CollectedSpotOperationEvidence, { absentAccounts: string[] }>;
     // Include every original order and input-wallet state transition. Sparse
     // events and a closed getter are never a substitute for this whole history.
     const inputHistory = absent.has(settlement.wallets.orderPay) ? [] : await history(settlement.wallets.orderPay);
     const pending = [...childHistory, ...inputHistory, origin], chosen = new Map<string, PhysicalBoundary>();
     for (const [index, attempt] of request.creations.entries()) {
-      const row = factoryHistory.find(row => checked(row).tx.lt.toString() === attempt.lt && checked(row).hash === attempt.hash);
+      const row = await lookup(() => reader.exact(request.factory, attempt.lt, attempt.hash), 'original_creation_dispatch_unobserved', request.factory, attempt.lt);
       const input = row && checked(row).tx.inMessage;
       if (row && input?.info.type === 'internal' && !input.info.bounced && input.info.src.toRawString() === request.owner
         && input.info.value.coins.toString() === attempt.valueNano && 'creationBodies' in creation && input.body.equals(creation.creationBodies[index])) {
@@ -238,16 +259,15 @@ export async function collectSpotOperationEvidence(manifest: RuntimeReleaseManif
           continue;
         } catch { /* A cursor cannot authorize a different factory implementation. */ }
       }
-      gaps.push({ code: 'original_creation_dispatch_unobserved', account: request.factory, lt: attempt.lt });
+      if (row) gaps.push({ code: 'original_creation_dispatch_unobserved', account: request.factory, lt: attempt.lt });
     }
     if (request.funding) {
       const funding = request.funding, parsedFunding = 'fundingBody' in creation ? creation.fundingBody : null;
-      const exactFunding = (row: PhysicalBoundary) => checked(row).tx.lt.toString() === funding.lt && checked(row).hash === funding.hash;
-      const fundingHistory = await history(funding.sourceWallet, exactFunding), funded = fundingHistory.find(exactFunding);
+      const funded = await lookup(() => reader.exact(funding.sourceWallet, funding.lt, funding.hash), 'original_funding_dispatch_unobserved', funding.sourceWallet, funding.lt);
       const message = funded ? checked(funded).tx.inMessage : null;
       if (funded && message?.info.type === 'internal' && !message.info.bounced && message.info.src.toRawString() === request.owner
         && message.info.value.coins.toString() === funding.valueNano && parsedFunding && message.body.equals(parsedFunding)) pending.push(funded);
-      else gaps.push({ code: 'original_funding_dispatch_unobserved', account: funding.sourceWallet, lt: funding.lt });
+      else if (funded) gaps.push({ code: 'original_funding_dispatch_unobserved', account: funding.sourceWallet, lt: funding.lt });
     }
     const authorities = new Map<string, PhysicalBoundary>();
     if (manifest.schema === 'tonswap-release-v2') {
@@ -257,26 +277,19 @@ export async function collectSpotOperationEvidence(manifest: RuntimeReleaseManif
         const info = checked(row).tx.inMessage?.info;
         return info?.type === 'internal' && !info.bounced && info.src.toRawString() === request.owner;
       });
-      const firstDispatch = approved.reduce((earliest, row) => {
-        const message = checked(row).tx.inMessage;
-        return message?.info.type === 'internal' && message.info.createdLt < earliest ? message.info.createdLt : earliest;
-      }, checked(origin).tx.lt);
-      const wallet = await history(request.owner, row => checked(row).tx.lt < firstDispatch);
-      const retainSender = (row: PhysicalBoundary, candidates: PhysicalBoundary[], account: string, code: string) => {
-        const received = checked(row), incoming = received.incoming;
-        const dispatch = incoming && candidates.find(candidate => {
-          const sender = checked(candidate);
-          return sender.succeeded && sender.tx.lt < received.tx.lt && sender.outgoing.values().some(cell => sameMessage(cell, incoming));
-        });
-        if (dispatch) authorities.set(rowId(dispatch), dispatch);
-        else gaps.push({ code, account, lt: String(received.tx.lt) });
+      // Each approval and each poke is anchored at its sender: the sender's last transaction before the
+      // message, read below the sender's proven state in the receiving block.
+      const retainSender = async (row: PhysicalBoundary, account: string, code: string) => {
+        const dispatch = await lookup(() => reader.sender(account, row), code, account, String(checked(row).tx.lt));
+        if (dispatch && checked(dispatch).succeeded) authorities.set(rowId(dispatch), dispatch);
+        else if (dispatch) gaps.push({ code, account, lt: String(checked(row).tx.lt) });
       };
-      for (const row of approved) retainSender(row, wallet, request.owner, 'original_wallet_approval_unobserved');
+      for (const row of approved) await retainSender(row, request.owner, 'original_wallet_approval_unobserved');
       for (const row of childHistory) {
         const message = checked(row).tx.inMessage;
         if (message?.info.type !== 'internal' || message.info.bounced || message.info.src.toRawString() !== request.factory
           || message.body.bits.length < 32 || message.body.beginParse().preloadUint(32) !== 0x4f504f4b) continue;
-        retainSender(row, factoryHistory, request.factory, 'original_order_poke_unobserved');
+        await retainSender(row, request.factory, 'original_order_poke_unobserved');
       }
     }
     const allowed = new Set([request.owner, request.factory, request.order, request.pool, request.inputRoot,
@@ -306,7 +319,6 @@ export async function collectSpotOperationEvidence(manifest: RuntimeReleaseManif
       } catch { /* An unrelated or malformed input grants no graph identity. */ }
     }
     if (allowed.size > limits.accounts) throw unavailable();
-    const firstLt = pending.reduce((minimum, row) => checked(row).tx.lt < minimum ? checked(row).tx.lt : minimum, checked(origin).tx.lt);
     const unfundedAbsentRefund = (row: PhysicalBoundary, messageCell: Cell) => {
       try {
         const message = loadMessage(messageCell.beginParse());
@@ -350,11 +362,15 @@ export async function collectSpotOperationEvidence(manifest: RuntimeReleaseManif
           if (!unfundedAbsentRefund(row, cell)) gaps.push({ code: 'related_account_absent', account: address });
           continue;
         }
-        const candidates = await history(address, candidate => checked(candidate).tx.prevTransactionLt < firstLt);
-        const matches = candidates.filter(candidate => checked(candidate).tx.lt > checked(row).tx.lt
-          && checked(candidate).incoming && sameMessage(cell, checked(candidate).incoming!));
-        if (matches.length === 1) pending.push(matches[0]);
-        else gaps.push({ code: matches.length ? 'ambiguous_related_transaction' : 'related_transaction_unobserved', account: address, lt: message.info.createdLt.toString() });
+        // The order's own accounts are already complete; every other account is read at the blocks after the message.
+        const own = histories.get(address);
+        if (own) {
+          const matches = own.filter(candidate => checked(candidate).tx.lt > checked(row).tx.lt && checked(candidate).incoming && sameMessage(cell, checked(candidate).incoming!));
+          if (matches.length === 1) pending.push(matches[0]);
+          else gaps.push({ code: matches.length ? 'ambiguous_related_transaction' : 'related_transaction_unobserved', account: address, lt: message.info.createdLt.toString() });
+          continue;
+        }
+        const next = await consumer(address, cell, row); if (next) pending.push(next);
       }
     }
     for (const [id, authority] of authorities) {
