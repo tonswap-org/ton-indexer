@@ -96,17 +96,14 @@ unsupported. Historical redemption proof and owner continuation must retain the
 original inviter. Qualified mint/redemption settlement exposes that original
 `referrer` (nullable); it never infers a sponsor from current registry state.
 
-Validation: `npx tsx src/scripts/ledger-t3-test.ts`,
-`npx tsx src/scripts/ledger-t3-discovery-test.ts`, `npx tsc --noEmit` and
-`npx tsx src/scripts/openapi-test.ts`. Captured discovery bytes are immutable;
-the old Hub layout is explicitly rejected and a separately labeled synthetic
-current-layout state exercises discovery.
+Run `npx tsx src/scripts/ledger-current-t3-test.ts`,
+`npm run test:current-t3-evidence`, `npx tsc --noEmit` and
+`npx tsx src/scripts/openapi-test.ts`. Captured discovery bytes are immutable.
 
 The Hub referral-state decoder also requires the inline completed-user-mint
 dictionary and validates every archived key, finalized journal, and receipt
-identity. The current fixture producer is
-`T3_WEB_FIXTURES_DIR=../tonswap_web/tests/fixtures npx tsx src/scripts/ledger-t3-test.ts`;
-it writes only the mint/redemption fixtures and preserves frozen old receipts.
+identity. `npm run recapture -- <contracts> <web>` records the current T3
+producer outputs and their source bindings.
 
 ### Native message bodies and fees (2026-09-18)
 

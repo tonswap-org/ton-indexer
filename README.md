@@ -188,11 +188,9 @@ remain explicitly incomplete. This does not qualify unbounded recovery or
 public deployment readiness.
 
 Run `npm run test:current-release` for manifest, wallet, header and API checks and
-`npm run test:current-orders` for durable publication and endpoint checks. Run
-`npx tsx src/scripts/current-order-chain-test.ts /absolute/path/to/retained/orders`
-and `npx tsx src/scripts/current-order-discovery-test.ts /absolute/path/to/retained/orders`
-against the retained producer evidence; their synthetic masterchain labels do not
-qualify a live chain. Transport proof tests separately verify exact authenticated
+`npm run test:current-orders` for durable publication, endpoint checks and
+open-order replay against retained native histories under synthetic masterchain
+labels. Transport proof tests separately verify exact authenticated
 config and account bindings. Run `npm run test:current-t3-evidence` for strict
 request and API cases, and `npm run test:current-t3-evidence:capture --
 /absolute/path/to/retained/t3Recovery` for original native mint/redemption
@@ -964,10 +962,9 @@ it, and actual new gross fills alone add new entitlement. Withdrawals retain ent
 principal N even when a favorable price lowers the current margin requirement.
 The API exposes mandatory `remainingEntitlementRaw`; omitted or old three-coin
 states are unsupported. These bounds do not claim every LP position is lossless.
-Run `npx tsx src/scripts/perps-entitlement-test.ts` for strict ABI and integer
-boundaries, `npx tsx src/scripts/ledger-perps-test.ts` for synthetic lifecycle
-conservation, and `npm run test:ledger` with genuinely recaptured current native
-fixtures before release. Synthetic states never certify physical token settlement.
+Run `npm run test:ledger:perps` for the current integer economics, native
+ledger and lifecycle tests. Run `npm run test:ledger` against the retained
+source-bound corpus before release.
 
 The durable graph crawls the canonical engine and the owner's and engine's T3 wallets,
 including keeper transactions that name an owner without touching the owner's wallet.
@@ -1384,12 +1381,8 @@ references. The state decoder exposes `pendingRiskPolicies` separately from
 registered market leases. Only absent slots 2-4 may hold the native unissued,
 blocked commitment: no epoch, expiry or gross credit has been granted. Dictionary
 completeness, every commitment field and registered-market exclusion are checked.
-`npx tsx src/scripts/perps-oracle-state-test.ts` covers current-source state with
-future bindings and rejects malformed, pruned, tampered and trailing layouts;
-it also retains the original testnet state that exposed the pending-policy
-failure. That live observation tests schema decoding, not historical transaction
-or replay qualification. Run `npm run test:ledger` and `npm run build` after
-changing this decoder.
+Run `npm run test:contract-layouts`, `npm run test:ledger` and `npm run build`
+after changing this decoder.
 
 The current oracle journal distinguishes an ordinary CLOSE's empty context, a
 MODIFY's complete prior position, and a managed CLOSE or funding claim's exact

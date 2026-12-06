@@ -296,7 +296,7 @@ zero-fee and reserve their explicit 0.3 TON processing allowance before funding
 output/refund journals. Verify the original routed request, independent pool
 completion, separate fee allocation and final trader cash; no acknowledgement
 alone proves wallet delivery.
-Run `src/scripts/ledger-dlmm-swap-test.ts` for the frozen current-source cases.
+Run `npm run test:ledger:market` for the frozen current-source cases.
 
 The current oracle journal stores count:uint16, nextWireQueryId:uint64, an eligibility dictionary keyed by uint128 (eligibleAt<<64|wireQueryId), and owner receipts. Protected paid outcome1 records have no index entry. Terminal records have eligibleAt0; unpaid pending records have requestedAt+300. Reject count, unique nonce or index/receipt mismatches and obsolete ring layouts; no scan fallback.
 
@@ -309,7 +309,7 @@ final beneficiary wallet settlement remain independent facts. The protocol fee
 is not a second owner payment; intermediate router wallets are not the user's
 received output. Preserve explicit incomplete owner swaps and market candidates
 when any binding, historical state, callback or physical leg is unavailable. Run
-`src/scripts/ledger-dlmm-routed-swap-test.ts` and the full market suite.
+`npm run test:current-spot-route:capture` and `npm run test:ledger:market`.
 
 Current Router historical storage includes the mandatory fourth TWAP extras reference:
 a creation journal with exact receipt and immutable automation-owner dictionaries.
