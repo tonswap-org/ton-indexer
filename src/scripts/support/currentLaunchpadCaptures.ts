@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { readCurrentCaptureManifest, assertCurrentCaptureTargets, currentCaptureSha256 as sha } from '../current-capture-build';
+import { assertNoFailedOrSkippedTests } from './vitestLog';
 
 /** Preserve original financial bytes and decode one native world at a time. */
 export function* currentLaunchpadCaptures(): Generator<{ file: string; capture: any; requests: any[]; refund: boolean }> {
@@ -27,7 +28,7 @@ export function* currentLaunchpadCaptures(): Generator<{ file: string; capture: 
   assert.equal(index.files.length, 44); assert.equal(receipt.outputs.length, 44);
   assert.match(log.toString(), /^ Test Files\s+2 passed \(2\)$/m);
   assert.match(log.toString(), /^\s+Tests\s+10 passed \(10\)$/m);
-  assert.doesNotMatch(log.toString(), /\b(?:failed|skipped)\b/i);
+  assertNoFailedOrSkippedTests(log.toString());
   const read = (entry: any) => {
     const zipped = readFileSync(join(root, entry.file)); assert.equal(sha(zipped), entry.sha256);
     const original = gunzipSync(zipped); assert.equal(original.length, entry.originalBytes); assert.equal(sha(original), entry.originalSha256);

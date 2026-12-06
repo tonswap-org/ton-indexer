@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { readCurrentCaptureManifest, assertCurrentCaptureTargets, currentCaptureSha256 as sha } from '../current-capture-build';
+import { assertNoFailedOrSkippedTests } from './vitestLog';
 
 /** The retained source archive is data only. Its original worker is never executed.
  * Materialization is limited to a fresh disposable directory for the maintained
@@ -56,7 +57,7 @@ export function currentOrderRecoveryCaptures(): any[] {
   assert.equal(receipt.sourceLockSha256, sha(lockBytes)); assert.equal(receipt.logSha256, sha(log));
   assert.match(log.toString(), /^ Test Files\s+1 passed \(1\)$/m);
   assert.match(log.toString(), /^\s+Tests\s+2 passed \(2\)$/m);
-  assert.doesNotMatch(log.toString(), /\b(?:failed|skipped)\b/i);
+  assertNoFailedOrSkippedTests(log.toString());
   assert.equal(receipt.outputs.length, 12); assert.equal(Object.keys(inventory.captures).length, 12);
 
   const temporary = realpathSync(mkdtempSync(join(tmpdir(), 'tonswap-order-original-source-')));

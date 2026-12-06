@@ -8,6 +8,7 @@ import { Address } from '@ton/core';
 import { decodeCurrentOptionsOperations } from '../ledger/currentOptions';
 import { verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { readCurrentCaptureManifest, assertCurrentCaptureTargets, currentCaptureSha256 as sha } from './current-capture-build';
+import { assertNoFailedOrSkippedTests } from './support/vitestLog';
 async function main() {
     const root = join(__dirname, 'fixtures/current-options-native'), build = join(__dirname, 'fixtures/current-capture-build');
     const indexBytes = readFileSync(join(root, 'index.json')), index = JSON.parse(indexBytes.toString());
@@ -28,7 +29,7 @@ async function main() {
     assert.equal(receipt.manifestSha256, snapshot.sha256);
     assert.match(log.toString(), /^ Test Files\s+2 passed \(2\)$/m);
     assert.match(log.toString(), /^\s+Tests\s+10 passed \(10\)$/m);
-    assert.doesNotMatch(log.toString(), /\b(?:failed|skipped)\b/i);
+    assertNoFailedOrSkippedTests(log.toString());
     const roles = { factoryHash: 'OptionFactory', vaultHash: 'OptionVault', managerHash: 'OptionSeriesManager', shoutHash: 'ShoutOption', outperfHash: 'OutperformanceOption', t3MasterHash: 'T3Hub', t3WalletHash: 'T3Wallet' };
     let checks = 0;
     const cases = new Map<string, any>();
