@@ -15,7 +15,7 @@ describe('source-qualified current native DEX getters', () => {
       };
       const dex=new DexPrices(config({dexRelease:fixture.release,indexerUrls:{testnet:fixture.release.indexerUrl}}),fetcher,()=>new Date(fixture.now));
       const result=await dex.prices('testnet',[fixture.assetId]);
-      expect(result.quotes[0],fixture.file).toMatchObject({status:'available',price:'1',evidence:{method:'pool_twap_median_v1',oracle:{medianPriceE9:'1000000000'}}});
+      expect(result.quotes[0], JSON.stringify({ file: fixture.file, issues: result.quotes[0]?.issues })).toMatchObject({status:'available',price:'1',evidence:{method:'pool_twap_median_v1',oracle:{medianPriceE9:'1000000000'}}});
       expect(result.quotes[0]!.evidence.oracle).toMatchObject({evidenceBoc:fixture.response.results[4]!.stack[0][1].bytes});
       count++;
     }

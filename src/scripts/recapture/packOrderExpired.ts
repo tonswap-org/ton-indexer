@@ -25,6 +25,7 @@ export function packOrderExpired(run: string, fixture: string, producerCommit: s
   writeFileSync(join(fixture, 'provenance.json'), json({ schema: 'tonswap-order-expired-recovery-fixture-provenance-v1', producerCommit, originalsSha256,
     runnerReceiptSha256: sha256(r.receiptBytes), sourceLockSha256: r.receipt.sourceLockSha256,
     scope: 'Original native sandbox transactions, states and getter answers; synthetic localnet manifest and consensus labels. Both reachable initialization races, sides, default/x6 gas. Full original funding refund with zero execution and no second funding. The producer run (receipt, source lock, log) is retained by the re-capture run directory; no public-network claim.' }));
-  repin('current-order-expired-evidence-test.ts', /digest\('hex'\), '[0-9a-f]{64}'\);/, `digest('hex'), '${originalsSha256}');`);
+  for (const test of ['current-order-expired-evidence-test.ts', 'current-order-list-test.ts'])
+    repin(test, /digest\('hex'\), '[0-9a-f]{64}'\);/, `digest('hex'), '${originalsSha256}');`);
   return { originalsSha256, cases: rows.length };
 }

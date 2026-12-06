@@ -20,7 +20,7 @@ import { createAccountReplayIndex, shareAccountReplays } from '../runtime/accoun
 import { syntheticBlockChain } from './support/syntheticBlockChain';
 
 const bytes = readFileSync(join(__dirname, 'fixtures/current-order-expired-native/originals.json.gz'));
-assert.equal(createHash('sha256').update(bytes).digest('hex'), '6344ba030eb6d1c9cebf409f788b7268bf539a5beb7cc2d0d8ffe767a6625d3d');
+assert.equal(createHash('sha256').update(bytes).digest('hex'), '5a714fa8f17c08c8ad08c59ab377f99a1f7ebd22e4c7bd0d54d76f219cc7b611');
 const pooled = JSON.parse(gunzipSync(bytes).toString());
 function expand(v: any): any {
   if (Array.isArray(v)) return v.map(expand);
@@ -110,10 +110,11 @@ async function main() {
       collections++;
       if (process.env.ORDER_LIST_TRACE) console.log(`case ${checked} cut ${k} reads ${currentReads} archive ${chain.stats.archiveReads} orders ${snapshot.orders.length} gaps ${snapshot.coverage.gaps.length}`);
       const factoryRows = prefix.filter(row => row.account === p.factory), expected = children(prefix, p.factory, release.orderCodeHash);
-      const created = new Set(factoryRows.flatMap(row => [...verifyOrderTransaction(row).outgoing.values()].flatMap(cell => {
-        const m = loadMessage(cell.beginParse());
-        return m.info.type === 'internal' && m.body.bits.length >= 32 && m.body.beginParse().preloadUint(32) === 0x4f494e49 ? [m.info.dest.toRawString()] : [];
-      })));
+      const created = (history: OrderTransactionEvidence[]) => new Set(history.flatMap(row =>
+        [...verifyOrderTransaction(row).outgoing.values()].flatMap(cell => {
+          const m = loadMessage(cell.beginParse());
+          return m.info.type === 'internal' && m.body.bits.length >= 32 && m.body.beginParse().preloadUint(32) === 0x4f494e49 ? [m.info.dest.toRawString()] : [];
+        })));
       assert.deepEqual(snapshot.coverage.gaps, [], `case ${checked} cut ${k}: complete`); assert.equal(snapshot.coverage.complete, true);
       assert.equal(snapshot.coverage.fromLt, verifyOrderTransaction(rows[factoryIndex]).tx.lt.toString(), 'coverage starts at the factory\'s first transaction');
       assert.deepEqual(snapshot.orders.map(o => o.address), sorted(expected.open.keys()), `case ${checked} cut ${k}: the list holds exactly the open children`);
@@ -126,8 +127,9 @@ async function main() {
       // The kept replay walks back only to its last factory row: the new factory rows are the only archive reads,
       // besides the lookup of where a pending creation's initialization went (the factory row and the child's row).
       assert(chain.stats.archiveReads <= factoryRows.length - factorySeen + 2, `case ${checked} cut ${k}: ${chain.stats.archiveReads} archive reads for ${factoryRows.length - factorySeen} new factory rows`);
-      // The factory, and only children not yet seen ended.
-      assert(currentReads <= 1 + [...created].filter(a => !endedSeen.has(a)).length, `case ${checked} cut ${k}: ${currentReads} current reads`);
+      // A new initialization can recreate a child at an address whose earlier order ended.
+      const newChildren = created(factoryRows.slice(factorySeen));
+      assert(currentReads <= 1 + [...created(factoryRows)].filter(a => !endedSeen.has(a) || newChildren.has(a)).length, `case ${checked} cut ${k}: ${currentReads} current reads`);
       factorySeen = factoryRows.length; endedSeen = expected.ended;
     }
     assert(sawOpen, 'the case\'s own order is listed while open');

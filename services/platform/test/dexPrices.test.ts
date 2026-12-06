@@ -25,11 +25,11 @@ describe('release-bound DEX configuration', () => {
   });
   it('loads the complete native schema through startup configuration with synthetic testnet services', () => {
     // Exact producer bytes remain localnet sandbox evidence, not a deployed r4 claim.
-    expect(createHash('sha256').update(nativeLocalnetManifestText).digest('hex')).toBe('d6d327121711c74450cf70bcafddbb5769503f2707adcd4ccc6904ddcd141fea');
+    expect(createHash('sha256').update(nativeLocalnetManifestText).digest('hex')).toBe('37db9df82a35678319f1fb83f92184b6ea3236af4529341ae6a7ecc94520846f');
     const original = JSON.parse(nativeLocalnetManifestText);
     expect(signDexManifest(original).manifestHash).toBe(original.manifestHash);
     const manifest = currentNativeDexManifest();
-    for (const field of ['contracts', 'templates', 'tokens', 'vendor', 'campaign', 'supplyBase', 'orderKeeper', 'spotMarkets', 'perpsMarkets', 'options']) {
+    for (const field of ['contracts', 'templates', 'tokens', 'vendor', 'campaign', 'supplyBase', 'execution', 'spotMarkets', 'perpsMarkets', 'options']) {
       expect(manifest[field]).toEqual(original[field]);
     }
     const directory = mkdtempSync(join(tmpdir(), 'tonswap-current-manifest-test-')); directories.push(directory);
@@ -69,22 +69,33 @@ describe('release-bound DEX configuration', () => {
     ['campaign id overflow', (m: any) => { m.campaign.id = (1n << 256n).toString(); }],
     ['missing supplyBase', (m: any) => { delete m.supplyBase; }],
     ['excess supplyBase', (m: any) => { m.supplyBase = (BigInt(m.campaign.total) + 1n).toString(); }],
-    ['missing keeper', (m: any) => { delete m.orderKeeper; }],
-    ['null keeper', (m: any) => { m.orderKeeper = null; }],
-    ['obsolete keeper tuning', (m: any) => { m.orderKeeper.maxSteps = 1; }],
-    ['keeper aliases a contract', (m: any) => { m.orderKeeper.address = m.contracts.T3Hub.address; }],
-    ['keeper aliases a pool', (m: any) => { m.orderKeeper.address = m.spotMarkets[0].pool; }],
+    ['missing execution', (m: any) => { delete m.execution; }],
+    ['invalid execution', (m: any) => { m.execution = 'keeper'; }],
+    ['obsolete keeper', (m: any) => { m.orderKeeper = { address: POOL }; }],
     ['missing wallet profile', (m: any) => { delete m.spotMarkets[0].walletBudgetX; }],
     ['incorrect market precision', (m: any) => { m.spotMarkets[0].xDecimals = 18; }],
     ['inconsistent sender budget', (m: any) => { m.spotMarkets[0].walletBudgetX.senderGas = m.spotMarkets[0].walletGasX + 1; }],
     ['unbounded wallet rent', (m: any) => { m.spotMarkets[0].walletBudgetX.rentSeconds = 2 ** 32; }],
     ['excess wallet attachment', (m: any) => { m.spotMarkets[0].walletGramX = '500000001'; }],
-    ['unbound perps pool', (m: any) => { m.perpsMarkets[0].pool = m.orderKeeper.address; }],
+    ['unbound perps pool', (m: any) => { m.perpsMarkets[0].pool = m.contracts.T3Hub.address; }],
     ['invalid option comparison', (m: any) => { m.options[0].kind = 'outperformance'; m.options[0].comparisonSymbol = m.options[0].symbol; }],
     ['partial listed option', (m: any) => { m.options[0].seriesId = '1'; delete m.options[0].option; }],
     ['obsolete indexer mount', (m: any) => { m.services.indexer += '-r2'; }],
   ])('rejects current-schema %s even with a recomputed hash', (_label, change) => {
     const manifest = currentNativeDexManifest(); change(manifest);
+    expect(() => parseDexReleaseManifest(signDexManifest(manifest))).toThrow();
+  });
+  it.each([
+    ['missing keeper', (m: any) => { delete m.orderKeeper; }],
+    ['null keeper', (m: any) => { m.orderKeeper = null; }],
+    ['obsolete keeper tuning', (m: any) => { m.orderKeeper.maxSteps = 1; }],
+    ['keeper aliases a contract', (m: any) => { m.orderKeeper.address = m.contracts.T3Hub.address; }],
+    ['keeper aliases a pool', (m: any) => { m.orderKeeper.address = m.spotMarkets[0].pool; }],
+  ])('rejects v1 manifests with %s', (_label, change) => {
+    const { execution: _execution, ...base } = currentNativeDexManifest();
+    const manifest = { ...base, schema: 'tonswap-release-v1', orderKeeper: { address: POOL } };
+    expect(() => parseDexReleaseManifest(signDexManifest(manifest))).not.toThrow();
+    change(manifest);
     expect(() => parseDexReleaseManifest(signDexManifest(manifest))).toThrow();
   });
   it('rejects a manifest whose contents changed after its hash was computed', () => {

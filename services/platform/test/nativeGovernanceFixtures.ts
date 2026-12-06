@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import type { TupleItem } from '@ton/core';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
@@ -21,8 +22,11 @@ export function nativeGovernanceFixture(worldIndex = 0) {
     row.after.codeBoc && Cell.fromBase64(row.after.codeBoc).hash().toString('hex') === original.codeHash) }));
   const sample = worlds[worldIndex]!.rows.find((row: any) => readGovernanceStorage(Cell.fromBase64(row.after.dataBoc)).props.proposals.size > 0)!;
   const base = currentNativeDexManifest();
+  const relay = readGovernanceStorage(Cell.fromBase64(sample.after.dataBoc)).activityRelay;
+  assert(relay, 'The captured Governance is bound to its transaction-driven release relay');
   const manifest = signDexManifest({ ...base, contracts: { ...base.contracts,
-    Governance: { address: sample.account, codeHash: original.codeHash } } }) as unknown as RuntimeReleaseManifest;
+    Governance: { address: sample.account, codeHash: original.codeHash },
+    FeeRouter: { ...base.contracts.FeeRouter, address: relay.toRawString() } } }) as unknown as RuntimeReleaseManifest;
   const release = parseDexReleaseManifest(manifest);
   const cfg = config({ dexRelease: release, indexerUrls: { testnet: release.indexerUrl } });
   let selected = sample, head = fixtureHead(100, sample.utime);

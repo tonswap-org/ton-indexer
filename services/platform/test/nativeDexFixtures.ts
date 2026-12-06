@@ -27,12 +27,15 @@ export function* nativeDexFixtures() {
     };
     const pool = snapshot.calls[1].address, t3Root = peer(4), t3 = account(t3Root), x = account(xMaster);
     const manifest = currentNativeDexManifest();
-    for (const [role,address] of [['T3Hub',t3Root],['USDT',xMaster],['DlmmPoolFactory',peer(1)],['FeeRouter',peer(2)],['Treasury',peer(3)]]) manifest.contracts[role!].address=address;
+    // The captured sandbox pool has no Treasury seed lock. Its synthetic release
+    // uses the ordinary KUSD market profile, whose flags match the original getter.
+    const symbol = 'KUSD';
+    for (const [role,address] of [['T3Hub',t3Root],[symbol,xMaster],['DlmmPoolFactory',peer(1)],['FeeRouter',peer(2)],['Treasury',peer(3)]]) manifest.contracts[role!].address=address;
     manifest.contracts.T3Hub.codeHash=t3.code_hash;
-    manifest.contracts.USDT.codeHash=x.code_hash;
+    manifest.contracts[symbol].codeHash=x.code_hash;
     manifest.tokens=[{symbol:'T3',root:t3Root,decimals:9,masterCodeHash:manifest.contracts.T3Hub.codeHash,walletCodeHash:manifest.templates.T3Wallet},
-      {symbol:'USDT',root:xMaster,decimals:xDecimals,masterCodeHash:manifest.contracts.USDT.codeHash,walletCodeHash:manifest.templates.JettonV21Wallet}];
-    manifest.spotMarkets=[{symbol:'USDT',pool,binSpacing,feePips,xDecimals,walletGasX,walletGramX,walletBudgetX}]; manifest.perpsMarkets=[];manifest.options=[];
+      {symbol,root:xMaster,decimals:xDecimals,masterCodeHash:manifest.contracts[symbol].codeHash,walletCodeHash:manifest.templates.JettonV21Wallet}];
+    manifest.spotMarkets=[{symbol,pool,binSpacing,feePips,xDecimals,walletGasX,walletGramX,walletBudgetX}]; manifest.perpsMarkets=[];manifest.options=[];
     const signed=signDexManifest(manifest), release=parseDexReleaseManifest(signed), original=snapshot.response.results[1], head=snapshot.response.head;
     const response={network:'testnet',release:{releaseId:release.releaseId,manifestHash:release.manifestHash},
       readContext:{source:'lite',queriedAt:head.utime*1000+1000,head:{...head,workchain:-1,shard:'-9223372036854775808',fileHashHex:'2'.repeat(64)}},

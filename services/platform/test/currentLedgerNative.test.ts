@@ -10,7 +10,7 @@ import { ledgerEventSchema, type LedgerEvent } from '../src/ledger.js';
 import { ledgerNotification } from '../src/worker.js';
 import { projectOwnerLedger } from '../../../src/ledger/project';
 import { currentT3MintFixture } from '../../../src/scripts/support/currentT3Fixture';
-import { currentDlmmRecoveryOriginals, currentDlmmFixtureBinding } from '../../../src/scripts/support/currentDlmmFixture';
+import { currentDlmmHistoryOriginals, currentDlmmRecoveryOriginals, currentDlmmFixtureBinding } from '../../../src/scripts/support/currentDlmmFixture';
 import { currentDlmmProjectionFixture } from '../../../src/scripts/support/currentDlmmProjectionFixture';
 import { currentPerpsCaptures } from '../../../src/scripts/support/currentPerpsCaptures';
 import { perpsCaptureBinding } from '../../../src/scripts/ledger-current-perps-test';
@@ -81,6 +81,10 @@ describe('current native ledger platform consumption', () => {
     const sample = currentDlmmRecoveryOriginals()[0], dlmm = sample.capture ?? sample;
     await add('dlmm', currentDlmmProjectionFixture({ binding: currentDlmmFixtureBinding(dlmm), request: dlmm.request,
       transactions: dlmm.completeTransactions }));
+    const withdrawal = currentDlmmHistoryOriginals().find(row => row.file === 'remove-default.json');
+    assert(withdrawal, 'The retained native pool histories include a plain withdrawal');
+    await add('dlmm:withdrawal', currentDlmmProjectionFixture({ binding: currentDlmmFixtureBinding(withdrawal),
+      request: withdrawal.request, transactions: withdrawal.completeTransactions }));
     const perpsWanted = new Set(['open-default.json', 'refund-default.json']);
     for (const { file, capture } of currentPerpsCaptures()) {
       if (!perpsWanted.delete(file)) continue;
