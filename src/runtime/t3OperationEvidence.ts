@@ -9,7 +9,7 @@ import { t3Receipt, t3ReceiptLog } from '../ledger/currentT3Wire';
 import { readCurrentT3Hub } from '../ledger/currentT3State';
 import { canonicalLedgerHash } from '../ledger/normalize';
 import { orderCell, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
-import { boundaryState, boundaryTransaction, canonicalPhysicalMessage, createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
+import { boundaryState, boundaryTransaction, canonicalPhysicalMessage, createPhysicalEvidenceReader, PhysicalLookupGap, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
 import { T3EvidenceError, t3DepositRequests, type readT3OperationRequest } from './t3OperationRequest';
 
 export const T3_EVIDENCE_LIMITS = Object.freeze({ receiptCandidates: 32, relatedTransactions: 256, responseBytes: 8 * 1024 * 1024,
@@ -101,6 +101,15 @@ export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifes
       return message.info.type === 'internal' && message.info.src.toRawString() === deposit.owner && !message.info.bounced
         && message.body.equals(body) && (deposit.kind === 'redeem' || message.info.value.coins.toString() === deposit.valueNano);
     };
+    if (deposit.kind === 'pair' || deposit.kind === 'swap') {
+      // The web names the exact original source hop; it is proven at its own block.
+      try {
+        const origin = await reader.exact(sourceAddress, deposit.dispatch!.lt, deposit.dispatch!.hash);
+        if (isOrigin(origin)) { origins.push(origin); pending.push(origin); continue; }
+      } catch (error) { if (signal?.aborted) throw error; }
+      gaps.push({ code: 'original_request_unobserved', account: sourceAddress }); continue;
+    }
+    // Mint and redeem start from the owner's own wallet, walked back to the original request.
     if (remainingRelatedReads <= 0) { gaps.push({ code: 'related_transaction_limit', account: sourceAddress }); continue; }
     const sourceState = await reader.current(sourceAddress);
     const history = await reader.history(sourceAddress, sourceState, remainingRelatedReads, isOrigin);
@@ -110,26 +119,15 @@ export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifes
     else gaps.push({ code: 'original_request_unobserved', account: sourceAddress });
   }
   if (!origins.length) return finish();
-  const originLt = origins.reduce((lt, row) => { const next = verifyOrderTransaction(row.evidence).tx.lt; return next < lt ? next : lt; }, verifyOrderTransaction(origins[0].evidence).tx.lt);
   if (request.kind === 'pair' || request.kind === 'swap') {
     // New basket operations bind each original source hop to the full original
     // owner message. Query IDs or notification receipts are never that authority.
-    const matches = (owner: PhysicalBoundary, origin: PhysicalBoundary) => {
-      const a = verifyOrderTransaction(owner.evidence), b = verifyOrderTransaction(origin.evidence);
-      return b.tx.lt > a.tx.lt && b.incoming && a.outgoing.values().some(raw => canonicalPhysicalMessage(raw).equals(canonicalPhysicalMessage(b.incoming!)));
-    };
-    if (remainingRelatedReads <= 0) gaps.push({ code: 'related_transaction_limit', account: request.owner });
-    else {
-      const seen: PhysicalBoundary[] = [];
-      const history = await reader.history(request.owner, await reader.current(request.owner), remainingRelatedReads, row => {
-        seen.push(row); return origins.every(origin => seen.some(owner => matches(owner, origin)));
-      });
-      remainingRelatedReads -= history.rows.length; accountHistory.set(request.owner, history.rows); gaps.push(...history.gaps);
-      for (const origin of origins) {
-        const owners = history.rows.filter(owner => matches(owner, origin));
-        if (owners.length === 1) selected.set(identity(owners[0]), owners[0]);
-        else gaps.push({ code: 'original_owner_dispatch_unavailable', account: request.owner });
-      }
+    for (const origin of origins) {
+      try {
+        const owner = await reader.sender(request.owner, origin);
+        if (verifyOrderTransaction(owner.evidence).tx.lt < verifyOrderTransaction(origin.evidence).tx.lt) { selected.set(identity(owner), owner); continue; }
+      } catch (error) { if (signal?.aborted) throw error; }
+      gaps.push({ code: 'original_owner_dispatch_unavailable', account: request.owner });
     }
   }
   for (const candidate of response.receipts) {
@@ -148,20 +146,16 @@ export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifes
       const message = loadMessage(raw.beginParse()); if (message.info.type !== 'internal') continue;
       const account = message.info.dest.toRawString();
       if (message.info.dest.workChain !== 0) { gaps.push({ code: 'related_workchain_unavailable', account }); continue; }
-      let history = accountHistory.get(account);
+      const history = accountHistory.get(account);
       if (!history) {
-        if (accountHistory.size >= limits.relatedAccounts) { gaps.push({ code: 'related_account_limit', account }); continue; }
-        if (remainingRelatedReads <= 0) { gaps.push({ code: 'related_transaction_limit', account }); continue; }
-        accountHistory.set(account, []);
-        try {
-          const current = await reader.current(account), collected = await reader.history(account, current, remainingRelatedReads,
-            row => verifyOrderTransaction(row.evidence).tx.lt < originLt);
-          remainingRelatedReads -= collected.rows.length;
-          history = collected.rows; accountHistory.set(account, history); gaps.push(...collected.gaps);
-          if (!collected.complete) gaps.push({ code: 'related_history_incomplete', account });
-        } catch (error) {
-          if (signal?.aborted) throw error; gaps.push({ code: 'related_account_unavailable', account }); continue;
+        // Shared accounts (reserve wallets, owner wallets) are reached at the block that holds the message.
+        try { pending.push(await reader.consumer(account, raw, boundary)); }
+        catch (error) {
+          if (signal?.aborted) throw error;
+          gaps.push(error instanceof PhysicalLookupGap ? { code: error.code, account, lt: message.info.createdLt.toString() }
+            : { code: 'related_account_unavailable', account });
         }
+        continue;
       }
       const matches = history.filter(row => { const tx = verifyOrderTransaction(row.evidence);
         return tx.tx.lt > verifyOrderTransaction(boundary.evidence).tx.lt && tx.incoming

@@ -4,7 +4,7 @@ import { beginCell, Cell, loadMessage, storeShardAccount, storeStateInit, type S
 import type { AccountStateResponse, ChainHead, ChainSource } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
 import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
-import { canonicalPhysicalMessage, createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
+import { canonicalPhysicalMessage, createPhysicalEvidenceReader, PhysicalLookupGap, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
 
 /** A canonical wallet can be discovered before any transfer deploys it. Only a
  * proven empty account at the requested head may be omitted as an optional seed. */
@@ -148,11 +148,32 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
   // deliberately retains its original all-history response semantics.
   for (const account of new Set([...input.completeAccounts, ...(input.includeAccounts ?? []), ...(input.historyOnlyAccounts??[])]))
     for (const row of await history(account))if(input.completeAccounts.includes(account)||!input.historyOnlyAccounts?.includes(account)||tx(row).tx.lt>=BigInt(input.dispatch.lt))add(row);
-  const targetHistory = await history(input.target), exactMessage = messageHash(sent[0]);
-  const origins = targetHistory.filter(row => tx(row).tx.lt > tx(dispatch).tx.lt && tx(row).incoming
-    && messageHash(tx(row).incoming!) === exactMessage);
-  if (origins.length !== 1) { gaps.push({ code: origins.length ? 'ambiguous_original_request' : 'original_request_unobserved', account: input.target }); return finish(); }
-  const queue = [origins[0]], followed = new Set<string>();
+  const read = new Set([...input.completeAccounts, ...(input.includeAccounts ?? []), ...(input.historyOnlyAccounts ?? [])]);
+  const pinned = (row: PhysicalBoundary) => {
+    const pin = input.pins.get(row.evidence.account);
+    if (pin) for (const shard of [tx(row).before, tx(row).after]) if (shard.account?.storage.state.type === 'active') activeOrderAccount(shard, pin);
+    return row;
+  };
+  /** The transaction of `account` that consumed `raw`, emitted by `row`. Accounts whose history this request
+   * returns anyway are matched inside it; every other account is read at the block that holds the message. */
+  const consumer = async (account: string, raw: Cell, row: PhysicalBoundary, unobserved: string, ambiguous: string, lt?: string): Promise<PhysicalBoundary | null> => {
+    if (read.has(account)) {
+      const wanted = messageHash(raw), matches = (await history(account)).filter(candidate => tx(candidate).tx.lt > tx(row).tx.lt
+        && tx(candidate).incoming && messageHash(tx(candidate).incoming!) === wanted);
+      if (matches.length === 1) return matches[0];
+      gaps.push({ code: matches.length ? ambiguous : unobserved, account, ...(lt ? { lt } : {}) }); return null;
+    }
+    try { return pinned(await reader.consumer(account, raw, row)); }
+    catch (error) {
+      if (signal?.aborted) throw error;
+      gaps.push(error instanceof PhysicalLookupGap ? { code: error.code === 'related_transaction_unobserved' ? unobserved : error.code === 'ambiguous_related_transaction' ? ambiguous : error.code, account, ...(lt ? { lt } : {}) }
+        : { code: 'current_or_historical_account_unavailable', account });
+      return null;
+    }
+  };
+  const origin = await consumer(input.target, sent[0], dispatch, 'original_request_unobserved', 'ambiguous_original_request');
+  if (!origin) return finish();
+  const queue = [origin], followed = new Set<string>();
   while (queue.length) {
     signal?.throwIfAborted(); const row = queue.shift()!, id = key(row); if (followed.has(id)) continue;
     followed.add(id); if (!add(row)) break;
@@ -164,9 +185,8 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
       if (input.activity && isPlatformActivityNotice(input.activity.manifest, message, row.evidence.account, input.activity.sources)) continue;
       const account = message.info.dest.toRawString();
       if (message.info.dest.workChain !== 0) { gaps.push({ code: 'related_workchain_unavailable', account }); continue; }
-      const wanted = messageHash(raw), matches = (await history(account)).filter(candidate => tx(candidate).tx.lt > tx(row).tx.lt
-        && tx(candidate).incoming && messageHash(tx(candidate).incoming!) === wanted);
-      if (matches.length === 1) queue.push(matches[0]); else gaps.push({ code: matches.length ? 'ambiguous_related_transaction' : 'related_transaction_unobserved', account, lt: message.info.createdLt.toString() });
+      const found = await consumer(account, raw, row, 'related_transaction_unobserved', 'ambiguous_related_transaction', message.info.createdLt.toString());
+      if (found) queue.push(found);
     }
   }
   return finish();
