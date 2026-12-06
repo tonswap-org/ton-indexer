@@ -21,7 +21,6 @@ export type LedgerAsset = {
   pool?: string;
   binId?: number;
   factory?: string;
-  series?: string;
   seriesId?: string;
   positionId?: string;
 };
@@ -53,8 +52,6 @@ export type LedgerMovement = {
   purpose?:
     | "option_premium"
     | "option_collateral"
-    | "protocol_fee"
-    | "option_excess"
     | "option_payout"
     | "option_refund"
     | "option_right_retired"
@@ -74,23 +71,6 @@ export type LedgerMovement = {
   source?: string;
   destination?: string;
   evidence: {
-    optionPosition?: {
-      factory: string;
-      factoryCodeHash: string;
-      seriesId: string;
-      positionId: string;
-      owner: string;
-      sourceWallet: string;
-      notionalRaw: string;
-      premiumRaw: string;
-      collateralRaw: string;
-      seriesWireId: string;
-      custodyWireId: string;
-      protocolFeeRaw: string;
-      excessRaw: string;
-      beforeBuyStateRaw: string;
-      buyStateRaw: string;
-    };
     getter?: {
       account: string;
       method: "redemption_identity" | "vault_payout_identity" | "refund_queue_item" | "vault_payout_state";
@@ -120,10 +100,7 @@ export type LedgerMovement = {
       | "jetton_internal_transfer"
       | "jetton_transfer"
       | "lp_position_delta"
-      | "option_activation"
       | "option_position_delta"
-      | "option_payout"
-      | "option_refund"
       | "t3_mint"
       | "t3_burn"
       | "t3_payout"
@@ -146,9 +123,6 @@ export type LedgerEvent = {
   kind:
     | TxKind
     | "option_operation"
-    | "option_buy"
-    | "option_exercise"
-    | "option_refund"
     | "t3_mint"
     | "t3_redeem"
     | "perps_operation"
@@ -169,9 +143,6 @@ export type LedgerEvent = {
       | "lp_withdraw"
       | "transfer"
       | "option_operation"
-      | "option_buy"
-      | "option_exercise"
-      | "option_refund"
       | "t3_mint"
       | "t3_redeem"
       | "perps_operation"
@@ -181,7 +152,6 @@ export type LedgerEvent = {
     currentDlmm?: import("./currentDlmmEconomics").CurrentDlmmEconomics;
     currentLaunchpad?: import("./currentLaunchpad").CurrentLaunchpadEconomics;
     currentOptions?: import("./currentOptions").CurrentOptionsEconomics;
-    optionLifecycle?: import("./optionLifecycle").OptionLifecycleMetadata;
     t3?: {
       hub: string;
       root: string;
@@ -208,16 +178,8 @@ export type LedgerEvent = {
     };
     pool?: string;
     factory?: string;
-    series?: string;
     seriesId?: string;
     positionId?: string;
-    wireId?: string;
-    positionHash?: string;
-    notionalRaw?: string;
-    referrer?: string | null;
-    premiumRaw?: string;
-    collateralRaw?: string;
-    protocolFeeRaw?: string;
     queryId?: string;
     evidence: LedgerEvidenceRef[];
   };

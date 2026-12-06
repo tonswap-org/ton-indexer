@@ -5,7 +5,6 @@ import { currentDlmmMarketBindingsFromManifest, type CurrentDlmmMarketBinding } 
 import { currentLaunchpadBindingFromManifest, type CurrentLaunchpadBinding } from '../ledger/currentLaunchpadProof';
 import type { Network } from './index';
 import type { RuntimeReleaseManifest, JettonWalletBudget } from './runtimeManifest';
-import type { LedgerOptionsCodeHashes } from '../ledger/bindings';
 
 export type CurrentSpotMarketBinding = {
   network: Network; pool: string; poolCodeHash: string; symbol: string; binSpacing: number; feePips: number;
@@ -25,7 +24,6 @@ export type RuntimeManifestBindings = {
   walletTemplateCodeHash: string | null;
   optionFactory?: string;
   optionVault?: string;
-  optionCodeHashes?: LedgerOptionsCodeHashes;
   t3Hub?: string;
   perpsEngine?: string;
   perpsEngineCodeHash?: string;

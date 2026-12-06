@@ -48,7 +48,7 @@ export function createLedgerRuntime(deps: RuntimeDeps, options: {
         tokens: bindings.jettonRoots,
         jettonRoots: bindings.jettonRoots.map(root => root.master),
         optionFactory: registry.OptionFactory, optionVault: registry.OptionVault,
-        optionCodeHashes: bindings.optionCodeHashes, currentOptionsBinding: bindings.currentOptionsBinding,
+        currentOptionsBinding: bindings.currentOptionsBinding,
         t3Hub: bindings.t3Hub, t3Root: bindings.t3Hub, t3RedemptionBinding,
         perpsEngine: registry.PerpsEngine, perpsEngineCodeHash: bindings.perpsEngineCodeHash,
         currentPerpsBinding: bindings.currentPerpsBinding,

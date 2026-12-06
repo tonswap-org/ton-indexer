@@ -5,26 +5,8 @@ import { projectCurrentPerps, type CurrentPerpsLedgerOperation } from './current
 import { CURRENT_OPTIONS_USER_OPS } from './currentOptions';
 import { projectCurrentOptions, type CurrentOptionLedgerOperation } from './currentOptionsProjection';
 import { PERPS_OP } from "./currentPerpsState";
-import {
-  decodeOptionExercises,
-  type OptionLifecycleOperation,
-} from "./optionLifecycle";
-import { decodeOptionRefunds } from "./optionRefunds";
-import { decodeOptionAborts } from "./optionAborts";
-import { OPTION_OWNER_ABORT } from "./optionAbortWire";
-import {
-  OPTION_EXERCISE,
-  OPTION_CLAIM_RECEIPT,
-  OPTION_CLAIM_RETRY,
-  OPTION_NATIVE_REFUND,
-} from "./optionLifecycleWire";
 import { decodeT3, type LedgerT3Hub, type T3LedgerOperation } from "./t3";
 import { CURRENT_T3_OPS, T3_MINT, T3_PAIR, T3_SWAP, T3_HUB_PAYOUT, T3_WALLET_DELIVERY, t3Attempt } from "./currentT3Wire";
-import {
-  decodeOptionPurchases,
-  type LedgerOptionFactory,
-  type OptionLedgerOperation,
-} from "./options";
 import { createHash } from "node:crypto";
 import type { RawMessage, RawTransaction } from "../data/dataSource";
 import type { Network } from "../models";
@@ -89,7 +71,6 @@ export type ProjectionInput = {
    * fixtures still pass `pools: new Map()`; remove once they are re-recorded. */
   pools?: ReadonlyMap<string, unknown>;
   opcodes: OpcodeSets;
-  optionFactories?: Map<string, LedgerOptionFactory>;
   /** Configured controllers remain known protocol scope even when qualification fails. */
   optionControllers?: string[];
   stateAt: (
@@ -383,8 +364,6 @@ export async function projectOwnerLedger(
     | CurrentDlmmLedgerOperation
     | CurrentLaunchpadLedgerOperation
     | CurrentOptionLedgerOperation
-    | OptionLedgerOperation
-    | OptionLifecycleOperation
     | T3LedgerOperation
     | CurrentPerpsLedgerOperation
   )[] = [];
@@ -394,49 +373,6 @@ export async function projectOwnerLedger(
     touched.add(a.id);
     touched.add(b.id);
   };
-  const optionResults = await decodeOptionPurchases(
-    input,
-    nodes,
-    flows,
-    receiptFor,
-    attach,
-  );
-  operations.push(...optionResults.operations);
-  for (const id of optionResults.usedFlows) usedFlows.add(id);
-  const optionLifecycle = await decodeOptionExercises(
-    input,
-    nodes,
-    flows,
-    receiptFor,
-    attach,
-  );
-  operations.push(...optionLifecycle.operations);
-  for (const id of optionLifecycle.usedFlows) usedFlows.add(id);
-  const optionRefunds = await decodeOptionRefunds(
-    input,
-    nodes,
-    flows,
-    receiptFor,
-    attach,
-  );
-  operations.push(...optionRefunds.operations);
-  for (const id of optionRefunds.usedFlows) usedFlows.add(id);
-  const optionAborts = await decodeOptionAborts(
-    input,
-    nodes,
-    flows,
-    receiptFor,
-    merge,
-  );
-  for (let i = operations.length - 1; i >= 0; i--)
-    if (
-      operations[i].kind === "option_buy" &&
-      !operations[i].confirmed &&
-      optionAborts.supersededPurchaseAnchors.includes(operations[i].anchor.id)
-    )
-      operations.splice(i, 1);
-  operations.push(...optionAborts.operations);
-  for (const id of optionAborts.usedFlows) usedFlows.add(id);
   const t3Results = await decodeT3(input, nodes, flows, receiptFor, attach);
   operations.push(...t3Results.operations);
   for (const id of t3Results.usedFlows) usedFlows.add(id);
@@ -537,19 +473,7 @@ export async function projectOwnerLedger(
           (groupOps.some(
             (op) => op.settlement?.protocol === "t3",
           ) &&
-            CURRENT_T3_OPS.has(businessOpcode(msg)!)) ||
-          (groupOps.some((op) =>
-            ["option_buy", "option_exercise", "option_refund"].includes(
-              op.kind,
-            ),
-          ) &&
-            [
-              OPTION_EXERCISE,
-              OPTION_OWNER_ABORT,
-              OPTION_CLAIM_RECEIPT,
-              OPTION_CLAIM_RETRY,
-              OPTION_NATIVE_REFUND,
-            ].includes(opcode(msg)!)),
+            CURRENT_T3_OPS.has(businessOpcode(msg)!)),
       ),
     );
     const issues = new Set(
@@ -592,18 +516,11 @@ export async function projectOwnerLedger(
         ),
     );
     if (unresolvedT3) issues.add("t3_identity_or_settlement_unverified");
-    const optionControllers = new Set([
-      ...(input.optionControllers ?? []),
-      ...[...(input.optionFactories?.values() ?? [])].flatMap((f) =>
-        [f.address, f.vault].filter((s): s is string => Boolean(s)),
-      ),
-    ]);
+    const optionControllers = new Set(input.optionControllers ?? []);
     const unresolvedOptions = groupFlows.some(
       (flow) =>
         !usedFlows.has(flow.id) &&
-        ((flow.wire.forward.bits.length >= 32 &&
-          flow.wire.forward.beginParse().preloadUint(32) === 0x46425559) ||
-          optionControllers.has(flow.sourceAsset.owner!)),
+        optionControllers.has(flow.sourceAsset.owner!),
     );
     if (unresolvedOptions)
       issues.add("option_identity_or_cash_settlement_unverified");
@@ -651,8 +568,7 @@ export async function projectOwnerLedger(
       issues.add("settlement_not_decoded");
     if (
       (unresolvedPerps || unresolvedT3 || unresolvedOptions) &&
-      merged.settlement &&
-      !groupOps.some((op) => op.kind === "option_exercise" && op.confirmed)
+      merged.settlement
     )
       merged.settlement.status = "incomplete";
     merged.issues = [...issues].sort();

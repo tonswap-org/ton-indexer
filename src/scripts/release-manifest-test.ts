@@ -53,7 +53,7 @@ try {
   assert.equal(nativeBindings.jettonRoots[0].walletCodeHash, native.runtime.templates.T3Wallet);
   assert.equal(nativeBindings.perpsEngine, native.runtime.contracts.PerpsEngine!.address);
   assert.equal(nativeBindings.currentLedgerDecodersQualified, true);
-  assert.equal(nativeBindings.optionCodeHashes, undefined);
+  assert.equal('optionCodeHashes' in nativeBindings, false);
   assert.equal(nativeBindings.currentOptionsBinding.options.factory.toRawString(), native.runtime.contracts.OptionFactory!.address);
   assert.equal(nativeBindings.currentOptionsBinding.options.vaultHash, native.runtime.contracts.OptionVault!.codeHash);
   assert.equal(nativeBindings.currentOptionsBinding.proofCodeHash, native.runtime.templates.T3RecoveryProof);

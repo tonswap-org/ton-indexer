@@ -2,14 +2,6 @@ import { validJettonWalletProfile } from '../config/runtimeManifest';
 import type { Network } from '../models';
 import { canonicalLedgerAddress } from './normalize';
 
-export type LedgerOptionsCodeHashes = {
-  factoryCodeHash: string;
-  vaultCodeHash: string;
-  shoutCodeHash: string;
-  outperformanceCodeHash: string;
-  walletCodeHash: string;
-};
-
 export type LedgerT3RedemptionBinding = {
   network: Network; hub: string; root: string; governance: string;
   hubCodeHash: string; walletCodeHash: string; proofCodeHash: string; configHash: string;
@@ -33,13 +25,6 @@ const address = (value: unknown): value is string => {
 export function validatePerpsCodeHash(value: unknown): string {
   if (!hash(value)) throw Error('Perps code hash must be exactly 64 lowercase hexadecimal characters.');
   return value;
-}
-
-export function validateOptionsCodeHashes(value: unknown): LedgerOptionsCodeHashes {
-  const keys = ['factoryCodeHash', 'vaultCodeHash', 'shoutCodeHash', 'outperformanceCodeHash', 'walletCodeHash'];
-  if (!objectWithKeys(value, keys) || !keys.every(key => hash(value[key])))
-    throw Error('Options binding requires exactly five qualified lowercase 64-character Cell hashes.');
-  return value as LedgerOptionsCodeHashes;
 }
 
 export function validateT3RedemptionBinding(value: unknown, network: Network): LedgerT3RedemptionBinding {

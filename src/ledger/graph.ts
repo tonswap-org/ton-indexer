@@ -20,11 +20,6 @@ import type { WalletIdentityStore } from './identities';
 import { type LedgerT3Hub } from "./t3";
 import { readCurrentT3Hub, readCurrentT3Wallet } from "./currentT3State";
 import { t3Delivery } from "./currentT3Wire";
-import { optionBuyForward, type LedgerOptionFactory } from "./options";
-import { optionExercise, optionVaultPayout } from "./optionLifecycleWire";
-import { optionOwnerAbort } from "./optionAbortWire";
-import { readOptionFactoryConfig } from "./optionLifecycleState";
-import type { LedgerOptionsCodeHashes } from "./bindings";
 import { Address, Cell } from "@ton/core";
 import type { ChainSource } from "../data/dataSource";
 import type { Network } from "../models";
@@ -48,20 +43,10 @@ const addr = (value?: string) => {
     return null;
   }
 };
-const stackAddress = (item: any) => {
-  try {
-    if (!item || !["cell", "slice", "builder"].includes(item.type)) return null;
-    const s = item.cell.beginParse();
-    const result = s.loadAddress().toRawString();
-    return s.remainingBits || s.remainingRefs ? null : result;
-  } catch {
-    return null;
-  }
-};
-/** Positions 5 (`_registry`), 17 (`_launchpadCodeHashes`), 18 (`_launchpadControllers`)
- * and 19 (`_marketBindings`) are unused, always-empty slots: the frozen
- * src/scripts/support fixtures still call this constructor positionally. Remove
- * them once those fixtures are re-recorded. */
+/** Positions 5 (`_registry`), 15 (`_optionCodeHashes`), 17 (`_launchpadCodeHashes`),
+ * 18 (`_launchpadControllers`) and 19 (`_marketBindings`) are unused, always-empty
+ * slots: the frozen src/scripts/support fixtures still call this constructor
+ * positionally. Remove them once those fixtures are re-recorded. */
 export class LedgerGraphBuilder {
   constructor(
     private network: Network,
@@ -78,7 +63,7 @@ export class LedgerGraphBuilder {
     private perpsEngine?: string,
     private perpsEngineCodeHash?: string,
     private optionVault?: string,
-    private optionCodeHashes?: LedgerOptionsCodeHashes,
+    _optionCodeHashes?: undefined,
     private t3RedemptionBinding?: import("./bindings").LedgerT3RedemptionBinding,
     _launchpadCodeHashes?: undefined,
     _launchpadControllers: readonly never[] = [],
@@ -91,7 +76,6 @@ export class LedgerGraphBuilder {
   async build(owner: string, generation: string, cycle: OwnerCycle) {
     const chains = new Map<string, LedgerChain>(),
       wallets = new Map<string, LedgerAsset>(),
-      optionFactories = new Map<string, LedgerOptionFactory>(),
       t3Hubs = new Map<string, LedgerT3Hub>(),
       issues = new Set<string>();
     const options = { at: cycle.boundary, signal: cycle.signal };
@@ -179,19 +163,10 @@ export class LedgerGraphBuilder {
     const ownerWallet = (root: string) => discoverWallet(root, owner, 'owned_jetton_wallet', 'configured_wallet_discovery_unresolved');
     await load(owner, "owner", generation);
     await Promise.all([...new Set([...this.roots, ...(this.t3Root ? [this.t3Root] : [])])].sort().map(ownerWallet));
-    const optionIds = new Set<string>(),
-      configuredOptionFactory = addr(this.optionFactory);
     for (const tx of chains.get(owner)!.transactions) {
       for (const msg of [tx.inMessage, ...tx.outMessages]) {
         if (!msg) continue;
         const op = businessOpcode(msg);
-        const exercise = optionExercise(msg) ?? optionOwnerAbort(msg);
-        if (
-          exercise &&
-          addr(msg.destination) === configuredOptionFactory &&
-          addr(msg.source) === owner
-        )
-          optionIds.add(exercise.seriesId);
         if (
           op === TRANSFER &&
           addr(msg.source) === owner &&
@@ -211,14 +186,6 @@ export class LedgerGraphBuilder {
         ) {
           inspected.add(chain.account);
           for (const tx of chain.transactions) {
-            const request = tokenWire(tx.inMessage);
-            const option = request ? optionBuyForward(request.forward) : null;
-            if (
-              option &&
-              option.owner === owner &&
-              request?.owner === configuredOptionFactory
-            )
-              optionIds.add(option.seriesId);
             for (const msg of [tx.inMessage, ...tx.outMessages]) {
               if (!msg) continue;
               const wire = tokenWire(msg), privateDelivery=t3Delivery(msg);
@@ -242,176 +209,6 @@ export class LedgerGraphBuilder {
       (chain.role === 'owner' || chain.role === 'owned_jetton_wallet') && chain.transactions.some(tx =>
         [tx.inMessage, ...tx.outMessages].some(message => addr(message?.source) === target || addr(message?.destination) === target ||
           tokenWire(message)?.owner === target))));
-    const optionsRelevant = references(configuredOptionFactory) || references(addr(this.optionVault)) || optionIds.size > 0;
-    if (configuredOptionFactory && this.optionCodeHashes && optionsRelevant) {
-      await load(configuredOptionFactory, "counterparty");
-      if (this.optionVault)
-        await load(canonicalLedgerAddress(this.optionVault), "counterparty");
-      for (const tx of chains.get(configuredOptionFactory)?.transactions ??
-        []) {
-        for (const message of [tx.inMessage, ...tx.outMessages]) {
-          const exercise = optionExercise(message),
-            payout = optionVaultPayout(message);
-          if (
-            exercise &&
-            addr(message?.source) === owner
-          )
-            optionIds.add(exercise.seriesId);
-          if (payout?.recipient === owner) optionIds.add(payout.seriesId);
-          const abort = optionOwnerAbort(message);
-          if (abort && addr(message?.source) === owner)
-            optionIds.add(abort.seriesId);
-        }
-      }
-      // Latest positions are discovery hints only; retirement/refund attribution uses archive boundaries.
-      try {
-        const state = await source.getAccountState(
-          configuredOptionFactory,
-        );
-        if (state.dataBoc)
-          for (const [key, value] of readOptionFactoryConfig(state.dataBoc)
-            .positions) {
-            if (value.beginParse().loadAddress().toRawString() === owner)
-              optionIds.add((key >> 64n).toString());
-          }
-      } catch {
-        /* Exact individual messages still identify lifecycle series. */
-      }
-    }
-    await inspectOwned();
-    if (configuredOptionFactory && optionsRelevant && !this.currentOptionsBinding) {
-      bindings[`options:${configuredOptionFactory}`] = false;
-      try {
-        const config = await source.runGetMethod(
-          configuredOptionFactory,
-          "factory_config",
-        );
-        const collateralRoot =
-          config?.exitCode === 0 && config.stack.length === 13
-            ? stackAddress(config.stack[6])
-            : null;
-        if (!collateralRoot || !config)
-          throw new Error("Option factory identity");
-        const factoryState = await source.getAccountState(
-          configuredOptionFactory,
-        );
-        if (factoryState.accountState !== "active" || !factoryState.codeBoc)
-          throw Error("Option factory code unavailable");
-        const factory: LedgerOptionFactory = {
-          address: configuredOptionFactory,
-          collateralRoot,
-          series: new Map(),
-          codeHash: Cell.fromBase64(factoryState.codeBoc)
-            .hash()
-            .toString("hex"),
-        };
-        const q = this.optionCodeHashes,
-          vaultAddress = stackAddress(config.stack[1]),
-          walletCode = config.stack[7];
-        if (q) {
-          if (
-            factory.codeHash !== q.factoryCodeHash ||
-            collateralRoot !== addr(this.t3Root) ||
-            vaultAddress !== addr(this.optionVault) ||
-            !vaultAddress ||
-            walletCode?.type !== "cell" ||
-            walletCode.cell.hash().toString("hex") !== q.walletCodeHash ||
-            config.stack[4]?.type !== "cell" ||
-            config.stack[4].cell.hash().toString("hex") !== q.shoutCodeHash ||
-            config.stack[5]?.type !== "cell" ||
-            config.stack[5].cell.hash().toString("hex") !==
-              q.outperformanceCodeHash
-          )
-            throw Error("Qualified option code/config mismatch");
-          const vaultState = await source.getAccountState(vaultAddress);
-          if (
-            vaultState.accountState !== "active" ||
-            !vaultState.codeBoc ||
-            Cell.fromBase64(vaultState.codeBoc).hash().toString("hex") !==
-              q.vaultCodeHash
-          )
-            throw Error("Qualified option vault mismatch");
-          factory.qualification = q;
-          factory.vault = vaultAddress;
-          factory.walletCode = walletCode.cell;
-          await load(vaultAddress, "counterparty");
-          const parties = new Set([factory.address, vaultAddress, owner]);
-          for (const tx of chains.get(factory.address)?.transactions ?? [])
-            for (const message of tx.outMessages) {
-              const payout = optionVaultPayout(message);
-              if (payout && optionIds.has(payout.seriesId))
-                parties.add(payout.recipient);
-            }
-          for (const party of parties) {
-            const balance = await discoverWallet(collateralRoot, party, party === owner ? "owned_jetton_wallet" : "counterparty", "option_custody_wallet_identity_unresolved");
-            if (balance.status !== 'ok') {
-              issues.add("option_custody_wallet_identity_unresolved");
-              continue;
-            }
-            const identity = await wallet(
-              balance.wallet,
-              party === owner ? "owned_jetton_wallet" : "counterparty",
-            );
-            const state = await source.getAccountState(balance.wallet);
-            if (
-              !identity ||
-              identity.master !== collateralRoot ||
-              identity.owner !== party ||
-              !state.codeBoc ||
-              Cell.fromBase64(state.codeBoc).hash().toString("hex") !==
-                q.walletCodeHash
-            ) {
-              issues.add("option_custody_wallet_identity_unresolved");
-              continue;
-            }
-            if (party === factory.address)
-              factory.factoryWallet = canonicalLedgerAddress(balance.wallet);
-            if (party === vaultAddress)
-              factory.vaultWallet = canonicalLedgerAddress(balance.wallet);
-          }
-        } else issues.add("option_qualified_code_unavailable");
-        await load(configuredOptionFactory, "counterparty");
-        for (const seriesId of optionIds) {
-          const info = await source.runGetMethod(
-            configuredOptionFactory,
-            "series_info",
-            [{ type: "int", value: BigInt(seriesId) }],
-          );
-          if (
-            !info ||
-            info.exitCode !== 0 ||
-            info.stack.length !== 18 ||
-            info.stack[0].type !== "int" ||
-            info.stack[0].value === 0n ||
-            info.stack[2].type !== "int"
-          )
-            continue;
-          const kind = Number(info.stack[2].value),
-            seriesAddress = stackAddress(info.stack[3]),
-            expected = config.stack[kind === 1 ? 4 : 5];
-          if (
-            !seriesAddress ||
-            (kind !== 1 && kind !== 2) ||
-            !expected ||
-            expected.type !== "cell"
-          )
-            continue;
-          const state = await source.getAccountState(seriesAddress);
-          if (
-            state.accountState !== "active" ||
-            !state.codeBoc ||
-            !Cell.fromBase64(state.codeBoc).hash().equals(expected.cell.hash())
-          )
-            continue;
-          factory.series.set(seriesId, { address: seriesAddress, kind });
-          await load(seriesAddress, "counterparty");
-        }
-        optionFactories.set(configuredOptionFactory, factory);
-        bindings[`options:${configuredOptionFactory}`] = !issues.has("option_custody_wallet_identity_unresolved");
-      } catch {
-        issues.add("option_factory_identity_unresolved");
-      }
-    }
     const t3Address=addr(this.t3Hub), t3Binding=this.t3RedemptionBinding;
     if(t3Address){
       bindings[`t3:${t3Address}`]=false;
@@ -695,14 +492,13 @@ export class LedgerGraphBuilder {
     return {
       chains: new Map([...chains].sort(([a], [b]) => a.localeCompare(b))),
       wallets: new Map([...wallets].sort(([a], [b]) => a.localeCompare(b))),
-      optionFactories,
       currentOptionsBinding,
       currentPerpsBinding,
       currentDlmmBinding,
       currentLaunchpadBinding,
       currentProtocolRelease: this.currentDlmmBinding?.release,
       optionControllers: [
-        configuredOptionFactory,
+        addr(this.optionFactory),
         addr(this.optionVault),
       ].filter((s): s is string => Boolean(s)),
       t3Hubs,

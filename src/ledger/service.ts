@@ -64,7 +64,6 @@ export class LedgerService {
       currentLaunchpadBinding?: import("./currentLaunchpadProof").CurrentLaunchpadBinding;
       currentPerpsBinding?: import("./currentPerpsProof").NativePerpsProofBinding;
       currentOptionsBinding?: import("./currentOptionsProof").NativeOptionProofBinding;
-      optionCodeHashes?: import("./bindings").LedgerOptionsCodeHashes;
       t3RedemptionBinding?: import("./bindings").LedgerT3RedemptionBinding;
       t3Hub?: string;
       t3Root?: string;
@@ -284,7 +283,7 @@ export class LedgerService {
         const builder = new LedgerGraphBuilder(this.network, this.source, this.store,
           this.options.jettonRoots ?? [], undefined, this.identities, createRefreshDependency(deps),
           this.options.maxRelatedAccounts ?? 256, this.options.optionFactory, this.options.t3Hub, this.options.t3Root,
-          this.options.perpsEngine, this.options.perpsEngineCodeHash, this.options.optionVault, this.options.optionCodeHashes,
+          this.options.perpsEngine, this.options.perpsEngineCodeHash, this.options.optionVault, undefined,
           this.options.t3RedemptionBinding, undefined, [], [], this.options.currentOptionsBinding, this.options.currentPerpsBinding, this.options.currentDlmmBinding, this.options.currentLaunchpadBinding);
         const graph = await builder.build(account, generation, cycle);
         timings.graphMs = performance.now() - phase;
