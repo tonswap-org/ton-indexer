@@ -301,6 +301,9 @@ function localnetManifest() {
   const file = 'fixtures/runtimeManifest.ts';
   repin(file, /export const nativeLocalnetManifestText = ".*";\n/, () => `export const nativeLocalnetManifestText = ${JSON.stringify(bytes)};\n`);
   repin('release-manifest-test.ts', /assert\.equal\(native\.manifestHash, '[0-9a-f]{64}'\);/, `assert.equal(native.manifestHash, '${manifest.manifestHash}');`);
+  // The platform's startup configuration test names the exact producer bytes by digest.
+  repin('../../services/platform/test/dexPrices.test.ts', /(update\(nativeLocalnetManifestText\)\.digest\('hex'\)\)\.toBe\(')[0-9a-f]{64}('\))/,
+    (_all, head, tail) => `${head}${sha256(bytes)}${tail}`);
   say(`localnet manifest ${manifest.releaseId} (${manifest.schema}), manifestHash ${manifest.manifestHash}`);
 }
 
@@ -389,7 +392,7 @@ const CONSUMER_ARGS: Record<string, () => string[]> = {
   'current-options-operation-evidence-test.ts': () => [join(runs('options'), 'captures')],
   'current-perps-native-evidence-test.ts': () => [join(runs('perps'), 'captures')],
 };
-const PLATFORM = ['test/currentLedgerNative.test.ts', 'test/dexPrices.native.test.ts'];
+const PLATFORM = ['test/currentLedgerNative.test.ts', 'test/dexPrices.native.test.ts', 'test/dexPrices.test.ts'];
 /** Every web unit test that reads a web corpus this run rewrites. */
 const WEB = ['currentOrderExpiredRecovery', 'currentOrderHistory', 'currentT3BasketEvidence', 'currentT3BasketPreparation', 'currentT3BasketStore',
   'currentT3CaptureAuthorization', 'freshT3Contracts', 'jettonWalletState', 'launchpadWalletClaims', 'launchpadWalletRecoveryPlan', 'nativeTwapCollector',
