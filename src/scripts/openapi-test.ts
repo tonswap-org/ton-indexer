@@ -95,7 +95,12 @@ assert.equal(healthProps.ecosystem?.enum?.[0], 'ton');
 
 // The published issue enum is exactly what the ledger source can emit: every string literal given to an `issue` or
 // `issues` property, added or pushed to an `issues` collection, or listed in an issue type; a template literal must
-// resolve to enum members. Market pages publish their own market_* and metadata_* codes.
+// resolve to enum members. Coverage issues also carry the stored failure code of an owner sync or of a perps range:
+// SyncFailure messages, the literals of the failureCode/ledgerFailureCode fallbacks, of `known` code lists, of
+// `code`/`errorCode` variables and of store.failed() calls, the publication decision `reason`s, every perps_range_*
+// literal (ledgerFailureCode stores any thrown perps_range_* message) and every SQL `error_code='...'`. A helper that
+// takes an `issue` parameter contributes the literals its callers pass there. Market pages publish their own
+// market_* and metadata_* codes.
 {
   const CODE = /^[a-z][a-z0-9]*(_[a-z0-9]+)+$/, root = join(__dirname, '../ledger'), codes = new Set<string>(), patterns: RegExp[] = [];
   const collect = (node: ts.Node) => {
@@ -103,13 +108,42 @@ assert.equal(healthProps.ecosystem?.enum?.[0], 'ton');
     else if (ts.isTemplateExpression(node)) patterns.push(new RegExp('^' + [node.head.text, ...node.templateSpans.map(span => '[a-z0-9_]+' + span.literal.text)].join('') + '$'));
     ts.forEachChild(node, collect);
   };
+  const named = (node: ts.Node, source: ts.SourceFile) => (ts.isFunctionDeclaration(node) || ts.isVariableDeclaration(node)) && node.name ? node.name.getText(source) : '';
+  // A perps range page()/admit() error answers the HTTP request and is never stored as a coverage issue.
+  const answersRequest = (node: ts.Node, source: ts.SourceFile) => {
+    for (let at = node.parent; at; at = at.parent) if (ts.isMethodDeclaration(at)) return ['page', 'admit'].includes(at.name.getText(source));
+    return false;
+  };
   for (const file of readdirSync(root).filter(name => name.endsWith('.ts')).map(name => join(root, name))) {
     const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.ES2022, true);
+    const issueParameter = new Map<string, number>();
+    const helpers = (node: ts.Node) => {
+      if (ts.isVariableDeclaration(node) && node.initializer && (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))) {
+        const index = node.initializer.parameters.findIndex(p => p.name.getText(source) === 'issue');
+        if (index >= 0) issueParameter.set(node.name.getText(source), index);
+      }
+      ts.forEachChild(node, helpers);
+    };
+    helpers(source);
     const visit = (node: ts.Node) => {
       if (ts.isPropertyAssignment(node) && ['issue', 'issues'].includes(node.name.getText(source))) collect(node.initializer);
       if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ['add', 'push'].includes(node.expression.name.text)
         && /(^|\.)issues$/.test(node.expression.expression.getText(source))) node.arguments.forEach(collect);
       if (ts.isTypeAliasDeclaration(node) && /Issue$/.test(node.name.text)) collect(node.type);
+      if ((ts.isNewExpression(node) || ts.isCallExpression(node)) && node.expression.getText(source) === 'SyncFailure') node.arguments?.forEach(collect);
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'failed') node.arguments.forEach(collect);
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && issueParameter.has(node.expression.text)) {
+        const argument = node.arguments[issueParameter.get(node.expression.text)!]; if (argument) collect(argument);
+      }
+      const name = named(node, source);
+      if (/^(ledger)?failureCode$/i.test(name) || ['known', 'code', 'errorCode'].includes(name)) collect(node);
+      if (ts.isPropertySignature(node) && node.name.getText(source) === 'reason' && node.type) collect(node.type);
+      if ((ts.isNewExpression(node) || ts.isCallExpression(node)) && node.expression.getText(source) === 'Error' && !answersRequest(node, source))
+        for (const argument of node.arguments ?? []) if (ts.isStringLiteral(argument) && /^perps_range_[a-z_]+$/.test(argument.text)) codes.add(argument.text);
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'query'
+        && node.arguments.length > 1 && /error_code=\$/.test(node.arguments[0].getText(source)) && ts.isArrayLiteralExpression(node.arguments[1])) node.arguments[1].elements.forEach(collect);
+      if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node))
+        for (const match of node.text.matchAll(/error_code='([a-z_]+)'/g)) codes.add(match[1]);
       ts.forEachChild(node, visit);
     };
     visit(source);
