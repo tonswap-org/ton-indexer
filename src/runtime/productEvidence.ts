@@ -5,6 +5,7 @@ import type { AccountStateResponse, ChainHead, ChainSource } from '../data/dataS
 import { assertFreshHeadTime } from '../data/freshHead';
 import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { canonicalPhysicalMessage, createPhysicalEvidenceReader, PhysicalLookupGap, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
+import { EVIDENCE_ANSWER_BYTES, EVIDENCE_TOO_LARGE_MESSAGE, evidenceAnswerBytes, evidenceRowBytes } from './evidenceSize';
 
 /** A canonical wallet can be discovered before any transfer deploys it. Only a
  * proven empty account at the requested head may be omitted as an optional seed. */
@@ -15,11 +16,11 @@ export function isProvenAbsentWallet(state: AccountStateResponse, head: ChainHea
 }
 
 export const PRODUCT_EVIDENCE_LIMITS = Object.freeze({ accounts: 16, history: 256, transactions: 256, newTransactions: 64,
-  edges: 1024, gaps: 256, bytes: 8 * 1024 * 1024 });
+  edges: 1024, gaps: 256, bytes: EVIDENCE_ANSWER_BYTES });
 export class ProductEvidenceError extends Error {
-  constructor(readonly status: 400 | 409 | 503, readonly code: 'bad_request' | 'release_mismatch' | 'upstream_unavailable') {
+  constructor(readonly status: 400 | 409 | 422 | 503, readonly code: 'bad_request' | 'release_mismatch' | 'evidence_too_large' | 'upstream_unavailable') {
     super(status === 400 ? 'The original operation request is invalid.' : status === 409
-      ? 'The operation belongs to another release.' : 'Current original operation evidence is unavailable.');
+      ? 'The operation belongs to another release.' : status === 422 ? EVIDENCE_TOO_LARGE_MESSAGE : 'Current original operation evidence is unavailable.');
   }
 }
 export function requireProduct(ok: unknown): asserts ok { if (!ok) throw new ProductEvidenceError(400, 'bad_request'); }
@@ -94,13 +95,16 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
     /** Product accounts whose own chain is returned whole between a bounce this operation sent them and the
      * latest returned row of that account (the web requires that owed-liability interval to be gap-free). */
     continuity?: readonly string[];
+    /** Set when the rows are returned: collection stops with evidence_too_large as soon as the selected rows alone
+     * exceed this many JSON bytes, since reading on cannot make the answer fit. */
+    answerBytes?: number;
     onCausal?: (row: PhysicalBoundary) => void; allowFrozenPins?: ReadonlySet<string> }, signal?: AbortSignal): Promise<ProductPhysicalGraph> {
   const limits = PRODUCT_EVIDENCE_LIMITS, reader = input.reader ?? createPhysicalEvidenceReader(source, store, head, { signal, newTransactions: limits.newTransactions });
   const gaps: PhysicalGap[] = [], histories = new Map<string, PhysicalBoundary[]>(), selected = new Map<string, PhysicalBoundary>();
   const historyLimit=input.historyLimit??limits.history;
   if(!Number.isSafeInteger(historyLimit)||historyLimit<1||historyLimit>10000||historyLimit>limits.history&&!input.historyOnlyAccounts?.length)throw new ProductEvidenceError(503,'upstream_unavailable');
   const fullHistory=(account:string)=>!!input.historyOnlyAccounts?.includes(account);
-  let remaining = historyLimit - 1, edges = 0;
+  let remaining = historyLimit - 1, edges = 0, rowBytes = 0;
   const checked = new Map<PhysicalBoundary, ReturnType<typeof verifyOrderTransaction>>();
   const tx = (row: PhysicalBoundary) => { let result = checked.get(row); if (!result) { result = verifyOrderTransaction(row.evidence); checked.set(row, result); } return result; };
   const messageHashes = new Map<Cell, string>();
@@ -111,6 +115,7 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
   const add = (row: PhysicalBoundary) => {
     if (selected.has(key(row))) return true;
     if (selected.size >= limits.transactions) { gaps.push({ code: 'returned_transaction_limit', account: row.evidence.account }); return false; }
+    if (input.answerBytes !== undefined && (rowBytes += evidenceRowBytes(row.evidence) + 1) > input.answerBytes) throw new ProductEvidenceError(422, 'evidence_too_large');
     selected.set(key(row), row); return true;
   };
   const history = async (account: string) => {
@@ -216,7 +221,7 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
       rows.push(found);
     }
     catch (error) {
-      if (signal?.aborted) throw error;
+      if (signal?.aborted || error instanceof ProductEvidenceError) throw error;
       gaps.push(error instanceof PhysicalLookupGap ? { code: error.code, account, ...(error.lt ? { lt: error.lt } : {}) } : { code: 'current_or_historical_account_unavailable', account });
     }
   }
@@ -235,12 +240,9 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
   }
   return finish();
 }
-export function boundProductResponse<T extends ProductPhysicalGraph>(response: T, account: string): T {
-  const limits = PRODUCT_EVIDENCE_LIMITS;
-  if (Buffer.byteLength(JSON.stringify(response)) > limits.bytes) {
-    response.coverage.complete = false; response.coverage.gaps = [...response.coverage.gaps.slice(0, limits.gaps - 1), { code: 'response_size_limit', account }];
-    while (response.transactions.length && Buffer.byteLength(JSON.stringify(response)) > limits.bytes) response.transactions.pop();
-    if (Buffer.byteLength(JSON.stringify(response)) > limits.bytes) throw new ProductEvidenceError(503, 'upstream_unavailable');
-  }
+/** An operation's evidence is returned whole or refused with evidence_too_large (see evidenceSize.ts); its size comes
+ * from the envelope and each row's length, never from serialising the answer. */
+export function boundProductResponse<T extends ProductPhysicalGraph>(response: T): T {
+  if (evidenceAnswerBytes(response) > PRODUCT_EVIDENCE_LIMITS.bytes) throw new ProductEvidenceError(422, 'evidence_too_large');
   return response;
 }

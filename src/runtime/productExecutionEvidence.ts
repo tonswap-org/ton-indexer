@@ -3,6 +3,7 @@ import type { ChainHead, ChainSource } from '../data/dataSource';
 import { verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import type { PhysicalEvidenceStore } from './physicalEvidence';
 import { collectProductPhysicalGraph, type ProductPhysicalGraph } from './productEvidence';
+import { EVIDENCE_ANSWER_BYTES } from './evidenceSize';
 
 type ExecutionInput = Pick<Parameters<typeof collectProductPhysicalGraph>[3],
   'owner' | 'target' | 'body' | 'dispatch' | 'pins' | 'reader' | 'activity'> & {
@@ -14,7 +15,8 @@ type ExecutionInput = Pick<Parameters<typeof collectProductPhysicalGraph>[3],
 export async function collectProductExecutionGraph(source: ChainSource, store: PhysicalEvidenceStore, head: ChainHead,
   input: ExecutionInput, signal?: AbortSignal): Promise<ProductPhysicalGraph> {
   const { provesExecution, ...origin } = input;
-  const graph = await collectProductPhysicalGraph(source, store, head, origin, signal);
+  // The rows are returned: collection stops at the answer bound.
+  const graph = await collectProductPhysicalGraph(source, store, head, { ...origin, answerBytes: EVIDENCE_ANSWER_BYTES }, signal);
   if (!graph.coverage.complete) return { coverage: graph.coverage, transactions: [] };
   const successful = graph.transactions.every(row => {
     const { tx, succeeded } = verifyOrderTransaction(row);

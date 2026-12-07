@@ -40,12 +40,13 @@ async function scenario(database: ReplayDatabase) {
   const before = await heads();
   assert.equal(before.length, 6); assert(before.every(h => h.n === 25));
   assert.equal(before.find(h => h.id === reset)!.active, false);
-  assert.equal(before.find(h => h.id === replaced)!.active, true, 'a stale revision leaves its head active until collected');
+  assert.equal(before.find(h => h.id === replaced)!.active, false, 'replacing an original deactivates its account\'s heads at once');
+  assert.equal(before.find(h => h.id === liveOther)!.active, true);
 
   // Bounded: two statements of four rows per call.
   const limits = { rows: 4, statements: 2 };
   const first = await store.collectGarbage(version, limits);
-  assert.deepEqual(first, { deactivated: 2, entries: 8, heads: 0 });
+  assert.deepEqual(first, { deactivated: 1, entries: 8, heads: 0 });
   // A deactivated generation is never selected again, although its entries remain.
   const reopened = await read(account, 'old-code');
   assert.notEqual(reopened.generation, idle); assert.equal(reopened.cursor, null); assert.deepEqual(reopened.values, []);
@@ -68,6 +69,54 @@ async function scenario(database: ReplayDatabase) {
   return calls;
 }
 
+/** Rows of current_account_replays that the statements of one collection read: before each statement runs, its
+ * EXPLAIN ANALYZE in a savepoint rolled back, so it is measured in the state it meets; the whole collection is rolled
+ * back afterwards. Counts returned plus filtered-out rows of every scan of that table. */
+async function headsRead(pool: LedgerSqlPool, manifest: string, version: string) {
+  let read = 0, statements = 0;
+  const walk = (node: any) => {
+    if (node['Relation Name'] === 'current_account_replays')
+      read += ((node['Actual Rows'] ?? 0) + (node['Rows Removed by Filter'] ?? 0) + (node['Rows Removed by Index Recheck'] ?? 0)) * (node['Actual Loops'] ?? 1);
+    for (const child of node.Plans ?? []) walk(child);
+  };
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const traced = { ...pool, query: async (sql: string, params?: unknown[]) => {
+      statements++;
+      await client.query('SAVEPOINT trace');
+      const plan = (await client.query('EXPLAIN (ANALYZE, FORMAT JSON) ' + sql, params)).rows[0]['QUERY PLAN'];
+      walk((typeof plan === 'string' ? JSON.parse(plan) : plan)[0].Plan);
+      await client.query('ROLLBACK TO SAVEPOINT trace');
+      return client.query(sql, params);
+    } } as LedgerSqlPool;
+    await new PostgresReplayStore(traced, manifest).collectGarbage(version);
+  } finally { await client.query('ROLLBACK'); client.release?.(); }
+  return { statements, read };
+}
+
+/** A collection with nothing to take reads no head, however many heads exist; with one dead head among them it reads
+ * that one. Heads are one per wallet, owner and scope, so they grow with users. */
+async function scale(database: ReplayDatabase, count = 20_000) {
+  const pool = database.pool, manifest = replayNamespace(), store = new PostgresReplayStore(pool, manifest);
+  const decoder = await store.transaction(scope, account, version, async tx => { await tx.write(entries('seed-', 1)); return tx.generation; })
+    .then(async id => (await pool.query('SELECT decoder_version FROM current_account_replays WHERE id=$1', [id])).rows[0].decoder_version as string);
+  await pool.query(`INSERT INTO current_replay_sources(manifest_hash,account) SELECT $1,'0:'||lpad(to_hex(n),64,'0') FROM generate_series(1,$2::int) n`, [manifest, count]);
+  await pool.query(`INSERT INTO current_account_replays(manifest_hash,account,scope,decoder_version,source_revision)
+    SELECT s.manifest_hash,s.account,'scale',$2,s.revision FROM current_replay_sources s WHERE s.manifest_hash=$1 AND s.account<>$3`, [manifest, decoder, account]);
+  await pool.query('ANALYZE current_account_replays'); await pool.query('ANALYZE current_replay_sources');
+  const idle = await headsRead(pool, manifest, version);
+  assert.deepEqual(await store.collectGarbage(version), { deactivated: 0, entries: 0, heads: 0 });
+  assert(idle.read <= 2, `a collection with nothing to take read ${idle.read} of ${count + 1} heads`);
+  await pool.query(`UPDATE current_account_replays SET decoder_version='old-code', used_at=now()-$2::interval-interval '1 minute'
+    WHERE id=(SELECT id FROM current_account_replays WHERE manifest_hash=$1 AND scope='scale' ORDER BY account LIMIT 1)`, [manifest, REPLAY_GARBAGE.grace]);
+  const one = await headsRead(pool, manifest, version);
+  // Select, lock and deactivate it, find it inactive, delete it: a few reads of that one head, not of the others.
+  assert(one.read <= 8, `a collection of one dead head read ${one.read} of ${count + 1} heads`);
+  assert.deepEqual(await store.collectGarbage(version), { deactivated: 1, entries: 0, heads: 1 });
+  return { idle, one };
+}
+
 /** Native only: a head in use by another connection is skipped, and a use refreshes it. */
 async function inUse(database: ReplayDatabase) {
   const pool = database.pool, manifest = replayNamespace(), store = new PostgresReplayStore(pool, manifest);
@@ -85,11 +134,11 @@ async function inUse(database: ReplayDatabase) {
 
 async function main() {
   const embedded = await embeddedReplayDatabase();
-  try { await scenario(embedded); } finally { await embedded.close(); }
-  console.log('Embedded PostgreSQL: dead replay generations collected in bounded batches; live and recently used ones kept.');
+  try { await scenario(embedded); console.log('Embedded PostgreSQL, 20001 heads:', JSON.stringify(await scale(embedded))); } finally { await embedded.close(); }
+  console.log('Embedded PostgreSQL: dead replay generations collected in bounded batches; live and recently used ones kept; a collection reads only what it takes.');
   if (!process.env.INDEXER_TEST_DATABASE_URL) { console.log('Native PostgreSQL skipped (INDEXER_TEST_DATABASE_URL absent).'); return; }
   const native = await nativeReplayDatabase();
-  try { await scenario(native); await inUse(native); } finally { await native.close(); }
+  try { await scenario(native); await inUse(native); console.log('Native PostgreSQL, 20001 heads:', JSON.stringify(await scale(native))); } finally { await native.close(); }
   console.log('Native PostgreSQL: the same, and a head in use by another connection is skipped and refreshed.');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

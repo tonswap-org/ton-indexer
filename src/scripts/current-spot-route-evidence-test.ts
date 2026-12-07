@@ -10,7 +10,7 @@ import { validateReleaseManifest } from '../config/runtimeManifest';
 import { verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { boundaryState, canonicalPhysicalMessage } from '../runtime/physicalEvidence';
 import { collectSpotOperationEvidence } from '../runtime/spotOperationEvidence';
-import { readSpotOperationRequest, type ParsedRouteSpotOperationRequest } from '../runtime/spotOperationRequest';
+import { readSpotOperationRequest, SpotEvidenceError, type ParsedRouteSpotOperationRequest } from '../runtime/spotOperationRequest';
 import { SPOT_EVIDENCE_LIMITS } from '../runtime/spotEvidenceIdentity';
 import { collectSpotRouteEvidence } from '../runtime/spotRouteEvidence';
 import { spotEvidenceFixtureAdapter } from './current-spot-operation-evidence-test';
@@ -170,11 +170,13 @@ async function main() {
       }
       const emptyBytes = Buffer.byteLength(JSON.stringify({ ...response, transactions: [] }));
       // A route reads no account history (every hop is reached at its own block), so only these budgets bound it.
-      for (const budget of [{ returnedTransactions: 1 }, { messageEdges: 1 }, { responseBytes: emptyBytes + 512 }]) {
+      for (const budget of [{ returnedTransactions: 1 }, { messageEdges: 1 }]) {
         const limited = await collectSpotRouteEvidence(a.manifest, a.source, a.store, parsed, undefined, budget);
         assert(!limited.coverage.complete && limited.coverage.gaps.length > 0, 'limits cannot return truncated-complete evidence');
-        if ('responseBytes' in budget) assert(Buffer.byteLength(JSON.stringify(limited)) <= budget.responseBytes!);
       }
+      // An answer over the size bound is never truncated: it is the typed final refusal evidence_too_large.
+      await assert.rejects(collectSpotRouteEvidence(a.manifest, a.source, a.store, parsed, undefined, { responseBytes: emptyBytes + 512 }),
+        (error: unknown) => error instanceof SpotEvidenceError && error.status === 422 && error.code === 'evidence_too_large');
       const clamped = await collectSpotRouteEvidence(a.manifest, a.source, a.store, parsed, undefined,
         Object.fromEntries(Object.entries(SPOT_EVIDENCE_LIMITS).map(([key, value]) => [key, value + 1])));
       assert.deepEqual(clamped, response, 'internal overrides cannot raise production maxima');

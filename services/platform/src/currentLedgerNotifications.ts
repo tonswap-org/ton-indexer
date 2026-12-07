@@ -123,6 +123,9 @@ export function currentLedgerNotification(event: LedgerEvent, common: Common): N
       !cashBound(event, d.requestBodyHash, d.cash) || total(d.cash, 'out') !== BigInt(d.paidInRaw) ||
       credited(d.cash, d.t3Root, true) !== BigInt(d.paidOutT3Raw) || credited(d.cash, d.t3Root, false) !== BigInt(d.paidOutXRaw) ||
       BigInt(d.grossFeeT3Raw) !== BigInt(d.protocolFeeT3Raw) + BigInt(d.lpFeeT3Raw)) return null;
+    // A coordinator refusal names what the coordinator returned; it is the T3 this record says was credited.
+    if ((d.route?.stage === 'coordinator-refunded') !== !!d.route?.coordinatorRefusal ||
+      d.route?.coordinatorRefusal && d.route.coordinatorRefusal.amountRaw !== d.paidOutT3Raw) return null;
     for (const share of d.shares) {
       const delta = BigInt(share.deltaRaw);
       if (BigInt(share.afterRaw) - BigInt(share.beforeRaw) !== delta) return null;

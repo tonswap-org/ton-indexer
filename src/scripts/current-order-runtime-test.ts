@@ -15,7 +15,7 @@ import { releasePoolConfig } from '../ledger/releasePool';
 const runtime = runtimeManifestFixture(), release = bindOrderRelease(runtime);
 const now = 1_800_000_000_000, utime = now / 1000;
 const row = (nonce: number, owner = `0:${'1'.repeat(64)}`): OpenOrderItem => ({ address: `0:${nonce.toString(16).padStart(64, '0')}`, codeHash: release.orderCodeHash,
-  factory: release.factory, owner, nonce: String(nonce), termsHash: 'b'.repeat(64), terms: {}, creations: [{ factoryLt: '100', factoryHash: 'c'.repeat(64) }],
+  factory: release.factory, owner, nonce: String(nonce), termsHash: 'b'.repeat(64), terms: {}, creations: [{ factoryLt: '100', factoryHash: 'c'.repeat(64) }], creationsComplete: true,
   creationLt: '100', creationTxHash: 'c'.repeat(64), creation: { factoryLt: '100', factoryHash: 'c'.repeat(64), messageHash: 'd'.repeat(64) },
   observed: { lastTxLt: '101', lastTxHash: 'e'.repeat(64) }, stage: 'ACTIVE', executedSlices: 0, execId: 0, lastExecutedAt: 0, attemptAt: 0,
   cancelRequested: false, refundSeen: false, refundKind: 0, refusal: 0, inputWallet: null, keeper: null, prevKeeper: null,

@@ -7,6 +7,7 @@ import { activeOrderAccount, orderShard } from '../orders/evidence';
 import type { PhysicalEvidenceStore } from './physicalEvidence';
 import { ProductEvidenceError, requireProduct, productUint, productAddress, productCell, productDispatch,
   collectProductPhysicalGraph, boundProductResponse, type ProductDispatch, type ProductPhysicalGraph } from './productEvidence';
+import { EVIDENCE_ANSWER_BYTES } from './evidenceSize';
 
 /** get_factory's peers cell (FactoryPeers): vault, series manager, both child templates, then the release-bound
  * activity relay (`activity`), which a tonswap-release-v2 release binds to its FeeRouter. */
@@ -119,9 +120,9 @@ export async function collectOptionsOperationEvidence(manifest: RuntimeReleaseMa
   const { request } = parsed, { head, pins, products, includeAccounts } = await readOptionsEvidenceContext(manifest, source, parsed, signal);
   // Wallet execution and any subsequent failure are physical facts even when
   // their latest account is frozen. Client decoders enforce each wallet ABI.
-  const graph = await collectProductPhysicalGraph(source, store, head, { owner: request.owner, target: parsed.target,
+  const graph = await collectProductPhysicalGraph(source, store, head, { answerBytes: EVIDENCE_ANSWER_BYTES, owner: request.owner, target: parsed.target,
     body: parsed.body, dispatch: request.dispatch, pins, products, includeAccounts }, signal);
   assertFreshHeadTime(head.utime); signal?.throwIfAborted();
   return boundProductResponse<CurrentOptionsOperationEvidence>({ schema:'tonswap-options-operation-evidence-v1', releaseId:manifest.releaseId, manifestHash:manifest.manifestHash,
-    asOf:{masterchainSeqno:head.seqno,unixTime:head.utime,blockRootHash:head.rootHashHex}, request:{kind:request.kind,owner:request.owner,bodyHash:request.bodyHash}, ...graph }, request.factory);
+    asOf:{masterchainSeqno:head.seqno,unixTime:head.utime,blockRootHash:head.rootHashHex}, request:{kind:request.kind,owner:request.owner,bodyHash:request.bodyHash}, ...graph });
 }

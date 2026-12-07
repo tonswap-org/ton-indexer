@@ -39,6 +39,9 @@ async function main() {
       const stale = await h.page();
       assert.equal(stale.coverage.generation, first.coverage.generation);
       assert.deepEqual(stale.coverage.boundary, lastCheck.boundary, 'a failed check cannot rewind the published coverage boundary');
+      // The published ledger stays; the reader is told why the latest check did not update it.
+      assert(stale.coverage.issues.includes('related_account_refresh_pending') && stale.coverage.issues.includes('boundary_behind'), stale.coverage.issues.join());
+      assert.equal(stale.coverage.issues.filter(issue => issue === 'boundary_behind').length, 1);
     }
     h.controls.seqno = 102;
     h.controls.utime = lastCheck.boundary.utime + 1;
@@ -46,6 +49,24 @@ async function main() {
     assert.equal(fresh.retry, false);
     assert.equal((await h.page()).coverage.boundary?.seqno, 102);
   } finally { await h.close(); }
-  console.log('one pinned boundary, one-batch quiet check, zero projection/generation writes and under-lock retry revalidation passed');
+  await storageFailure();
+  console.log('one pinned boundary, one-batch quiet check, zero projection/generation writes, under-lock retry revalidation and stated check failures passed');
+}
+/** An owner's own storage failure is stored and shown as ledger_storage_unavailable, not as a failed cycle. */
+async function storageFailure() {
+  const h = await cycleHarness();
+  try {
+    const append = h.store.append.bind(h.store); let failures = 0;
+    h.store.append = (async (...args: Parameters<typeof append>) => {
+      if (!failures++) throw Object.assign(new Error('too many connections'), { code: '53300' });
+      return append(...args);
+    }) as typeof append;
+    assert.equal((await h.service.runOwnerCycle(h.owner)).errorCode, 'ledger_storage_unavailable');
+    const page = await h.page();
+    assert.equal(page.coverage.publishedAt, null);
+    assert.deepEqual(page.coverage.issues, ['history_incomplete', 'ledger_storage_unavailable']);
+    assert.equal((await h.service.runOwnerCycle(h.owner)).status, 'published');
+    assert(!(await h.page()).coverage.issues.includes('ledger_storage_unavailable'), 'a later published check clears it');
+  } finally { await h.close(); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -112,13 +112,8 @@ export async function collectSpotOperationEvidence(manifest: RuntimeReleaseManif
     collected.accounts = [...states].map(([address, state]) => ({ address, shardAccountBoc: state.shardAccountBoc! }));
     const { transactions, ...rest } = collected;
     const response = { ...rest, ...packEvidenceCells(transactions) } as SinglePoolSpotOperationEvidence;
-    if (Buffer.byteLength(JSON.stringify(response)) > limits.responseBytes) {
-      // Never a truncated complete publication: the bound is reported and no original rows are returned.
-      response.coverage.complete = false;
-      response.coverage.gaps = [...response.coverage.gaps.slice(0, limits.gaps - 1), { code: 'response_size_limit', account: pool.address }];
-      Object.assign(response, packEvidenceCells([]));
-      if (Buffer.byteLength(JSON.stringify(response)) > limits.responseBytes) throw unavailable();
-    }
+    // Returned whole or refused with evidence_too_large (see evidenceSize.ts), never truncated.
+    if (Buffer.byteLength(JSON.stringify(response)) > limits.responseBytes) throw new SpotEvidenceError(422, 'evidence_too_large');
     return response;
   };
   if (parsed.request.kind === 'direct') {

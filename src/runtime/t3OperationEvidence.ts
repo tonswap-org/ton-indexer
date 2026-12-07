@@ -10,8 +10,9 @@ import { orderCell, verifyOrderTransaction, type OrderTransactionEvidence } from
 import { createPhysicalEvidenceReader, PhysicalLookupGap, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
 import { accountReplays } from './accountReplayIndex';
 import { T3EvidenceError, t3DepositRequests, type readT3OperationRequest } from './t3OperationRequest';
+import { EVIDENCE_ANSWER_BYTES, evidenceAnswerBytes } from './evidenceSize';
 
-export const T3_EVIDENCE_LIMITS = Object.freeze({ receiptCandidates: 32, relatedTransactions: 256, responseBytes: 8 * 1024 * 1024,
+export const T3_EVIDENCE_LIMITS = Object.freeze({ receiptCandidates: 32, relatedTransactions: 256, responseBytes: EVIDENCE_ANSWER_BYTES,
   newTransactions: 64, relatedAccounts: 16 });
 export type CurrentT3OperationEvidence = { schema: 'tonswap-t3-operation-evidence-v1'; releaseId: string; manifestHash: string;
   asOf: { masterchainSeqno: number; unixTime: number; blockRootHash: string };
@@ -46,14 +47,8 @@ export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifes
     assertFreshHeadTime(head.utime); signal?.throwIfAborted();
     const unique = new Map(gaps.map(gap => [JSON.stringify(gap), gap])); response.coverage.gaps = [...unique.values()];
     response.coverage.complete = response.coverage.gaps.length === 0;
-    if (Buffer.byteLength(JSON.stringify(response)) > limits.responseBytes) {
-      response.coverage.complete = false; response.coverage.gaps.push({ code: 'response_size_limit', account: binding.hub });
-      // Never return a truncated complete publication. Preserve the current hub
-      // and explicit gap, then remove bounded candidate/physical rows if needed.
-      while (response.transactions.length && Buffer.byteLength(JSON.stringify(response)) > limits.responseBytes) response.transactions.pop();
-      while (response.receipts.length && Buffer.byteLength(JSON.stringify(response)) > limits.responseBytes) response.receipts.pop();
-      if (Buffer.byteLength(JSON.stringify(response)) > limits.responseBytes) throw new T3EvidenceError(503, 'upstream_unavailable');
-    }
+    // Returned whole or refused with evidence_too_large (see evidenceSize.ts), never truncated.
+    if (evidenceAnswerBytes(response) > limits.responseBytes) throw new T3EvidenceError(422, 'evidence_too_large');
     return response;
   };
   const tokens = manifest.tokens.map(token => ({ master: token.root, masterCodeHash: token.masterCodeHash, walletCodeHash: token.walletCodeHash }));

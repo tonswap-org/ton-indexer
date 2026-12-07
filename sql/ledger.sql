@@ -251,8 +251,10 @@ CREATE TABLE IF NOT EXISTS current_order_publication (
 
 -- A replay refers to one release's retained evidence. Replacing or removing
 -- ANY original row invalidates all derived scopes of that account, including
--- ones resumed in another process. Ordinary immutable inserts leave existing
--- prefixes valid. Epochs allow invalidation without deleting a lifetime tree.
+-- ones resumed in another process: the account's revision moves on and its
+-- heads are deactivated in the same statement, so garbage collection never
+-- has to look for them. Ordinary immutable inserts leave existing prefixes
+-- valid. Epochs allow invalidation without deleting a lifetime tree.
 CREATE TABLE IF NOT EXISTS current_replay_sources (
   manifest_hash text NOT NULL,
   account text NOT NULL,
@@ -261,16 +263,20 @@ CREATE TABLE IF NOT EXISTS current_replay_sources (
 );
 CREATE OR REPLACE FUNCTION invalidate_account_replay() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog AS $$
-DECLARE change_revision text;
+DECLARE change_revision text; deactivate text;
 BEGIN
   IF TG_OP = 'TRUNCATE' THEN
     EXECUTE format('UPDATE %I.current_replay_sources SET revision=gen_random_uuid()',TG_TABLE_SCHEMA);
+    EXECUTE format('UPDATE %I.current_account_replays SET active=false WHERE active',TG_TABLE_SCHEMA);
   ELSE
     change_revision := format('INSERT INTO %I.current_replay_sources(manifest_hash,account) VALUES ($1,$2)
       ON CONFLICT(manifest_hash,account) DO UPDATE SET revision=gen_random_uuid()',TG_TABLE_SCHEMA);
+    deactivate := format('UPDATE %I.current_account_replays SET active=false WHERE manifest_hash=$1 AND account=$2 AND active',TG_TABLE_SCHEMA);
     EXECUTE change_revision USING OLD.manifest_hash, OLD.account;
+    EXECUTE deactivate USING OLD.manifest_hash, OLD.account;
     IF TG_OP = 'UPDATE' AND (OLD.manifest_hash,OLD.account) IS DISTINCT FROM (NEW.manifest_hash,NEW.account) THEN
       EXECUTE change_revision USING NEW.manifest_hash, NEW.account;
+      EXECUTE deactivate USING NEW.manifest_hash, NEW.account;
     END IF;
   END IF;
   RETURN NULL;
@@ -302,6 +308,16 @@ CREATE TABLE IF NOT EXISTS current_account_replays (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS current_account_replays_active
   ON current_account_replays(manifest_hash,account,scope,decoder_version,source_revision) WHERE active;
+-- Garbage collection reads only what it can take: inactive heads, and active
+-- heads of other replay code. Never a scan of every head.
+CREATE INDEX IF NOT EXISTS current_account_replays_inactive
+  ON current_account_replays(manifest_hash) WHERE NOT active;
+CREATE INDEX IF NOT EXISTS current_account_replays_decoder
+  ON current_account_replays(manifest_hash,decoder_version,used_at) WHERE active;
+-- The invalidation trigger and the cascades from a replaced original find an
+-- account's heads, active or not, by index.
+CREATE INDEX IF NOT EXISTS current_account_replays_account
+  ON current_account_replays(manifest_hash,account,last_lt,last_hash);
 CREATE TABLE IF NOT EXISTS current_account_replay_entries (
   replay_id uuid NOT NULL REFERENCES current_account_replays(id) ON DELETE CASCADE,
   key text COLLATE "C" NOT NULL,
