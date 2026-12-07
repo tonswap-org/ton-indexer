@@ -61,7 +61,11 @@ async function main(){
     const a=optionsCaptureAdapter(c),parsed=readOptionsOperationRequest(c.request,a.manifest),response=await collectOptionsOperationEvidence(a.manifest,a.source,a.store,parsed);
     if (!diagnostic) assert(response.coverage.complete,`${file}: ${JSON.stringify(response.coverage)}`);response.transactions.forEach(verifyOrderTransaction);
     assert(response.transactions.some(row=>row.account===c.request.owner&&verifyOrderTransaction(row).hash===c.request.dispatch.hash));
-    a.control.missingAccount=c.request.vault;const missing=await collectOptionsOperationEvidence(a.manifest,a.source,a.store,parsed);assert(!missing.coverage.complete);a.control.missingAccount='';
+    // Withholding any request account the evidence carries leaves it incomplete. A refused early exercise stops at the series
+    // (contracts/options/factory.tolk:255-260 forwards it; only a paid exercise reaches the vault), so the vault is withheld only where it took part.
+    const carried=new Set(response.transactions.map(row=>row.account)),withheld=[...new Set([c.request.vault,c.request.factory,c.request.series,c.request.sourceWallet].filter(account=>account&&carried.has(account)))];
+    assert(carried.has(c.request.vault)||carried.has(c.request.series),`${file}: the evidence reaches the vault or the series`);
+    for(const account of withheld){a.control.missingAccount=account;const missing=await collectOptionsOperationEvidence(a.manifest,a.source,a.store,parsed);assert(!missing.coverage.complete,`${file}: ${account} withheld`);a.control.missingAccount='';}
     const wrong=readOptionsOperationRequest({...c.request,dispatch:{...c.request.dispatch,hash:'0'.repeat(64)}},a.manifest);
     assert(!(await collectOptionsOperationEvidence(a.manifest,a.source,a.store,wrong)).coverage.complete);
     const abort=new AbortController();abort.abort();await assert.rejects(collectOptionsOperationEvidence(a.manifest,a.source,a.store,parsed,abort.signal));
