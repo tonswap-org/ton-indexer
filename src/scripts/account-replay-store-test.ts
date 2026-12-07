@@ -12,6 +12,9 @@ import { t3OperationFixture } from './current-t3-operation-evidence-test';
 import { bindOrderRelease } from '../orders/discovery';
 import { verifiedOrderTransaction } from '../orders/evidence';
 import { PostgresOrderStore } from '../runtime/orderStore';
+import { canonicalPhysicalMessage, createPhysicalEvidenceReader, type PhysicalBoundary } from '../runtime/physicalEvidence';
+import type { ChainSource } from '../data/dataSource';
+import { loadCommonMessageInfo } from '@ton/core';
 import { PostgresReplayStore } from '../runtime/pgReplayStore';
 import { MemoryReplayStore, type ReplayStore, type ReplayCursor } from '../runtime/replayStore';
 
@@ -139,23 +142,50 @@ async function numericBoundaryRanges(pool: LedgerSqlPool) {
     assert.deepEqual((await inspected.evidenceAfter(owner, '0', 64)).map(row => row.lt), keys.map(String));
     assert.deepEqual((await inspected.evidenceChain(owner, String(keys.at(-1)), 64)).map(row => row.lt), keys.map(String).reverse());
   } finally { try { await client.query('ROLLBACK'); } finally { client.release?.(); } }
+  // The short ranges the message probes read are numeric too, at cutoffs on
+  // either side of the fixture's width change, in the database's collation.
+  const ordered = keys.map(String);
   for (const lt of ['1', '9000000', '999999999']) {
-    // ORDER BY lt in the original statement refers to the text projection.
-    // Let the test database apply its actual collation to the reference rows.
-    const reference = async (bound: '>' | '<=', direction: 'ASC' | 'DESC') => {
-      const r = await pool.query(`SELECT e.lt::text AS lt,e.hash FROM current_transaction_evidence e
-        WHERE e.manifest_hash=$1 AND e.account=$2 AND e.lt${bound}$3 ORDER BY lt ${direction},hash ${direction} LIMIT 4`,
-        [release.manifestHash, owner, lt]);
-      return r.rows.map(v => [v.lt, v.hash]);
-    };
-    const key = (row: { lt: string; hash: string }) => [row.lt, row.hash];
-    assert.deepEqual((await store.evidenceAfter(owner, lt, 4, 'message-probe')).map(key), await reference('>', 'ASC'));
-    assert.deepEqual((await store.evidenceChain(owner, lt, 4, 'message-probe')).map(key), await reference('<=', 'DESC'));
+    const after = ordered.filter(v => BigInt(v) > BigInt(lt)).slice(0, 4), chain = ordered.filter(v => BigInt(v) <= BigInt(lt)).reverse().slice(0, 4);
+    assert.deepEqual((await store.evidenceAfter(owner, lt, 4)).map(row => row.lt), after);
+    assert.deepEqual((await store.evidenceChain(owner, lt, 4)).map(row => row.lt), chain);
   }
+  await messageProbes(pool, fixture);
+}
+
+/** Every internal message between two retained accounts of the native T3
+ * capture is matched to its consumer and its sender from retained rows alone:
+ * the chain source throws on any read. In decimal-text order a probe across an
+ * LT width change misses the neighbour (the consumer at 49000000 of a message
+ * created at 47000002 sorts after 101000000 and later rows; the sender at
+ * 11000000 of a message created at 11000001 sorts below 7000000). */
+async function messageProbes(pool: LedgerSqlPool, fixture: ReturnType<typeof t3OperationFixture>) {
+  const release = bindOrderRelease(fixture.manifest), store = new PostgresOrderStore(pool, release);
+  for (const row of fixture.rows) await store.retain(row.evidence, row.seqno);
+  const source = new Proxy({}, { get: (_, name) => { throw Error('chain read ' + String(name) + ' in a retained message probe'); } }) as ChainSource;
+  const reader = createPhysicalEvidenceReader(source, store, fixture.head, { newTransactions: 0 });
+  const id = (row: PhysicalBoundary) => verifiedOrderTransaction(row.evidence).hash;
+  const emitted = new Map<string, PhysicalBoundary>();
+  for (const row of fixture.rows) for (const cell of verifiedOrderTransaction(row.evidence).outgoing.values())
+    emitted.set(canonicalPhysicalMessage(cell).hash().toString('hex'), row);
+  let probes = 0, crossing = 0;
+  for (const receiver of fixture.rows) {
+    const incoming = verifiedOrderTransaction(receiver.evidence).incoming;
+    if (!incoming) continue;
+    const info = loadCommonMessageInfo(incoming.beginParse()), origin = emitted.get(canonicalPhysicalMessage(incoming).hash().toString('hex'));
+    if (info.type !== 'internal' || !origin) continue;
+    const received = verifiedOrderTransaction(receiver.evidence).tx.lt, sent = verifiedOrderTransaction(origin.evidence).tx.lt;
+    assert.equal(id(await reader.consumer(receiver.evidence.account, incoming, origin)), id(receiver), 'retained consumer of a message created at ' + info.createdLt);
+    assert.equal(id(await reader.sender(origin.evidence.account, receiver)), id(origin), 'retained sender of a message created at ' + info.createdLt);
+    probes++;
+    if (new Set([sent, info.createdLt, received].map(v => String(v).length)).size > 1) crossing++;
+  }
+  assert(probes >= 80 && crossing > 0, `message probes ${probes}, across an LT width ${crossing}`);
 }
 
 async function childWriter(directory: string) {
-  const native = directory.startsWith('postgres://'), db = native ? undefined : new PGlite(directory);
+  // libpq accepts both URI schemes; anything else is a PGlite data directory.
+  const native = /^postgres(ql)?:\/\//.test(directory), db = native ? undefined : new PGlite(directory);
   const pool = native ? new Pool({ connectionString: directory, max: 1 }) as unknown as LedgerSqlPool : embeddedReplayPool(db!);
   const store = new PostgresReplayStore(pool, manifest);
   await store.transaction(scope, account, version, async tx => {
