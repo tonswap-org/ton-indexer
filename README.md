@@ -275,8 +275,10 @@ this identity when it imports the readiness module and rechecks the files on
 every readiness request. Replacing an ID cannot change that running pin.
 
 `GET /api/indexer/v1/ledger/readiness` returns the
-`tonswap-native-ledger-readiness-v1` document only for the exact native testnet
-manifest, authenticated compiled build and configured durable ledger. Its
+`tonswap-native-ledger-readiness-v1` document only for the exact native release
+manifest of the configured network (testnet with global id -3, mainnet with -239;
+any other pairing or a manifest/`TON_NETWORK` disagreement answers 503),
+authenticated compiled build and configured durable ledger. Its
 `release`, `build: { sha256, sqlSha256 }`, `database: { schema, manifestHash }`,
 manifest-derived service identity and canonical ISO `checkedAt` support the
 native deployment guard. A repeatable-read, read-only transaction checks the
@@ -715,7 +717,7 @@ Configuration and manifest validation happen before listen. The listener opens b
 
 Use a fresh canonical database for this first-release schema. Retain old database/snapshot/journal state; there is no migration fallback. In one cutover window, start the new worker beside the existing one on another port with its new database and wait for readiness and singleton prewarm. Publish this phase's web build first, then switch the proxy to the new indexer, record ledger admission and run release acceptance. If the host cannot run two indexer workers, publish the web first and then restart the indexer on the new database. Incomplete ledger reads remain pending. Rollback switches the proxy to the retained old indexer/database while the new web stays deployed. See `docs/rollback-checklist.md`.
 
-The public proxy template is `config/nginx-indexer.conf`. Render `PUBLIC_MOUNT`, `LISTEN`, `BACKEND` and `ERROR_ROOT`, place `config/proxy-error.json` at the rendered error root, and run `nginx -t` before installation. Use the current manifest mount `/api/indexer` and set the origin allowlist to the release browser origin. The template serves unbuffered SSE and lets the allowed browser send and read `x-tonswap-release`. The connect timeout is three seconds and the JSON timeout is twenty-five seconds. Backend 429/503/504 responses pass unchanged; an unavailable backend produces the exact static 503 JSON, CORS, `Retry-After: 5` and `no-store`. Public metrics, debug and snapshots are blocked.
+The public proxy template is `config/nginx-indexer.conf`. Render it with `npm run render:proxy -- --network <mainnet|testnet> --public-mount /api/indexer --listen <host:port> --backend 127.0.0.1:<port> --error-root <absolute dir> --allow-origin https://<web app host>`, place `config/proxy-error.json` at the rendered error root, and run `nginx -t` before installation. The template names no origin: `ALLOW_ORIGIN` is the one exact https browser origin of the release's web app, and the renderer refuses a missing, wildcard, plain-http or path-carrying origin, and for mainnet a local, `test` or `testnet` host. The template serves unbuffered SSE and lets the allowed browser send and read `x-tonswap-release`. The connect timeout is three seconds and the JSON timeout is twenty-five seconds. Backend 429/503/504 responses pass unchanged; an unavailable backend produces the exact static 503 JSON, CORS, `Retry-After: 5` and `no-store`. Public metrics, debug and snapshots are blocked.
 
 Rate limiting runs in the process. The edge must pass both `X-TONSwap-Edge-Key` and `X-TONSwap-Client-IP`; only a matching configured key and valid IP select a visitor bucket. Otherwise the raw socket address is the key. `X-Forwarded-For` supplies no identity. Direct requests remain allowed and share their socket bucket; the proxy does not add another limiter.
 
@@ -741,8 +743,10 @@ The manifest must be a canonical absolute path to a stable, single-link regular
 file in a non-symlink, non-group/other-writable parent. The reader checks the
 parent's device, inode, permissions and ownership across the read.
 
-The smoke checks health, service identity, release hash, contracts, balances,
-OpenAPI, error shape and CORS for allowed and hostile origins. For each declared
+The smoke checks health, service identity, release hash, ledger readiness, contracts, balances,
+OpenAPI, error shape and CORS for allowed and hostile origins. A disabled ledger always fails; a release-bound
+smoke requires health `ledger: ready` and a `/ledger/readiness` answer for exactly the expected network, service,
+release and release database schema, observed within the last minute. For each declared
 spot market it requests up to two one-minute candles and checks complete
 history, market identity, price and volume fields, and distinct source transactions.
 The release wrapper checks certified transactions and time windows against the
@@ -767,8 +771,14 @@ transport limits and release checks locally.
 have defaults or are required only for their documented feature:
 - `PORT` (default: `8787`)
 - `HOST` (default: `127.0.0.1`)
-- `INDEXER_MODE` (`dev` | `production`, default: `dev`)
+- `INDEXER_MODE` (`dev` | `production`, default: `dev`; must be `production` when `TON_NETWORK=mainnet`)
 - `TON_NETWORK` (`mainnet` | `testnet` | `localnet`, default: `testnet`)
+- With `TON_NETWORK=mainnet` nothing that differs between networks has a default. Start-up refuses, naming the setting,
+  unless `INDEXER_MODE=production`, `LITESERVER_POOL_MAINNET` is set (and differs from `LITESERVER_POOL_TESTNET`),
+  `CORS_ALLOW_ORIGINS` lists exact https origins on public non-test hosts (or `CORS_ENABLED=false` leaves CORS to the
+  proxy), `CORS_ALLOW_ORIGIN` is unset, and `INDEXER_DATABASE_URL` or `INDEXER_DATABASE_URL_FILE` is set. A mainnet
+  release manifest must name https services on public non-test hosts and no `TestnetFaucet`; the faucet routes are not
+  registered on mainnet and answer like any unknown route.
 - `INDEXER_ENABLE_WRITE_RPC` (`true` to allow single-attempt liteserver BOC submission; default `false`)
 - `LITESERVER_POOL_MAINNET` / `LITESERVER_POOL_TESTNET` / `LITESERVER_POOL_LOCALNET` (lite client pool; see below)
 - `INDEXER_RELEASE_MANIFEST` (reviewed `tonswap-release-v1` file path or HTTPS URL; HTTP is allowed only on loopback; polled every five seconds)
@@ -785,7 +795,7 @@ have defaults or are required only for their documented feature:
   with its host and mount path as the service ID. Exact current release bindings
   advertise `fresh-read` and `/api/indexer/v1/readFresh` in `/service-info`.
 - `CORS_ENABLED` (`true` to enable CORS headers; default `true`)
-- `CORS_ALLOW_ORIGIN` (default: `*`; `reflect` is treated as wildcard without credentials)
+- `CORS_ALLOW_ORIGIN` (default: `*`; `reflect` is treated as wildcard without credentials; refused on mainnet)
 - `CORS_ALLOW_ORIGINS` (comma-separated exact-origin allowlist; when set, only matching origins receive credentialed CORS headers)
 - `CORS_ALLOW_METHODS` (default: `GET,HEAD,POST,OPTIONS`)
 - `CORS_ALLOW_HEADERS` (default: `content-type,accept`)

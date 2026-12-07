@@ -121,8 +121,22 @@ export class Worker {
     if (job.kind === 'deliver_push') await this.deliver(job);
     return undefined;
   }
-  private indexer(network: Network): string {
-    const url = this.config.indexerUrls[network]; if (!url) throw new Error('indexer_not_configured'); return url;
+  /** The release binding every indexer read uses: the release network and its exact configured indexer endpoint. */
+  private release(network: Network) {
+    const release = this.config.dexRelease;
+    if (!release || release.network !== network || !this.config.networks.includes(network) || this.config.indexerUrls[network] !== release.indexerUrl)
+      throw new Error('indexer_release_not_configured');
+    return release;
+  }
+  /** Sends the release identity and refuses any answer that does not carry the same one back. */
+  private releaseFetcher(manifestHash: string): Fetcher {
+    return async (url, init) => {
+      const response = await this.fetcher(url, { ...init, headers: { ...init?.headers as Record<string, string>, 'x-tonswap-release': manifestHash } });
+      if (response.headers.get('x-tonswap-release') !== manifestHash) {
+        await response.body?.cancel().catch(() => {}); throw new Error('indexer_release_mismatch');
+      }
+      return response;
+    };
   }
   private headers(): Record<string, string> { return this.config.indexerApiKey ? { authorization: `Bearer ${this.config.indexerApiKey}` } : {}; }
   async pollWallet(job: Job): Promise<number | undefined> {
@@ -141,11 +155,12 @@ export class Worker {
       await this.store.setCheckpoint(checkpointKey, { since, afterRevision: state.afterRevision, cursor: null }, sql);
       await this.store.setCheckpoint(`ledger-coverage:${network}:${wallet}`, { reason, fetchedAt: new Date().toISOString() }, sql);
     });
-    const target = new URL(`${this.indexer(network)}/accounts/${encodeURIComponent(wallet)}/ledger/discoveries`);
+    const release = this.release(network);
+    const target = new URL(`${release.indexerUrl}/accounts/${encodeURIComponent(wallet)}/ledger/discoveries`);
     target.searchParams.set('since', since); target.searchParams.set('after_revision', state.afterRevision); target.searchParams.set('limit', '100');
     if (state.cursor) target.searchParams.set('cursor', state.cursor);
     let raw: unknown;
-    try { raw = await fetchJson(target, { headers: this.headers() }, this.fetcher); }
+    try { raw = await fetchJson(target, { headers: this.headers() }, this.releaseFetcher(release.manifestHash)); }
     catch (error) {
       if (state.cursor && record(error).upstreamStatus === 400) await retry('cursor_expired_or_invalid');
       throw error;

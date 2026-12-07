@@ -1,6 +1,8 @@
 import { readDatabaseUrl } from './database';
 import { readSecretText } from './secrets';
+import { mainnetOriginProblem } from './mainnetValues';
 import { dirname, resolve } from 'node:path';
+import { isIP } from 'node:net';
 
 export type Network = 'mainnet' | 'testnet' | 'localnet';
 export type IndexerMode = 'dev' | 'production';
@@ -163,6 +165,37 @@ const rateLimitBucketsFromEnv = (defaultBuckets: RateLimitBuckets): RateLimitBuc
   return merged;
 };
 
+const listensOnLoopback = (host: string) => {
+  const address = host.replace(/^\[|\]$/g, '').toLowerCase();
+  return address === 'localhost' || address === '::1' || (isIP(address) === 4 && address.startsWith('127.'));
+};
+/**
+ * TON mainnet (global id -239) starts only with explicit production values: no development default, no testnet
+ * pool, no wildcard or single fallback origin, no in-memory ledger, no shared rate-limit bucket. Each refusal names the setting to supply.
+ */
+const assertMainnetConfig = (loaded: { corsEnabled: boolean; corsAllowOrigins: string[]; databaseUrl?: string; host: string; edgeKey?: string }) => {
+  if (process.env.INDEXER_MODE?.trim().toLowerCase() !== 'production')
+    throw new Error('INDEXER_MODE must be set to production when TON_NETWORK=mainnet.');
+  const pool = stringFromEnv('LITESERVER_POOL_MAINNET')?.trim();
+  if (!pool) throw new Error('LITESERVER_POOL_MAINNET must name the reviewed mainnet lite-server pool (an absolute path to a mainnet global config, or host:port:base64key entries) when TON_NETWORK=mainnet.');
+  if (pool === stringFromEnv('LITESERVER_POOL_TESTNET')?.trim())
+    throw new Error('LITESERVER_POOL_MAINNET must not be the testnet pool: it equals LITESERVER_POOL_TESTNET.');
+  if (process.env.CORS_ALLOW_ORIGIN !== undefined)
+    throw new Error('CORS_ALLOW_ORIGIN must not be set when TON_NETWORK=mainnet; list the exact browser origins in CORS_ALLOW_ORIGINS.');
+  if (loaded.corsEnabled && loaded.corsAllowOrigins.length === 0)
+    throw new Error('CORS_ALLOW_ORIGINS must list the exact https origins of the mainnet web app when TON_NETWORK=mainnet (or set CORS_ENABLED=false when the proxy alone answers CORS).');
+  for (const origin of loaded.corsAllowOrigins) {
+    const problem = mainnetOriginProblem(origin);
+    if (problem) throw new Error(`CORS_ALLOW_ORIGINS entry ${JSON.stringify(origin)} ${problem} when TON_NETWORK=mainnet.`);
+  }
+  if (!loaded.databaseUrl)
+    throw new Error('INDEXER_DATABASE_URL (or INDEXER_DATABASE_URL_FILE) must name the mainnet ledger database when TON_NETWORK=mainnet.');
+  // Behind the proxy every visitor arrives from loopback: only the edge key selects a per-visitor rate-limit bucket and
+  // stream allowance, so without it the whole public shares one.
+  if (loaded.edgeKey === undefined && listensOnLoopback(loaded.host))
+    throw new Error('INDEXER_EDGE_KEY (or INDEXER_EDGE_KEY_FILE) must be set when TON_NETWORK=mainnet and the indexer listens on loopback behind the proxy; without it every visitor shares one rate-limit bucket.');
+};
+
 export const loadConfig = (): Config => {
   const mode = modeFromEnv();
   const network = networkFromEnv();
@@ -194,15 +227,20 @@ export const loadConfig = (): Config => {
   }
   const port = integerFromEnv('PORT', 8787, 0, 65_535);
   if (mode === 'production' && port === 0) throw new Error('PORT must be a fixed non-zero port in production.');
+  const corsEnabled = booleanFromEnv('CORS_ENABLED', true);
+  const corsAllowOrigins = listFromEnv(['CORS_ALLOW_ORIGINS']);
+  const databaseUrl = readDatabaseUrl();
+  const host = stringFromEnv('HOST', '127.0.0.1')!;
+  if (network === 'mainnet') assertMainnetConfig({ corsEnabled, corsAllowOrigins, databaseUrl, host, edgeKey });
 
   return {
     port,
-    host: stringFromEnv('HOST', '127.0.0.1')!,
+    host,
     mode,
     network,
-    corsEnabled: booleanFromEnv('CORS_ENABLED', true),
-    corsAllowOrigin: stringFromEnv('CORS_ALLOW_ORIGIN', '*')!,
-    corsAllowOrigins: listFromEnv(['CORS_ALLOW_ORIGINS']),
+    corsEnabled,
+    corsAllowOrigin: network === 'mainnet' ? '' : stringFromEnv('CORS_ALLOW_ORIGIN', '*')!,
+    corsAllowOrigins,
     corsAllowMethods: stringFromEnv('CORS_ALLOW_METHODS', 'GET,HEAD,POST,OPTIONS')!,
     corsAllowHeaders: stringFromEnv('CORS_ALLOW_HEADERS', 'content-type,accept')!,
     corsExposeHeaders: stringFromEnv(
@@ -211,7 +249,7 @@ export const loadConfig = (): Config => {
     )!,
     corsMaxAge: integerFromEnv('CORS_MAX_AGE', 600, 0),
     snapshotPath: stringFromEnv('SNAPSHOT_PATH'),
-    databaseUrl: readDatabaseUrl(),
+    databaseUrl,
     ledgerMaxWatchedAccounts: integerFromEnv('INDEXER_MAX_WATCHED_ACCOUNTS', 1000, 1, 100000),
     ledgerMaxPagesPerSync: integerFromEnv('INDEXER_MAX_PAGES_PER_SYNC', 20, 1, 100),
     ledgerMaxRelatedAccounts: integerFromEnv('INDEXER_MAX_RELATED_ACCOUNTS', 256, 1, 1024),

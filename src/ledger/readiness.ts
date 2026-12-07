@@ -5,6 +5,9 @@ import { runningLedgerBuild, type AuthenticatedLedgerBuild } from './buildIdenti
 import { assertLedgerDatabaseReady } from './schemaReadiness';
 import type { LedgerSqlPool } from './store';
 
+/** The only release networks a durable ledger is admitted for, each with its TON global id. */
+const READINESS_GLOBAL_ID: Partial<Record<ServiceMetadataConfig['network'], number>> = { testnet: -3, mainnet: -239 };
+
 export function registerLedgerReadinessRoute(app: FastifyInstance, options: {
   config: ServiceMetadataConfig;
   metadata: RegistryMetadata;
@@ -15,14 +18,15 @@ export function registerLedgerReadinessRoute(app: FastifyInstance, options: {
   app.get('/api/indexer/v1/ledger/readiness', { schema: { querystring: { type: 'object', additionalProperties: false } } }, async (_request, reply) => {
     reply.header('cache-control', 'no-store');
     try {
-      const runtime = currentNativeRuntime(options.config.network, options.metadata);
-      if (!runtime || options.config.network !== 'testnet' || runtime.globalId !== -3 || !options.pool || !build)
+      const network = options.config.network, globalId = READINESS_GLOBAL_ID[network];
+      const runtime = currentNativeRuntime(network, options.metadata);
+      if (!runtime || globalId === undefined || runtime.network !== `ton:${network}` || runtime.globalId !== globalId || !options.pool || !build)
         throw Error('Native durable ledger identity is unavailable');
       build.assertCurrent();
       const database = await assertLedgerDatabaseReady(options.pool, runtime.manifestHash, build.catalog);
       build.assertCurrent();
       const service = resolveServiceMetadata(options.config, options.metadata);
-      return { schema: 'tonswap-native-ledger-readiness-v1', ecosystem: 'ton', network: 'testnet', chainId: 'ton:testnet',
+      return { schema: 'tonswap-native-ledger-readiness-v1', ecosystem: 'ton', network, chainId: runtime.network,
         serviceId: service.serviceId, publicBaseUrl: service.publicBaseUrl,
         release: { releaseId: runtime.releaseId, manifestHash: runtime.manifestHash },
         build: { sha256: build.identity.sha256, sqlSha256: build.identity.sqlSha256 }, database, checkedAt: new Date().toISOString() };

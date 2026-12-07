@@ -8,6 +8,7 @@ import { PushSender } from '../src/push.js';
 import { Worker, ledgerNotification, type LedgerEvent } from '../src/worker.js';
 import type { AlertQuote, Job, Session } from '../src/types.js';
 import { address, config, database, session } from './helpers.js';
+import { released, walletConfig } from './walletRelease.js';
 let db: Database; let store: Store; let worker: Worker; let current: Session;
 const priceConfig = pushConfig({ dexRelease: release });
 let priceJob: Job; let priceClock = new Date();
@@ -68,7 +69,7 @@ describe('verified notification workers', () => {
       coverage: { historyComplete: true, decodingComplete: true, syncing: false, issues: [], generation: '8c95e605-a3d4-4a9e-b80d-a8d47bba33c2',
         publishedAt: new Date().toISOString(), headObservedAt: new Date(Date.now() - 1000).toISOString(), checkedAt: new Date().toISOString(), snapshotComplete: true } };
     const fetcher = vi.fn(async () => new Response(JSON.stringify(page)));
-    const polling = new Worker(pushConfig(), store, new Providers(db, pushConfig()), new PushSender(pushConfig()), fetcher);
+    const polling = new Worker(walletConfig(), store, new Providers(db, walletConfig()), new PushSender(pushConfig()), released(fetcher));
     const job = (await store.lease('poll-test', 100)).find(item => item.kind === 'poll_wallet')!;
     await polling.pollWallet(job); page.revisions[0]!.revision = page.throughRevision = '2'; await polling.pollWallet(job);
     expect(await store.checkpoint(`ledger-discovery:testnet:${address}`)).toMatchObject({ afterRevision: '2' });
