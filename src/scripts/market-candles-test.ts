@@ -118,8 +118,8 @@ async function spotCandles() {
 }
 
 /** A coordinator route prints one trade at each pool it executed in: success
- * prints both hops, a first-pool refund prints nothing, and a second-pool refund
- * (the user keeps the intermediate T3) prints only the first hop. */
+ * prints both hops, a first-pool refund prints nothing, and a second-pool or
+ * coordinator refund (the user keeps the intermediate T3) prints only the first hop. */
 function routeTrades() {
   const seen = new Map<string, number>();
   for (const { file, capture: c } of currentRouteFixture().cases()) {
@@ -141,6 +141,10 @@ function routeTrades() {
         assert.equal(hop2.length, 1, `${file}: second hop`);
         assert.equal(hop2[0]!.inSide, 0);
         assert.equal(hop2[0]!.amountOutRaw, e.amountOut);
+      } else if (c.mode === 'coordinator-refund') {
+        // The coordinator refused the second hop and returned the T3 itself: the second pool never ran after the dispatch.
+        assert.equal(history(r.pool2, c.completeTransactions).filter(after).length, 0, `${file}: the second pool never ran`);
+        assert.equal(e.refund, e.intermediate);
       } else {
         assert.equal(c.mode, 'second-refund');
         assert.equal(hop2.length, 0, `${file}: the second pool refunded the intermediate T3`);
@@ -149,7 +153,7 @@ function routeTrades() {
     }
     seen.set(c.mode, (seen.get(c.mode) ?? 0) + 1);
   }
-  assert.deepEqual([...seen].sort(), [['first-refund', 3], ['second-refund', 3], ['success', 3]]);
+  assert.deepEqual([...seen].sort(), [['coordinator-refund', 3], ['first-refund', 3], ['second-refund', 3], ['success', 3]]);
 }
 
 async function routes(spot: Awaited<ReturnType<typeof spotCandles>>) {

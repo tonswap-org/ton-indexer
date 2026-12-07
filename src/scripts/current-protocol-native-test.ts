@@ -110,8 +110,11 @@ async function main() {
     input.currentProtocolRelease = c.manifest;
     const facts = await projectCurrentProtocolObservations(input, nodes), all = [...facts.values()].flat();
     const swaps = all.filter(f => f.name === 'pool-swap'), routes = all.filter(f => f.name === 'route-continuation');
-    assert.equal(swaps.length, c.mode === 'first-refund' ? 1 : 2, `${file}: original pool events`);
+    // A coordinator refund (the deadline passed in flight) stops before the second pool: one pool event, and the
+    // coordinator's event says REFUND (1) for reason DEADLINE (4).
+    assert.equal(swaps.length, c.mode === 'first-refund' || c.mode === 'coordinator-refund' ? 1 : 2, `${file}: original pool events`);
     assert.equal(routes.length, c.mode === 'first-refund' ? 0 : 1, `${file}: original coordinator event`);
+    if (c.mode === 'coordinator-refund') assert.deepEqual([routes[0].fields.status, routes[0].fields.reason, routes[0].fields.pool], [1, 4, c.request.pool2], `${file}: coordinator refusal`);
     assert(facts.size === 1 && facts.has(nodes[0].id), `${file}: one original owner dispatch`);
     assert(all.every(f => f.evidence.at(-1)!.account === c.request.owner && f.evidence.length >= 4));
     assert.equal((await projectCurrentProtocolObservations(input, nodes.filter(n => n.account !== c.request.owner))).size, 0,

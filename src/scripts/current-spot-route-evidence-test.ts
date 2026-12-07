@@ -93,7 +93,7 @@ export function routeCaptureAdapter(c: any) {
 
 async function main() {
   const directory = process.argv[2], output = process.argv[3]; assert(!directory || isAbsolute(directory));
-  const inputs = directory ? readdirSync(directory).filter(file => /^route-(success|first-refund|second-refund)-(default|stress|x6)\.json$/.test(file)).sort()
+  const inputs = directory ? readdirSync(directory).filter(file => /^route-(success|first-refund|second-refund|coordinator-refund)-(default|stress|x6)\.json$/.test(file)).sort()
     .map(file => { const bytes = readFileSync(join(directory, file)); return { file, bytes, capture: JSON.parse(bytes.toString()) }; })
     : currentRouteFixture().cases();
   const cases: unknown[] = [], originalNow = Date.now;

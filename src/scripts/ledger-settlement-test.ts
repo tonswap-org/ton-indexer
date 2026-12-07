@@ -143,8 +143,9 @@ function transferLeg(f: ProjectionInput, base: number, q: bigint, amount: bigint
  * original sandbox capture of the candidate contracts (the loaders' corpora):
  * direct swaps both ways with delivery and refund, the deposits that seed each
  * pool, withdrawals whose T3 payout is retried, and the web's two-pool route
- * through the SwapCoordinator (delivered, refunded by the first pool, and
- * refunded by the second pool after the first executed). */
+ * through the SwapCoordinator (delivered, refunded by the first pool,
+ * refunded by the second pool after the first executed, and refunded by the
+ * coordinator itself before the second pool). */
 const LEDGER_OPERATIONS = new Set(['swap', 'lp_deposit', 'lp_withdraw']);
 const spotCaptures = currentDlmmSpotOriginals();
 const withdrawalCaptures = currentDlmmRecoveryOriginals().map((s: any) => s.capture ?? s);
@@ -394,7 +395,8 @@ async function testWithdrawal() {
 }
 /** The web's coordinator route settles hop by hop: delivered (X out, Y in),
  * refunded by the first pool (X back), or partly executed: the first pool
- * executed and the second refunded, so the owner holds the intermediate T3. */
+ * executed and the second refunded, or the coordinator refused the second hop
+ * and returned the T3 itself, so the owner holds the intermediate T3. */
 async function testRoutedSwap() {
   const stages: Record<string, number> = {};
   for (const c of routeCaptures) {
@@ -419,9 +421,23 @@ async function testRoutedSwap() {
       assert.equal(hop1.status, 'executed');
       assert.equal(hop1.amountOutRaw, c.expected.intermediate);
       const hop2 = route.hops[1];
-      assert.equal(hop2.pool, r.pool2);
-      assert.equal(hop2.amountInRaw, c.expected.intermediate);
-      if (c.mode === 'second-refund') {
+      if (c.mode === 'coordinator-refund') {
+        // The request's deadline passed while the first hop's T3 was on its way: SwapCoordinator.route_credit refused
+        // the second hop (reason DEADLINE 4) and returned the T3 itself with a SwapResult receipt (the web's refund
+        // forward is 0, so REFUND, not REFUND_PLAIN). The second pool never ran; the owner holds the intermediate T3.
+        const atCoordinator = c.transactions.filter((t: CurrentT3TransactionEvidence) => t.account === r.coordinator);
+        assert.equal(atCoordinator.length, 1, `${c.file}: one coordinator transaction`);
+        assert.equal(route.stage, 'coordinator-refunded');
+        assert.equal(d.outcome, 'refunded', `${c.file}: a route stopped at the coordinator never reads as delivered`);
+        assert.equal(route.hops.length, 1);
+        assert.deepEqual(route.coordinatorRefusal, { reason: 4, plain: false, amountRaw: c.expected.intermediate, coordinatorTransactionHash: originalHash(atCoordinator[0]) });
+        assert.equal(d.paidOutT3Raw, c.expected.refund);
+        assert.equal(c.expected.refund, c.expected.intermediate);
+        assert.deepEqual(legs(e), [`in:${first.t3.root}:${c.expected.refund}`, `out:${first.x.root}:${c.expected.amountIn}`].sort());
+        assert.equal(d.grossFeeT3Raw, hop1.grossFeeT3Raw);
+      } else if (c.mode === 'second-refund') {
+        assert.equal(hop2.pool, r.pool2);
+        assert.equal(hop2.amountInRaw, c.expected.intermediate);
         assert.equal(route.stage, 'second-refunded');
         assert.equal(d.outcome, 'refunded', `${c.file}: a partly executed route never reads as delivered`);
         assert.equal(hop2.status, 'refunded');
@@ -430,6 +446,8 @@ async function testRoutedSwap() {
         assert.equal(d.grossFeeT3Raw, hop1.grossFeeT3Raw);
       } else {
         assert.equal(c.mode, 'success');
+        assert.equal(hop2.pool, r.pool2);
+        assert.equal(hop2.amountInRaw, c.expected.intermediate);
         assert.equal(route.stage, 'delivered');
         assert.equal(d.outcome, 'delivered');
         assert.equal(hop2.status, 'executed');
@@ -445,7 +463,7 @@ async function testRoutedSwap() {
     decoded(events, c.file);
     stages[route.stage] = (stages[route.stage] ?? 0) + 1;
   }
-  assert.deepEqual(stages, { delivered: 3, 'first-refunded': 3, 'second-refunded': 3 });
+  assert.deepEqual(stages, { delivered: 3, 'first-refunded': 3, 'second-refunded': 3, 'coordinator-refunded': 3 });
 }
 /** The ledger graph finds the route's second pool and the coordinator's T3
  * wallet from the owner's own SWP3 request, at the recorded final head. */
@@ -465,7 +483,7 @@ async function testRouteDiscovery() {
     assert.deepEqual(found.currentDlmmBinding!.routeWallet, w.coordinatorT3);
     assert(found.chains.has(r.coordinator) && found.chains.has(w.coordinatorT3.address), `${c.file}: coordinator evidence loaded`);
     const route = decodeCurrentDlmmOperations(r.owner, found.currentDlmmBinding!, f.evidence).find(o => o.request.bodyHash === r.bodyHash)!.economics;
-    assert.equal(route.route?.stage, { success: 'delivered', 'first-refund': 'first-refunded', 'second-refund': 'second-refunded' }[c.mode as string]);
+    assert.equal(route.route?.stage, { success: 'delivered', 'first-refund': 'first-refunded', 'second-refund': 'second-refunded', 'coordinator-refund': 'coordinator-refunded' }[c.mode as string]);
     f.control.getterOutage = true;
     const outage = await build();
     f.control.getterOutage = false;

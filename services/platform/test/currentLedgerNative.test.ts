@@ -12,6 +12,8 @@ import { projectOwnerLedger } from '../../../src/ledger/project';
 import { currentT3MintFixture } from '../../../src/scripts/support/currentT3Fixture';
 import { currentDlmmHistoryOriginals, currentDlmmRecoveryOriginals, currentDlmmFixtureBinding } from '../../../src/scripts/support/currentDlmmFixture';
 import { currentDlmmProjectionFixture } from '../../../src/scripts/support/currentDlmmProjectionFixture';
+import { currentDlmmLedgerInput, currentDlmmRouteBinding } from '../../../src/scripts/support/currentDlmmLedger';
+import { currentRouteFixture } from '../../../src/scripts/support/currentRouteFixture';
 import { currentPerpsCaptures } from '../../../src/scripts/support/currentPerpsCaptures';
 import { perpsCaptureBinding } from '../../../src/scripts/ledger-current-perps-test';
 import { currentPerpsProjectionFixture } from '../../../src/scripts/support/currentPerpsFixture';
@@ -85,6 +87,14 @@ describe('current native ledger platform consumption', () => {
     assert(withdrawal, 'The retained native pool histories include a plain withdrawal');
     await add('dlmm:withdrawal', currentDlmmProjectionFixture({ binding: currentDlmmFixtureBinding(withdrawal),
       request: withdrawal.request, transactions: withdrawal.completeTransactions }));
+    // The web's coordinator routes as the owner dispatched them: refunded by the second pool, and refunded by the
+    // SwapCoordinator itself before the second pool (the deadline passed while the first hop's T3 was on its way).
+    const routesWanted = new Set(['route-second-refund-default.json', 'route-coordinator-refund-default.json']);
+    for (const { file, capture } of currentRouteFixture().cases()) {
+      if (!routesWanted.delete(file)) continue;
+      await add(`route:${file}`, currentDlmmLedgerInput(currentDlmmRouteBinding(capture), capture.request.owner, capture.completeTransactions));
+    }
+    expect(routesWanted.size).toBe(0);
     const perpsWanted = new Set(['open-default.json', 'refund-default.json']);
     for (const { file, capture } of currentPerpsCaptures()) {
       if (!perpsWanted.delete(file)) continue;
@@ -157,6 +167,30 @@ describe('current native ledger platform consumption', () => {
     const exchanged = structuredClone(original!), d = exchanged.settlement!.currentDlmm!;
     [d.paidOutT3Raw, d.paidOutXRaw] = [d.paidOutXRaw, d.paidOutT3Raw];
     expect(ledgerNotification(exchanged)).toBeNull();
+  });
+
+  it('names a route the SwapCoordinator refunded before the second pool apart from a second-pool refund', () => {
+    const routed = (file: string, stage: string) => {
+      const found = samples.filter(s => s.name === `route:${file}` && s.event.settlement?.currentDlmm?.route && s.event.settlement.status === 'confirmed');
+      expect(found.length, file).toBe(1);
+      expect(found[0]!.event.settlement!.currentDlmm!.route!.stage, file).toBe(stage);
+      return found[0]!.event;
+    };
+    const event = routed('route-coordinator-refund-default.json', 'coordinator-refunded'), d = event.settlement!.currentDlmm!;
+    expect(d.outcome).toBe('refunded');
+    expect(d.route!.hops).toHaveLength(1);
+    expect(d.route!.coordinatorRefusal).toMatchObject({ reason: 4, plain: false, amountRaw: d.paidOutT3Raw });
+    expect(d.cash.filter(leg => leg.direction === 'in').map(leg => leg.root)).toEqual([d.t3Root]);
+    const notice = ledgerNotification(event);
+    expect(notice?.title).toBe('Route stopped before the second pool: T3 returned');
+    expect(notice?.body).toBe('The recorded token outputs were credited to your wallet.');
+    expect(notice!.evidence.settlement).toEqual(event.settlement);
+    expect(ledgerNotification(routed('route-second-refund-default.json', 'second-refunded'))?.title).toBe('Route stopped at the second pool: T3 returned');
+    // Without the coordinator's own transaction the refusal is unproven and nothing is announced.
+    const detached = structuredClone(event);
+    detached.settlement!.evidence = detached.settlement!.evidence.filter(ref => ref.account !== d.route!.coordinator);
+    expect(detached.settlement!.evidence.length).toBeLessThan(event.settlement!.evidence.length);
+    expect(ledgerNotification(detached)).toBeNull();
   });
 
   it('does not call accounting allocations or owed recovery additional income', () => {
