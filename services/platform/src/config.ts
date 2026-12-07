@@ -59,12 +59,15 @@ function assertMainnetEnvironment(env: NodeJS.ProcessEnv) {
     const problem = mainnetHostProblem(parsed.hostname);
     if (problem) throw new Error(`APP_ORIGIN entry ${origin} ${problem} ${when}.`);
   }
-  if (!env.PLATFORM_URL?.trim()) throw new Error(`PLATFORM_URL must be the public https URL of the mainnet platform, including its proxy mount, ${when}.`);
-  const platformProblem = mainnetHostProblem(new URL(env.PLATFORM_URL).hostname);
-  if (platformProblem) throw new Error(`PLATFORM_URL ${platformProblem} ${when}.`);
-  if (!env.TON_RPC_URL_MAINNET?.trim()) throw new Error(`TON_RPC_URL_MAINNET must be the https JSON-RPC endpoint of TON mainnet ${when}.`);
-  const rpcProblem = mainnetHostProblem(new URL(env.TON_RPC_URL_MAINNET).hostname);
-  if (rpcProblem) throw new Error(`TON_RPC_URL_MAINNET ${rpcProblem} ${when}.`);
+  // A missing, malformed or plain-http value names the setting with the same sentence.
+  const publicUrl = (name: string, value: string | undefined, requirement: string) => {
+    let parsed: URL | undefined; try { parsed = value?.trim() ? new URL(value) : undefined; } catch { parsed = undefined; }
+    if (!parsed || parsed.protocol !== 'https:') throw new Error(`${name} must be ${requirement} ${when}.`);
+    const problem = mainnetHostProblem(parsed.hostname);
+    if (problem) throw new Error(`${name} ${problem} ${when}.`);
+  };
+  publicUrl('PLATFORM_URL', env.PLATFORM_URL, 'the public https URL of the mainnet platform, including its proxy mount,');
+  publicUrl('TON_RPC_URL_MAINNET', env.TON_RPC_URL_MAINNET, 'the https JSON-RPC endpoint of TON mainnet');
   if (!env.INDEXER_RELEASE_MANIFEST) throw new Error(`INDEXER_RELEASE_MANIFEST must name the mainnet release manifest ${when}.`);
 }
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -76,7 +79,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const tonRpcApiKey = readSecretText(env, 'TON_RPC_API_KEY');
   const coingeckoKey = readSecretText(env, 'COINGECKO_API_KEY');
   const vapidPrivateKey = readSecretText(env, 'VAPID_PRIVATE_KEY');
-  const servesMainnet = (env.NETWORKS ?? 'testnet').split(',').includes('mainnet');
+  const networkNames = (env.NETWORKS ?? 'testnet').split(',');
+  for (const name of networkNames) if (name !== 'mainnet' && name !== 'testnet')
+    throw new Error(`NETWORKS must list mainnet, testnet or both, separated by commas without spaces (got ${JSON.stringify(env.NETWORKS)}).`);
+  const servesMainnet = networkNames.includes('mainnet');
   if (servesMainnet) assertMainnetEnvironment(env);
   const allowInsecureLocal = env.ALLOW_INSECURE_LOCAL === '1';
   const appOrigins = (env.APP_ORIGIN ?? 'http://localhost:3000').split(',').map(s => {

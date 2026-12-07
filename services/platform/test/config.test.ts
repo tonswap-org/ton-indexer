@@ -1,6 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createECDH } from 'node:crypto';
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../src/config.js';
@@ -193,6 +194,22 @@ describe('mainnet has no development or testnet default', () => {
   ])('admits a public web app origin a deployment can use: %s', origin => {
     expect(loadConfig(mainnet({ APP_ORIGIN: `https://app.mainnet.invalid,${origin}` })).appOrigins).toEqual(['https://app.mainnet.invalid', new URL(origin).origin]);
   });
+  it.each([
+    ['PLATFORM_URL', 'not a url', 'PLATFORM_URL must be the public https URL of the mainnet platform, including its proxy mount, when NETWORKS includes mainnet.'],
+    ['PLATFORM_URL', 'http://app.mainnet.invalid/api/platform', 'PLATFORM_URL must be the public https URL of the mainnet platform, including its proxy mount, when NETWORKS includes mainnet.'],
+    ['TON_RPC_URL_MAINNET', 'rpc.mainnet.invalid/jsonRPC', 'TON_RPC_URL_MAINNET must be the https JSON-RPC endpoint of TON mainnet when NETWORKS includes mainnet.'],
+    ['NETWORKS', 'testnet, mainnet', 'NETWORKS must list mainnet, testnet or both, separated by commas without spaces (got "testnet, mainnet").'],
+    ['NETWORKS', 'Mainnet', 'NETWORKS must list mainnet, testnet or both, separated by commas without spaces (got "Mainnet").'],
+  ])('names the setting when %s is malformed: %s', (name, value, sentence) => {
+    expect(() => loadConfig(mainnet({ [name]: value }))).toThrow(sentence);
+  });
+  it('prints a start-up refusal as one sentence and exits 1, without a stack trace', () => {
+    const main = fileURLToPath(new URL('../src/main.ts', import.meta.url));
+    const started = spawnSync(process.execPath, ['--import', 'tsx', main], { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8', timeout: 120_000,
+      env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', ...mainnet({ APP_ORIGIN: undefined }) } as NodeJS.ProcessEnv });
+    expect(started.stderr).toBe('platform configuration refused: APP_ORIGIN must list the exact https origins of the mainnet web app when NETWORKS includes mainnet.\n');
+    expect(started.status).toBe(1);
+  }, 180_000);
   it('refuses a testnet release manifest for mainnet and keeps testnet defaults unchanged', () => {
     expect(() => loadConfig(mainnet({ INDEXER_RELEASE_MANIFEST: testnetManifestPath, INDEXER_URL_MAINNET: undefined })))
       .toThrow('INDEXER_RELEASE_MANIFEST must name the mainnet release manifest when NETWORKS includes mainnet.');
