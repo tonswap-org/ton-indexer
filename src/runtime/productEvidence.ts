@@ -51,12 +51,18 @@ export function productDispatch(value: unknown): ProductDispatch {
 }
 export type ProductPhysicalGraph = { coverage: { complete: boolean; gaps: PhysicalGap[] }; transactions: OrderTransactionEvidence[] };
 
-/** Frozen current product identity is established only by its complete original
- * chain and the exact native StateInit commitment, never by an old state getter. */
+/** Frozen current product identity is the exact native StateInit commitment of an
+ * original active state with the pinned code, never an old state getter. The rows
+ * are the account's original chain linked to its current frozen state, starting at
+ * its first transaction or at any transaction whose original before-state is active
+ * (the one that froze it, or an earlier one): every state after that boundary is
+ * accounted for, and the account's earlier history is not needed. */
 export function verifyFrozenProductHistory(rows: readonly Pick<PhysicalBoundary, 'evidence'>[], current: ShardAccount, pin: string) {
   const sorted = rows.map(row => ({ evidence: row.evidence, ...verifyOrderTransaction(row.evidence) })).sort((a,b) => a.tx.lt < b.tx.lt ? -1 : 1);
   const unavailable = () => { throw new ProductEvidenceError(503,'upstream_unavailable'); };
-  if (!sorted.length || sorted[0].tx.prevTransactionLt !== 0n || sorted[0].tx.prevTransactionHash !== 0n || current.account?.storage.state.type !== 'frozen') return unavailable();
+  if (!sorted.length || current.account?.storage.state.type !== 'frozen') return unavailable();
+  const fromFirst = sorted[0].tx.prevTransactionLt === 0n && sorted[0].tx.prevTransactionHash === 0n;
+  if (!fromFirst && sorted[0].before.account?.storage.state.type !== 'active') return unavailable();
   const account = current.account.addr.toRawString();
   for (let index=0; index<sorted.length; index++) {
     const row=sorted[index],previous=sorted[index-1];
@@ -69,7 +75,7 @@ export function verifyFrozenProductHistory(rows: readonly Pick<PhysicalBoundary,
     const state = shard.account?.storage.state;
     if (state?.type === 'active') { activeOrderAccount(shard,pin); commitment=BigInt('0x'+beginCell().store(storeStateInit(state.state)).endCell().hash().toString('hex')); }
     else if (state?.type === 'frozen') { if (commitment === null || state.stateHash !== commitment) throw new ProductEvidenceError(503,'upstream_unavailable'); }
-    else if (index !== 0 || side !== 0 || shard.lastTransactionLt !== 0n) throw new ProductEvidenceError(503,'upstream_unavailable');
+    else if (!fromFirst || index !== 0 || side !== 0 || shard.lastTransactionLt !== 0n) throw new ProductEvidenceError(503,'upstream_unavailable');
   }
   if (commitment === null || current.account.storage.state.stateHash !== commitment) throw new ProductEvidenceError(503,'upstream_unavailable');
 }
@@ -117,11 +123,13 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
       const currentShard = orderShard(state.shardAccountBoc!, account).shard;
       const frozen = currentShard.account?.storage.state.type === 'frozen' && input.allowFrozenPins?.has(account) && fullHistory(account);
       if (pin && !frozen) activeOrderAccount(currentShard, pin);
-      // A frozen owner wallet is read from initialization to prove its frozen
-      // state commitment. An included owner account only needs its
-      // uninterrupted current-to-dispatch interval.
-      const result = await reader.history(account, state, remaining, fullHistory(account) ? undefined
-        : row => tx(row).tx.prevTransactionLt < BigInt(input.dispatch.lt)); remaining -= result.rows.length;
+      // An included owner account only needs its uninterrupted current-to-dispatch
+      // interval. A frozen pinned account is read back past the dispatch to a
+      // transaction whose original before-state is active (normally the one that
+      // froze it), which commits its frozen state: never to its initialization.
+      const beforeDispatch = (row: PhysicalBoundary) => tx(row).tx.prevTransactionLt < BigInt(input.dispatch.lt);
+      const result = await reader.history(account, state, remaining, !fullHistory(account) ? beforeDispatch
+        : frozen ? row => beforeDispatch(row) && tx(row).before.account?.storage.state.type === 'active' : undefined); remaining -= result.rows.length;
       gaps.push(...result.gaps); if (!result.complete) gaps.push({ code: 'complete_history_unavailable', account });
       if (pin && frozen) { if (!result.complete) throw new ProductEvidenceError(503, 'upstream_unavailable'); verifyFrozenProductHistory(result.rows, currentShard, pin); }
       if (pin) for (const row of result.rows) for (const shard of [tx(row).before, tx(row).after]) {

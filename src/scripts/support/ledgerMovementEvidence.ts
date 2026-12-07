@@ -11,11 +11,14 @@ import type { LedgerEvent } from '../../ledger/types';
  * (web services/tax/sourceMovement.ts). Every movement names each transaction
  * once. A token debit's message index must select, decoded from the original
  * body, the internal transfer of exactly the debited amount, or for T3 the
- * original (attempt 0) wallet transfer or burn. */
+ * original (attempt 0) wallet transfer or burn. A T3 transfer credit's single
+ * wallet transaction received the delivery of that amount; for a send to oneself
+ * (counted in t3SelfSends) the debit and the credit are distinct transactions of
+ * the same wallet. */
 export function assertPhysicalMovementEvidence(label: string, input: ProjectionInput, events: readonly LedgerEvent[]) {
     const t3Roots = new Map([...input.t3Hubs?.values() ?? []].map(hub => [hub.root, hub]));
     const identities = new Set<string>();
-    let movements = 0, t3Debits = 0;
+    let movements = 0, t3Debits = 0, t3SelfSends = 0;
     for (const event of events)
         for (const m of event.movements) {
             const where = `${label}: ${event.kind} ${m.id}`, refs = m.evidence.transactions ?? [];
@@ -29,6 +32,19 @@ export function assertPhysicalMovementEvidence(label: string, input: ProjectionI
                 const identity = JSON.stringify([local[0].account, local[0].lt, m.asset.id, 'credit']);
                 assert(!identities.has(identity), `${where}: one wallet transaction credits an asset once`);
                 identities.add(identity);
+                // A T3 transfer credit names the wallet transaction that received the
+                // delivery. Sent to oneself, the delivery leaves and reaches the same
+                // wallet in two transactions: the credit names only the receiving one.
+                const credited = t3Roots.has(m.asset.master!) ? input.chains.get(local[0].account)?.transactions.find(t => t.lt === local[0].lt && canonicalLedgerHash(t.hash) === canonicalLedgerHash(local[0].hash)) : undefined;
+                const delivery = credited ? t3Delivery(credited.inMessage) : null;
+                if (delivery) {
+                    assert.equal(String(delivery.amount), m.amountRaw, `${where}: the received delivery carries the credited amount`);
+                    assert.equal(delivery.recipient, m.destination, `${where}: delivered to the credited owner`);
+                    if (delivery.owner === delivery.recipient) {
+                        assert.equal(Address.parse(credited!.inMessage!.source!).toRawString(), local[0].account, `${where}: a send to oneself is delivered by the same wallet`);
+                        t3SelfSends++;
+                    }
+                }
                 continue;
             }
             const index = m.evidence.messageIndex;
@@ -57,7 +73,9 @@ export function assertPhysicalMovementEvidence(label: string, input: ProjectionI
             const destination = Address.parse(message.destination!).toRawString();
             assert.equal(destination === hub.address, attempt.burn, `${where}: only a burn is addressed to the hub`);
             assert.equal(m.destination, attempt.burn ? hub.address : attempt.recipient, `${where}: recorded destination`);
+            if (!attempt.burn && attempt.recipient === attempt.owner)
+                assert.equal(destination, local[0].account, `${where}: a send to oneself is addressed to the sending wallet`);
             t3Debits++;
         }
-    return { movements, t3Debits };
+    return { movements, t3Debits, t3SelfSends };
 }

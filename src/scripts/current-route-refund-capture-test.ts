@@ -1,6 +1,31 @@
 import assert from 'node:assert/strict';
-import { Cell, loadTransaction } from '@ton/core';
+import { Address, beginCell, Cell, loadTransaction } from '@ton/core';
 import { currentRouteRefundFixture } from './support/currentRouteRefundFixture';
+import { currentDlmmCoordinatorRefund } from '../ledger/currentDlmmRouteProof';
+import { decodeRouteCont, decodeSwap, decodeSwapResult, encodeSwapResult } from '../ledger/currentDlmmState';
+import { currentT3ActiveState, decodeSpotTokenTransfer, readT3WalletStorage, verifyCurrentT3Transaction, verifySpotMessageLink, type CurrentDlmmWallet, type CurrentT3Transaction } from '../ledger/currentDlmmPhysical';
+
+// Term changes for the fail-closed cases below. They rewrite the decoded message the proof reads and keep the original
+// cells, so a changed refund transfer is refused either by its own term or by the T3 delivery binding to the owner's
+// credit (which reads the original cell); a changed RTE3 is refused only by its own term.
+type RouteEventTerms = { query: bigint; status: number; reason: number; amount: bigint; pool: string | null; beneficiary: string };
+type RefundTransfer = ReturnType<typeof decodeSpotTokenTransfer>;
+function withRouteEvent(t: CurrentT3Transaction, change: (e: RouteEventTerms) => RouteEventTerms[]): CurrentT3Transaction {
+  const messages = t.tx.outMessages.values().flatMap(m => {
+    if (m.info.type !== 'external-out' || m.body.bits.length < 32 || m.body.beginParse().preloadUint(32) !== 0x52544533) return [m];
+    const s = m.body.beginParse(); s.loadUint(32);
+    const e = { query: s.loadUintBig(64), status: s.loadUint(8), reason: s.loadUint(8), amount: s.loadCoins(), pool: s.loadMaybeAddress()?.toRawString() ?? null, beneficiary: s.loadAddress().toRawString() };
+    return change(e).map(n => ({ ...m, body: beginCell().storeUint(0x52544533, 32).storeUint(n.query, 64).storeUint(n.status, 8).storeUint(n.reason, 8).storeCoins(n.amount)
+      .storeAddress(n.pool ? Address.parse(n.pool) : null).storeAddress(Address.parse(n.beneficiary)).endCell() }));
+  });
+  return { ...t, tx: { ...t.tx, outMessages: { values: () => messages } as typeof t.tx.outMessages } };
+}
+function withRefundTransfer(t: CurrentT3Transaction, change: (r: RefundTransfer) => RefundTransfer): CurrentT3Transaction {
+  const m = t.tx.inMessage!, r = change(decodeSpotTokenTransfer(m.body));
+  const body = beginCell().storeUint(TEP74_TRANSFER, 32).storeUint(r.query, 64).storeCoins(r.amount).storeAddress(Address.parse(r.owner!))
+    .storeAddress(r.response ? Address.parse(r.response) : null).storeMaybeRef(r.custom).storeCoins(r.forwardValue).storeBit(1).storeRef(r.payload).endCell();
+  return { ...t, tx: { ...t.tx, inMessage: { ...m, body } } };
+}
 
 // Each original routeRefund case is a real two-pool route that SwapCoordinator refused at the second hop: exactly one
 // coordinator RouteEvent, with the case's reason (DEADLINE 4, ADDRESS 5, VALUE 6) and a refund status (REFUND 1 or
@@ -46,4 +71,81 @@ export function assertRouteRefunds(fixture = currentRouteRefundFixture()) {
   }
   console.log('Current route refunds: six original coordinator refusals (deadline, value, address; default/x6) each refund the first hop once.');
 }
-if (require.main === module) assertRouteRefunds();
+
+/** The route proof's coordinator-refund step on each original refusal. The capture is not an owner ledger (its request
+ * was enqueued at the owner's X wallet, histories are filtered, the T3 master is a test master), so this checks the step
+ * itself: from the coordinator wallet's credit of the first hop's T3 to the owner's T3 credit. The token identity is
+ * read from the captured wallet states; every row stays an authenticated original. */
+export function assertCoordinatorRefundProofs(fixture = currentRouteRefundFixture()) {
+  const digest = (c: Cell) => c.hash().toString('hex');
+  let refused = 0;
+  for (const c of routeRefundEvents(fixture)) {
+    const evidence = c.rows.map(row => ({ account: row.account, transactionBoc: row.boc, beforeShardAccountBoc: row.before.originalShardAccount, afterShardAccountBoc: row.after.originalShardAccount }));
+    const txs = evidence.map(verifyCurrentT3Transaction), [event] = c.events;
+    const code = (t: CurrentT3Transaction) => { const s = t.after.account?.storage.state; return s?.type === 'active' && s.state.code ? digest(s.state.code) : null; };
+    // The owner's request: the TEP-74 transfer whose SWP3 names the coordinator as recipient.
+    const requests = txs.flatMap(t => { const m = t.tx.inMessage; if (m?.info.type !== 'internal' || m.body.bits.length < 32 || m.body.beginParse().preloadUint(32) !== TEP74_TRANSFER) return [];
+      try { const r = decodeSpotTokenTransfer(m.body), outer = decodeSwap(r.payload); return outer && outer.recipient.toRawString() === event.account ? [{ owner: m.info.src.toRawString(), outer }] : []; } catch { return []; } });
+    assert.equal(requests.length, 1, `${c.name}: one original route request`); const { owner, outer } = requests[0];
+    const cont = outer.fwdPayload ? decodeRouteCont(outer.fwdPayload) : null, inner = cont ? decodeSwap(cont.swap) : null; assert(cont && inner, c.name);
+    const accepted = txs.filter(t => t.account === event.account && t.tx.lt === event.lt); assert.equal(accepted.length, 1, c.name);
+    const credits = txs.filter(t => verifySpotMessageLink(t, accepted[0])); assert.equal(credits.length, 1, `${c.name}: the coordinator wallet credit`);
+    const credit = credits[0], sources = txs.filter(t => verifySpotMessageLink(t, credit)); assert.equal(sources.length, 1, `${c.name}: the first pool's payout`);
+    const payout = sources[0].tx.inMessage; assert(payout?.info.type === 'internal', c.name);
+    const first = payout.info.src.toRawString(), transfer = decodeSpotTokenTransfer(payout.body);
+    const t3Code = code(credit)!, storage = readT3WalletStorage(currentT3ActiveState(credit.after, t3Code).data), t3Root = storage.master.toRawString();
+    const t3Wallet = (who: string): CurrentDlmmWallet => { const found = [...new Set(txs.filter(t => code(t) === t3Code && readT3WalletStorage(currentT3ActiveState(t.after, t3Code).data).owner.toRawString() === who).map(t => t.account))];
+      assert.equal(found.length, 1, `${c.name}: one T3 wallet of ${who}`); return { address: found[0], owner: who, root: t3Root, codeHash: t3Code }; };
+    const wallet = t3Wallet(event.account), to = t3Wallet(owner);
+    assert.equal(wallet.address, credit.account, c.name); assert.equal(storage.owner.toRawString(), event.account, c.name);
+    const identity = { t3: { root: t3Root, walletCodeHash: t3Code }, x: { root: '', walletCodeHash: '' },
+      release: { templates: { T3Wallet: t3Code, T3RecoveryProof: storage.proofCodeHash.toString(16).padStart(64, '0'), JettonV21Wallet: '' }, vendor: { stablecoin: { wallet: { codeHash: '' } } } } } as any;
+    const b = { identity }, pool2 = cont.pool.toRawString(), coordinatorCode = code(accepted[0])!;
+    assert.equal(coordinatorCode, fixture.coordinatorCodeHash, c.name);
+    const prove = (o: Partial<{ txs: CurrentT3Transaction[]; owner: string; pool2: string; first: string; fwd: bigint; code: string; to: CurrentDlmmWallet }> = {}) =>
+      currentDlmmCoordinatorRefund(o.txs ?? txs, { credit, transfer }, o.first ?? first, o.pool2 ?? pool2, o.owner ?? owner, o.fwd ?? inner.refundFwdGram, wallet, o.code ?? coordinatorCode, o.to ?? to, b);
+    const proved = prove(); assert(proved, `${c.name}: coordinator refund proved`);
+    assert.deepEqual(proved.refusal, { reason: REASON[c.kind], plain: event.status === 3, amountRaw: String(event.amount), coordinatorTransactionHash: accepted[0].hash }, c.name);
+    assert.equal(proved.credit.account, to.address, c.name); assert.equal(proved.transfer.amount, event.amount, c.name);
+    // Fail closed: another owner, second pool, first pool or coordinator code; a missing debit or credit; a changed refund forward value.
+    // (assert(x === null): node's assert.equal would print a diff of an accepted proof, whose transaction graph is too large to inspect.)
+    assert(prove({ owner: first }) === null, `${c.name}: owner`); assert(prove({ pool2: first }) === null, `${c.name}: second pool`);
+    assert(prove({ first: pool2 }) === null, `${c.name}: first pool`); assert(prove({ code: '0'.repeat(64) }) === null, `${c.name}: coordinator pin`);
+    assert(prove({ txs: txs.filter(t => t.hash !== proved.debit.hash) }) === null, `${c.name}: missing refund debit`);
+    assert(prove({ txs: txs.filter(t => t.hash !== proved.credit.hash) }) === null, `${c.name}: missing owner credit`);
+    if (event.status === 1) assert(prove({ fwd: inner.refundFwdGram + 1n }) === null, `${c.name}: refund forward value`);
+    // Fail closed on every other term of the refusal, its refund transfer and its receipt.
+    const debit = proved.debit, other = first, swap = (from: CurrentT3Transaction, next: CurrentT3Transaction) => txs.map(t => t === from ? next : t);
+    const rte = (change: (e: RouteEventTerms) => RouteEventTerms[]) => swap(accepted[0], withRouteEvent(accepted[0], change));
+    const refund = (change: (r: RefundTransfer) => RefundTransfer) => swap(debit, withRefundTransfer(debit, change));
+    const receipt = (change: (r: NonNullable<ReturnType<typeof decodeSwapResult>>) => NonNullable<ReturnType<typeof decodeSwapResult>>) =>
+      refund(r => ({ ...r, payload: encodeSwapResult(change(decodeSwapResult(r.payload)!)) }));
+    const terms: [string, CurrentT3Transaction[], CurrentDlmmWallet?][] = [
+      ['RTE3 status EXECUTED', rte(e => [{ ...e, status: 0 }])], ['RTE3 status INPUT_OWED', rte(e => [{ ...e, status: 2 }])],
+      ['RTE3 refund and plain refund exchanged', rte(e => [{ ...e, status: e.status === 1 ? 3 : 1 }])],
+      ['RTE3 reason MALFORMED', rte(e => [{ ...e, reason: 1 }])], ['RTE3 reason SLIPPAGE', rte(e => [{ ...e, reason: 7 }])], ['RTE3 reason PAYLOAD_SIZE', rte(e => [{ ...e, reason: 11 }])],
+      ['RTE3 without pool', rte(e => [{ ...e, pool: null }])], ['RTE3 another pool', rte(e => [{ ...e, pool: other }])],
+      ['RTE3 another beneficiary', rte(e => [{ ...e, beneficiary: other }])], ['RTE3 amount', rte(e => [{ ...e, amount: e.amount + 1n }])],
+      ['RTE3 query', rte(e => [{ ...e, query: e.query + 1n }])], ['two RTE3', rte(e => [e, e])], ['no RTE3', rte(() => [])],
+      ['failed coordinator transaction', swap(accepted[0], { ...accepted[0], succeeded: false })],
+      ['refund to another destination', refund(r => ({ ...r, owner: other }))], ['refund excess to another address', refund(r => ({ ...r, response: other }))],
+      ['refund without excess recipient', refund(r => ({ ...r, response: null }))], ['refund amount', refund(r => ({ ...r, amount: r.amount - 1n }))],
+      ['refund query', refund(r => ({ ...r, query: r.query + 1n }))], ['refund custom payload', refund(r => ({ ...r, custom: beginCell().storeUint(1, 8).endCell() }))],
+      ['refund forward value', refund(r => ({ ...r, forwardValue: r.forwardValue + 1n }))],
+      ...(event.status === 1 ? [
+        ['refund without receipt', refund(r => ({ ...r, payload: beginCell().endCell() }))], ['receipt origin', receipt(r => ({ ...r, origin: Address.parse(other) }))],
+        ['receipt status', receipt(r => ({ ...r, status: 0 }))], ['receipt reason', receipt(r => ({ ...r, reason: r.reason === 4 ? 6 : 4 }))],
+        ['receipt amountIn', receipt(r => ({ ...r, amountIn: r.amountIn + 1n }))], ['receipt amountOut', receipt(r => ({ ...r, amountOut: 1n }))],
+        ['receipt query', receipt(r => ({ ...r, queryId: r.queryId + 1n }))], ['receipt user payload', receipt(r => ({ ...r, user: beginCell().storeUint(1, 8).endCell() }))],
+      ] as [string, CurrentT3Transaction[]][] : [['plain refund with a payload', refund(r => ({ ...r, payload: beginCell().storeUint(1, 32).endCell() }))]] as [string, CurrentT3Transaction[]][]),
+      ['failed refund debit', swap(debit, { ...debit, succeeded: false })], ['two refund debits', [...txs, { ...debit, hash: 'ff'.repeat(32) }]],
+      ['credit at the coordinator wallet', txs, wallet],
+    ];
+    for (const [term, list, at] of terms) assert(prove({ txs: list, to: at }) === null, `${c.name}: ${term}`);
+    assert(prove(), `${c.name}: the unchanged refusal is still proved`);
+    refused++;
+  }
+  assert.equal(refused, 6);
+  console.log('Current route refunds: the route proof\'s coordinator-refund step proves all six original refusals to the owner\'s T3 credit and refuses changed owner, pools, pin, debit, credit, forward value and every RTE3, refund transfer and receipt term.');
+}
+if (require.main === module) { assertRouteRefunds(); assertCoordinatorRefundProofs(); }

@@ -14,7 +14,7 @@ export const ledgerEventSchema = z.object({ id: z.string().min(1).max(256), netw
   account: canonicalAddressSchema, lt: z.string().regex(/^\d+$/), hash: transactionHashSchema, txId: z.string().max(256),
   utime: z.number().int().positive(), status: z.enum(['success', 'failed', 'pending']), kind: z.string().max(40),
   movements: z.array(z.object({ direction: z.enum(['in', 'out', 'fee']), amountRaw: atomicSchema, purpose: z.string().optional(),
-    asset: z.object({ kind: z.enum(['native', 'jetton', 'lp_position', 'option_position', 'perps_balance', 'unknown']), id: z.string(), pool: z.string().optional(),
+    asset: z.object({ kind: z.enum(['native', 'jetton', 'lp_position', 'option_position', 'unknown']), id: z.string(), pool: z.string().optional(),
       owner: canonicalAddressSchema.optional(), factory: canonicalAddressSchema.optional(), series: canonicalAddressSchema.optional(),
       seriesId: atomicSchema.optional(), positionId: atomicSchema.optional(), decimals: z.number().int().optional() }).passthrough(),
     evidence: z.object({ kind: z.string(), bodyHash: z.string().optional(),

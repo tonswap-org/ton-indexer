@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { Address, beginCell, Cell, loadShardAccount } from '@ton/core';
-import { currentT3Fixture, currentT3MintFixture } from './support/currentT3Fixture';
+import { currentT3Fixture, currentT3MintFixture, currentT3SelfSendFixture } from './support/currentT3Fixture';
 import { currentT3HubBoundary, currentT3ReceiptCommitted, currentT3WalletDelta } from '../ledger/currentT3Proof';
 import { t3ReceiptLog, t3PathRoot, t3Attempt, t3SameRequest } from '../ledger/currentT3Wire';
 import { CurrentT3ReceiptReplay, currentT3ReceiptWitness, reconstructCurrentT3WalletClaims } from '../ledger/currentT3Receipts';
@@ -11,6 +11,7 @@ import { assertPhysicalMovementEvidence } from './support/ledgerMovementEvidence
 import type { LedgerT3RedemptionBinding } from '../ledger/bindings';
 import type { LedgerStateSnapshot } from '../ledger/archive';
 import type { RawTransaction } from '../data/dataSource';
+import type { LedgerMovement } from '../ledger/types';
 /** The hub's receipt replay over a complete history, settled at its current state. */
 async function replayReceipts(input: { binding: LedgerT3RedemptionBinding; transactions: RawTransaction[]; currentState: LedgerStateSnapshot; stateAt: ProjectionInput['stateAt']; signal?: AbortSignal }) {
     const replay = new CurrentT3ReceiptReplay(input.binding);
@@ -189,6 +190,31 @@ async function main() {
     assert.equal(t3Net, readCurrentT3Wallet(finalWallet.row.after.dataBoc).balance, 'original debits, delivered credits and cancellation restore conserve physical T3');
     const cancel = settled.find(e => e.settlement?.t3?.stage === 'cancelled')!.settlement!.t3!.walletRecovery!;
     assert.notEqual(cancel.requestBodyHash, cancel.recoveryBodyHash);
+    // A send to oneself, plain and as the JETTON_SNAPSHOT_REQUEST a sweep probe sends
+    // (sandbox capture: no recorded producer case has one). The wallet dispatches the
+    // delivery to itself in one transaction and receives it in the next. The debit
+    // names the first and its outgoing message, the credit only the second: two
+    // identities at one wallet, each counted once, and the balance does not move.
+    const self = currentT3SelfSendFixture(), selfProjection = await projectOwnerLedger(self.input);
+    const selfEvidence = assertPhysicalMovementEvidence('self-send', self.input, selfProjection.events);
+    assert.equal(selfEvidence.t3SelfSends, 2, 'both sends to oneself are checked');
+    t3Debits += selfEvidence.t3Debits;
+    for (const send of self.provenance.sends) {
+        const at = (lt: string) => (m: LedgerMovement) => m.asset.wallet === self.provenance.wallet && (m.evidence.transactions ?? []).some(r => r.lt === lt);
+        const events = selfProjection.events.filter(e => e.movements.some(at(send.dispatchLt)) || e.movements.some(at(send.receiveLt)));
+        assert.equal(events.length, 1, `${send.label}: one event`);
+        const [event] = events, t3 = event.movements.filter(m => m.asset.master === self.hub);
+        assert.equal(event.kind, 'transfer');
+        assert.equal(event.settlement?.protocol, 't3');
+        assert.equal(event.settlement?.status, 'confirmed', `${send.label}: ${event.issues}`);
+        assert.deepEqual(t3.map(m => [m.direction, m.amountRaw, m.source, m.destination]), [['out', send.amountRaw, self.provenance.owner, self.provenance.owner], ['in', send.amountRaw, self.provenance.owner, self.provenance.owner]], `${send.label}: one debit and one credit`);
+        const [debit, credit] = t3;
+        assert.deepEqual(debit.evidence.transactions!.map(r => r.lt), [send.dispatchLt], `${send.label}: the debit names the dispatching transaction`);
+        assert.deepEqual(credit.evidence.transactions!.map(r => r.lt), [send.receiveLt], `${send.label}: the credit names only the receiving transaction`);
+    }
+    const selfWallet = self.rows.filter((r: any) => r.account === self.provenance.wallet).at(-1)!;
+    const selfNet = selfProjection.events.flatMap(e => e.movements).filter(m => m.asset.master === self.hub).reduce((n, m) => n + (m.direction === 'in' ? 1n : -1n) * BigInt(m.amountRaw), 0n);
+    assert.equal(selfNet, readCurrentT3Wallet(selfWallet.row.after.dataBoc).balance, 'sends to oneself conserve the physical T3 balance');
     const missing = currentT3MintFixture(), wallet = [...missing.input.wallets.values()].find(a => a.owner === missing.input.owner && a.master === missing.hub)!;
     missing.input.chains.get(wallet.wallet!)!.transactions = [];
     const incomplete = await projectOwnerLedger(missing.input);
@@ -196,7 +222,7 @@ async function main() {
     const missingArchive = currentT3MintFixture(), stateAt = missingArchive.input.stateAt;
     missingArchive.input.stateAt = async (a, l, h) => a === missingArchive.config.vaults[0] ? null : stateAt(a, l, h);
     assert(!(await projectOwnerLedger(missingArchive.input)).events.some(e => e.settlement?.t3?.stage === 'minted' && e.settlement.status === 'confirmed'), 'missing reserve boundary cannot certify collateral');
-    console.log(`current T3 native: ${nativeTransactions} original transactions, ${hubTrees} reconstructed hub trees, ${walletHistories} wallet histories, ${failureWitnesses} independent failure witnesses, ${injectedWalletGaps} explicit injected-state gaps, ${t3Debits} T3 debits bound to their original outgoing message; physical mint/pair/transfer/redeem/refund/cancel and negative evidence checks passed`);
+    console.log(`current T3 native: ${nativeTransactions} original transactions, ${hubTrees} reconstructed hub trees, ${walletHistories} wallet histories, ${failureWitnesses} independent failure witnesses, ${injectedWalletGaps} explicit injected-state gaps, ${t3Debits} T3 debits bound to their original outgoing message, ${selfEvidence.t3SelfSends} sends to oneself with distinct debit and credit transactions; physical mint/pair/transfer/redeem/refund/cancel and negative evidence checks passed`);
     console.log(`current T3: ${commitments} authenticated G14 receipt commitments, ${negative} negative boundaries, sparse witness/update checks passed; exact original 1.5 source/artifact closure and both producer receipts/logs verified; historical TypeScript producer/compiler-binary locks are not claimed`);
 }
 void main().catch(e => { console.error(e); process.exitCode = 1; });

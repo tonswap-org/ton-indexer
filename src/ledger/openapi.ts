@@ -1,3 +1,5 @@
+import { LEDGER_ISSUE_CODES } from "./types";
+
 const rawAmount = { type: "string", pattern: "^(0|[1-9][0-9]*)$" };
 const nullableDate = { type: ["string", "null"], format: "date-time" };
 const evidenceRef = {
@@ -17,6 +19,8 @@ const productAddress = { type: "string", maxLength: 100 };
 const nullableAddress = { type: ["string", "null"], maxLength: 100 };
 const nullableRaw = { type: ["string", "null"], pattern: "^(0|[1-9][0-9]*)$" };
 const side = { type: "integer", enum: [0, 1] };
+/** A stable ledger issue code; consumers map each to a sentence for people. */
+const ledgerIssueCode = { type: "string", enum: [...LEDGER_ISSUE_CODES] };
 const strict = (required: string[], properties: Record<string, unknown>, description?: string) =>
   ({ type: "object", additionalProperties: false, ...(description ? { description } : {}), required, properties });
 /** Fields every current product economics record carries. */
@@ -58,9 +62,14 @@ const currentDlmmEconomics = strict(
         refundedInRaw: rawAmount, executedSlices: { type: "integer", minimum: 0 }, closeReason: { type: "integer", minimum: 0 } }),
     route: strict(["coordinator", "pool2", "outputRoot", "minIntermediateRaw", "minOutRaw", "stage", "hops"],
       { coordinator: productAddress, pool2: productAddress, outputRoot: productAddress, minIntermediateRaw: rawAmount, minOutRaw: rawAmount,
-        stage: { type: "string", enum: ["pending", "delivered", "first-refunded", "second-refunded"],
-          description: "delivered: the second pool paid outputRoot to the owner; first-refunded: the first pool returned the input; second-refunded: the first hop executed and the second pool returned its T3 to the owner (outcome refunded); pending: a step is not yet proved, including a refund by the SwapCoordinator itself." },
-        hops: { type: "array", maxItems: 2, items: currentDlmmRouteHop } },
+        stage: { type: "string", enum: ["pending", "delivered", "first-refunded", "second-refunded", "coordinator-refunded"],
+          description: "delivered: the second pool paid outputRoot to the owner; first-refunded: the first pool returned the input; second-refunded: the first hop executed and the second pool returned its T3 to the owner (outcome refunded); coordinator-refunded: the first hop executed and the SwapCoordinator refused the second hop and returned the T3 to the owner itself, the second pool never ran (outcome refunded, see coordinatorRefusal); pending: a step is not yet proved." },
+        hops: { type: "array", maxItems: 2, items: currentDlmmRouteHop },
+        coordinatorRefusal: strict(["reason", "plain", "amountRaw", "coordinatorTransactionHash"],
+          { reason: { type: "integer", enum: [4, 5, 6], description: "The coordinator's RTE3 reason: 4 deadline passed, 5 an address check failed, 6 the forwarded value could not pay the second hop." },
+            plain: { type: "boolean", description: "true: REFUND_PLAIN, the refund carried no SwapResult receipt and no forward value." },
+            amountRaw: rawAmount, coordinatorTransactionHash: hash256 },
+          "Present only with stage coordinator-refunded.") },
       "Present on a swap sent through the release SwapCoordinator: the first pool swaps into T3, the coordinator forwards it, the second pool swaps T3 into outputRoot.") },
   "Current DLMM economics from the owner's original dispatch, each pool's notification, SWE3 log and committed reserves, and the physical wallet credits. Cash entries annotate the same LedgerMovement values and must never be added to them. Missing evidence remains unresolved.");
 const perpsPosition = { type: ["object", "null"], additionalProperties: false,
@@ -102,7 +111,7 @@ const currentLaunchpadEconomics = strict(
     cash: { type: "array", maxItems: 1000, items: strict(["root", "from", "to", "amountRaw", "debitTransaction", "creditTransaction", "sourceWallet", "targetWallet"],
       { root: productAddress, from: productAddress, to: productAddress, amountRaw: rawAmount, debitTransaction: hash256, creditTransaction: hash256,
         sourceWallet: productAddress, targetWallet: productAddress }) },
-    issues: { type: "array", maxItems: 100, items: { type: "string", maxLength: 2048 } } },
+    issues: { type: "array", maxItems: 100, items: ledgerIssueCode } },
   "Current native Launchpad economics from the owner's original dispatch, the factory and sale child boundaries and the physical token payments. Accounting fields and cash are independent facts; cash entries annotate the same LedgerMovement values and must never be added to them.");
 const t3RecoveryWallet = {
   type: "object",
@@ -253,7 +262,6 @@ export const ledgerSchemas = {
           "jetton",
           "lp_position",
           "option_position",
-          "perps_balance",
           "unknown",
         ],
       },
@@ -262,11 +270,6 @@ export const ledgerSchemas = {
       wallet: { type: "string" },
       owner: { type: "string" },
       controller: { type: "string" },
-      engine: { type: "string" },
-      balanceType: {
-        type: "string",
-        enum: ["collateral", "funding", "payout"],
-      },
       custody: { type: "string", enum: ["t3_receiver"] },
       symbol: { type: "string" },
       decimals: { type: "integer", minimum: 0, maximum: 255 },
@@ -297,9 +300,10 @@ export const ledgerSchemas = {
           "t3_payout",
           "t3_refund",
           "perps_collateral",
-          "perps_funding",
           "perps_payout",
           "perps_counterparty_profit",
+          "launchpad_refund",
+          "launchpad_participation",
         ],
       },
       asset: { $ref: "#/components/schemas/LedgerAsset" },
@@ -331,8 +335,6 @@ export const ledgerSchemas = {
               "t3_burn",
               "t3_payout",
               "t3_refund",
-              "perps_account_delta",
-              "perps_payout",
             ],
           },
           messageIndex: { type: "integer", minimum: -1, description: "Message that carries the movement, counted among the outgoing messages of the transaction that sent it; -1 is the transaction's own incoming message. A token debit, including every T3 transfer and burn, names the debiting wallet transaction's outgoing message that carries the transfer or burn. A token credit that knows the sending transfer repeats the sender's index; an unmatched token receipt is -1; other credits omit it, since a receiving wallet transaction has one incoming message. A native movement names its own message." },
@@ -340,7 +342,7 @@ export const ledgerSchemas = {
           bodyHash: { type: "string" },
           requestBodyHash: { type: "string", pattern: "^[0-9a-f]{64}$" },
           queryId: { type: "string", pattern: "^(0|[1-9][0-9]*)$" },
-          transactions: { type: "array", uniqueItems: true, items: evidenceRef, description: "Original physical transactions behind the movement, each named once." },
+          transactions: { type: "array", uniqueItems: true, items: evidenceRef, description: "Original physical transactions behind the movement, each named once. A token credit names exactly one transaction at the credited wallet, the one that received it; a T3 transfer credit also names the sender's original and retry transactions at the sending wallet. A T3 send to oneself leaves and reaches the same wallet in two transactions: the debit names the dispatching one and the credit only the receiving one." },
           stateBeforeHash: { type: "string" },
           stateAfterHash: { type: "string" },
           beforeSeqno: { type: "integer" },
@@ -406,7 +408,17 @@ export const ledgerSchemas = {
         description:
           "Classifier hints; these do not certify downstream settlement.",
       },
-      issues: { type: "array", items: { type: "string" } },
+      issues: { type: "array", items: ledgerIssueCode,
+        description: "Stable codes for what is missing or unverified. An incomplete current DLMM operation names one, in this order of precedence: dlmm_cash_debit_message_unresolved (a cash debit cannot be tied to exactly one outgoing message of its original wallet transaction; it is not published as DLMM cash and its amount stays in settlement.currentDlmm.cash), dlmm_physical_payout_pending (pendingOutT3Raw or pendingOutXRaw is not zero), dlmm_current_evidence_incomplete (other original or related evidence is missing)." },
+      protocolObservations: { type: "array",
+        items: strict(["schema", "role", "source", "name", "opcode", "fields", "bodyHash", "codeHash", "transaction", "evidence"], {
+          schema: { type: "string", const: "tonswap-contract-observation-v1" },
+          role: { type: "string", description: "The release contract role (or DlmmPool) whose pinned code produced the observation." },
+          source: { type: "string", enum: ["external-log", "successful-call"] },
+          name: { type: "string" }, opcode: { type: "string", pattern: "^0x[0-9a-f]{8}$" },
+          fields: { type: "object", additionalProperties: { type: ["string", "number", "boolean", "null"] } },
+          bodyHash: hash256, codeHash: hash256, transaction: evidenceRef, evidence: { type: "array", items: evidenceRef } }),
+        description: "Authenticated partial lifecycle facts from release contracts connected to the owner's transactions; never proof of target execution or physical cash, and they create no movements." },
       settlement: {
         type: "object",
         required: ["status", "protocol", "operation", "evidence"],
@@ -638,7 +650,7 @@ export const ledgerSchemas = {
             ...nullableDate,
             description: "Generation publication time, equal to publishedAt.",
           },
-          issues: { type: "array", items: { type: "string" } },
+          issues: { type: "array", items: ledgerIssueCode, description: "Stable codes for what this owner's coverage is missing." },
           discoveryScope: {
             type: "string",
             enum: ["configured_roots_and_observed_wallets"],

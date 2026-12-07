@@ -465,10 +465,19 @@ RTE3 log and its transfer of exactly that T3 with the inner SWP3 to the second
 pool, the second pool's execution, and the physical credit of what the owner got
 back. `currentDlmm.route` records the coordinator, second pool, output root, both
 minimums, each hop's SWE3 amounts and fees, and a `stage`: `pending`, `delivered`,
-`first-refunded` (the first pool returned the input) or `second-refunded` (the
-first hop executed and the second pool returned its T3, so the owner holds T3).
-Both refunds have outcome `refunded`. A refund issued by the coordinator itself
-stays pending.
+`first-refunded` (the first pool returned the input), `second-refunded` (the
+first hop executed and the second pool returned its T3, so the owner holds T3) or
+`coordinator-refunded` (the first hop executed and the coordinator refused the
+second hop on its deadline, address or value check and returned the T3 itself).
+All three refunds have outcome `refunded`. A coordinator refund is proved from the
+coordinator's one RTE3 (REFUND or REFUND_PLAIN, the second pool and the owner), its
+wallet's transfer of exactly the first hop's T3 back to the owner (with the
+SwapResult receipt and the request's refund forward value, or neither when plain)
+and the owner's T3 credit; `currentDlmm.route.coordinatorRefusal` records the
+reason (4 deadline, 5 address, 6 value), whether it was plain, the amount and the
+coordinator transaction, and the T3 credit is a cash leg whose `otherOwner` is the
+coordinator. `npx tsx src/scripts/current-route-refund-capture-test.ts` checks
+this step on the six original coordinator refusals.
 
 Run `npx tsx src/scripts/ledger-settlement-test.ts`
 and `npx tsx src/scripts/market-candles-test.ts` for these boundaries; `npm test`
@@ -666,11 +675,16 @@ wallet transfers but cannot fall through to ordinary confirmed transfer settleme
 complete ownership, tax basis or portfolio coverage. `decodingComplete` is false
 when identity, fees or supported settlement evidence is missing. Unsupported perps
 aggregate/recovery and separate protocol cash flows, rewards, cover, unsupported T3
-refund/custody paths, SwapCoordinator-level route refunds and DLMM swaps outside
-the reviewed direct and two-pool coordinator terms remain explicit unresolved classes; raw native and
+refund/custody paths and DLMM swaps outside the reviewed direct and two-pool
+coordinator terms remain explicit unresolved classes; raw native and
 available token receipt evidence is retained. LP fee/principal tax treatment and
 all country classifications belong to the tax engine. No fiat prices or user
 secrets are stored here. Consumers must retain these gaps in reports.
+Every ledger issue code (event `issues`, launchpad economics `issues` and coverage
+`issues`) is one of `LEDGER_ISSUE_CODES` in `src/ledger/types.ts`, which the OpenAPI
+document publishes as a closed enum so consumers can map each code to a sentence;
+`npx tsx src/scripts/openapi-test.ts` checks that the enum equals the codes the
+ledger code emits.
 
 Raw evidence and issued snapshot generations have no automatic deletion policy;
 plan database capacity and backups. Use the canonical first-release schema;
@@ -1035,8 +1049,8 @@ arithmetic conserves collateral, funding, position, payout liability and bad deb
 rejected funded preflight can produce a verified refund liability; it never proves an
 opened position. A token-free funding retry never creates new funding income. Position
 margin is a reserved subset of collateral, and exposure is not a received underlying
-asset. `perps_balance` movements represent changes in booked collateral or funding,
-not jetton transfers. Pending payout liability stays in metadata, avoiding a second
+asset. Booked collateral and funding changes are economics, never movements; only
+physical native and jetton transfers are. Pending payout liability stays in metadata, avoiding a second
 asset credit when wallet delivery has already occurred. Assessed trading fees are in
 `economics.tradeFeeRaw` and split from the existing debit: OPEN pays from its T3
 deposit, while modify/close pay from booked collateral. Principal plus fee equals
@@ -1134,7 +1148,11 @@ incomplete with `dlmm_physical_payout_pending`.
 Cash legs are the physical transfers between the owner's and the pool's canonical
 wallets in the operation's causal graph, each with its original debit and credit.
 A protected T3 payout that its wallet retries counts once, under its original
-debit. Every transaction needs its original before/after account states; the lite
+debit. Like every token debit, a cash debit names the outgoing message of its
+original wallet transaction that carries it; a debit that cannot be tied to exactly
+one such message is not published as DLMM cash, and the operation stays incomplete
+with `dlmm_cash_debit_message_unresolved`, which takes precedence over
+`dlmm_physical_payout_pending` and the code below. Every transaction needs its original before/after account states; the lite
 source can reconstruct a bounded internal-transaction segment using the
 authenticated replay described below. A missing archive or related history leaves
 the operation incomplete (`dlmm_current_evidence_incomplete`), and pool state

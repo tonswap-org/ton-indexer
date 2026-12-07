@@ -3,7 +3,7 @@ import { decodeNativeFarm, decodeNativeLiqAdd, decodeNativeLiqRemove, decodeSwap
 import { inspectPoolOperation, type PoolEvidenceRequest, type PoolOperationEvidence } from './currentDlmmProof';
 import { inspectCurrentDlmmSwap, type CurrentDlmmSwapRequest, type CurrentDlmmSwapProof } from './currentDlmmSwapProof';
 import { currentDlmmRouteRequest, inspectCurrentDlmmRoute, type CurrentDlmmRoute, type CurrentDlmmRouteProof } from './currentDlmmRouteProof';
-import { currentDlmmPoolBinding, currentT3ActiveState, decodeSpotTokenTransfer, readT3WalletRecord, readT3WalletStorage, t3WalletAttemptFromCell, verifyCurrentT3Transaction, verifySpotMessageLink, verifySpotTokenDelivery, verifySpotWalletDelta, verifyT3Witness, type CurrentDlmmProofBinding, type CurrentT3Transaction as Tx, type CurrentT3TransactionEvidence, type SpotProofBinding } from './currentDlmmPhysical';
+import { currentDlmmPoolBinding, currentT3ActiveState, decodeSpotTokenTransfer, readT3WalletRecord, readT3WalletStorage, t3WalletAttemptFromCell, verifyCurrentT3Transaction, verifySpotMessageLink, verifySpotTokenDelivery, verifySpotWalletDelta, verifyT3Witness, type CurrentDlmmProofBinding, type CurrentDlmmWallet, type CurrentT3Transaction as Tx, type CurrentT3TransactionEvidence, type SpotProofBinding } from './currentDlmmPhysical';
 export type CurrentDlmmRequest=PoolEvidenceRequest|CurrentDlmmSwapRequest;
 export type CurrentDlmmCashLeg={direction:'in'|'out';root:string;amountRaw:string;wallet:string;otherOwner:string;ownerTransaction:string;debitTransaction:string;creditTransaction:string;originTransaction:string};
 export type CurrentDlmmEconomics={kind:CurrentDlmmRequest['kind']|'order';order?:{address:string;nonce:string;fundedInRaw:string;consumedInRaw:string;receivedOutRaw:string;refundedInRaw:string;executedSlices:number;closeReason:number};outcome:'unresolved'|'accepted'|'delivered'|'refunded';pool:string;/** The pool's T3 root: a credit leg with this root is counted in paidOutT3Raw, any other in paidOutXRaw. */t3Root:string;owner:string;queryId:string;requestBodyHash:string;dispatch:{lt:string;hash:string};side:0|1;paidInRaw:string;paidOutT3Raw:string;paidOutXRaw:string;pendingOutT3Raw:string;pendingOutXRaw:string;grossFeeT3Raw:string;protocolFeeT3Raw:string;lpFeeT3Raw:string;farmId:string|null;shares:{binId:number;beforeRaw:string;afterRaw:string;deltaRaw:string}[];cash:CurrentDlmmCashLeg[];evidenceHashes:string[];aggregateOwed:boolean;route?:CurrentDlmmRoute};
@@ -33,12 +33,14 @@ function infer(origin:Tx,m:Tx['tx']['outMessages'] extends never?never:ReturnTyp
 }catch{return null;}}
 function descendants(origin:Tx,txs:Tx[]){const hashes=new Set([origin.hash]);for(const t of txs)if(txs.some(a=>hashes.has(a.hash)&&verifySpotMessageLink(a,t)))hashes.add(t.hash);return hashes;}
 /** Owner cash with the operation's pools (both pools of a route), between
- * their bound canonical wallets; each leg is read under its own pool's tokens. */
-function cashFor(p:CurrentDlmmRequest,bindings:SpotProofBinding[],txs:Tx[],causal:Set<string>):CurrentDlmmCashLeg[]{
- const result:CurrentDlmmCashLeg[]=[],byAddress=new Map(bindings.flatMap(b=>Object.values(b.wallets)).map(w=>[w.address,w])),pools=new Set(bindings.map(b=>b.identity.pool));
+ * their bound canonical wallets; each leg is read under its own pool's tokens.
+ * A route the coordinator refused also counts the coordinator's canonical T3
+ * wallet as a sender to the owner (read under the first pool's tokens). */
+function cashFor(p:CurrentDlmmRequest,bindings:SpotProofBinding[],txs:Tx[],causal:Set<string>,coordinator?:CurrentDlmmWallet):CurrentDlmmCashLeg[]{
+ const result:CurrentDlmmCashLeg[]=[],byAddress=new Map([...bindings.flatMap(b=>Object.values(b.wallets)),...(coordinator?[coordinator]:[])].map(w=>[w.address,w])),pools=new Set(bindings.map(b=>b.identity.pool));
  for(const target of txs){const to=byAddress.get(target.account);if(!to||!target.succeeded)continue;const incoming=maybe(()=>originalInput(target));if(!incoming||incoming.info.type!=='internal')continue;const from=byAddress.get(incoming.info.src.toRawString());if(!from||from.root!==to.root)continue;
-  const direction=to.owner===p.owner&&pools.has(from.owner)?'in':from.owner===p.owner&&pools.has(to.owner)?'out':null;if(!direction)continue;
-  const source=one(txs.filter(t=>t.account===from.address&&verifySpotMessageLink(t,target)));if(!source)continue;const b=bindings.find(b=>b.identity.pool===(direction==='in'?from.owner:to.owner))!;
+  const refunder=!!coordinator&&from.address===coordinator.address,direction=to.owner===p.owner&&(pools.has(from.owner)||refunder)?'in':from.owner===p.owner&&pools.has(to.owner)?'out':null;if(!direction)continue;
+  const source=one(txs.filter(t=>t.account===from.address&&verifySpotMessageLink(t,target)));if(!source)continue;const b=refunder?bindings[0]:bindings.find(b=>b.identity.pool===(direction==='in'?from.owner:to.owner))!;
   let original=source;
   const leg=maybe(()=>{let transfer=decodeSpotTokenTransfer(originalInput(source,from.owner).body);need(causal.has(source.hash)&&String(transfer.query)===p.queryId,'causal original transfer');verifySpotTokenDelivery(source,target,transfer,from,to,b);return transfer;});
   let amount=leg?.amount;
@@ -69,7 +71,7 @@ export function decodeCurrentDlmmOperations(owner:string,b:CurrentDlmmProofBindi
   const route=request.kind==='swap'&&currentDlmmRouteRequest(Cell.fromBase64(request.bodyBoc),b)?inspectCurrentDlmmRoute(request,b,operationEvidence):null;
   const proof=route??(request.kind==='swap'?inspectCurrentDlmmSwap(request,binding,operationEvidence):inspectPoolOperation(request,binding,operationEvidence));
   const second=route?.route?currentDlmmPoolBinding(b,route.route.pool2,owner,0):null;
-  const cash=proof.status==='unavailable'?[]:cashFor(request,second?[binding,second]:[binding],txs,causal);
+  const cash=proof.status==='unavailable'?[]:cashFor(request,second?[binding,second]:[binding],txs,causal,route?.route?.stage==='coordinator-refunded'?b.routeWallet:undefined);
   // A settled swap names the credit of what the owner got back; that credit must be one of its cash legs.
   const uncredited=request.kind==='swap'&&(proof.status==='delivered'||proof.status==='refunded')&&!('outputCreditHash'in proof&&cash.some(l=>l.direction==='in'&&l.creditTransaction===proof.outputCreditHash));
   const economics:CurrentDlmmEconomics={kind:request.kind,outcome:proof.status==='pending'||proof.status==='unavailable'||uncredited?'unresolved':proof.status==='credited'||proof.status==='accepted'?'accepted':proof.status,pool:request.pool,t3Root:binding.identity.t3.root,owner,queryId:request.queryId,requestBodyHash:request.bodyHash,dispatch:{lt:request.dispatch.lt,hash:request.dispatch.hash},side:request.side,paidInRaw:'0',paidOutT3Raw:'0',paidOutXRaw:'0',pendingOutT3Raw:'0',pendingOutXRaw:'0',grossFeeT3Raw:'0',protocolFeeT3Raw:'0',lpFeeT3Raw:'0',farmId:request.kind==='swap'?null:request.farmId,shares:[],cash,evidenceHashes:[...causal],aggregateOwed:request.kind==='owed',...(route?.route?{route:route.route}:{})};

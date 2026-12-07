@@ -10,7 +10,10 @@ import { readOwedEvidenceContext, readOwedOperationRequest } from './owedEvidenc
 import { createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
 import { collectProductPhysicalGraph, PRODUCT_EVIDENCE_LIMITS, ProductEvidenceError } from './productEvidence';
 
-export const OWED_WALLET_CLAIM_LIMITS = Object.freeze({ candidates: 32, failures: 32, bytes: 8 * 1024 * 1024, newTransactions: 64 });
+/** `frozenHistory` bounds the rows a frozen owner wallet is read back to the transaction that committed its
+ * frozen state, as for the owed operation evidence; each request reads at most `newTransactions` of them that
+ * are not retained yet, so a long frozen interval completes over several requests. */
+export const OWED_WALLET_CLAIM_LIMITS = Object.freeze({ candidates: 32, failures: 32, bytes: 8 * 1024 * 1024, newTransactions: 64, frozenHistory: 10000 });
 export const readOwedWalletClaimRequest = readOwedOperationRequest;
 export type CurrentOwedWalletClaimEvidence = {
   schema: 'tonswap-owed-wallet-claim-evidence-v1'; releaseId: string; manifestHash: string;
@@ -61,7 +64,8 @@ export async function collectOwedWalletClaimEvidence(manifest: RuntimeReleaseMan
   const frozenRecipient = orderShard(recipientState.shardAccountBoc!, c.ownerWallet.wallet).shard.account?.storage.state.type === 'frozen';
   const causal: PhysicalBoundary[] = [];
   const graph = await collectProductPhysicalGraph(source, store, c.head, { owner: p.owner, target: p.holder, body: parsed.body, dispatch: p.dispatch,
-    pins, reader, historyOnlyAccounts: frozenRecipient ? [c.ownerWallet.wallet] : [], allowFrozenPins: new Set([c.ownerWallet.wallet]),
+    pins, reader, historyOnlyAccounts: frozenRecipient ? [c.ownerWallet.wallet] : [], ...(frozenRecipient ? { historyLimit: limits.frozenHistory } : {}),
+    allowFrozenPins: new Set([c.ownerWallet.wallet]),
     onCausal: row => causal.push(row) }, signal);
   response.coverage.gaps.push(...graph.coverage.gaps);
   if (!graph.coverage.complete) return finish();
