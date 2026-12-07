@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { Cell, loadTransaction } from '@ton/core';
 import { sha256 } from './pool';
-import { packWebChainDegraded, packWebGovernance, packWebOptions, packWebPrices, packWebRelease, packWebRoute, packWebSpot, packWebSpotWires, packWebT3Operations, packWebWalletTransfer } from './packWebNative';
+import { packWebChainDegraded, packWebGovernance, packWebOptions, packWebPrices, packWebRelease, packWebRoute, packWebSpot, packWebSpotWires, packWebT3Operations, packWebWalletControls, packWebWalletTransfer } from './packWebNative';
 
 /**
  * The web's own copies of native corpora (tonswap_web tests/fixtures). The web loaders (tests/helpers) define the
@@ -156,6 +156,7 @@ export function packWebOwed(o: WebPack) {
  * Re-writes the web's native fixtures from this run: copies of the indexer corpora just packed (expired and delayed-init
  * orders, T3 basket, pool operations), the web TWAP producer's corpora and the indexer collector exports over them, the
  * web's own packers over this run's captures and collector exports (pool recovery reads, Launchpad wallet claims), the
+ * owners' original wallet recovery commands (packWebWalletControls), the
  * T3Hub reduction of the contracts `hub` capture, the owed selection (packWebOwed), and the route, wallet-transfer,
  * Options, Governance-family, spot wire, direct-spot physical and collector, chain-degraded read,
  * T3 operation, platform price and release-manifest fixtures (packWebNative.ts). Returns digests.
@@ -214,6 +215,8 @@ export function packWeb(o: WebPack) {
   execFileSync('node', [join(o.web, 'tests/helpers/currentLaunchpadClaimsFixture.cjs'), claims, c('launchpad-wallet-claims.json'), c('launchpad-operations.json'), c('launchpad-wallet-recovery.json')],
     { cwd: o.web, stdio: 'inherit' });
   out.launchpadClaims = shaOf(claims);
+  // The owners' original wallet recovery commands in the pool withdrawal and Launchpad wallet-recovery captures.
+  out.walletControls = packWebWalletControls(o);
   // T3Hub: the reduction of the contracts hub capture.
   const hubDir = join(o.root, 'contracts', 'hub'), hubCases = readdirSync(hubDir).filter(file => /^case-\d+\.json$/.test(file)).sort().map(file => join(hubDir, file));
   const hub = capturedHub(hubCases, o.manifest.targets.T3Hub.codeHash, o.manifest.targets.JettonV21Wallet.codeHash);

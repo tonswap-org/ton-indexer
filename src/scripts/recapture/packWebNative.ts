@@ -6,6 +6,7 @@ import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { Cell, loadShardAccount, loadTransaction } from '@ton/core';
 import { decodeSwap } from '../../ledger/currentDlmmState';
 import { decodeJettonTransfer } from '../../utils/txClassifier';
+import { verifyOrderTransaction } from '../../orders/evidence';
 import { sha256 } from './pool';
 
 /**
@@ -347,6 +348,60 @@ export function packWebSpot(o: WebNativePack) {
   copyFileSync(physical, join(o.web, 'tests/fixtures/fresh-spot/physical.json'));
   copyFileSync(collector, join(o.web, 'tests/fixtures/fresh-spot/collector.json'));
   return { physical: exported.captureSha256, collector: sha256(readFileSync(collector)), cases: exported.cases.length };
+}
+
+/** T3 wallet recovery commands an owner sends to a wallet holding a failed transfer (T3_WALLET_MARK, T3_WALLET_RETRY). */
+const T3_WALLET_CONTROLS = new Set([0x5433574b, 0x54335759]);
+type CaptureRow = { account: string; transactionBoc: string; beforeShardAccountBoc: string; afterShardAccountBoc: string };
+/** The original control transactions of one capture: each successful transaction on `wallet` whose incoming internal
+ * message is a T3 wallet recovery command from `sender`, unchanged and in logical-time order. */
+function walletControls(rows: CaptureRow[], wallet: string | null, sender: string) {
+  return rows.filter(row => {
+    if (wallet !== null && row.account !== wallet) return false;
+    const { tx, succeeded } = verifyOrderTransaction(row), m = tx.inMessage;
+    return succeeded && m?.info.type === 'internal' && m.info.src.toRawString() === sender
+      && m.body.bits.length >= 32 && T3_WALLET_CONTROLS.has(m.body.beginParse().preloadUint(32));
+  }).sort((x, y) => Number(verifyOrderTransaction(x).tx.lt - verifyOrderTransaction(y).tx.lt))
+    .map(({ account, transactionBoc, beforeShardAccountBoc, afterShardAccountBoc }) => ({ account, transactionBoc, beforeShardAccountBoc, afterShardAccountBoc }));
+}
+/**
+ * The original wallet recovery commands of the pool withdrawal and Launchpad wallet-recovery captures (web
+ * tests/fixtures/fresh-pools/wallet-controls.json.gz and fresh-launchpad/wallet-controls.json.gz): per capture, the mark
+ * and retry transactions its owner sent to the wallet holding the failed transfer. The indexer's operation evidence
+ * follows an operation's own messages, and a mark is a separate command to the wallet (contracts/t3/wallet.tolk:179-188), so the web's
+ * recovery-plan tests compare their prepared control with these originals.
+ */
+export function packWebWalletControls(o: WebNativePack) {
+  const write = (file: string, sources: { path: string; sha256: string }[], cases: Record<string, ReturnType<typeof walletControls>>) => {
+    writeFileSync(file, gzipSync(JSON.stringify({ schema: 'tonswap-native-wallet-controls-v1',
+      scope: 'Original native transactions of the owner\'s T3 wallet recovery commands, unchanged from the producer captures.', sources, cases }) + '\n', { level: 9 }));
+    return sha256(readFileSync(file));
+  };
+  const liquidity = join(o.runs('liquidity'), 'captures'), poolSources: { path: string; sha256: string }[] = [], pools: Record<string, ReturnType<typeof walletControls>> = {};
+  for (const file of readdirSync(liquidity).filter(name => /^remove-retry-(?:marked|delivered)-.*\.json$/.test(name)).sort()) {
+    const bytes = readFileSync(join(liquidity, file)), c = JSON.parse(bytes.toString('utf8'));
+    poolSources.push({ path: `runs/liquidity/captures/${file}`, sha256: sha256(bytes) });
+    pools[file] = walletControls(c.completeTransactions, null, c.request.owner);
+    assert.equal(pools[file].length, file.includes('-marked-') ? 1 : 2, `${file}: the mark, then the retry`);
+  }
+  const launchpad = join(o.runs('launchpad-wallet'), 'captures'), launchpadSources: { path: string; sha256: string }[] = [], launches: Record<string, ReturnType<typeof walletControls>> = {};
+  for (const folder of readdirSync(launchpad).filter(name => /-(?:marked|delivered)$/.test(name)).sort()) {
+    const dir = join(launchpad, folder), complete = readdirSync(dir).filter(name => name.endsWith('-complete.json'));
+    assert.equal(complete.length, 1, `${folder}: one complete capture`);
+    const bytes = readFileSync(join(dir, complete[0])), originalBytes = readFileSync(join(dir, 'original.json'));
+    const c = JSON.parse(bytes.toString('utf8')), original = JSON.parse(originalBytes.toString('utf8'));
+    launchpadSources.push({ path: `runs/launchpad-wallet/captures/${folder}/${complete[0]}`, sha256: sha256(bytes) },
+      { path: `runs/launchpad-wallet/captures/${folder}/original.json`, sha256: sha256(originalBytes) });
+    // The wallet's owner sends its commands (a holder's own wallet for a payout, the contributor's for a contribution).
+    const senders = new Set<string>(c.completeTransactions.filter((row: CaptureRow) => row.account === original.wallet).flatMap((row: CaptureRow) => {
+      const m = verifyOrderTransaction(row).tx.inMessage; return m?.info.type === 'internal' && m.body.bits.length >= 32
+        && T3_WALLET_CONTROLS.has(m.body.beginParse().preloadUint(32)) ? [m.info.src.toRawString()] : []; }));
+    assert.equal(senders.size, 1, `${folder}: one sender of wallet commands`);
+    launches[folder] = walletControls(c.completeTransactions, original.wallet, [...senders][0]);
+    assert.equal(launches[folder].length, folder.endsWith('-marked') ? 1 : 2, `${folder}: the mark, then the retry`);
+  }
+  return { pools: write(join(o.web, 'tests/fixtures/fresh-pools/wallet-controls.json.gz'), poolSources, pools),
+    launchpad: write(join(o.web, 'tests/fixtures/fresh-launchpad/wallet-controls.json.gz'), launchpadSources, launches) };
 }
 
 /**
