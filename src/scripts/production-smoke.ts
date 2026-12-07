@@ -429,6 +429,36 @@ function resolveStrictReleaseExpectation(
   };
 }
 
+const READINESS_KEYS = ['build', 'chainId', 'checkedAt', 'database', 'ecosystem', 'network', 'publicBaseUrl', 'release', 'schema', 'serviceId'];
+const READINESS_MAX_AGE_MS = 60_000;
+
+async function fetchReadiness(fetchJson: (path: string) => Promise<unknown>, releaseId: string): Promise<unknown> {
+  try { return await fetchJson('/api/indexer/v1/ledger/readiness'); }
+  catch (error) { throw new SmokeError(`Ledger readiness is not ready for release ${releaseId}: ${(error as Error).message}`); }
+}
+
+/** The answer the contracts' release tool admits: this release, network, service and database, observed just now. */
+function assertLedgerReadiness(raw: unknown, expected: { network: string; serviceId: string; publicBaseUrl: string; releaseId: string; manifestHash: string }) {
+  const body = raw as Record<string, any>;
+  const label = `ledger readiness for release ${expected.releaseId}`;
+  assert.ok(body && typeof body === 'object' && !Array.isArray(body), `${label} must be an object`);
+  assert.deepEqual(Object.keys(body).sort(), READINESS_KEYS, `${label} must have exactly the readiness fields`);
+  assert.equal(body.schema, 'tonswap-native-ledger-readiness-v1', `${label} schema`);
+  assert.equal(body.ecosystem, 'ton', `${label} ecosystem`);
+  assert.equal(body.network, expected.network, `${label} network must be ${expected.network}`);
+  assert.equal(body.chainId, `ton:${expected.network}`, `${label} chainId must be ton:${expected.network}`);
+  assert.equal(body.serviceId, expected.serviceId, `${label} serviceId must be ${expected.serviceId}`);
+  assert.equal(body.publicBaseUrl, expected.publicBaseUrl, `${label} publicBaseUrl must be ${expected.publicBaseUrl}`);
+  assert.deepEqual(body.release, { releaseId: expected.releaseId, manifestHash: expected.manifestHash }, `${label} release must be exact`);
+  assert.ok(body.build && typeof body.build === 'object' && Object.keys(body.build).sort().join() === 'sha256,sqlSha256'
+    && SHA256_RE.test(body.build.sha256) && SHA256_RE.test(body.build.sqlSha256), `${label} build must carry two SHA-256 digests`);
+  assert.deepEqual(body.database, { schema: `tonswap_${expected.manifestHash.slice(0, 55)}`, manifestHash: expected.manifestHash },
+    `${label} database must be the release schema`);
+  const checkedAt = typeof body.checkedAt === 'string' ? Date.parse(body.checkedAt) : Number.NaN;
+  assert.ok(Number.isFinite(checkedAt) && new Date(checkedAt).toISOString() === body.checkedAt
+    && Math.abs(Date.now() - checkedAt) <= READINESS_MAX_AGE_MS, `${label} checkedAt must be an observation from the last minute`);
+}
+
 function assertExactReleaseContracts(
   rawContracts: unknown,
   expected: StrictReleaseExpectation
@@ -561,6 +591,8 @@ export async function runProductionSmoke(
   assert.ok(typeof age === 'number' && Number.isSafeInteger(age) && age >= 0 && age <= maxHeadAgeSec,
     `health chain head age must be between 0 and ${maxHeadAgeSec} seconds`);
   assert.ok(['disabled','connecting','ready','unavailable'].includes(String(health.ledger)), 'health ledger state is required');
+  assert.notEqual(health.ledger, 'disabled', 'health ledger is disabled: a production indexer runs with its release ledger database');
+  if (strictRelease) assert.equal(health.ledger, 'ready', `health ledger must be ready for release ${strictRelease.releaseId}`);
   assert.ok(['ok','low','critical'].includes(String(health.disk)), 'health disk state is required');
   assert.equal('liteserverPoolStatus' in health, false, 'health must not expose the retired pool status');
   assert.equal(health.serviceId, expectedServiceId, `health serviceId must be ${expectedServiceId}`);
@@ -598,6 +630,10 @@ export async function runProductionSmoke(
       `service-info manifestHash must be ${strictRelease.releaseManifestHash}`
     );
   }
+
+  if (strictRelease) await assertLedgerReadiness(await fetchReadiness(fetchJson, strictRelease.releaseId), {
+    network: expectedNetwork, serviceId: expectedServiceId, publicBaseUrl: strictRelease.indexer,
+    releaseId: strictRelease.releaseId, manifestHash: strictRelease.releaseManifestHash });
 
   const contracts = await fetchJson('/api/indexer/v1/contracts') as ContractsInfo;
   assert.equal(contracts.network, expectedNetwork, `contracts network must be ${expectedNetwork}`);

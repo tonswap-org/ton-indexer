@@ -727,8 +727,10 @@ The manifest must be a canonical absolute path to a stable, single-link regular
 file in a non-symlink, non-group/other-writable parent. The reader checks the
 parent's device, inode, permissions and ownership across the read.
 
-The smoke checks health, service identity, release hash, contracts, balances,
-OpenAPI, error shape and CORS for allowed and hostile origins. For each declared
+The smoke checks health, service identity, release hash, ledger readiness, contracts, balances,
+OpenAPI, error shape and CORS for allowed and hostile origins. A disabled ledger always fails; a release-bound
+smoke requires health `ledger: ready` and a `/ledger/readiness` answer for exactly the expected network, service,
+release and release database schema, observed within the last minute. For each declared
 spot market it requests up to two one-minute candles and checks complete
 history, market identity, price and volume fields, and distinct source transactions.
 The release wrapper checks certified transactions and time windows against the
