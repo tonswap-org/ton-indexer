@@ -21,11 +21,12 @@ for (const fixture of nativeDexFixtures()) {
   const fetcher = async () => new Response(JSON.stringify(fixture.response));
   const dex = new DexPrices(config({ dexRelease: fixture.release, indexerUrls: { testnet: fixture.release.indexerUrl } }), fetcher, () => new Date(fixture.now));
   const result = await dex.prices('testnet', [fixture.assetId]);
+  assert(Number.isSafeInteger(fixture.now), `${fixture.file}: request time in milliseconds`);
   assert.equal(result.quotes.length, 1, fixture.file);
   assert.equal(result.quotes[0].status, 'available', `${fixture.file}: ${JSON.stringify(result.quotes[0].issues)}`);
   rows.push({ nativeCase: fixture.file,
     scope: 'Platform DexPrices output over original native pool getter and root account cells (indexer current-perps corpus); synthetic public-network manifest and HTTP envelope; not live consensus qualification.',
-    requestNow: String(fixture.now), assetId: fixture.assetId, manifest: fixture.manifest, result });
+    requestNow: fixture.now, assetId: fixture.assetId, manifest: fixture.manifest, result });
 }
 assert.deepEqual(rows.map((row: any) => row.nativeCase), ['open-default.json', 'open-x6.json']);
 writeFileSync(output, gzipSync(Buffer.from(JSON.stringify(rows)), { level: 9 }));
