@@ -1,5 +1,7 @@
 /** Real mint collector on the benchmark's linked rows. A gate at the original
- * wallet lookup lets a later head commit while the older response is in flight. */
+ * wallet lookup lets a later head commit while the older response is in flight.
+ * The test fails if that request never reaches the gate, or if the process
+ * would end with the race still pending (Node exits 0 on an unsettled await). */
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import type { ChainSource } from '../data/dataSource';
@@ -16,10 +18,15 @@ function latch() {
   let release!: () => void;
   return { promise: new Promise<void>(resolve => { release = resolve; }), release };
 }
+let finished = false;
+process.on('exit', () => {
+  if (!finished && !process.exitCode) { console.error('Route race ended with its requests still pending'); process.exitCode = 1; }
+});
 async function main() {
   const backend = await replayBackendFromEnv();
   try { await races(backend); } finally { await backend?.close(); }
   console.log('replay store', backend?.mode ?? 'memory');
+  finished = true;
 }
 async function races(backend: Awaited<ReturnType<typeof replayBackendFromEnv>>) {
   const f = t3OperationFixture(), request = f.makeRequest('mint'), chain = hubHistory(12), from = chain.rows.length - 8, latest = chain.rows.length;
@@ -42,8 +49,13 @@ async function races(backend: Awaited<ReturnType<typeof replayBackendFromEnv>>) 
       runGetMethod: (account, method, args, options) => f.source.runGetMethod(account, method, args, { ...options, at: f.head }) };
   };
   const srcWallet = request.request.kind !== 'redeem' && request.request.sourceWallet;
+  // The current collector looks up the exact source-wallet transaction the request
+  // names (evidenceBoundary); 01e900b walked the wallet's chain (evidenceChain).
   const storeFor = (gate?: () => Promise<void>): PhysicalEvidenceStore => ({
-    evidenceBoundary: async (a, lt, hash) => (buckets.get(a) ?? []).find(r => r.lt === lt && r.hash === hash) ?? null,
+    evidenceBoundary: async (a, lt, hash) => {
+      if (a === srcWallet && gate) await gate();
+      return (buckets.get(a) ?? []).find(r => r.lt === lt && r.hash === hash) ?? null;
+    },
     retain: async () => { throw Error('Unexpected missing physical row'); },
     evidenceAfter: async (a, lt, n) => (buckets.get(a) ?? []).filter(r => BigInt(r.lt) > BigInt(lt)).slice(0,n),
     evidenceChain: async (a, lt, n) => {
@@ -68,7 +80,9 @@ async function races(backend: Awaited<ReturnType<typeof replayBackendFromEnv>>) 
   const races = await Promise.all([collect(current, from, a), collect(current, from, b)]);
   assert(races.every(result => result === early));
   const reached = latch(), resume = latch(), slow = worker(storeFor(async () => { reached.release(); await resume.promise; }));
-  const inFlight = collect(current, from, slow); await reached.promise;
+  const inFlight = collect(current, from, slow);
+  const first = await Promise.race([reached.promise.then(() => 'gate'), inFlight.then(() => 'answered', () => 'failed')]);
+  assert.equal(first, 'gate', 'the earlier request is held at its source-wallet lookup');
   publish(latest); const last = await collect(old, latest, base); assert(JSON.parse(last).coverage.complete);
   try { assert.equal(await collect(current, latest, b), last); } finally { resume.release(); }
   assert.equal(await inFlight, early);
