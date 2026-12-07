@@ -572,9 +572,10 @@ export class LiteClientDataSource implements ChainSource {
    * - any other answer ("lt not in db" or "block not found" from a pruned or lagging peer, a timeout answer, a
    *   malformed or empty page): unknown.
    * - no answer within the census budget (transport failure, timeout, peer not ready or benched): unreachable.
-   * The chain does not hold the id when every peer that answered answered absent and at least two did. So one lying
-   * peer cannot make an id not held, one pruned or lagging peer keeps it unavailable, and an unreachable peer is left
-   * out. A held transaction is answered not held only when every peer that answered lies and at least two do.
+   * The chain does not hold the id when every peer that answered answered absent and at least two servers (distinct
+   * public keys) did. So one lying server cannot make an id not held, even listed twice, one pruned or lagging peer
+   * keeps it unavailable, and an unreachable peer is left out. A held transaction is answered not held only when every
+   * peer that answered lies and at least two servers do.
    * Returns the held page, 'not_held', or null (unavailable: the caller keeps its own failure). */
   private async transactionCensus(address: string, limit: number, lt: string, hash: string, outer?: AbortSignal): Promise<RawTransaction[] | 'not_held' | null> {
     const engine = this.ensure(), client = this.client;
@@ -610,7 +611,10 @@ export class LiteClientDataSource implements ChainSource {
       const verdicts = await Promise.all(this.options.peers.map((_, peer) => verdict(peer)));
       const held = verdicts.find((entry): entry is RawTransaction[] => Array.isArray(entry));
       const answered = verdicts.filter(entry => entry !== 'unreachable');
-      const notHeld = !held && answered.length >= 2 && answered.every(entry => entry === 'absent');
+      // Two configured entries with one public key are one server (its host name and its address, or two ports of one
+      // proxy; the pool removes only exact host:port:key repeats): they are one vote.
+      const servers = new Set(verdicts.flatMap((entry, peer) => entry === 'absent' ? [this.options.peers[peer].publicKey.toString('hex')] : []));
+      const notHeld = !held && servers.size >= 2 && answered.every(entry => entry === 'absent');
       this.logger.info('exact transaction census', { address: account.toRawString(), lt, held: !!held, notHeld,
         absent: answered.filter(entry => entry === 'absent').length, unknown: answered.filter(entry => entry === 'unknown').length,
         unreachable: verdicts.length - answered.length });

@@ -179,13 +179,14 @@ export async function runTransactionEvidenceTests() {
     if (kind === 'timeout') throw new LiteServerAnswerError(-503, 'timeout');
     throw new LiteServerAnswerError(-400, 'cannot locate transaction in block with specified logical time');
   });
-  const pool = (kinds: Peer[]) => {
+  /** `keys`: each entry's public key byte; by default every entry is its own server. */
+  const pool = (kinds: Peer[], keys = kinds.map((_, index) => index + 1)) => {
     const engines = kinds.map(peer);
     return { engines, source: createLiteChainSource({ network: 'testnet', logger: { info() {}, debug() {}, warn() {}, error() {} },
-      peers: kinds.map((_, index) => ({ host: '127.0.0.1', port: index + 1, publicKey: Buffer.alloc(32) })), engineFactory: entry => engines[entry.port - 1] }) };
+      peers: kinds.map((_, index) => ({ host: '127.0.0.1', port: index + 1, publicKey: Buffer.alloc(32, keys[index]) })), engineFactory: entry => engines[entry.port - 1] }) };
   };
-  const outcome = async (kinds: Peer[], cursor = missing, options: { definiteAbsence?: boolean } = { definiteAbsence: true }) => {
-    const { source } = pool(kinds);
+  const outcome = async (kinds: Peer[], cursor = missing, options: { definiteAbsence?: boolean } = { definiteAbsence: true }, keys?: number[]) => {
+    const { source } = pool(kinds, keys);
     try { return await source.getTransactions(owner.address.toRawString(), 1, cursor.lt, cursor.hash, options); }
     catch (error) { return error; } finally { await source.close(); }
   };
@@ -231,6 +232,15 @@ export async function runTransactionEvidenceTests() {
       assert.ok(notHeld(await answering.source.getTransactions(owner.address.toRawString(), 1, missing.lt, missing.hash, { definiteAbsence: true }).catch(error => error)));
       assert.ok(answering.source.health().peers.every(row => !row.open && row.failures === 0));
     } finally { await answering.source.close(); }
+  });
+  await test('two configured entries with one public key are one server: one vote toward not held', async () => {
+    // The same lite server under its host name and its address, or two ports of one proxy, keeps its key; the pool
+    // removes only exact host:port:key repeats. One lying server listed twice cannot make an id not held.
+    assert.ok(unavailable(await outcome(['located', 'mismatch'], missing, { definiteAbsence: true }, [1, 1])));
+    assert.ok(unavailable(await outcome(['located', 'located', 'unreachable'], missing, { definiteAbsence: true }, [1, 1, 2])));
+    // Two servers still decide, whichever entries they answer through.
+    assert.ok(notHeld(await outcome(['located', 'located', 'mismatch'], missing, { definiteAbsence: true }, [1, 1, 2])));
+    assert.ok(unavailable(await outcome(['located', 'located', 'pruned'], missing, { definiteAbsence: true }, [1, 2, 2])));
   });
   await test('at most four exact-transaction censuses run at once; a refused read past them keeps its 503', async () => {
     // A census costs up to 2N lite queries for one request the rate limiter counts once, on the workers' lane.
