@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../src/config.js';
 import { PushSender } from '../src/push.js';
 import { encrypt, decrypt } from '../src/crypto.js';
+import { currentNativeDexManifest, signDexManifest } from './dexFixtures.js';
 const environment = { DATABASE_URL: 'postgres://localhost/tonswap', DATA_ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'),
   APP_ORIGIN: 'https://app.example.test', PLATFORM_URL: 'https://app.example.test/platform' };
 describe('secure service configuration', () => {
@@ -129,5 +130,67 @@ describe('explicit platform secret sources preserve existing consumer behavior',
     expect(() => loadConfig({ ...environment, ...vapid, VAPID_PRIVATE_KEY_FILE: file(pair.getPrivateKey().toString('base64url') + '\n') })).toThrow('must form one valid canonical');
     const other = createECDH('prime256v1'); other.setPrivateKey(Buffer.alloc(32, 0x22));
     expect(() => loadConfig({ ...environment, ...vapid, VAPID_PRIVATE_KEY_FILE: file(other.getPrivateKey().toString('base64url')) })).toThrow('must form one valid canonical');
+  });
+});
+
+describe('mainnet has no development or testnet default', () => {
+  // Shapes only: reserved `.invalid` hosts, never deployment values.
+  const base = fileURLToPath(new URL('../../../.local/secret-source-test-fixtures/', import.meta.url));
+  const services = { indexer: 'https://indexer.mainnet.invalid/api/indexer', tonRpc: 'https://rpc.mainnet.invalid/jsonRPC',
+    platform: 'https://app.mainnet.invalid/api/platform' };
+  let manifestPath: string, testnetManifestPath: string;
+  beforeAll(() => {
+    fs.mkdirSync(base, { recursive: true, mode: 0o700 });
+    const directory = fs.mkdtempSync(join(base, 'mainnet-'));
+    const native = currentNativeDexManifest();
+    const mainnet = signDexManifest({ ...native, network: 'ton:mainnet', globalId: -239,
+      releaseId: `mainnet-schema-${native.source.build.slice(0, 12)}`, services });
+    manifestPath = join(directory, 'mainnet-release.json'); fs.writeFileSync(manifestPath, JSON.stringify(mainnet));
+    testnetManifestPath = join(directory, 'testnet-release.json'); fs.writeFileSync(testnetManifestPath, JSON.stringify(native));
+  });
+  const mainnet = (overrides: Record<string, string | undefined> = {}): NodeJS.ProcessEnv => {
+    const env: NodeJS.ProcessEnv = { DATABASE_URL: 'postgres://localhost/tonswap', DATA_ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'),
+      NETWORKS: 'mainnet', APP_ORIGIN: 'https://app.mainnet.invalid', PLATFORM_URL: services.platform,
+      INDEXER_URL_MAINNET: `${services.indexer}/v1`, TON_RPC_URL_MAINNET: services.tonRpc, INDEXER_RELEASE_MANIFEST: manifestPath, ...overrides };
+    for (const [key, value] of Object.entries(env)) if (value === undefined) delete env[key];
+    return env;
+  };
+  it('starts with explicit public mainnet values and the mainnet release', () => {
+    const loaded = loadConfig(mainnet());
+    expect(loaded).toMatchObject({ networks: ['mainnet'], appOrigins: ['https://app.mainnet.invalid'], platformUrl: services.platform,
+      indexerUrls: { mainnet: `${services.indexer}/v1` }, tonRpcUrls: { mainnet: services.tonRpc }, cookieSecure: true });
+    expect(loaded.dexRelease).toMatchObject({ network: 'mainnet', indexerUrl: `${services.indexer}/v1` });
+  });
+  it.each([
+    ['APP_ORIGIN', { APP_ORIGIN: undefined }, 'APP_ORIGIN must list the exact https origins of the mainnet web app when NETWORKS includes mainnet.'],
+    ['APP_ORIGIN testnet host', { APP_ORIGIN: 'https://test.tonswap.org' }, 'APP_ORIGIN entry https://test.tonswap.org must not name a local, test or testnet host (test.tonswap.org) when NETWORKS includes mainnet.'],
+    ['APP_ORIGIN loopback', { APP_ORIGIN: 'https://localhost:3000' }, 'APP_ORIGIN entry https://localhost:3000 must not name a local, test or testnet host (localhost)'],
+    ['PLATFORM_URL', { PLATFORM_URL: undefined }, 'PLATFORM_URL must be the public https URL of the mainnet platform, including its proxy mount, when NETWORKS includes mainnet.'],
+    ['PLATFORM_URL testnet host', { PLATFORM_URL: 'https://test.tonswap.org/api/platform' }, 'PLATFORM_URL must not name a local, test or testnet host (test.tonswap.org) when NETWORKS includes mainnet.'],
+    ['ALLOW_INSECURE_LOCAL', { ALLOW_INSECURE_LOCAL: '1' }, 'ALLOW_INSECURE_LOCAL must not be set when NETWORKS includes mainnet.'],
+    ['INDEXER_RELEASE_MANIFEST', { INDEXER_RELEASE_MANIFEST: undefined }, 'INDEXER_RELEASE_MANIFEST must name the mainnet release manifest when NETWORKS includes mainnet.'],
+    ['testnet release', { NETWORKS: 'testnet,mainnet', INDEXER_URL_MAINNET: undefined, INDEXER_URL_TESTNET: 'https://indexer.example.test/api/indexer/v1', INDEXER_RELEASE_MANIFEST: undefined },
+      'INDEXER_RELEASE_MANIFEST must name the mainnet release manifest when NETWORKS includes mainnet.'],
+    ['INDEXER_URL_MAINNET', { INDEXER_URL_MAINNET: undefined }, 'INDEXER_URL_MAINNET must be the mainnet release indexer (https://indexer.mainnet.invalid/api/indexer/v1) when NETWORKS includes mainnet.'],
+    ['TON_RPC_URL_MAINNET', { TON_RPC_URL_MAINNET: undefined }, 'TON_RPC_URL_MAINNET must be the https JSON-RPC endpoint of TON mainnet when NETWORKS includes mainnet.'],
+    ['TON_RPC_URL_MAINNET testnet host', { TON_RPC_URL_MAINNET: 'https://testnet.toncenter.com/api/v2/jsonRPC' }, 'TON_RPC_URL_MAINNET must not name a local, test or testnet host (testnet.toncenter.com) when NETWORKS includes mainnet.'],
+  ])('refuses a missing or development value: %s', (_label, overrides, sentence) => {
+    expect(() => loadConfig(mainnet(overrides))).toThrow(sentence);
+  });
+  it('refuses a testnet release manifest for mainnet and keeps testnet defaults unchanged', () => {
+    expect(() => loadConfig(mainnet({ INDEXER_RELEASE_MANIFEST: testnetManifestPath, INDEXER_URL_MAINNET: undefined })))
+      .toThrow('INDEXER_RELEASE_MANIFEST must name the mainnet release manifest when NETWORKS includes mainnet.');
+    expect(loadConfig({ DATABASE_URL: 'postgres://localhost/tonswap', DATA_ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'),
+      APP_ORIGIN: 'http://localhost:3000', PLATFORM_URL: 'http://localhost:8787', ALLOW_INSECURE_LOCAL: '1' })).toMatchObject({ networks: ['testnet'], cookieSecure: false });
+  });
+});
+
+describe('deployment mount', () => {
+  it('serves the platform at the mount the README and the release manifests name', () => {
+    const root = fileURLToPath(new URL('..', import.meta.url));
+    const proxy = fs.readFileSync(join(root, 'deploy/nginx.conf'), 'utf8'), readme = fs.readFileSync(join(root, 'README.md'), 'utf8');
+    const locations = [...proxy.matchAll(/^\s*location\s+(\S+)\s*\{/gm)].map(match => match[1]);
+    expect(locations).toEqual(['/api/platform/']);
+    expect(readme).toContain('`location /api/platform/`');
   });
 });

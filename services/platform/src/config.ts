@@ -30,6 +30,31 @@ function url(value: string, allowLocal: boolean): string {
   }
   return parsed.toString().replace(/\/$/, '');
 }
+/** No loopback or local name and no `test`/`testnet` label: the contracts' mainnetReady host rule. */
+function mainnetHostProblem(hostname: string): string | undefined {
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const loopback = host === 'localhost' || host.endsWith('.localhost') || host === '0.0.0.0' || host === '::' || host === '::1' || /^127\./.test(host);
+  return loopback || host.split('.').some(label => /^test(net)?$/.test(label)) ? `must not name a local, test or testnet host (${host})` : undefined;
+}
+/** TON mainnet starts only with explicit public values. Each refusal names the setting to supply. */
+function assertMainnetEnvironment(env: NodeJS.ProcessEnv) {
+  const when = 'when NETWORKS includes mainnet';
+  if (env.ALLOW_INSECURE_LOCAL !== undefined) throw new Error(`ALLOW_INSECURE_LOCAL must not be set ${when}.`);
+  if (!env.APP_ORIGIN?.trim()) throw new Error(`APP_ORIGIN must list the exact https origins of the mainnet web app ${when}.`);
+  for (const origin of env.APP_ORIGIN.split(',').map(value => value.trim())) {
+    let parsed: URL | undefined; try { parsed = new URL(origin); } catch { parsed = undefined; }
+    if (!parsed || parsed.protocol !== 'https:') throw new Error(`APP_ORIGIN entry ${origin} must be an https origin ${when}.`);
+    const problem = mainnetHostProblem(parsed.hostname);
+    if (problem) throw new Error(`APP_ORIGIN entry ${origin} ${problem} ${when}.`);
+  }
+  if (!env.PLATFORM_URL?.trim()) throw new Error(`PLATFORM_URL must be the public https URL of the mainnet platform, including its proxy mount, ${when}.`);
+  const platformProblem = mainnetHostProblem(new URL(env.PLATFORM_URL).hostname);
+  if (platformProblem) throw new Error(`PLATFORM_URL ${platformProblem} ${when}.`);
+  if (!env.TON_RPC_URL_MAINNET?.trim()) throw new Error(`TON_RPC_URL_MAINNET must be the https JSON-RPC endpoint of TON mainnet ${when}.`);
+  const rpcProblem = mainnetHostProblem(new URL(env.TON_RPC_URL_MAINNET).hostname);
+  if (rpcProblem) throw new Error(`TON_RPC_URL_MAINNET ${rpcProblem} ${when}.`);
+  if (!env.INDEXER_RELEASE_MANIFEST) throw new Error(`INDEXER_RELEASE_MANIFEST must name the mainnet release manifest ${when}.`);
+}
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (env.GOVERNANCE_CONTRACT_TESTNET || env.GOVERNANCE_CONTRACT_MAINNET)
     throw new Error('Governance identity comes only from INDEXER_RELEASE_MANIFEST; remove GOVERNANCE_CONTRACT_* inputs.');
@@ -39,6 +64,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const tonRpcApiKey = readSecretText(env, 'TON_RPC_API_KEY');
   const coingeckoKey = readSecretText(env, 'COINGECKO_API_KEY');
   const vapidPrivateKey = readSecretText(env, 'VAPID_PRIVATE_KEY');
+  const servesMainnet = (env.NETWORKS ?? 'testnet').split(',').includes('mainnet');
+  if (servesMainnet) assertMainnetEnvironment(env);
   const allowInsecureLocal = env.ALLOW_INSECURE_LOCAL === '1';
   const appOrigins = (env.APP_ORIGIN ?? 'http://localhost:3000').split(',').map(s => {
     const parsed = new URL(url(s.trim(), allowInsecureLocal));
@@ -88,6 +115,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       const value = env[`INDEXER_URL_${network.toUpperCase()}`];
       return value ? [{ network, endpoint: url(value, allowInsecureLocal) }] : [];
     });
+    if (servesMainnet && release.network !== 'mainnet')
+      throw new Error('INDEXER_RELEASE_MANIFEST must name the mainnet release manifest when NETWORKS includes mainnet.');
+    if (servesMainnet && config.indexerUrls.mainnet !== release.indexerUrl)
+      throw new Error(`INDEXER_URL_MAINNET must be the mainnet release indexer (${release.indexerUrl}) when NETWORKS includes mainnet.`);
     if (!networks.includes(release.network) || suppliedIndexers.some(({ network, endpoint }) =>
       network !== release.network || endpoint !== release.indexerUrl)) {
       throw new Error('INDEXER_RELEASE_MANIFEST must match the configured network and INDEXER_URL release endpoint.');
