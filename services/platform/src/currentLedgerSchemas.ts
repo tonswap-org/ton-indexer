@@ -25,7 +25,8 @@ const routeHop = z.object({
 }).strict();
 const route = z.object({
   coordinator: address, pool2: address, outputRoot: address, minIntermediateRaw: uint, minOutRaw: uint,
-  stage: z.enum(['pending', 'delivered', 'first-refunded', 'second-refunded']), hops: z.array(routeHop).max(2),
+  stage: z.enum(['pending', 'delivered', 'first-refunded', 'second-refunded', 'coordinator-refunded']), hops: z.array(routeHop).max(2),
+  coordinatorRefusal: z.object({ reason: z.union([z.literal(4), z.literal(5), z.literal(6)]), plain: z.boolean(), amountRaw: uint, coordinatorTransactionHash: hash }).strict().optional(),
 }).strict();
 export const currentDlmmSchema = z.object({
   ...common, kind: z.enum(['add', 'farm-create', 'farm-action', 'remove', 'owed', 'swap', 'order']), outcome,

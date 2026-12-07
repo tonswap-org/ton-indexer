@@ -132,6 +132,7 @@ export function currentLedgerNotification(event: LedgerEvent, common: Common): N
         m.evidence.requestBodyHash === d.requestBodyHash && refsBound(m, s))) return null;
     }
     title = d.route?.stage === 'second-refunded' ? 'Route stopped at the second pool: T3 returned' :
+      d.route?.stage === 'coordinator-refunded' ? 'Route stopped before the second pool: T3 returned' :
       d.route?.stage === 'first-refunded' ? 'Route refunded' : d.outcome === 'refunded' ? 'Pool refund confirmed' : d.aggregateOwed ? 'Pool recovery confirmed' :
       ({ add: 'Liquidity deposit confirmed', remove: 'Liquidity withdrawal confirmed', swap: 'Swap confirmed',
         order: 'Order settlement confirmed', 'farm-create': 'Farm funding confirmed', 'farm-action': 'Farm operation confirmed', owed: 'Pool recovery confirmed' })[d.kind];

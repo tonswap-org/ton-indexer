@@ -465,10 +465,19 @@ RTE3 log and its transfer of exactly that T3 with the inner SWP3 to the second
 pool, the second pool's execution, and the physical credit of what the owner got
 back. `currentDlmm.route` records the coordinator, second pool, output root, both
 minimums, each hop's SWE3 amounts and fees, and a `stage`: `pending`, `delivered`,
-`first-refunded` (the first pool returned the input) or `second-refunded` (the
-first hop executed and the second pool returned its T3, so the owner holds T3).
-Both refunds have outcome `refunded`. A refund issued by the coordinator itself
-stays pending.
+`first-refunded` (the first pool returned the input), `second-refunded` (the
+first hop executed and the second pool returned its T3, so the owner holds T3) or
+`coordinator-refunded` (the first hop executed and the coordinator refused the
+second hop on its deadline, address or value check and returned the T3 itself).
+All three refunds have outcome `refunded`. A coordinator refund is proved from the
+coordinator's one RTE3 (REFUND or REFUND_PLAIN, the second pool and the owner), its
+wallet's transfer of exactly the first hop's T3 back to the owner (with the
+SwapResult receipt and the request's refund forward value, or neither when plain)
+and the owner's T3 credit; `currentDlmm.route.coordinatorRefusal` records the
+reason (4 deadline, 5 address, 6 value), whether it was plain, the amount and the
+coordinator transaction, and the T3 credit is a cash leg whose `otherOwner` is the
+coordinator. `npx tsx src/scripts/current-route-refund-capture-test.ts` checks
+this step on the six original coordinator refusals.
 
 Run `npx tsx src/scripts/ledger-settlement-test.ts`
 and `npx tsx src/scripts/market-candles-test.ts` for these boundaries; `npm test`
@@ -666,8 +675,8 @@ wallet transfers but cannot fall through to ordinary confirmed transfer settleme
 complete ownership, tax basis or portfolio coverage. `decodingComplete` is false
 when identity, fees or supported settlement evidence is missing. Unsupported perps
 aggregate/recovery and separate protocol cash flows, rewards, cover, unsupported T3
-refund/custody paths, SwapCoordinator-level route refunds and DLMM swaps outside
-the reviewed direct and two-pool coordinator terms remain explicit unresolved classes; raw native and
+refund/custody paths and DLMM swaps outside the reviewed direct and two-pool
+coordinator terms remain explicit unresolved classes; raw native and
 available token receipt evidence is retained. LP fee/principal tax treatment and
 all country classifications belong to the tax engine. No fiat prices or user
 secrets are stored here. Consumers must retain these gaps in reports.
