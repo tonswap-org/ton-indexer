@@ -3,19 +3,19 @@
   "producer": "owed",
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/corpora/runs/four/contracts/owed",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/wp5/run-1/contracts/owed",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "b1c1a704023af5bf4bb6c1808e83a74abee9676a8949156f0837535a5089595b",
+  "logSha256": "e6b137b259e408b43b807ea367c1d9e52b047ca7b66a17115e32ce1a2fc5845b",
   "build": {
     "file": "build-binding.json",
-    "sha256": "e42e69580d48097725167f8b7353c694cedaa4462a3f44a78f316dcc755ed687",
-    "manifestSha256": "6bb464a564e249395aa511787607592de529f260bd6e36c18a774eed2d273d7a",
-    "buildHash": "945afc8f1d001c107980ffc7b5b363b2758a2601d529b5185f89f921bc0ccf26"
+    "sha256": "23a6e23dd289eb3f0a755cfd673a5352d60c6f2bb5e0d90e3a5062985d81075b",
+    "manifestSha256": "533799a0d5f09dfd757faabd056ad8ce044d5440cca0cbb8693acf5b7f794c0a",
+    "buildHash": "eb71c9039c3e84a90736de905b28a53e161e2491f9af89f09a2fb699f2bea4cd"
   },
   "compiled": {
     "DlmmPool": {
@@ -27,9 +27,9 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "e42e69580d48097725167f8b7353c694cedaa4462a3f44a78f316dcc755ed687",
-    "case-01.json": "f18fbee52c9d45b5381b96b364d43544903a5d6981b39afe30f91d66c867fa05",
-    "case-02.json": "aab371741b8e5bed101d68dc0a23bd28e0296c0f6647daa168beeadf7282329c",
+    "build-binding.json": "23a6e23dd289eb3f0a755cfd673a5352d60c6f2bb5e0d90e3a5062985d81075b",
+    "case-01.json": "e091ab084852234db664371aa395bd39aef98b19aa1095c9171a5a7cae5ee6dd",
+    "case-02.json": "a2cb03ec19bf7e254ee0d8d5c636dbe3cef84273d7312b47626cd74e86356fe7",
     "compiler/DlmmPool.boc": "83fd22e79fdcaf96ab6204b78db444fda9494c8bb16fd8a63aa7bfa717807770",
     "current-compiled/DlmmPool.json": "3d6050802907f8666814652fae300c6c1f40c4e3bbcc7ae022b86b0c503da04b"
   }

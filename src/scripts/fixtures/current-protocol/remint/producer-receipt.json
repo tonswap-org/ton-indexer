@@ -3,19 +3,19 @@
   "producer": "remint",
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/corpora/runs/four/contracts/remint",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/wp5/run-1/contracts/remint",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "7c53b5881f920178d686834d97361ef64b20757b71395241eabc6b09c2f32603",
+  "logSha256": "5c1e10cf9d0f5875dcc3a88d6896da472ab7486bc9b93c4d38c5b4624507c1ee",
   "build": {
     "file": "build-binding.json",
-    "sha256": "7808701afefe2297537e0597a4310a0a59996fdafcd8839aca16fa65e41e270c",
-    "manifestSha256": "6bb464a564e249395aa511787607592de529f260bd6e36c18a774eed2d273d7a",
-    "buildHash": "945afc8f1d001c107980ffc7b5b363b2758a2601d529b5185f89f921bc0ccf26"
+    "sha256": "82cf5655a8bc88b5b196ee96a9259b67f1589fe240ac4ec8edb0faf9361b800b",
+    "manifestSha256": "533799a0d5f09dfd757faabd056ad8ce044d5440cca0cbb8693acf5b7f794c0a",
+    "buildHash": "eb71c9039c3e84a90736de905b28a53e161e2491f9af89f09a2fb699f2bea4cd"
   },
   "compiled": {
     "JettonV21Minter": {
@@ -48,9 +48,9 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "7808701afefe2297537e0597a4310a0a59996fdafcd8839aca16fa65e41e270c",
-    "case-01.json": "abcb3d2b905b1240e07775ad08bbfabd90bf0894a659268ff5b4c24beef93316",
-    "case-02.json": "297ebcbd5227f54c46099d7c5f784dd71d25c308c32d5b376a7a5a3e95daf66d",
+    "build-binding.json": "82cf5655a8bc88b5b196ee96a9259b67f1589fe240ac4ec8edb0faf9361b800b",
+    "case-01.json": "e06bfd33ef6a82ca708e0e0ab299c80c4beaedb7275d05636fd18d3e2441a783",
+    "case-02.json": "49ea62dcca653d602ecd4282c3160d2f933a3564f1d3557fdbeff307267f9d76",
     "compiler/JettonV21Minter.boc": "e6e9ca2348b06b4414b966592fd895f4fcd7bbfc0ca3290bf9ad3c0722292234",
     "compiler/JettonV21Wallet.boc": "332b673ea75b5d30f7b467299ea8c6b8814dc6f439f573184843ee3ed640152c",
     "compiler/Remint.boc": "8c8ba22aa05e9bee36b7465c90aee24721fab48c8efbbfa46965079df6ef6d40",
