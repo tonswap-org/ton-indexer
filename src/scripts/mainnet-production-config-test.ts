@@ -33,6 +33,11 @@ const withEnv = <T>(env: Record<string, string | undefined>, run: () => T): T =>
 };
 const refuses = (env: Record<string, string | undefined>, sentence: RegExp, label: string) =>
   withEnv(env, () => assert.throws(loadConfig, sentence, label));
+/** Public origins of the shapes a deployment uses (apex, app/api, words containing "test", IPFS CID label, punycode, port). */
+const PUBLIC_ORIGIN_SHAPES = ['https://mainnet.invalid', 'https://app.mainnet.invalid', 'https://api.mainnet.invalid',
+  'https://attestation.mainnet.invalid', 'https://latest.mainnet.invalid', 'https://contest.mainnet.invalid', 'https://testing.mainnet.invalid',
+  'https://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi.ipfs.gateway.mainnet.invalid',
+  'https://xn--80ak6aa92e.mainnet.invalid', 'https://app.mainnet.invalid.', 'https://app.mainnet.invalid:8443', 'https://203.0.113.7'];
 
 function configRefusals() {
   const loaded = withEnv(mainnetEnv, loadConfig);
@@ -67,9 +72,28 @@ function configRefusals() {
     ['https://localhost:5173', /must not name a local, test or testnet host \(localhost\)/],
     ['https://127.0.0.1', /must not name a local, test or testnet host/],
     ['https://[::1]:8443', /must not name a local, test or testnet host/],
+    // A fully qualified loopback name, private, shared and link-local literals and IPv4-mapped loopback are local too.
+    ['https://localhost.', /must not name a local, test or testnet host \(localhost\)/],
+    ['https://app.localhost.', /must not name a local, test or testnet host \(app\.localhost\)/],
+    ['https://10.0.0.1', /must not name a local, test or testnet host \(10\.0\.0\.1\)/],
+    ['https://192.168.1.10', /must not name a local, test or testnet host \(192\.168\.1\.10\)/],
+    ['https://172.16.4.2', /must not name a local, test or testnet host \(172\.16\.4\.2\)/],
+    ['https://100.64.0.1', /must not name a local, test or testnet host \(100\.64\.0\.1\)/],
+    ['https://169.254.1.1', /must not name a local, test or testnet host \(169\.254\.1\.1\)/],
+    ['https://[fd00::1]', /must not name a local, test or testnet host \(fd00::1\)/],
+    ['https://[fe80::1]', /must not name a local, test or testnet host \(fe80::1\)/],
+    ['https://[::ffff:7f00:1]', /must not name a local, test or testnet host \(::ffff:7f00:1\)/],
+    // Browsers send origins lower-case and without the default port, so other spellings would never match.
+    ['https://App.mainnet.invalid', /must be a bare origin as browsers send it \(https:\/\/app\.mainnet\.invalid\)/],
+    ['https://app.mainnet.invalid:443', /must be a bare origin as browsers send it \(https:\/\/app\.mainnet\.invalid\)/],
   ] as const) {
     const sentence = new RegExp(`^Error: CORS_ALLOW_ORIGINS entry ${JSON.stringify(entry).replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')} ${problem.source}.* when TON_NETWORK=mainnet\\.$`);
     refuses({ ...mainnetEnv, CORS_ALLOW_ORIGINS: `https://app.mainnet.invalid,${entry}` }, sentence, `origin ${entry}`);
+  }
+  // Shapes a real deployment can use are admitted: the rule reads whole labels, not letters inside a longer word.
+  for (const origin of PUBLIC_ORIGIN_SHAPES) {
+    const admitted = withEnv({ ...mainnetEnv, CORS_ALLOW_ORIGINS: origin }, loadConfig);
+    assert.deepEqual(admitted.corsAllowOrigins, [origin], `origin ${origin} is a public mainnet origin`);
   }
   for (const single of ['*', 'reflect', 'https://app.mainnet.invalid'])
     refuses({ ...mainnetEnv, CORS_ALLOW_ORIGIN: single },
@@ -105,9 +129,14 @@ function manifestRefusals() {
     /^Error: Release manifest is invalid: services/);
   for (const [name, value] of [['indexer', 'http://127.0.0.1:8081/api/indexer'],
     ['tonRpc', 'https://testnet.toncenter.com/api/v2/jsonRPC'], ['platform', 'https://test.tonswap.org/api/platform'],
-    ['platform', 'http://localhost:8090']] as const)
+    ['platform', 'http://localhost:8090'], ['indexer', 'https://10.0.0.5/api/indexer'], ['tonRpc', 'https://localhost./jsonRPC'],
+    ['platform', 'https://[fd00::5]/api/platform']] as const)
     assert.throws(() => parseRuntimeReleaseManifest(mainnet({ services: { ...services, [name]: value } }), 'mainnet'),
       new RegExp(`^Error: Release manifest services\\.${name} must be an https URL on a public host for ton:mainnet`), `${name} ${value}`);
+  for (const origin of PUBLIC_ORIGIN_SHAPES) {
+    const shaped = { indexer: `${origin}/api/indexer`, tonRpc: `${origin}/jsonRPC`, platform: `${origin}/api/platform` };
+    assert.equal(parseRuntimeReleaseManifest(mainnet({ services: shaped }), 'mainnet').services.indexer, shaped.indexer, `services on ${origin}`);
+  }
   assert.throws(() => parseRuntimeReleaseManifest(mainnet(), 'testnet'),
     /^Error: Release manifest network mismatch: TON_NETWORK=testnet but the manifest names ton:mainnet$/);
   // Testnet manifests keep their faucet and their testnet origin.
@@ -164,9 +193,11 @@ function proxyTemplate() {
     /^Error: ALLOW_ORIGIN must be set to the exact https browser origin of the web app before the proxy template is rendered\.$/);
   for (const origin of ['*', 'http://app.mainnet.invalid', 'https://app.mainnet.invalid/', 'https://app.mainnet.invalid" "x'])
     assert.throws(() => renderProxyTemplate(template, { ...values, ALLOW_ORIGIN: origin }, 'testnet'), /^Error: ALLOW_ORIGIN /, origin);
-  for (const origin of ['https://test.tonswap.org', 'https://localhost:5173'])
+  for (const origin of ['https://test.tonswap.org', 'https://localhost:5173', 'https://localhost.', 'https://10.0.0.1', 'https://[fd00::1]'])
     assert.throws(() => renderProxyTemplate(template, { ...values, ALLOW_ORIGIN: origin }, 'mainnet'),
       /^Error: ALLOW_ORIGIN must not name a local, test or testnet host .* for mainnet\.$/, origin);
+  for (const origin of PUBLIC_ORIGIN_SHAPES)
+    assert.match(renderProxyTemplate(template, { ...values, ALLOW_ORIGIN: origin }, 'mainnet'), new RegExp(`"${origin.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}"`), origin);
   assert.match(renderProxyTemplate(template, { ...values, ALLOW_ORIGIN: 'https://test.tonswap.org' }, 'testnet'), /"https:\/\/test\.tonswap\.org"/);
   for (const [name, value] of [['PUBLIC_MOUNT', '/api/indexer/'], ['LISTEN', '8443'], ['BACKEND', '10.0.0.5:8787'], ['ERROR_ROOT', 'relative/dir']] as const)
     assert.throws(() => renderProxyTemplate(template, { ...values, [name]: value }, 'mainnet'), new RegExp(`^Error: ${name} `), `${name} ${value}`);
