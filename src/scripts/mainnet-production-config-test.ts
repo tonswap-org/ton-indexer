@@ -187,6 +187,17 @@ async function faucetRoutesAbsentOnMainnet() {
       }
       for (const name of ['faucetOperationEvidence', 'faucetRecoveryEvidence', 'faucetProofSession'])
         assert.equal(name in endpoints, network !== 'mainnet', `service-info ${name} on ${network}`);
+      // Every other method and sub-path answers like an unknown route too, and the document names no faucet schema.
+      if (network === 'mainnet') {
+        for (const url of [...faucetRoutes, ...faucetRoutes.map(route => `${route}/x`), '/api/indexer/v1/faucet'])
+          for (const method of ['GET', 'HEAD', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'] as const) {
+            const response = await app.inject({ method, url, payload: method === 'PUT' || method === 'PATCH' ? {} : undefined });
+            const other = await app.inject({ method, url: '/api/indexer/v1/no-such-route', payload: method === 'PUT' || method === 'PATCH' ? {} : undefined });
+            assert.deepEqual([response.statusCode, response.body], [other.statusCode, other.body], `${method} ${url} answers like an unknown route`);
+          }
+        const document = (await app.inject('/api/indexer/v1/openapi.json')).body;
+        assert.doesNotMatch(document, /faucet/i, 'the mainnet OpenAPI document names no faucet route or schema');
+      }
     } finally { await app.close(); }
   }
 }
