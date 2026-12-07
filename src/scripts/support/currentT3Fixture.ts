@@ -7,7 +7,7 @@ import { Address, Cell, beginCell, contractAddress } from '@ton/core';
 import { decodeOriginalTransaction } from '../../data/transactionEvidence';
 import { verifyOrderTransaction } from '../../orders/evidence';
 import { readCurrentT3Hub, readCurrentT3Wallet } from '../../ledger/currentT3State';
-import { t3ReceiptLog } from '../../ledger/currentT3Wire';
+import { T3_WALLET_DELIVERY, t3Attempt, t3ReceiptLog } from '../../ledger/currentT3Wire';
 import type { ProjectionInput, LedgerChain } from '../../ledger/project';
 import type { LedgerAsset } from '../../ledger/types';
 import type { RawMessage, RawTransaction } from '../../data/dataSource';
@@ -24,6 +24,9 @@ const producers = {
     recovery: { producer: 't3Recovery', suite: 'tests/system/T3RecoveryCapture.spec.ts', tests: 6,
         receiptSha256: 'd2972101ed8aed151a5d5c3c042aa717dd80de3b7845cf22d854dcb49228207e',
         bindingSha256: 'c8936458ad5e5fa9042f9f389ddd3f42db69b27ffdb6c96ff27b815285991efc' },
+    'self-send': { producer: 't3SelfSend', suite: 'tests/system/T3SelfSendCapture.spec.ts', tests: 2,
+        receiptSha256: '0000000000000000000000000000000000000000000000000000000000000000',
+        bindingSha256: '0000000000000000000000000000000000000000000000000000000000000000' },
 } as const;
 /** Every row authenticates against its own original before/after ShardAccount. */
 function authenticatedT3Rows(captured: any) {
@@ -75,8 +78,8 @@ function capturedT3Hub(rows: any[], hubCodeHash: string, jettonV21: { walletCode
         }) };
     return { hubRows, hub, state, binding: t3Binding };
 }
-export function currentT3Fixture(name = 'case-01.json', directory = 'hub') {
-    assert(directory === 'hub' || directory === 'recovery', 'Unknown current T3 producer');
+export function currentT3Fixture(name = 'case-01.json', directory: keyof typeof producers = 'hub') {
+    assert(Object.hasOwn(producers, directory), 'Unknown current T3 producer');
     const root = join(__dirname, '../fixtures/current-t3', directory), bytes = (name: string) => readFileSync(join(root, name));
     const closure = join(root, '../source-closure'), inventoryBytes = readFileSync(join(closure, 'inventory.json'));
     assert.equal(sha(inventoryBytes), '6724df1803f4110099359f0e4b1ae1632b430d5459f2859f633f6baa13135a1a');
@@ -105,36 +108,45 @@ export function currentT3MintFixture(name = 'case-01.json') {
     assert(receipt?.kind === 'credit');
     return currentT3LedgerFixture(f, receipt.credit.owner);
 }
-/** idx-t3b sandbox capture of T3 sends to oneself (not a contracts-repo producer, so it
- * has no producer receipt): after the t3Recovery world's pair mint, the owner sends T3 to
- * itself plainly and with JETTON_SNAPSHOT_REQUEST, recorded from the world's first
- * treasury with each account's original before/after ShardAccount like the producers'
- * rows. provenance.json pins the file, the contracts commit and build, the T3 code that
- * ran and the producing script. */
-export function currentT3SelfSendFixture() {
-    const root = join(__dirname, '../fixtures/current-t3/self-send'), provenance = JSON.parse(readFileSync(join(root, 'provenance.json'), 'utf8'));
-    const bytes = brotliDecompressSync(readFileSync(join(root, provenance.file)));
-    assert.equal(sha(bytes), provenance.sha256, 'the recorded capture');
-    const captured = JSON.parse(bytes.toString());
-    for (const field of ['contracts', 'buildHash', 'sandboxVersion', 'owner', 'hub', 'wallet'] as const)
-        assert.equal(captured.producer[field], provenance[field], `capture ${field}`);
-    assert.deepEqual(captured.producer.targets, provenance.targets);
-    const { rows, states, ambiguousStates, key, stateAt } = authenticatedT3Rows(captured);
-    // Sandbox treasuries are topped up between transactions; the T3 hub and wallet are not.
-    assert(![...ambiguousStates].some(k => k.startsWith(`${provenance.hub}:`) || k.startsWith(`${provenance.wallet}:`)), 'one committed T3 state per boundary');
+/** T3 sends to oneself from the contracts producer `t3SelfSend` (tests/system/T3SelfSendCapture.spec.ts; case-01 the
+ * default fee profile, case-02 x6): after the pair mint, the owner sends T3 to itself plainly and as a
+ * JETTON_SNAPSHOT_REQUEST transfer. The case is authenticated by its producer receipt and build binding like every
+ * other current T3 case; every account's history in it is complete. The sends are read from the authenticated rows:
+ * each owner T3_WALLET transfer request to the owner itself and the same wallet's T3_WALLET_DELIVERY of that attempt. */
+export function currentT3SelfSendFixture(name = 'case-01.json') {
+    const f = currentT3Fixture(name, 'self-send');
+    // Sandbox treasuries are topped up between transactions; the T3 hub and wallets are not.
+    assert(![...f.ambiguousStates].some(k => k.startsWith(`${f.hub}:`)), 'one committed T3 hub state per boundary');
     // Every account's history is complete: its rows link from its first transaction.
     const previous = new Map<string, any>();
-    for (const r of rows) {
+    for (const r of f.rows) {
         const before = previous.get(r.account);
         assert.equal(r.raw.prevTransactionLt, before?.raw.lt ?? '0', `${r.account}: linked history`);
         if (before) assert.equal(canonicalLedgerHash(r.raw.prevTransactionHash!), canonicalLedgerHash(before.raw.hash), `${r.account}: linked history`);
         previous.set(r.account, r);
     }
-    const hub = capturedT3Hub(rows, provenance.targets.T3Hub, null);
-    assert.equal(hub.hub, provenance.hub);
-    assert.equal(hub.binding.walletCodeHash, provenance.targets.T3Wallet);
-    assert.equal(hub.binding.proofCodeHash, provenance.targets.T3RecoveryProof);
-    return { ...currentT3LedgerFixture({ captured, rows, ...hub, states, ambiguousStates, key, stateAt }, provenance.owner), provenance };
+    const TEP74_TRANSFER = 0x0f8a7ea5, inbound = (r: any) => { const m = verifyOrderTransaction({ account: r.account, transactionBoc: r.row.boc, beforeShardAccountBoc: r.row.before.originalShardAccount, afterShardAccountBoc: r.row.after.originalShardAccount }).tx.inMessage;
+        return m?.info.type === 'internal' && m.body.bits.length >= 32 ? { src: m.info.src.toRawString(), body: m.body } : null; };
+    const walletOf = (r: any) => r.row.after.codeBoc && Cell.fromBase64(r.row.after.codeBoc).hash().toString('hex') === f.binding.walletCodeHash ? readCurrentT3Wallet(r.row.after.dataBoc) : null;
+    const sends: { label: string; queryId: string; amountRaw: string; dispatchLt: string; receiveLt: string }[] = [];
+    let owner: string | undefined, wallet: string | undefined;
+    for (const r of f.rows) {
+        const state = walletOf(r), m = inbound(r);
+        if (!state || !m || m.src !== state.owner) continue;
+        const s = m.body.beginParse();
+        if (s.loadUint(32) !== TEP74_TRANSFER) continue;
+        const queryId = s.loadUintBig(64), amount = s.loadCoins(), destination = s.loadAddress().toRawString(); s.loadMaybeAddress();
+        const custom = s.loadMaybeRef();
+        if (destination !== m.src) continue;
+        assert(owner === undefined || owner === m.src, 'one owner sends to itself'); owner = m.src;
+        assert(wallet === undefined || wallet === r.account, 'one owner wallet'); wallet = r.account;
+        const delivery = f.rows.filter((d: any) => d.account === r.account && (() => { const x = inbound(d); return x && x.src === r.account && x.body.beginParse().preloadUint(32) === T3_WALLET_DELIVERY
+            && t3Attempt(x.body.refs[0]).originLt === BigInt(r.raw.lt); })());
+        assert.equal(delivery.length, 1, `${queryId}: the same wallet receives its own delivery once`);
+        sends.push({ label: custom ? 'snapshot-request' : 'self-transfer', queryId: String(queryId), amountRaw: String(amount), dispatchLt: String(r.raw.lt), receiveLt: String(delivery[0].raw.lt) });
+    }
+    assert.deepEqual(sends.map(x => x.label), ['self-transfer', 'snapshot-request'], 'a plain send to oneself and a snapshot request');
+    return { ...currentT3LedgerFixture(f, owner!), provenance: { owner: owner!, wallet: wallet!, hub: f.hub, sends } };
 }
 /** The owner's ledger input over every captured account's complete history. */
 function currentT3LedgerFixture(f: ReturnType<typeof currentT3Fixture>, owner: string) {
