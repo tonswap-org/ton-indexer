@@ -1,7 +1,9 @@
 /** Compare the complete serialized collector results to the actual 01e900b
  * modules. Pass a local git archive of that revision (only src is needed).
- * The orders API gained creation history after that baseline, so compare its
- * current contract across replay stores and across incremental and rebuilt state.
+ * Open orders gained `creations` (every factory creation of each order) after
+ * that baseline: each snapshot without that field and its snapshot id is still
+ * compared byte for byte with 01e900b, and the whole current snapshot across
+ * replay stores and across incremental and rebuilt state.
  * Each path receives the same recorded originals and frozen head independently. */
 import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
@@ -56,10 +58,11 @@ const durable = (r: Runtime): Runtime => name => {
 const reference = runtime(resolve(process.argv[2] ?? '.local/replay/base', 'src'));
 const memory = runtime(resolve(__dirname, '..')), current = durable(memory);
 let checks = 0;
-async function compare(name: string, collect: (r: Runtime) => Promise<unknown>, refusal = false, shared?: string, baseline = reference) {
+async function compare(name: string, collect: (r: Runtime) => Promise<unknown>, refusal = false, shared?: string, baseline = reference,
+  project = (value: unknown) => value) {
   namespace = shared ?? replayNamespace();
   const capture = async (r: Runtime) => {
-    try { return JSON.stringify(await collect(r)); }
+    try { return JSON.stringify(project(await collect(r))); }
     catch (error) {
       if (!refusal || !(error instanceof Error)) throw error;
       // Adapter/fixture programming errors can never qualify as matching route refusals.
@@ -72,7 +75,10 @@ async function compare(name: string, collect: (r: Runtime) => Promise<unknown>, 
   const old = await capture(baseline), next = await capture(current);
   assert.equal(digest(next), digest(old), name + ' full response bytes');
   assert(Buffer.from(old).equals(Buffer.from(next)), name);
-  checks++; console.log(name, Buffer.byteLength(old), digest(old));
+  // Say which matching answers are partial, so a run shows how much complete evidence it compared.
+  const coverage = (JSON.parse(next) as { coverage?: { complete?: boolean; gaps?: { code: string }[] } } | null)?.coverage;
+  const partial = coverage?.complete === false ? ' partial ' + [...new Set((coverage.gaps ?? []).map(g => g.code))].join(',') : '';
+  checks++; console.log(name, Buffer.byteLength(old), digest(old) + partial);
   return next;
 }
 async function main() {
@@ -155,19 +161,29 @@ async function groups() {
     const c = expandOriginal(pooled.cases.at(-1).original, pooled.strings), release = { releaseId: c.manifest.releaseId, manifestHash: orderHash(c.manifest), network: 'ton:localnet',
       factory: c.original.factory, factoryCodeHash: c.manifest.contracts.SpotOrderFactory.codeHash, orderCodeHash: c.manifest.templates.SpotOrder };
     const rows = c.completeTransactions.map((row: any) => ({ row, t: verifyOrderTransaction(row) })).sort((a: any, b: any) => a.t.tx.lt < b.t.tx.lt ? -1 : 1);
-    const indexes = new Map([memory, current].map(r => [r, r('accountReplayIndex').createAccountReplayIndex()]));
+    const indexes = new Map([reference, memory, current].map(r => [r, r('accountReplayIndex').createAccountReplayIndex()]));
+    // What 01e900b answered: the snapshot without the later `creations` of each order, and so without its id.
+    const baseline = (value: any) => {
+      const { snapshotId, ...snapshot } = value;
+      assert.equal(typeof snapshotId, 'string');
+      return { ...snapshot, orders: snapshot.orders.map(({ creations, ...item }: any) => item) };
+    };
     const factoryHistory = replayNamespace();
     for (const [i, { row }] of rows.entries()) {
       if (![release.factory, c.original.order].includes(row.account)) continue;
       const collect = (rebuild: boolean) => async (r: Runtime) => {
         const a = syntheticBlockChain({ rows: rows.slice(0, i + 1).map((e: any) => e.row), account: async () => null,
           getter: async () => { throw Error('unexpected getter'); } });
-        r('accountReplayIndex').shareAccountReplays(a.store, rebuild ? r('accountReplayIndex').createAccountReplayIndex() : indexes.get(r));
+        // 01e900b always keeps its replay: a rebuilt current replay is compared with the kept one.
+        r('accountReplayIndex').shareAccountReplays(a.store, rebuild && r !== reference ? r('accountReplayIndex').createAccountReplayIndex() : indexes.get(r));
         return r('orderChain').collectCurrentOrders(a.source, release, a.store, { now: () => a.head.utime * 1000 });
       };
       const incremental = await compare('orders cut ' + i, collect(false), false, factoryHistory, memory);
       const rebuilt = await compare('orders cut ' + i + ' rebuilt', collect(true), false, undefined, memory);
       assert.equal(digest(incremental), digest(rebuilt), 'incremental and rebuilt order snapshot at cut ' + i);
+      // 01e900b kept its replay in memory; the current one reopens the same stored namespace at the same head.
+      await compare('orders cut ' + i + ' 01e900b', collect(false), false, factoryHistory, reference, baseline);
+      await compare('orders cut ' + i + ' rebuilt 01e900b', collect(true), false, undefined, reference, baseline);
     }
   }
   if (enabled('t3-wallet')) {
