@@ -18,9 +18,14 @@ async function settle(service: PerpsRangeService) {
   assert.equal((service as any).pending.size, 0);
   assert.equal((service as any).foreground.size, 0);
 }
+/** INDEXER_TEST_TIMEOUT_SCALE (an integer from 1 to 100, default 1) multiplies
+ * this test's wall-clock bound on a contended host; no assertion depends on it. */
+const timeoutScale = Number(process.env.INDEXER_TEST_TIMEOUT_SCALE ?? 1);
+assert(/^[1-9][0-9]*$/.test(String(process.env.INDEXER_TEST_TIMEOUT_SCALE ?? 1)) && timeoutScale <= 100,
+  'INDEXER_TEST_TIMEOUT_SCALE is an integer from 1 to 100');
 async function until(check: () => Promise<boolean>) {
-  // Allow several five-second recovery sweeps on a busy PostgreSQL test host.
-  const deadline = performance.now() + 45_000;
+  // Two five-second recovery sweeps and their PostgreSQL work on an idle host.
+  const deadline = performance.now() + 12_000 * timeoutScale;
   while (!await check()) {
     assert(performance.now() < deadline, 'durable recovery did not make progress');
     await delay(20);
