@@ -363,7 +363,7 @@
     "source/web/types.ts": "639345f890959cfd0e04b0a2090a9032d87ab060b15c876b11c1ccd603c61050",
     "source/web/urlSecurity.ts": "2c2c8a9864accbb7076280bbb1c5d606f1a892676dc683cb207d789180695348",
     "source/web/vitest.config.ts": "d144a34546a4135fa1786a3fa801890463b323738471e13cfe7ff292900bcee7",
-    "target-verification.json": "a75f0385195f3a484b8c02cf6e15e9490d9fc437ade26c725dbcbaf4eb78e3f1",
+    "target-verification.json": "51ab15f5d349650cff7792d6f5439a5fa0210bdecdaaaaccbbd9def0f58aa48b",
     "virtual/contracts/generated/JettonMinter.code.tolk": "679464ba3fbf363f76737f32aaec15c403b18f2a499d213f8783a23bfd4816de",
     "virtual/contracts/generated/JettonWallet.code.tolk": "3ed2954e59a955cd3ae4c0fbf21d8c1541de54bb2e5ba7d9e12ee6a589f68298",
     "virtual/contracts/generated/op/automation.tolk": "950ba922363905158558f6a8759800e55e5beab0becd7bc0366b64f54dacdc4d",
