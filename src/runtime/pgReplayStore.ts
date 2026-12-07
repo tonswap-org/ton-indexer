@@ -93,14 +93,19 @@ export class PostgresReplayStore implements ReplayStore {
       let cursor: ReplayCursor | null = row.lt === null ? null : { lt: row.lt, hash: row.hash, seqno: Number(row.seqno) };
       // One statement at a time on this client, and none once the callback has settled: pg deprecates overlapping
       // statements on one client (an error in pg 9), and a queued one could follow ROLLBACK or reach a released client.
-      let busy = false, closed = false;
+      let busy = false, closed = false, running: Promise<unknown> = Promise.resolve();
       const one = async <R>(statement: () => Promise<R>): Promise<R> => {
         if (closed) throw Error('Replay transaction has ended');
         if (busy) throw Error('Replay transaction statements must not overlap');
         busy = true;
-        try { return await statement(); } finally { busy = false; }
+        const work = statement();
+        running = work.then(() => undefined, () => undefined);
+        try { return await work; } finally { busy = false; }
       };
-      const result = await fn({
+      // COMMIT and ROLLBACK are statements on this client too: never sent beside one the callback left running.
+      const settle = async () => { closed = true; const unfinished = busy; await running; return unfinished; };
+      let result: T;
+      try { result = await fn({
         get cursor() { return cursor && { ...cursor }; },
         sourceRevision,
         get generation() { return id; },
@@ -149,7 +154,9 @@ export class PostgresReplayStore implements ReplayStore {
             VALUES($1,$2,$3,$4,$5) RETURNING id`, params);
           id = next.rows[0].id; cursor = null;
         }),
-      }).finally(() => { closed = true; });
+      }); } catch (error) { await settle(); throw error; }
+      // A statement still running when the callback returned was not awaited: its failure would make COMMIT a silent rollback.
+      if (await settle()) throw Error('Replay transaction statements must finish before its callback returns');
       await client.query('COMMIT');
       return result;
     } catch (error) {
