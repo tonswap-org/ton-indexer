@@ -1,13 +1,13 @@
 
- RUN  v5.0.5 /Users/takemiyamakoto/.tonswap/ws/prod-20261206/corpora/tonswap_web
+ RUN  v5.0.5 /Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/wp5/tonswap_web
 
- ✓ tests/wire/parity.liquidity.test.ts (14 tests | 12 skipped) 50310ms
+ ✓ tests/wire/parity.liquidity.test.ts (14 tests | 12 skipped) 13827ms
    ✓ current native liquidity and farming (14)
-     ✓ executes a canonical public pool for an outside-manifest V21 token (default) 26355ms
-     ✓ executes a canonical public pool for an outside-manifest V21 token (x6) 23953ms
+     ✓ executes a canonical public pool for an outside-manifest V21 token (default) 7028ms
+     ✓ executes a canonical public pool for an outside-manifest V21 token (x6) 6795ms
 
  Test Files  1 passed (1)
       Tests  2 passed | 12 skipped (14)
-   Start at  17:16:59
-   Duration  53.79s (tests 95%, transform 4%, import 1%)
+   Start at  07:47:03
+   Duration  15.06s (tests 93%, transform 6%, import 1%)
 
