@@ -119,6 +119,15 @@ export function optionsWalletClaimInputs(run: string, into: string) {
   return into;
 }
 
+/** fresh-prices/current-twap.json.gz: the platform DexPrices answers over the platform's native DEX fixtures (webPrices.mts),
+ * read from the indexer corpora this run packed. */
+export function packWebPrices(o: WebNativePack) {
+  const platform = join(__dirname, '../../../services/platform'), file = join(o.web, 'tests/fixtures/fresh-prices/current-twap.json.gz');
+  mkdirSync(join(file, '..'), { recursive: true }); rmSync(file, { force: true });
+  execFileSync(join(platform, 'node_modules/.bin/tsx'), [join(__dirname, 'webPrices.mts'), file], { cwd: platform, stdio: 'inherit' });
+  return { sha256: sha256(readFileSync(file)) };
+}
+
 /** The contracts t3Recovery capture's cases, each read by the indexer T3 collector (collectors/t3/<name>.json). */
 export const T3_OPERATION_CASES = [['case-01.json', 'cancelled'], ['case-02.json', 'case-02']] as const;
 
