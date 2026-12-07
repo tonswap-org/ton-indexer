@@ -108,11 +108,12 @@ export function assertCoordinatorRefundProofs(fixture = currentRouteRefundFixtur
     assert.deepEqual(proved.refusal, { reason: REASON[c.kind], plain: event.status === 3, amountRaw: String(event.amount), coordinatorTransactionHash: accepted[0].hash }, c.name);
     assert.equal(proved.credit.account, to.address, c.name); assert.equal(proved.transfer.amount, event.amount, c.name);
     // Fail closed: another owner, second pool, first pool or coordinator code; a missing debit or credit; a changed refund forward value.
-    assert.equal(prove({ owner: first }), null, `${c.name}: owner`); assert.equal(prove({ pool2: first }), null, `${c.name}: second pool`);
-    assert.equal(prove({ first: pool2 }), null, `${c.name}: first pool`); assert.equal(prove({ code: '0'.repeat(64) }), null, `${c.name}: coordinator pin`);
-    assert.equal(prove({ txs: txs.filter(t => t.hash !== proved.debit.hash) }), null, `${c.name}: missing refund debit`);
-    assert.equal(prove({ txs: txs.filter(t => t.hash !== proved.credit.hash) }), null, `${c.name}: missing owner credit`);
-    if (event.status === 1) assert.equal(prove({ fwd: inner.refundFwdGram + 1n }), null, `${c.name}: refund forward value`);
+    // (assert(x === null): node's assert.equal would print a diff of an accepted proof, whose transaction graph is too large to inspect.)
+    assert(prove({ owner: first }) === null, `${c.name}: owner`); assert(prove({ pool2: first }) === null, `${c.name}: second pool`);
+    assert(prove({ first: pool2 }) === null, `${c.name}: first pool`); assert(prove({ code: '0'.repeat(64) }) === null, `${c.name}: coordinator pin`);
+    assert(prove({ txs: txs.filter(t => t.hash !== proved.debit.hash) }) === null, `${c.name}: missing refund debit`);
+    assert(prove({ txs: txs.filter(t => t.hash !== proved.credit.hash) }) === null, `${c.name}: missing owner credit`);
+    if (event.status === 1) assert(prove({ fwd: inner.refundFwdGram + 1n }) === null, `${c.name}: refund forward value`);
     // Fail closed on every other term of the refusal, its refund transfer and its receipt.
     const debit = proved.debit, other = first, swap = (from: CurrentT3Transaction, next: CurrentT3Transaction) => txs.map(t => t === from ? next : t);
     const rte = (change: (e: RouteEventTerms) => RouteEventTerms[]) => swap(accepted[0], withRouteEvent(accepted[0], change));
@@ -140,7 +141,7 @@ export function assertCoordinatorRefundProofs(fixture = currentRouteRefundFixtur
       ['failed refund debit', swap(debit, { ...debit, succeeded: false })], ['two refund debits', [...txs, { ...debit, hash: 'ff'.repeat(32) }]],
       ['credit at the coordinator wallet', txs, wallet],
     ];
-    for (const [term, list, at] of terms) assert.equal(prove({ txs: list, to: at }), null, `${c.name}: ${term}`);
+    for (const [term, list, at] of terms) assert(prove({ txs: list, to: at }) === null, `${c.name}: ${term}`);
     assert(prove(), `${c.name}: the unchanged refusal is still proved`);
     refused++;
   }
