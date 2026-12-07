@@ -14,6 +14,7 @@ import type { Database } from '../src/db.js';
 import { database, config, address, secondAddress, session } from './helpers.js';
 import { perpsEvent } from './fixtures/perps.js';
 import { currentSwap } from './fixtures/currentLedger.js';
+import { released, walletConfig } from './walletRelease.js';
 
 let db: Database, store: Store, indexerDb: PGlite, ledger: PostgresLedgerStore;
 const app = fastify(), cfg = config(), queries: URL[] = [];
@@ -33,11 +34,11 @@ async function publish(events: LedgerEvent[]) {
 async function poll() {
   const job = (await store.lease('discovery-integration', 10)).find(row => row.kind === 'poll_wallet')!;
   expect(job).toBeDefined();
-  const worker = new Worker(cfg, store, new Providers(db, cfg), new PushSender(cfg), async input => {
+  const worker = new Worker(walletConfig(), store, new Providers(db, cfg), new PushSender(cfg), released(async input => {
     const url = new URL(String(input)); queries.push(url);
     const response = await app.inject(url.pathname + url.search);
     return new Response(response.body, { status: response.statusCode });
-  });
+  }));
   await worker.pollWallet(job); await store.finish(job, 0);
 }
 beforeAll(async () => {
@@ -95,12 +96,12 @@ describe('stage time comes from qualified evidence', () => {
       const since = (await localStore.walletMonitoring(event.account, 'testnet')).activity!;
       const job = (await localStore.lease('future-stage', 10)).find(row => row.kind === 'poll_wallet')!;
       const generation = randomUUID(), timestamp = new Date(initial).toISOString();
-      const worker = new Worker(cfg, localStore, new Providers(localDb, cfg), new PushSender(cfg), async () => new Response(JSON.stringify({
+      const worker = new Worker(walletConfig(), localStore, new Providers(localDb, cfg), new PushSender(cfg), released(async () => new Response(JSON.stringify({
         network: 'testnet', account: event.account, since, throughRevision: '1', nextCursor: null,
         revisions: [{ revision: '1', generation, discoveredAt: timestamp, evidenceUtime: future, event }],
         coverage: { generation, publishedAt: timestamp, headObservedAt: timestamp, checkedAt: timestamp,
           snapshotComplete: true, historyComplete: true, decodingComplete: true, syncing: false, issues: [] },
-      })));
+      }))));
       await expect(worker.pollWallet(job)).rejects.toThrow('notification_stage_time_invalid');
       expect(await localStore.checkpoint(`ledger-discovery:testnet:${event.account}`)).toBeNull();
       expect((await localStore.inbox(current, 100)).notifications).toEqual([]);

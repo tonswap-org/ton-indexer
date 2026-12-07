@@ -1,3 +1,4 @@
+import { writeSync } from 'node:fs';
 import { loadConfig } from './config.js';
 import { postgres } from './db.js';
 import { Store } from './store.js';
@@ -6,7 +7,14 @@ import { PushSender } from './push.js';
 import { createServer } from './server.js';
 import { Worker } from './worker.js';
 
-const config = loadConfig();
+/** A refused setting reaches the operator as the one sentence that names it, not as a stack trace. */
+function startConfig() {
+  try { return loadConfig(); } catch (error) {
+    writeSync(2, `platform configuration refused: ${error instanceof Error ? error.message : String(error)}\n`);
+    return process.exit(1);
+  }
+}
+const config = startConfig();
 const db = postgres(config.databaseUrl);
 // Migrations are a deployment step; API and worker processes never race schema creation.
 await db.query('SELECT id FROM platform_migrations LIMIT 1');

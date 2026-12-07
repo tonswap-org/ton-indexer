@@ -41,8 +41,9 @@ Use this checklist for every TON indexer release PR from `develop` to `master`.
   both public `/contracts` and `/service-info` report
   `release: { releaseId, manifestHash }` without obsolete hash aliases.
 - Run `npm run smoke:production`
-  against the manifest-derived target and confirm a fresh chain head, service-info, OpenAPI,
-  and required wallet routes pass before declaring the release production-ready.
+  against the manifest-derived target and confirm a fresh chain head, service-info, ledger readiness (`ready` for
+  this release and its database), OpenAPI, and required wallet routes pass before declaring the release
+  production-ready.
   Preserve the complete manifest, build identity, admission and activation receipts,
   smoke output, timestamps and operator record in the durable release evidence root.
   An explicit transport target must preserve the manifest mount.
