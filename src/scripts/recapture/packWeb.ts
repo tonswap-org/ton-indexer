@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { Cell, loadTransaction } from '@ton/core';
 import { sha256 } from './pool';
-import { packWebGovernance, packWebOptions, packWebPrices, packWebRelease, packWebRoute, packWebSpot, packWebSpotWires, packWebT3Operations, packWebWalletTransfer } from './packWebNative';
+import { packWebChainDegraded, packWebGovernance, packWebOptions, packWebPrices, packWebRelease, packWebRoute, packWebSpot, packWebSpotWires, packWebT3Operations, packWebWalletTransfer } from './packWebNative';
 
 /**
  * The web's own copies of native corpora (tonswap_web tests/fixtures). The web loaders (tests/helpers) define the
@@ -157,7 +157,7 @@ export function packWebOwed(o: WebPack) {
  * orders, T3 basket, pool operations), the web TWAP producer's corpora and the indexer collector exports over them, the
  * web's own packers over this run's captures and collector exports (pool recovery reads, Launchpad wallet claims), the
  * T3Hub reduction of the contracts `hub` capture, the owed selection (packWebOwed), and the route, wallet-transfer,
- * Options, Governance-family, spot wire, direct-spot physical and collector,
+ * Options, Governance-family, spot wire, direct-spot physical and collector, chain-degraded read,
  * T3 operation, platform price and release-manifest fixtures (packWebNative.ts). Returns digests.
  */
 export function packWeb(o: WebPack) {
@@ -238,6 +238,7 @@ export function packWeb(o: WebPack) {
   out.governance = packWebGovernance(o, target => o.manifest.targets[target].codeHash);
   out.spotWires = packWebSpotWires(o, o.manifest.buildHash);
   out.spot = packWebSpot(o);
+  out.chainDegraded = packWebChainDegraded(o);
   out.prices = packWebPrices(o);
   out.release = packWebRelease(o);
   return out;

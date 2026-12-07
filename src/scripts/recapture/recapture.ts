@@ -230,6 +230,28 @@ async function governanceProbe() {
   writeFileSync(join(probe, 'native-getters.log'), log);
 }
 
+/**
+ * The browser's degraded Swap, Get T3 and Earn reads (the web's e2e chain-degraded fixture): native getters over the latest
+ * Governance and T3Hub accounts of the contracts governance and hub captures and the direct-spot physical capture's pool,
+ * run inside the contracts checkout like the governance probe (chain-degraded-getters-probe.ts.txt).
+ */
+async function chainDegradedProbe() {
+  // Its own directory: the governance probe replaces <run>/probe whenever it runs.
+  const dir = join(root, 'chain-degraded'), output = join(dir, 'chain-degraded.json');
+  if (RESUME && existsSync(output)) return say('kept chain-degraded getter probe');
+  const source = readFileSync(join(__dirname, 'chain-degraded-getters-probe.ts.txt'));
+  const target = (producer: string, name: string) => JSON.parse(readFileSync(join(root, 'contracts', producer, 'build-binding.json'), 'utf8')).targets[name].codeHash;
+  const local = join(contracts, '.local/recapture-chain-degraded'), script = join(local, 'chain-degraded-getters.ts');
+  mkdirSync(dir, { recursive: true }); rmSync(output, { force: true }); mkdirSync(local, { recursive: true }); writeFileSync(script, source);
+  try {
+    await must('chain-degraded getter probe', ['npx', 'ts-node', '--transpile-only', script], contracts, join(dir, 'chain-degraded.log'), {
+      TONSWAP_CHAIN_DEGRADED_GOVERNANCE: join(root, 'contracts', GOVERNANCE, 'case-01.json'), TONSWAP_GOVERNANCE_CODE_HASH: target(GOVERNANCE, 'Governance'),
+      TONSWAP_CHAIN_DEGRADED_HUB: join(root, 'contracts', 'hub', 'case-01.json'), TONSWAP_T3HUB_CODE_HASH: target('hub', 'T3Hub'),
+      TONSWAP_CHAIN_DEGRADED_PHYSICAL: join(root, 'web', 'fresh-spot-physical.json'), TONSWAP_CHAIN_DEGRADED_OUTPUT: output });
+  } finally { rmSync(local, { recursive: true, force: true }); }
+  writeFileSync(join(dir, 'chain-degraded-getters.ts.txt'), source);
+}
+
 /** A small promise pool: `jobs` producers at a time, each started once its dependencies resolved. */
 async function pool(tasks: Record<string, { after?: string[]; work: () => Promise<void> }>) {
   const done = new Map<string, Promise<void>>(), slots: Promise<void>[] = [];
@@ -476,6 +498,7 @@ async function main() {
         if (!(RESUME && existsSync(output))) writeFileSync(physical, JSON.stringify(spotPhysical(runs('spot'), FIXTURES), null, 2) + '\n');
         await collector('spot collector', output, tsx('current-spot-operation-evidence-test.ts', physical, join(root, 'contracts', ORDERS), output));
       } },
+      'chain-degraded-probe': { after: ['spot-collector', 'contracts-governance-t3'], work: chainDegradedProbe },
       // Storage cells the contracts' own code writes (contract-layouts-native.json.gz), from the checkout the capture build just built.
       'contract-layouts': { work: () => must('contract layouts', tsx('contract-layouts-native-test.ts', '--refresh'), INDEXER, join(root, 'logs', 'contract-layouts.log'), { TONSWAP_TOLK_DIR: contracts }) },
     });

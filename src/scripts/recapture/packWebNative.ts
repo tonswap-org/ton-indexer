@@ -350,6 +350,22 @@ export function packWebSpot(o: WebNativePack) {
 }
 
 /**
+ * The browser suite's degraded Swap, Get T3 and Earn reads (e2e/fixtures/chain-degraded-spot-earn-native.json): the
+ * recapture chain-degraded probe's native getter answers over the latest Governance and T3Hub accounts of the contracts
+ * governance and hub captures and the pool of the direct-spot physical capture, with the three inputs named by digest.
+ */
+export function packWebChainDegraded(o: WebNativePack) {
+  const probe = json(join(o.root, 'chain-degraded', 'chain-degraded.json'));
+  const source = (name: string, file: string) => ({ path: name, sha256: sha256(readFileSync(file)) });
+  const sources = [source('contracts/hub/case-01.json', join(o.root, 'contracts', 'hub', 'case-01.json')),
+    source('contracts/governance/case-01.json', join(o.root, 'contracts', 'governance', 'case-01.json')),
+    source('tests/fixtures/fresh-spot/physical.json', join(o.root, 'web', 'fresh-spot-physical.json'))];
+  const { schema, qualification, ...reads } = probe, file = join(o.web, 'e2e/fixtures/chain-degraded-spot-earn-native.json');
+  writeFileSync(file, JSON.stringify({ schema, qualification, sources, ...reads }, null, 2) + '\n');
+  return { sha256: sha256(readFileSync(file)), accounts: reads.accounts.length, getters: reads.getters.length };
+}
+
+/**
  * The release manifests the web installs: tests/fixtures/release-manifest.localnet.json is the exact localnet release the
  * owed producer's in-process sandbox apply wrote (the same bytes as the indexer's nativeLocalnetManifestText);
  * e2e/fixtures/release-manifest.testnet.json, which the Playwright suite serves, is that release named for testnet
