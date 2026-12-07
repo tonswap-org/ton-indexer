@@ -67,6 +67,8 @@ function optionsCapture(name: string) {
 
 describe('current native ledger platform consumption', () => {
   const samples: { name: string; original: any; event: LedgerEvent }[] = [];
+  /** Each route capture's own request body hash: its complete history is the producer world's, so it holds the owner's earlier routes too. */
+  const routeRequests = new Map<string, string>();
   beforeAll(async () => {
     // Native captures are in 2027; leave their original transaction times intact.
     vi.spyOn(Date, 'now').mockReturnValue(1_900_000_000_000);
@@ -92,6 +94,7 @@ describe('current native ledger platform consumption', () => {
     const routesWanted = new Set(['route-second-refund-default.json', 'route-coordinator-refund-default.json']);
     for (const { file, capture } of currentRouteFixture().cases()) {
       if (!routesWanted.delete(file)) continue;
+      routeRequests.set(file, capture.request.bodyHash);
       await add(`route:${file}`, currentDlmmLedgerInput(currentDlmmRouteBinding(capture), capture.request.owner, capture.completeTransactions));
     }
     expect(routesWanted.size).toBe(0);
@@ -171,7 +174,11 @@ describe('current native ledger platform consumption', () => {
 
   it('names a route the SwapCoordinator refunded before the second pool apart from a second-pool refund', () => {
     const routed = (file: string, stage: string) => {
-      const found = samples.filter(s => s.name === `route:${file}` && s.event.settlement?.currentDlmm?.route && s.event.settlement.status === 'confirmed');
+      // The route producer sends success, first-refund, second-refund and coordinator-refund in turn in one world
+      // (tonswap_web tests/wire/currentSpotRoute.native.test.ts), and a capture's complete history is that world's, so the
+      // owner's ledger holds one route event per earlier request: this capture's is the one for its own request.
+      const found = samples.filter(s => s.name === `route:${file}` && s.event.settlement?.currentDlmm?.route && s.event.settlement.status === 'confirmed'
+        && s.event.settlement.currentDlmm.requestBodyHash === routeRequests.get(file));
       expect(found.length, file).toBe(1);
       expect(found[0]!.event.settlement!.currentDlmm!.route!.stage, file).toBe(stage);
       return found[0]!.event;
