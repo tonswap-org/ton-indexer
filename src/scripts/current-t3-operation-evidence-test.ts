@@ -18,7 +18,7 @@ import type { AccountStateResponse, ChainHead } from '../data/dataSource';
 
 /** This adapter uses original retained native cells and synthetic chain/getter
  * responses. It tests collection/correlation only, never consensus or live admission. */
-export function t3OperationFixture(root = resolve(__dirname, 'fixtures/current-t3/recovery'), beforeLt?: string) {
+export function t3OperationFixture(root = resolve(__dirname, 'fixtures/current-t3/recovery'), beforeLt?: string, caseFile = 'case-01.json') {
   assert(isAbsolute(root), 'Supply retained native t3Recovery capture directory');
   const bytes = (name: string) => readFileSync(resolve(root, name));
   const receipt = JSON.parse(bytes('producer-receipt.json').toString()); assert.equal(receipt.exitCode, 0);
@@ -27,7 +27,7 @@ export function t3OperationFixture(root = resolve(__dirname, 'fixtures/current-t
   const code = (role: string) => Cell.fromBoc(bytes(receipt.compiled[role].boc))[0];
   for (const [role, value] of Object.entries(receipt.compiled) as [string, any][])
     assert.equal(code(role).hash().toString('hex'), value.codeHash);
-  const captured = JSON.parse(bytes('case-01.json').toString());
+  assert(/^case-\d+\.json$/.test(caseFile), caseFile); const captured = JSON.parse(bytes(caseFile).toString());
   if (beforeLt) assert(/^[1-9][0-9]*$/.test(beforeLt));
   const rows: PhysicalBoundary[] = captured.transactions.map((row: any) => ({ seqno: 1, evidence: { account: row.account,
     transactionBoc: row.boc, beforeShardAccountBoc: row.before.originalShardAccount, afterShardAccountBoc: row.after.originalShardAccount } }));
@@ -159,16 +159,21 @@ export function t3OperationFixture(root = resolve(__dirname, 'fixtures/current-t
   return { manifest, source, store, makeRequest, rows, hub, head, unixTime, retained, control, state, code, masterCodes, walletCodes, tokens, bytes, storeReads, busy };
 }
 
+/** tsx current-t3-operation-evidence-test.ts <capture dir> [<export.json> [<before lt>]] [--case=case-NN.json] (default case-01.json) */
 async function main() {
-  const root = process.argv[2], beforeLt = process.argv[4];
+  const caseFile = process.argv.find(arg => arg.startsWith('--case='))?.slice(7) ?? 'case-01.json', [root, output, beforeLt] = process.argv.slice(2).filter(arg => !arg.startsWith('--case='));
   assert(root && isAbsolute(root), 'Supply retained native t3Recovery capture directory');
   const { manifest, source, store, makeRequest, rows, hub, head, unixTime, retained, control, state, code, masterCodes, walletCodes, tokens, bytes, storeReads, busy }
-    = t3OperationFixture(root, beforeLt);
+    = t3OperationFixture(root, beforeLt, caseFile);
   const originalNow = Date.now; Date.now = () => unixTime * 1000;
   const exported: unknown[] = [];
+  /** Every original mint (each reserve outcome the capture has) and the first redeem. */
+  const operations = () => { const found: ReturnType<typeof makeRequest>[] = [];
+    for (let index = 0; ; index++) { try { found.push(makeRequest('mint', index)); } catch (error) { if (String(error).includes('No original mint request found')) break; throw error; } }
+    assert(found.length > 0, 'an original mint'); return [...found, makeRequest('redeem')]; };
   try {
-    for (const kind of ['mint', 'redeem'] as const) {
-      const request = makeRequest(kind), result = await collectT3OperationEvidence(manifest, source, store, request);
+    for (const request of operations()) {
+      const kind = request.request.kind, result = await collectT3OperationEvidence(manifest, source, store, request);
       assert.equal(result.schema, 'tonswap-t3-operation-evidence-v1'); assert.equal(result.request.bodyHash, request.request.bodyHash);
       assert.deepEqual(result.asOf, { masterchainSeqno: 1, unixTime, blockRootHash: head.rootHashHex });
       assert(result.receipts.length > 0, JSON.stringify(result.coverage)); assert(result.transactions.length > 0, JSON.stringify(result.coverage));
@@ -268,10 +273,10 @@ async function main() {
     control.missingHubHistory = true; shareAccountReplays(store, createAccountReplayIndex()); const missing = await collectT3OperationEvidence(manifest, source, store, makeRequest('mint'));
     assert.equal(missing.coverage.complete, false); assert(missing.coverage.gaps.some(gap => gap.code === 'replay_history_incomplete')); assert.equal(missing.receipts.length, 0);
     control.missingHubHistory = false; control.corruptCurrent = true; await assert.rejects(collectT3OperationEvidence(manifest, source, store, makeRequest('mint')));
-    if (process.argv[3]) {
-      assert(isAbsolute(process.argv[3])); writeFileSync(process.argv[3], JSON.stringify({ schema: 'tonswap-t3-collector-test-v1',
-        scope: 'Original case-01 native bytes; synthetic consensus/getter adapter and all-stablecoin reserve configuration. Selected operation graphs do not cross sandbox treasury top-ups; full physical histories across those top-ups are rejected. No live deployment or release qualification.',
-        capture: root, originalPrefixBeforeLt: beforeLt ?? null, producerReceiptSha256: createHash('sha256').update(bytes('producer-receipt.json')).digest('hex'), cases: exported }, null, 2) + '\n', { flag: 'wx' });
+    if (output) {
+      assert(isAbsolute(output)); writeFileSync(output, JSON.stringify({ schema: 'tonswap-t3-collector-test-v1',
+        scope: `Original ${caseFile} native bytes; synthetic consensus/getter adapter and all-stablecoin reserve configuration. Selected operation graphs do not cross sandbox treasury top-ups; full physical histories across those top-ups are rejected. No live deployment or release qualification.`,
+        capture: root, case: caseFile, originalPrefixBeforeLt: beforeLt ?? null, producerReceiptSha256: createHash('sha256').update(bytes('producer-receipt.json')).digest('hex'), cases: exported }, null, 2) + '\n', { flag: 'wx' });
     }
     console.log('Original native T3 mint/redeem collection, receipt-log correlation, immutable physical facts, current reads, sandbox balance-discontinuity and missing-history refusal passed.');
   } finally { Date.now = originalNow; }
