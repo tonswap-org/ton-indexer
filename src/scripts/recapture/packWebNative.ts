@@ -3,7 +3,9 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
-import { Cell, loadTransaction } from '@ton/core';
+import { Cell, loadShardAccount, loadTransaction } from '@ton/core';
+import { decodeSwap } from '../../ledger/currentDlmmState';
+import { decodeJettonTransfer } from '../../utils/txClassifier';
 import { sha256 } from './pool';
 
 /**
@@ -273,6 +275,78 @@ export function packWebSpotWires(o: WebNativePack, buildHash: string) {
   writeFileSync(file, JSON.stringify({ buildHash, sourceRoots: families.flatMap(f => f.roots), records }, null, 2) + '\n');
   const ops = (family: string) => [...new Set(records.filter(r => r.family === family).map(r => r.op as string))].sort();
   return { records: records.length, ops: Object.fromEntries(families.map(f => [f.family, ops(f.family)])), sha256: sha256(readFileSync(file)) };
+}
+
+/** The web spot producer's cases in the order the web tests index them: per fee profile, the side-0 swap, its refund,
+ * the side-1 swap, its refund (currentSpotProofFixture(1) is the side-0 refund of the default profile). */
+const SPOT_CASES = ['default', 'x6'].flatMap(config => [0, 1].flatMap(side => ['success', 'refund'].map(mode => `spot-${side}-${mode}-${config}.json`)));
+/** Release artifacts a direct-spot physical capture names: the code its accounts run. */
+const SPOT_ARTIFACTS = ['DlmmPool', 'DlmmPoolFactory', 'JettonV21Minter', 'JettonV21Wallet', 'T3Hub', 'T3RecoveryProof', 'T3Wallet'];
+
+/**
+ * The direct-spot physical capture (web tests/fixtures/fresh-spot/physical.json; the input of the indexer's spot
+ * collector test, current-spot-operation-evidence-test.ts) from the web spot producer's captures: per case its
+ * operation transactions unchanged, every account's latest state in the complete run as the current accounts, the pool,
+ * tokens, market and wallets of the producer's own binding, the swap's minimum from the original request body, the
+ * operation's last transaction time as the head time, and the time the producer made the request (submittedAt, ms; a
+ * refund case runs after the request's deadline, so its head time is later than the deadline). No native getter answer is carried: the collector test then
+ * answers getters from the original storage (its synthetic getter adapter). Artifacts are the capture build's, named
+ * relative to the indexer's fixtures directory.
+ */
+export function spotPhysical(spotRun: string, fixtures: string) {
+  const build = JSON.parse(readFileSync(join(fixtures, 'current-capture-build/manifest.json'), 'utf8'));
+  const completion = completed(spotRun);
+  const now = (rows: { transactionBoc: string }[]) => Math.max(...rows.map(row => loadTransaction(Cell.fromBase64(row.transactionBoc).beginParse()).now));
+  let nativeTransactions = 0;
+  const cases = SPOT_CASES.map(file => {
+    const { capture: c } = output(completion, spotRun, file), side = c.request.side as 0 | 1, identity = c.binding.identity, w = c.binding.wallets;
+    assert.equal(file, `spot-${side}-${c.refund ? 'refund' : 'success'}-${c.config}.json`, `${file}: request side, outcome and profile`);
+    const latest = new Map<string, { lt: bigint; shardAccountBoc: string }>();
+    for (const row of c.completeTransactions as { account: string; transactionBoc: string; afterShardAccountBoc: string }[]) {
+      const lt = loadTransaction(Cell.fromBase64(row.transactionBoc).beginParse()).lt;
+      if (!latest.has(row.account) || latest.get(row.account)!.lt < lt) latest.set(row.account, { lt, shardAccountBoc: row.afterShardAccountBoc });
+    }
+    nativeTransactions += c.completeTransactions.length;
+    const wallets = { owner: side === 0 ? [w.pay.address, w.receive.address] : [w.receive.address, w.pay.address],
+      pool: side === 0 ? [w.poolPay.address, w.poolReceive.address] : [w.poolReceive.address, w.poolPay.address] };
+    const required = [c.request.pool, identity.t3.root, identity.x.root, c.request.owner, ...wallets.owner, ...wallets.pool];
+    for (const address of required) assert(latest.has(address), `${file}: current ${address}`);
+    const pool = loadShardAccount(Cell.fromBase64(latest.get(c.request.pool)!.shardAccountBoc).beginParse()).account!.storage.state;
+    assert(pool.type === 'active' && pool.state.code && pool.state.data, `${file}: active pool`);
+    const transfer = decodeJettonTransfer(c.request.bodyBoc), swap = transfer?.forwardPayload && decodeSwap(transfer.forwardPayload);
+    assert(swap, `${file}: the request carries SWP3`);
+    const token = (t: any, symbol: string) => ({ symbol, root: t.root, decimals: t.decimals, masterCodeHash: t.masterCodeHash, walletCodeHash: t.walletCodeHash });
+    const { symbol: _symbol, pool: _pool, ...market } = identity.market, release = identity.release;
+    return { side, refund: c.refund, config: c.config, source: `runs/spot/captures/${file}`,
+      currentAccounts: [...new Set(required)].map(address => ({ address, shardAccountBoc: latest.get(address)!.shardAccountBoc })), getters: [],
+      now: now(c.transactions), submittedAt: c.request.createdAt, owner: c.request.owner,
+      pool: { address: c.request.pool, codeBoc: pool.state.code.toBoc().toString('base64'), dataBoc: pool.state.data.toBoc().toString('base64') },
+      factory: release.contracts.DlmmPoolFactory.address, feeSink: release.contracts.FeeRouter.address, treasury: release.contracts.Treasury.address,
+      tokens: [token(identity.t3, 'T3'), token(identity.x, 'X')], market: { ...market, xMaster: identity.x.root }, wallets,
+      minimum: swap.minOut.toString(), expectedOutput: c.expectedOutput, transactions: c.transactions };
+  });
+  return { schema: 'tonswap-direct-spot-physical-sandbox-v1',
+    qualification: 'Release pool, T3Hub and wallets of the web spot producer (tests/wire/parity.spot.test.ts) in the sandbox; complete original boundaries for each requested swap; synthetic consensus labels and getter answers from original storage. No claim of public release or full account history.',
+    nativeTransactions, artifacts: Object.fromEntries(SPOT_ARTIFACTS.map(target => {
+      const file = `current-capture-build/artifacts/${target}.boc`, bytes = readFileSync(join(fixtures, file));
+      assert.equal(Cell.fromBoc(bytes)[0].hash().toString('hex'), build.targets[target].codeHash, `${target}: capture build artifact`);
+      return [target, { file, sha256: sha256(bytes), codeHash: build.targets[target].codeHash }];
+    })), cases };
+}
+
+/**
+ * The web's direct-spot corpus (tests/fixtures/fresh-spot): physical.json, the run's direct-spot physical capture
+ * (spotPhysical above), and collector.json, the indexer spot collector's export over it and the contracts orders capture,
+ * both as the recapture spot-collector task wrote them.
+ */
+export function packWebSpot(o: WebNativePack) {
+  const physical = join(o.root, 'web', 'fresh-spot-physical.json'), collector = join(o.root, 'collectors', 'spot-collector.json');
+  const exported = json(collector);
+  assert.equal(exported.capturePath, physical, 'the spot collector read this run\'s physical capture');
+  assert.equal(exported.captureSha256, sha256(readFileSync(physical)), 'the spot collector read the physical capture as written');
+  copyFileSync(physical, join(o.web, 'tests/fixtures/fresh-spot/physical.json'));
+  copyFileSync(collector, join(o.web, 'tests/fixtures/fresh-spot/collector.json'));
+  return { physical: exported.captureSha256, collector: sha256(readFileSync(collector)), cases: exported.cases.length };
 }
 
 /**

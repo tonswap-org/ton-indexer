@@ -8,9 +8,9 @@
  *    RECAPTURE_BUILD_HASH set, the run stops before anything is recorded unless the build's buildHash equals it (a
  *    different hash is a contract change nobody named).
  * 2. Producers: every web and contracts capture suite runs once against that build through producer-runner.py (or the
- *    contracts' own `npm run capture`, in two chains: the protocol producers; governance, `hub`, `t3Recovery`,
- *    `t3SelfSend` and `routeRefund`), with the indexer collectors the holder, pool, Launchpad wallet-claim, TWAP, T3 wallet-claim and
- *    owed wallet-claim corpora need in between; a suite that fails runs again from a clean directory.
+ *    contracts' own `npm run capture`, in two chains: the protocol producers and `orders`; governance, `hub`, `t3Recovery`,
+ *    `t3SelfSend` and `routeRefund`), with the indexer collectors the holder, pool, Launchpad wallet-claim, TWAP, T3 wallet-claim,
+ *    owed wallet-claim and spot corpora need in between; a suite that fails runs again from a clean directory.
  *    contract-layouts-native-test.ts --refresh rewrites the storage cells the contracts' own code writes. The contracts
  *    checkout must contain the `t3Recovery` producer (tests/system/T3RecoveryCapture.spec.ts), the `t3SelfSend`
  *    producer (tests/system/T3SelfSendCapture.spec.ts) and the `routeRefund` producer (tests/dex/RouteRefundCapture.spec.ts).
@@ -46,7 +46,7 @@ import { packOrderRecovery } from './packOrderRecovery';
 import { packPoolFactory } from './packPoolFactory';
 import { packGovernance, packProtocol, packRouteRefund } from './packProtocol';
 import { T3_RECOVERY_STAGES, TWAP_CLAIMS, TWAP_FAMILIES, TWAP_INDEXER_FAMILIES, packWeb, t3RecoveryStageLt } from './packWeb';
-import { optionsWalletClaimInputs } from './packWebNative';
+import { optionsWalletClaimInputs, spotPhysical } from './packWebNative';
 import { SCRIPTS, repin, repinArchiveLoader, repinCount, repinDigest, repinLiteral, repinTests } from './pins';
 import { sha256 } from './pool';
 
@@ -142,6 +142,9 @@ const T3 = ['hub', 't3Recovery', 't3SelfSend'];
 /** The contracts' coordinator-level route refund producer (SwapCoordinator refusing a route's second hop on deadline,
  * value and address), kept in current-route-refund. */
 const ROUTE_REFUND = 'routeRefund';
+/** The contracts' release user smoke order producer (a SpotOrderFactory creation and its child's initialization), read by
+ * the indexer spot collector's order-create case (the web's fresh-spot/collector.json). */
+const ORDERS = 'orders';
 
 const ATTEMPTS = Math.max(1, Number(process.env.RECAPTURE_ATTEMPTS ?? 2)), RESUME = process.env.RECAPTURE_RESUME === '1';
 /** RECAPTURE_TIMEOUT_SCALE: every capture suite's own time limits are multiplied by it, and each producer records it. */
@@ -402,7 +405,7 @@ async function main() {
     await pool({
       // The contracts captures are long single-threaded Jest suites: two chains, each holding one slot for its captures
       // in turn, listed first so they take their slots before the web producers (slots go to tasks in this order).
-      'contracts-protocol': { work: async () => { for (const n of PROTOCOL) await contractsCapture(n); } },
+      'contracts-protocol': { work: async () => { for (const n of [...PROTOCOL, ORDERS]) await contractsCapture(n); } },
       'contracts-governance-t3': { work: async () => { for (const n of [GOVERNANCE, ...T3, ROUTE_REFUND]) await contractsCapture(n); } },
       ...Object.fromEntries(Object.keys(SPECS).filter(n => !['holder-proof'].includes(n)).map(n => [n, { work: () => producer(n) }])),
       'pool-collector': { after: ['liquidity'], work: () => collector('pool operation collector', join(root, 'collectors/pool-collector.json'),
@@ -465,6 +468,14 @@ async function main() {
           tsx('current-options-wallet-claim-evidence-test.ts', retry, join(root, 'collectors', 'options-wallet-claims.json')));
       } },
       'governance-probe': { after: ['contracts-governance-t3'], work: governanceProbe },
+      // The direct-spot physical capture from the web spot producer's captures (the web's fresh-spot/physical.json), and the
+      // indexer spot collector over it and the contracts orders capture (the web's fresh-spot/collector.json).
+      'spot-collector': { after: ['spot', 'contracts-protocol'], work: async () => {
+        const physical = join(root, 'web', 'fresh-spot-physical.json'), output = join(root, 'collectors', 'spot-collector.json');
+        mkdirSync(join(root, 'web'), { recursive: true }); mkdirSync(join(root, 'collectors'), { recursive: true });
+        if (!(RESUME && existsSync(output))) writeFileSync(physical, JSON.stringify(spotPhysical(runs('spot'), FIXTURES), null, 2) + '\n');
+        await collector('spot collector', output, tsx('current-spot-operation-evidence-test.ts', physical, join(root, 'contracts', ORDERS), output));
+      } },
       // Storage cells the contracts' own code writes (contract-layouts-native.json.gz), from the checkout the capture build just built.
       'contract-layouts': { work: () => must('contract layouts', tsx('contract-layouts-native-test.ts', '--refresh'), INDEXER, join(root, 'logs', 'contract-layouts.log'), { TONSWAP_TOLK_DIR: contracts }) },
     });
