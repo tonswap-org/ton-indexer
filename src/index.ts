@@ -1,3 +1,4 @@
+import { writeSync } from 'node:fs';
 import { loadConfig } from './config';
 import { createLogger, errorDiagnostic } from './utils/logger';
 import { createIndexerShutdown } from './shutdown';
@@ -9,6 +10,12 @@ import { startWorker } from './runtime/worker';
 
 const logger = createLogger(process.env.LOG_LEVEL ?? 'info');
 const startupFailure = (error: unknown) => { logger.error('startup failed', { error: errorDiagnostic(error) }); process.exit(1); };
+/** A refused setting reaches the operator as the one sentence that names it, not as a stack trace. */
+const configurationRefused = (error: unknown): never => {
+  writeSync(2, `indexer configuration refused: ${error instanceof Error ? error.message : String(error)}\n`);
+  return process.exit(1);
+};
+const loadStartConfig = () => { try { return loadConfig(); } catch (error) { return configurationRefused(error); } };
 if (process.argv.includes('--manifest-worker')) {
   if (!process.send) startupFailure(Error('Manifest workers require the supervisor IPC channel'));
   else {
@@ -29,7 +36,7 @@ if (process.argv.includes('--manifest-worker')) {
     process.once('disconnect', () => process.kill(process.pid, 'SIGTERM'));
   }
 } else {
-  const config = loadConfig();
+  const config = loadStartConfig();
   if (!config.releaseManifestSource) startupFailure(Error('INDEXER_RELEASE_MANIFEST is required'));
   else {
     const supervisor = createManifestSupervisor({ read: () => loadRuntimeManifest(config.releaseManifestSource!, config.network),

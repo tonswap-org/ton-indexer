@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import Fastify from 'fastify';
 import { loadConfig } from '../config';
@@ -213,8 +214,25 @@ function proxyTemplate() {
     assert.throws(() => renderProxyTemplate(template, { ...values, [name]: value }, 'mainnet'), new RegExp(`^Error: ${name} `), `${name} ${value}`);
 }
 
+/** The started process prints the refusal as one sentence on stderr and exits 1: no stack trace for the operator. */
+function startRefusalIsOneSentence() {
+  const entry = join(root, 'src/index.ts');
+  for (const [env, sentence] of [
+    [{ TON_NETWORK: 'mainnet' }, 'INDEXER_MODE must be set to production when TON_NETWORK=mainnet.'],
+    [{ ...mainnetEnv, INDEXER_EDGE_KEY: undefined }, 'INDEXER_EDGE_KEY (or INDEXER_EDGE_KEY_FILE) must be set when TON_NETWORK=mainnet and the indexer listens on loopback behind the proxy; without it every visitor shares one rate-limit bucket.'],
+  ] as const) {
+    const childEnv: Record<string, string> = { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' };
+    for (const [name, value] of Object.entries(env)) if (value !== undefined) childEnv[name] = value;
+    const started = spawnSync(process.execPath, ['--import', 'tsx', entry], { cwd: root, env: childEnv, encoding: 'utf8', timeout: 120_000 });
+    assert.equal(started.status, 1, `the refused start exits 1 (${started.stderr})`);
+    assert.equal(started.stderr, `indexer configuration refused: ${sentence}\n`, 'the refusal is one sentence without a stack trace');
+    assert.equal(started.stdout, '');
+  }
+}
+
 async function main() {
   configRefusals();
+  startRefusalIsOneSentence();
   manifestRefusals();
   await faucetRoutesAbsentOnMainnet();
   proxyTemplate();
