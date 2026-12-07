@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
+import { Cell } from '@ton/core';
 import { sha256 } from './pool';
 
 /**
@@ -116,6 +117,49 @@ export function optionsWalletClaimInputs(run: string, into: string) {
   assert.equal(files.length, 6, 'retry, retry-before-mark and retry-marked in both fee profiles');
   for (const file of files) copyFileSync(join(run, 'captures', file), join(into, file));
   return into;
+}
+
+/** The Governance, MerkleClaim and Remint contracts' captures (contracts producers `governance`, `claims`, `remint`). */
+export const GOVERNANCE_FAMILIES = { governance: 'Governance', claims: 'MerkleClaim', remint: 'Remint' } as const;
+/** The message ops tests/freshGovernanceContracts.test.ts rebuilds (GPRO, GVTE, GADV, MCLM, RMDY, RMRT) or reads as events
+ * (GPEV, GVEV, GLEV, MCEV, RMEV). */
+const GOVERNANCE_WIRE_OPS = new Set([0x4750524f, 0x47565445, 0x47414456, 0x4d434c4d, 0x524d4459, 0x524d5254, 0x47504556, 0x47564556, 0x474c4556, 0x4d434556, 0x524d4556]);
+/** The inbound op whose transaction's storage before and after is a state row: a proposal, a claim, a remint day. */
+const GOVERNANCE_STATE_OPS: Record<keyof typeof GOVERNANCE_FAMILIES, number> = { governance: 0x4750524f, claims: 0x4d434c4d, remint: 0x524d4459 };
+const bodyOp = (boc: string) => { const s = Cell.fromBase64(boc).beginParse(); return s.remainingBits >= 32 ? s.loadUint(32) : null; };
+
+/**
+ * fresh-governance/captured-wires.json: from every case of the three contracts captures, in case and transaction order,
+ * each inbound or outbound message body of the family contract (the account running the release code) whose op the web
+ * rebuilds or reads as an event, once per body hash; and the family contract's storage before and after each
+ * proposal, claim and remint-day transaction.
+ */
+export function packWebGovernance(o: WebNativePack, codeHash: (target: string) => string) {
+  const records: Record<string, unknown>[] = [], states: Record<string, unknown>[] = [], seen = new Set<string>();
+  for (const [family, target] of Object.entries(GOVERNANCE_FAMILIES) as [keyof typeof GOVERNANCE_FAMILIES, string][]) {
+    const dir = join(o.root, 'contracts', family), cases = readdirSync(dir).filter(file => /^case-\d+\.json$/.test(file)).sort();
+    assert(cases.length > 0, `${family}: captures`);
+    for (const file of cases) {
+      const bytes = readFileSync(join(dir, file)), capture = JSON.parse(bytes.toString('utf8')), source = `contracts/${family}/${file}`, digest = sha256(bytes);
+      assert.equal(capture.schema, 'tonswap.factory-original-boundaries.v1', source);
+      const mine = (capture.transactions as any[]).filter(t => Cell.fromBase64(t.codeBoc).hash().toString('hex') === codeHash(target));
+      assert(mine.length > 0, `${source}: ${target} transactions`); assert.equal(new Set(mine.map(t => t.account)).size, 1, `${source}: one ${target}`);
+      for (const t of mine) {
+        for (const m of [...(t.incoming ? [t.incoming] : []), ...t.outgoing]) {
+          const op = bodyOp(m.bodyBoc);
+          if (op === null || !GOVERNANCE_WIRE_OPS.has(op) || seen.has(m.bodyHash)) continue;
+          seen.add(m.bodyHash);
+          records.push({ family, source, sha256: digest, transactionHash: t.hash, op: op.toString(16).padStart(8, '0'), hash: m.bodyHash, boc: m.bodyBoc });
+        }
+        if (t.incoming && bodyOp(t.incoming.bodyBoc) === GOVERNANCE_STATE_OPS[family])
+          states.push({ family, source, sha256: digest, transactionHash: t.hash, address: t.account, before: t.beforeDataBoc, after: t.afterDataBoc });
+      }
+    }
+    assert(states.some(s => s.family === family), `${family}: state rows`);
+  }
+  const file = join(o.web, 'tests/fixtures/fresh-governance/captured-wires.json');
+  mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, JSON.stringify({ records, states }, null, 2) + '\n');
+  return { records: records.length, states: states.length, sha256: sha256(readFileSync(file)) };
 }
 
 /**

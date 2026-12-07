@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { Cell, loadTransaction } from '@ton/core';
 import { sha256 } from './pool';
-import { packWebOptions, packWebRelease, packWebRoute, packWebWalletTransfer } from './packWebNative';
+import { packWebGovernance, packWebOptions, packWebRelease, packWebRoute, packWebWalletTransfer } from './packWebNative';
 
 /**
  * The web's own copies of native corpora (tonswap_web tests/fixtures). The web loaders (tests/helpers) define the
@@ -157,7 +157,7 @@ export function packWebOwed(o: WebPack) {
  * orders, T3 basket, pool operations), the web TWAP producer's corpora and the indexer collector exports over them, the
  * web's own packers over this run's captures and collector exports (pool recovery reads, Launchpad wallet claims), the
  * T3Hub reduction of the contracts `hub` capture, the owed selection (packWebOwed), and the route, wallet-transfer,
- * Options and release-manifest fixtures (packWebNative.ts). Returns digests.
+ * Options, Governance-family and release-manifest fixtures (packWebNative.ts). Returns digests.
  */
 export function packWeb(o: WebPack) {
   const w = (file: string) => join(o.web, 'tests/fixtures', file), f = (file: string) => join(o.fixtures, file), out: Record<string, unknown> = {};
@@ -226,10 +226,11 @@ export function packWeb(o: WebPack) {
   out.capturedWalletClaim = { sha256: shaOf(w('fresh-t3/captured-wallet-claim.json')), stages: claim.recoveryStages.length, refusedBurn: record.queryId };
   // Owed claims: the web's selection of the owed producer's run and the indexer owed wallet-claim collector's responses.
   out.owed = packWebOwed(o);
-  // Coordinator routes, native wallet transfers, Options evidence and the release manifests (packWebNative.ts).
+  // Coordinator routes, native wallet transfers, Options evidence, the Governance family wires and the release manifests (packWebNative.ts).
   out.route = packWebRoute(o);
   out.walletTransfer = packWebWalletTransfer(o);
   out.options = packWebOptions(o);
+  out.governance = packWebGovernance(o, target => o.manifest.targets[target].codeHash);
   out.release = packWebRelease(o);
   return out;
 }
