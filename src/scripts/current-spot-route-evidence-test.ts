@@ -126,8 +126,11 @@ async function main() {
       }
       for (const [key, value] of Object.entries(response.wallets)) assert.equal(value, c.binding.wallets[key].address);
 
+      // A coordinator refund stops at the coordinator, which sends the input back to the owner and never to the second
+      // pool (contracts/dex/swap_coordinator.tolk:126-140): the route never reaches pool2.
+      if (c.mode === 'coordinator-refund') assert(!response.transactions.some(row => row.account === parsed.request.pool2), `${file}: no second-pool hop`);
       for (const address of [parsed.request.owner, parsed.request.sourceWallet, parsed.request.pool,
-        ...(c.mode === 'first-refund' ? [] : [parsed.request.coordinator, parsed.request.pool2])]) {
+        ...(c.mode === 'first-refund' ? [] : c.mode === 'coordinator-refund' ? [parsed.request.coordinator] : [parsed.request.coordinator, parsed.request.pool2])]) {
         a.control.missingAccount = address; const missing = await read(); assert(!missing.coverage.complete, `${file}: missing ${address}`);
       }
       a.control.missingAccount = '';
@@ -185,7 +188,7 @@ async function main() {
       cases.push({ file, sourceSha256: sha(bytes), request: c.request, nativeHead: a.nativeHead, response });
       console.log(file, response.transactions.length, 'original owner and physical branches retained; missing/wrong/abort/stale refused');
     }
-    assert.equal(cases.length, 9, 'default/stress/x6 profiles of success and each-hop refund');
+    assert.equal(cases.length, 12, 'default/stress/x6 profiles of success, each-hop refund and the coordinator refund');
     if (output) {
       assert(isAbsolute(output)); writeFileSync(output, JSON.stringify({ schema: 'tonswap-current-route-collector-test-v1',
         qualification: 'Unchanged production-Hub native originals and native getters; synthetic head/source adapter. No public consensus, deployment or event-only payout claim.',
