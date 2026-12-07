@@ -45,6 +45,18 @@ async function main() {
         const projected = await projectOwnerLedger(input);
         // A contribution is the owner's T3 debit: it names its original outgoing transfer.
         assertPhysicalMovementEvidence(file, input, projected.events); checks++;
+        // The LP-share proof needs the pool factory's original deployment. Without it the operation's own reason, that the
+        // shares are unproven, is the event's issue (not only inside settlement.currentLaunchpad).
+        for (const seed of refund ? [] : expected.filter(r => r.kind === 'lp-seed')) {
+          const factory = binding.manifest.contracts.DlmmPoolFactory!.address;
+          const withoutFactory = rows.filter((row: any) => verifyLaunchpadTransaction(row).account !== factory);
+          const unproven = await projectOwnerLedger(currentLaunchpadProjectionFixture({ ...c, completeTransactions: withoutFactory, binding, request: { owner } }));
+          const event = unproven.events.find(event => event.settlement?.currentLaunchpad?.requestBodyHash === seed.bodyHash);
+          assert(event, `${file}: lp-seed without the pool factory is still an operation`);
+          assert.equal(event.settlement!.status, 'incomplete');
+          assert.deepEqual(event.settlement!.currentLaunchpad!.issues, ['launchpad_lp_share_boundary_required']);
+          assert(event.issues.includes('launchpad_lp_share_boundary_required'), `${file}: ${event.issues}`); checks++;
+        }
         for (const { economics: e } of operations.filter(o => ['delivered', 'refunded'].includes(o.economics.outcome))) {
           const event = projected.events.find(event => event.settlement?.currentLaunchpad?.dispatch.hash === e.dispatch.hash && event.settlement.currentLaunchpad.requestBodyHash === e.requestBodyHash);
           assert(event, `${file}: ordinary projection ${e.kind}`);

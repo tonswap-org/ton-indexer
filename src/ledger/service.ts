@@ -337,7 +337,8 @@ export class LedgerService {
           confirmedRegressions: regressions, timings, ...(errorCode ? { errorCode } : {}) };
       } catch (error) {
         const known = ['publication_checkpoint_invalid', 'boundary_behind', 'head_conflict', 'head_unavailable', 'page_allowance',
-          'history_chain_unverified', 'history_cursor_stalled', 'history_predecessor_unavailable', 'owner_history_unavailable', 'source_unavailable'];
+          'history_chain_unverified', 'history_cursor_stalled', 'history_predecessor_unavailable', 'owner_history_unavailable', 'source_unavailable',
+          'ledger_storage_unavailable'];
         const code = error instanceof Error && known.includes(error.message) ? error.message : 'owner_cycle_unavailable';
         // Retain the publication checkpoint on every failure, including failed
         // diagnostics writes. Never derive authority from the last current map.

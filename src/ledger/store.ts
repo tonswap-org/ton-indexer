@@ -726,7 +726,6 @@ export class PostgresLedgerStore {
     ];
     if (related?.some((item) => !item.historyComplete))
       issues.push("related_account_history_incomplete");
-    if (!run.complete) issues.push("history_incomplete");
 
     const latestCheck = !cursor && (!query.generation || mergeCurrentCheck) && state?.current_generation === generation
       ? await this.ownerCheck(network, account) : null;
@@ -741,6 +740,8 @@ export class PostgresLedgerStore {
       for (let index = issues.length - 1; index >= 0; index--) if (issues[index] === "related_account_refresh_pending") issues.splice(index, 1);
     }
     if (refreshPending.length) issues.push("related_account_refresh_pending");
+    // The ledger shown is the last published one; the latest check names why it did not update it.
+    if (check?.errorCode && !issues.includes(check.errorCode)) issues.push(check.errorCode);
     const last = events[events.length - 1];
     const nextCursor =
       rows.length > limit && last
