@@ -177,6 +177,22 @@ describe('mainnet has no development or testnet default', () => {
   ])('refuses a missing or development value: %s', (_label, overrides, sentence) => {
     expect(() => loadConfig(mainnet(overrides))).toThrow(sentence);
   });
+  it.each([
+    ['APP_ORIGIN', 'https://localhost.', 'localhost'], ['APP_ORIGIN', 'https://10.0.0.1', '10.0.0.1'],
+    ['APP_ORIGIN', 'https://192.168.1.10', '192.168.1.10'], ['APP_ORIGIN', 'https://[fd00::1]', 'fd00::1'],
+    ['APP_ORIGIN', 'https://[::ffff:127.0.0.1]', '::ffff:7f00:1'], ['PLATFORM_URL', 'https://172.16.4.2/api/platform', '172.16.4.2'],
+    ['PLATFORM_URL', 'https://app.localhost./api/platform', 'app.localhost'], ['TON_RPC_URL_MAINNET', 'https://169.254.1.1/jsonRPC', '169.254.1.1'],
+    ['TON_RPC_URL_MAINNET', 'https://[fe80::1]/jsonRPC', 'fe80::1'],
+  ])('refuses a private address or a fully qualified loopback name in %s: %s', (name, value, host) => {
+    expect(() => loadConfig(mainnet({ [name]: value }))).toThrow(`must not name a local, test or testnet host (${host}) when NETWORKS includes mainnet.`);
+  });
+  it.each([
+    'https://mainnet.invalid', 'https://api.mainnet.invalid', 'https://attestation.mainnet.invalid', 'https://latest.mainnet.invalid',
+    'https://contest.mainnet.invalid', 'https://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi.ipfs.gateway.mainnet.invalid',
+    'https://xn--80ak6aa92e.mainnet.invalid', 'https://App.Mainnet.Invalid:443', 'https://app.mainnet.invalid:8443', 'https://203.0.113.7',
+  ])('admits a public web app origin a deployment can use: %s', origin => {
+    expect(loadConfig(mainnet({ APP_ORIGIN: `https://app.mainnet.invalid,${origin}` })).appOrigins).toEqual(['https://app.mainnet.invalid', new URL(origin).origin]);
+  });
   it('refuses a testnet release manifest for mainnet and keeps testnet defaults unchanged', () => {
     expect(() => loadConfig(mainnet({ INDEXER_RELEASE_MANIFEST: testnetManifestPath, INDEXER_URL_MAINNET: undefined })))
       .toThrow('INDEXER_RELEASE_MANIFEST must name the mainnet release manifest when NETWORKS includes mainnet.');
