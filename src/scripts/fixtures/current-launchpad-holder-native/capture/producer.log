@@ -1,15 +1,15 @@
 
- RUN  v5.0.5 /Users/takemiyamakoto/.tonswap/ws/prod-20261206/corpora/tonswap_web
+ RUN  v5.0.5 /Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/wp5/tonswap_web
 
- ✓ tests/wire/launchpadHolderCapture.wire.test.ts (4 tests) 160514ms
+ ✓ tests/wire/launchpadHolderCapture.wire.test.ts (4 tests) 34245ms
    ✓ current Launchpad holder loss evidence (4)
-     ✓ notification retains exact original and current holder recovery state (default) 35280ms
-     ✓ notification retains exact original and current holder recovery state (x6) 32082ms
-     ✓ lost-bounce retains exact original and current holder recovery state (default) 43757ms
-     ✓ lost-bounce retains exact original and current holder recovery state (x6) 49393ms
+     ✓ notification retains exact original and current holder recovery state (default) 7319ms
+     ✓ notification retains exact original and current holder recovery state (x6) 6974ms
+     ✓ lost-bounce retains exact original and current holder recovery state (default) 10185ms
+     ✓ lost-bounce retains exact original and current holder recovery state (x6) 9765ms
 
  Test Files  1 passed (1)
       Tests  4 passed (4)
-   Start at  16:54:12
-   Duration  164.53s (tests 98%, transform 2%)
+   Start at  07:39:56
+   Duration  35.91s (tests 96%, transform 3%, import 1%)
 

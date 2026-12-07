@@ -12,11 +12,11 @@
     "--testTimeout=3600000",
     "--hookTimeout=3600000"
   ],
-  "cwd": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/corpora/tonswap_web",
-  "startedAt": "2026-12-06T03:54:09.862905+00:00",
-  "completedAt": "2026-12-06T03:56:56.857310+00:00",
+  "cwd": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/wp5/tonswap_web",
+  "startedAt": "2026-12-07T18:39:55.685335+00:00",
+  "completedAt": "2026-12-07T18:40:32.370624+00:00",
   "exitCode": 0,
-  "sourceLockSha256": "2f1e9130f4977f9da5ac2a0f1b3eedbe3cf6b3f7eb2b66718825c715a7f9cd52",
+  "sourceLockSha256": "a40f197a0fc399888e7fbbb4ed33d7d8d95196f5a7b50c1e59a2f193395bd1c5",
   "changedSources": [],
   "outputs": [
     {
@@ -60,7 +60,7 @@
       "sha256": "9c6c10b39f593394e34843e54306d8ac54a432da0a260cb8f8ea44b164707ac4"
     }
   ],
-  "logSha256": "df30c90977694beb2230e88583e7f9efa3f8456ae1a15028e6c241f7768a464b",
+  "logSha256": "0f0e9b12f8a523cb325ab5ccf5adef9cda7a5eb36b002475fdc660df089b5f52",
   "patches": [],
   "timeoutScale": 12
 }
