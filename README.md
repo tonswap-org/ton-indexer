@@ -680,6 +680,11 @@ coordinator terms remain explicit unresolved classes; raw native and
 available token receipt evidence is retained. LP fee/principal tax treatment and
 all country classifications belong to the tax engine. No fiat prices or user
 secrets are stored here. Consumers must retain these gaps in reports.
+Every ledger issue code (event `issues`, launchpad economics `issues` and coverage
+`issues`) is one of `LEDGER_ISSUE_CODES` in `src/ledger/types.ts`, which the OpenAPI
+document publishes as a closed enum so consumers can map each code to a sentence;
+`npx tsx src/scripts/openapi-test.ts` checks that the enum equals the codes the
+ledger code emits.
 
 Raw evidence and issued snapshot generations have no automatic deletion policy;
 plan database capacity and backups. Use the canonical first-release schema;
@@ -1036,8 +1041,8 @@ arithmetic conserves collateral, funding, position, payout liability and bad deb
 rejected funded preflight can produce a verified refund liability; it never proves an
 opened position. A token-free funding retry never creates new funding income. Position
 margin is a reserved subset of collateral, and exposure is not a received underlying
-asset. `perps_balance` movements represent changes in booked collateral or funding,
-not jetton transfers. Pending payout liability stays in metadata, avoiding a second
+asset. Booked collateral and funding changes are economics, never movements; only
+physical native and jetton transfers are. Pending payout liability stays in metadata, avoiding a second
 asset credit when wallet delivery has already occurred. Assessed trading fees are in
 `economics.tradeFeeRaw` and split from the existing debit: OPEN pays from its T3
 deposit, while modify/close pay from booked collateral. Principal plus fee equals

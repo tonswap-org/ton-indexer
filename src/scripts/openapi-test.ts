@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import ts from 'typescript';
 import { loadConfig } from '../config';
+import { LEDGER_ISSUE_CODES } from '../ledger/types';
 import { buildOpenApi } from '../api/openapi';
 import { runtimeMetadataFixture } from './fixtures/runtimeManifest';
 
@@ -89,6 +93,39 @@ const healthProps =
 assert.equal(healthProps.serviceId?.enum?.[0], 'test.tonswap.org/api/indexer');
 assert.equal(healthProps.ecosystem?.enum?.[0], 'ton');
 
+// The published issue enum is exactly what the ledger source can emit: every string literal given to an `issue` or
+// `issues` property, added or pushed to an `issues` collection, or listed in an issue type; a template literal must
+// resolve to enum members. Market pages publish their own market_* and metadata_* codes.
+{
+  const CODE = /^[a-z][a-z0-9]*(_[a-z0-9]+)+$/, root = join(__dirname, '../ledger'), codes = new Set<string>(), patterns: RegExp[] = [];
+  const collect = (node: ts.Node) => {
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) { if (CODE.test(node.text)) codes.add(node.text); }
+    else if (ts.isTemplateExpression(node)) patterns.push(new RegExp('^' + [node.head.text, ...node.templateSpans.map(span => '[a-z0-9_]+' + span.literal.text)].join('') + '$'));
+    ts.forEachChild(node, collect);
+  };
+  for (const file of readdirSync(root).filter(name => name.endsWith('.ts')).map(name => join(root, name))) {
+    const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.ES2022, true);
+    const visit = (node: ts.Node) => {
+      if (ts.isPropertyAssignment(node) && ['issue', 'issues'].includes(node.name.getText(source))) collect(node.initializer);
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ['add', 'push'].includes(node.expression.name.text)
+        && /(^|\.)issues$/.test(node.expression.expression.getText(source))) node.arguments.forEach(collect);
+      if (ts.isTypeAliasDeclaration(node) && /Issue$/.test(node.name.text)) collect(node.type);
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  const ledger = [...codes].filter(code => !code.startsWith('market_') && !code.startsWith('metadata_')).sort(), published = new Set<string>(LEDGER_ISSUE_CODES);
+  assert.deepEqual(ledger.filter(code => !published.has(code)), [], 'every emitted ledger issue code is published');
+  assert(patterns.length > 0 && patterns.every(pattern => LEDGER_ISSUE_CODES.some(code => pattern.test(code))), 'every templated issue code is published');
+  assert.deepEqual(LEDGER_ISSUE_CODES.filter(code => !codes.has(code) && !patterns.some(pattern => pattern.test(code))), [], 'every published code is emitted');
+  assert.equal(new Set(LEDGER_ISSUE_CODES).size, LEDGER_ISSUE_CODES.length);
+  const event = spec.components.schemas.LedgerEvent.properties;
+  assert.deepEqual(event.issues.items.enum, [...LEDGER_ISSUE_CODES]);
+  assert(event.protocolObservations, 'LedgerEvent publishes protocolObservations');
+  assert.deepEqual(spec.components.schemas.LedgerMovement.properties.purpose.enum.filter((p: string) => p.startsWith('launchpad_')).sort(), ['launchpad_participation', 'launchpad_refund']);
+  for (const retired of ['perps_balance', 'perps_funding', 'perps_account_delta', 'balanceType'])
+    assert.equal(JSON.stringify(spec.components.schemas.LedgerMovement).includes(retired) || JSON.stringify(spec.components.schemas.LedgerAsset).includes(retired), false, retired);
+}
 console.log('openapi ok');
 
 assert.equal(spec.components.schemas.GovernanceSnapshotResponse.properties.schema.const, 'tonswap-governance-snapshot-v1');

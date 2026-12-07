@@ -6,15 +6,12 @@ export type LedgerAsset = {
     | "jetton"
     | "lp_position"
     | "option_position"
-    | "perps_balance"
     | "unknown";
   id: string;
   master?: string;
   wallet?: string;
   owner?: string;
   controller?: string;
-  engine?: string;
-  balanceType?: "collateral" | "funding" | "payout";
   custody?: "t3_receiver";
   symbol?: string;
   decimals?: number;
@@ -61,7 +58,6 @@ export type LedgerMovement = {
     | "t3_payout"
     | "t3_refund"
     | "perps_collateral"
-    | "perps_funding"
     | "perps_payout"
     | "perps_counterparty_profit"
     | "launchpad_refund"
@@ -104,11 +100,68 @@ export type LedgerMovement = {
       | "t3_mint"
       | "t3_burn"
       | "t3_payout"
-      | "t3_refund"
-      | "perps_account_delta"
-      | "perps_payout";
+      | "t3_refund";
   });
 };
+
+/** Every stable code a ledger `issues` field can carry: LedgerEvent.issues, the
+ * owner coverage issues and current Launchpad economics issues. Published as the
+ * OpenAPI enum of those fields; ledger-issue-codes-test.ts checks that it equals
+ * the codes the ledger source emits. Market pages publish their own market_* and
+ * metadata_* codes. */
+export const LEDGER_ISSUE_CODES = [
+  "dlmm_cash_debit_message_unresolved",
+  "dlmm_current_discovery_unavailable",
+  "dlmm_current_evidence_incomplete",
+  "dlmm_current_order_discovery_unavailable",
+  "dlmm_physical_payout_pending",
+  "history_incomplete",
+  "history_not_indexed",
+  "invalid_native_amount",
+  "jetton_counterparty_identity_unresolved",
+  "jetton_debit_request_unverified",
+  "jetton_decimals_unresolved",
+  "jetton_identity_unresolved",
+  "jetton_message_invalid",
+  "jetton_settlement_unconfirmed",
+  "launchpad_contribution_refund",
+  "launchpad_current_discovery_unavailable",
+  "launchpad_current_evidence_incomplete",
+  "launchpad_lp_share_boundary_required",
+  "launchpad_physical_payout_pending",
+  "launchpad_recovery_economics_unresolved",
+  "message_body_invalid",
+  "message_body_missing",
+  "multiple_protocol_operations_grouped",
+  "option_current_discovery_unavailable",
+  "option_current_evidence_incomplete",
+  "option_identity_or_cash_settlement_unverified",
+  "option_physical_payout_pending",
+  "outgoing_forward_fee_invalid",
+  "outgoing_forward_fee_unavailable",
+  "owner_projection_metadata_invalid",
+  "owner_projection_pending",
+  "perps_current_discovery_unavailable",
+  "perps_current_evidence_incomplete",
+  "perps_current_release_binding_unconfigured",
+  "perps_physical_payout_pending",
+  "perps_position_settlement_unverified",
+  "perps_range_pending",
+  "related_account_coverage_unverified",
+  "related_account_history_incomplete",
+  "related_account_limit_reached",
+  "related_account_refresh_pending",
+  "settlement_not_decoded",
+  "t3_cancel_history_incomplete",
+  "t3_hub_identity_or_reserve_unresolved",
+  "t3_identity_or_settlement_unverified",
+  "t3_physical_settlement_incomplete",
+  "t3_transfer_history_incomplete",
+  "transaction_fee_unavailable",
+  "transaction_not_decoded",
+  "watch_capacity_reached",
+] as const;
+export type LedgerIssueCode = (typeof LEDGER_ISSUE_CODES)[number];
 
 /** Why a current DLMM operation is published incomplete, in order of
  * precedence: a cash debit that cannot be tied to exactly one outgoing message

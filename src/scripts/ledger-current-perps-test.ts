@@ -39,7 +39,7 @@ async function main(){
    assert.equal(total('in'),e.paidOutRaw,`${file}: physical payout exactly once`);assert.equal(total('out'),e.paidInRaw,`${file}: physical collateral exactly once`);
    assert.equal(event.settlement!.status,e.pendingOutRaw==='0'&&e.outcome!=='unresolved'?'confirmed':'incomplete',`${file}: ${event.issues}`);
    if(event.settlement!.status==='confirmed')assert.deepEqual(event.issues.filter(issue=>['settlement_not_decoded','related_account_coverage_unverified'].includes(issue)),[],`${file}: proven current messages lose generic warnings`);
-   assert(!event.issues.includes('multiple_protocol_operations_grouped'),`${file}: grouped operations`);assert(!event.movements.some(m=>m.asset.kind==='perps_balance'),'Position accounting is not another owner asset');checks++;
+   assert(!event.issues.includes('multiple_protocol_operations_grouped'),`${file}: grouped operations`);assert(event.movements.every(m=>m.asset.kind==='native'||m.asset.kind==='jetton'),'Position accounting is not another owner asset');checks++;
    if(['open','profit-settleRetry-close'].includes(name)){
     const graph=await currentPerpsGraphFixture(input);assert(graph.currentPerpsBinding,`${file}: ${graph.issues}`);assert.equal(graph.bindings[`current-perps:${c.request.engine}`],true);checks++;
     const unavailable=await currentPerpsGraphFixture(input,{missingAccount:c.request.riskVault});assert(!unavailable.currentPerpsBinding);assert(unavailable.issues.includes('perps_current_discovery_unavailable'));checks++;
