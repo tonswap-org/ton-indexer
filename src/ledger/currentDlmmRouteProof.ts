@@ -12,9 +12,14 @@ export type CurrentDlmmRouteHop={pool:string;side:0|1;poolTransactionHash:string
  * coordinator-refunded (the first hop executed and SwapCoordinator refused the
  * second hop and returned the T3 itself; the second pool never ran). */
 export type CurrentDlmmRoute={coordinator:string;pool2:string;outputRoot:string;minIntermediateRaw:string;minOutRaw:string;stage:'pending'|'delivered'|'first-refunded'|'second-refunded'|'coordinator-refunded';hops:CurrentDlmmRouteHop[];coordinatorRefusal?:CurrentDlmmCoordinatorRefusal};
-/** SwapCoordinator refused the second hop (RTE3 reason DEADLINE 4, ADDRESS 5 or VALUE 6) and returned the first hop's T3;
- * plain: the refund carried no SwapResult receipt and no forward value (REFUND_PLAIN). */
-export type CurrentDlmmCoordinatorRefusal={reason:4|5|6;plain:boolean;amountRaw:string;coordinatorTransactionHash:string};
+/** SwapCoordinator refused the second hop and returned the first hop's T3 (RTE3 reason MALFORMED 1, DEADLINE 4,
+ * ADDRESS 5, VALUE 6 or PAYLOAD_SIZE 11); plain: the refund carried no SwapResult receipt and no forward value (REFUND_PLAIN). */
+export type CurrentDlmmCoordinatorRefusal={reason:CoordinatorRefusalReason;plain:boolean;amountRaw:string;coordinatorTransactionHash:string};
+/** Every reason route_credit (contracts/dex/swap_coordinator.tolk) refunds with. MALFORMED: the continuation or its inner
+ * SWP3 did not parse, so the RTE3 names no pool and a REFUND forwards nothing. The others name the second pool and a
+ * REFUND forwards the inner request's refundFwdGram. Every other branch keeps the T3 at the coordinator (no RTE3). */
+type CoordinatorRefusalReason=1|4|5|6|11;
+const COORDINATOR_REFUSALS:ReadonlySet<number>=new Set<CoordinatorRefusalReason>([1,4,5,6,11]);
 export type CurrentDlmmRouteProof={status:'delivered'|'refunded'|'pending'|'unavailable';route:CurrentDlmmRoute|null;poolTransactionHash?:string;outputCreditHash?:string;grossFeeT3Raw:string;protocolFeeT3Raw:string;pendingOutRaw:string;pendingOutRoot:string|null};
 const maybe=<T>(f:()=>T)=>{try{return f();}catch{return null;}};
 const one=<T>(a:T[])=>a.length===1?a[0]:null;
@@ -58,30 +63,30 @@ function coordinatorForward(txs:CurrentT3Transaction[],paid:CoordinatorCredit,fi
  return credit?{accepted,debit:sent.debit,credit,transfer:sent.transfer}:null;
 }
 /** SwapCoordinator refused the second hop: its one RTE3 for this credit says REFUND or
- * REFUND_PLAIN with reason DEADLINE, ADDRESS or VALUE, names the second pool and the
+ * REFUND_PLAIN with a refusal reason, names the second pool (no pool for MALFORMED) and the
  * owner, and in the same transaction its canonical T3 wallet is told to send exactly
  * the first hop's T3 back to the owner (the owner also receiving the excess). REFUND
- * carries the request's refund forward value and a SwapResult receipt (origin the
- * owner, status REFUND, the reason, amountIn the T3, amountOut 0, no user payload);
- * REFUND_PLAIN carries neither. The owner's T3 wallet must credit that transfer. */
+ * carries the request's refund forward value (none for MALFORMED) and a SwapResult receipt
+ * (origin the owner, status REFUND, the reason, amountIn the T3, amountOut 0, no user
+ * payload); REFUND_PLAIN carries neither. The owner's T3 wallet must credit that transfer. */
 export function currentDlmmCoordinatorRefund(txs:CurrentT3Transaction[],paid:CoordinatorCredit,first:string,pool2:string,owner:string,refundFwdGram:bigint,wallet:CurrentDlmmWallet,codeHash:string,to:CurrentDlmmWallet,b:Pick<SpotProofBinding,'identity'>){
  const {transfer}=paid,coordinator=wallet.owner,found=coordinatorAcceptance(txs,paid,first,wallet,codeHash);
- if(!found)return null;const {accepted,event}=found,plain=event.status===SwapStatus.REFUND_PLAIN;
- if(event.status!==SwapStatus.REFUND&&!plain||event.reason!==4&&event.reason!==5&&event.reason!==6||event.pool!==pool2||event.beneficiary!==owner)return null;
+ if(!found)return null;const {accepted,event}=found,plain=event.status===SwapStatus.REFUND_PLAIN,malformed=event.reason===1;
+ if(event.status!==SwapStatus.REFUND&&!plain||!COORDINATOR_REFUSALS.has(event.reason)||event.pool!==(malformed?null:pool2)||event.beneficiary!==owner)return null;
  const sent=one(txs.filter(t=>t.account===wallet.address&&t.succeeded&&verifySpotMessageLink(accepted,t)).flatMap(debit=>{const r=maybe(()=>{
   const r=decodeSpotTokenTransfer(input(debit,coordinator).body);need(r.query===transfer.query&&r.amount===transfer.amount&&r.owner===owner&&r.response===owner&&!r.custom,'coordinator refund transfer');
   if(plain)need(r.forwardValue===0n&&r.payload.bits.length===0&&r.payload.refs.length===0,'plain coordinator refund');
-  else{const receipt=decodeSwapResult(r.payload);need(r.forwardValue===refundFwdGram&&receipt&&receipt.queryId===transfer.query&&receipt.origin.toRawString()===owner&&receipt.status===SwapStatus.REFUND&&receipt.reason===event.reason&&receipt.amountIn===transfer.amount&&receipt.amountOut===0n&&!receipt.user,'coordinator SwapResult receipt');}
+  else{const receipt=decodeSwapResult(r.payload);need(r.forwardValue===(malformed?0n:refundFwdGram)&&receipt&&receipt.queryId===transfer.query&&receipt.origin.toRawString()===owner&&receipt.status===SwapStatus.REFUND&&receipt.reason===event.reason&&receipt.amountIn===transfer.amount&&receipt.amountOut===0n&&!receipt.user,'coordinator SwapResult receipt');}
   return r;});return r?[{debit,transfer:r}]:[];}));
  if(!sent)return null;
  const credit=one(txs.filter(t=>maybe(()=>{verifySpotTokenDelivery(sent.debit,t,sent.transfer,wallet,to,b);return true;})===true));
- return credit?{accepted,debit:sent.debit,credit,transfer:sent.transfer,refusal:{reason:event.reason as 4|5|6,plain,amountRaw:String(transfer.amount),coordinatorTransactionHash:accepted.hash} satisfies CurrentDlmmCoordinatorRefusal}:null;
+ return credit?{accepted,debit:sent.debit,credit,transfer:sent.transfer,refusal:{reason:event.reason as CoordinatorRefusalReason,plain,amountRaw:String(transfer.amount),coordinatorTransactionHash:accepted.hash} satisfies CurrentDlmmCoordinatorRefusal}:null;
 }
 /** The web's coordinator route, proved hop by hop from the owner's original
  * dispatch: each pool's notification, SWE3 log and committed reserves, the
  * coordinator's continuation, and the physical credit of whatever the owner got
- * back. A coordinator-level refund (deadline, value or address checks failing at
- * the coordinator) is proved from the coordinator's refusal to the owner's T3 credit. */
+ * back. A coordinator-level refund (any refusal reason of the coordinator) is proved
+ * from the coordinator's refusal to the owner's T3 credit. */
 export function inspectCurrentDlmmRoute(p:CurrentDlmmSwapRequest,b:CurrentDlmmProofBinding,evidence:readonly CurrentT3TransactionEvidence[]):CurrentDlmmRouteProof{
  try{
   const txs=evidence.map(verifyCurrentT3Transaction),body=Cell.fromBase64(p.bodyBoc),request=decodeSpotTokenTransfer(body),outer=decodeSwap(request.payload),cont=outer?.fwdPayload?decodeRouteCont(outer.fwdPayload):null,inner=cont?decodeSwap(cont.swap):null;

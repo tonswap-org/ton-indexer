@@ -66,7 +66,7 @@ const currentDlmmEconomics = strict(
           description: "delivered: the second pool paid outputRoot to the owner; first-refunded: the first pool returned the input; second-refunded: the first hop executed and the second pool returned its T3 to the owner (outcome refunded); coordinator-refunded: the first hop executed and the SwapCoordinator refused the second hop and returned the T3 to the owner itself, the second pool never ran (outcome refunded, see coordinatorRefusal); pending: a step is not yet proved." },
         hops: { type: "array", maxItems: 2, items: currentDlmmRouteHop },
         coordinatorRefusal: strict(["reason", "plain", "amountRaw", "coordinatorTransactionHash"],
-          { reason: { type: "integer", enum: [4, 5, 6], description: "The coordinator's RTE3 reason: 4 deadline passed, 5 an address check failed, 6 the forwarded value could not pay the second hop." },
+          { reason: { type: "integer", enum: [1, 4, 5, 6, 11], description: "The coordinator's RTE3 reason: 1 the route continuation or its second swap request did not parse, 4 deadline passed, 5 an address check failed, 6 the forwarded value could not pay the second hop, 11 the second swap request exceeded the size limit." },
             plain: { type: "boolean", description: "true: REFUND_PLAIN, the refund carried no SwapResult receipt and no forward value." },
             amountRaw: rawAmount, coordinatorTransactionHash: hash256 },
           "Present only with stage coordinator-refunded.") },
