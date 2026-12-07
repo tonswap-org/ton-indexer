@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { Cell, loadTransaction } from '@ton/core';
 import { sha256 } from './pool';
-import { packWebGovernance, packWebOptions, packWebPrices, packWebRelease, packWebRoute, packWebT3Operations, packWebWalletTransfer } from './packWebNative';
+import { packWebGovernance, packWebOptions, packWebPrices, packWebRelease, packWebRoute, packWebSpotWires, packWebT3Operations, packWebWalletTransfer } from './packWebNative';
 
 /**
  * The web's own copies of native corpora (tonswap_web tests/fixtures). The web loaders (tests/helpers) define the
@@ -90,7 +90,7 @@ export const TWAP_FAMILIES = { physical: 'collector', permissionless: 'permissio
 export const TWAP_INDEXER_FAMILIES = { 'pool-claim': 'pool-claim-collector' } as const;
 export const TWAP_CLAIMS = { 'recovery-native': 'recovery-claims-collector', 'firstleg-recovery-native': 'firstleg-recovery-claims-collector' } as const;
 
-type WebPack = { web: string; webCommit: string; runs: (name: string) => string; root: string; fixtures: string; manifest: { targets: Record<string, { codeHash: string }> } };
+type WebPack = { web: string; webCommit: string; runs: (name: string) => string; root: string; fixtures: string; manifest: { buildHash: string; targets: Record<string, { codeHash: string }> } };
 
 /** The owed producer's 14 operation cases (tests/wire/currentOwedRecovery.native.test.ts), as the web loader counts them. */
 export const OWED_CASE = /^(?:(?:direct|archive)-(?:delivered|refused)|protected-(?:failed|marked|delivered))-(?:default|x6)\.json$/;
@@ -157,7 +157,7 @@ export function packWebOwed(o: WebPack) {
  * orders, T3 basket, pool operations), the web TWAP producer's corpora and the indexer collector exports over them, the
  * web's own packers over this run's captures and collector exports (pool recovery reads, Launchpad wallet claims), the
  * T3Hub reduction of the contracts `hub` capture, the owed selection (packWebOwed), and the route, wallet-transfer,
- * Options, Governance-family, T3 operation, platform price and release-manifest fixtures (packWebNative.ts). Returns digests.
+ * Options, Governance-family, spot wire, T3 operation, platform price and release-manifest fixtures (packWebNative.ts). Returns digests.
  */
 export function packWeb(o: WebPack) {
   const w = (file: string) => join(o.web, 'tests/fixtures', file), f = (file: string) => join(o.fixtures, file), out: Record<string, unknown> = {};
@@ -228,12 +228,13 @@ export function packWeb(o: WebPack) {
   out.t3Operations = packWebT3Operations(o);
   // Owed claims: the web's selection of the owed producer's run and the indexer owed wallet-claim collector's responses.
   out.owed = packWebOwed(o);
-  // Coordinator routes, native wallet transfers, Options evidence, the Governance family wires, the platform's price
-  // answers and the release manifests (packWebNative.ts).
+  // Coordinator routes, native wallet transfers, Options evidence, the Governance family wires, the spot/route/order
+  // wire cells, the platform's price answers and the release manifests (packWebNative.ts).
   out.route = packWebRoute(o);
   out.walletTransfer = packWebWalletTransfer(o);
   out.options = packWebOptions(o);
   out.governance = packWebGovernance(o, target => o.manifest.targets[target].codeHash);
+  out.spotWires = packWebSpotWires(o, o.manifest.buildHash);
   out.prices = packWebPrices(o);
   out.release = packWebRelease(o);
   return out;

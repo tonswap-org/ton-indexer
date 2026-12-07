@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
-import { Cell } from '@ton/core';
+import { Cell, loadTransaction } from '@ton/core';
 import { sha256 } from './pool';
 
 /**
@@ -194,6 +194,85 @@ export function packWebGovernance(o: WebNativePack, codeHash: (target: string) =
   const file = join(o.web, 'tests/fixtures/fresh-governance/captured-wires.json');
   mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, JSON.stringify({ records, states }, null, 2) + '\n');
   return { records: records.length, states: states.length, sha256: sha256(readFileSync(file)) };
+}
+
+/** The spot, route, order and owed-claim wire cells the web codecs rebuild or read (services/spotContracts.ts,
+ * services/spotOrderContracts.ts): SWP3, SWR3, SWO3, SWE3, RCT3, RTE3, OCRT, OEXE, OCNL, OKPD, OCLD, CLMJ. */
+const SPOT_WIRE_OPS = new Set([0x53575033, 0x53575233, 0x53574f33, 0x53574533, 0x52435433, 0x52544533,
+  0x4f435254, 0x4f455845, 0x4f434e4c, 0x4f4b5044, 0x4f434c44, 0x434c4d4a]);
+const SPOT_WIRES_PER_OP = 3;
+
+/**
+ * fresh-spot/captured-wires.json: per family, in source, file and transaction order, every cell of every inbound and
+ * outbound message body (the body and the cells it references, so a swap payload forwarded inside a jetton transfer
+ * counts) whose op the web codecs handle, the first three distinct cells per family and op. Families: direct spot swaps
+ * (the web spot producer), routes (the contracts route capture), immutable orders (the web order producer's lifecycles,
+ * then the order-physical producer, whose permissionless TWAP is the one keeper execution) and owed claims (the
+ * contracts owed capture). The rule is reconstructed from the October file, whose (family, op) counts it reproduces in
+ * shape; a family's record names its file relative to the run directory.
+ */
+export function packWebSpotWires(o: WebNativePack, buildHash: string) {
+  type Row = { hash: string; cell: Cell };
+  type Source = { file: string; bytes: Buffer; rows: Row[] };
+  const row = (boc: string) => { const cell = Cell.fromBase64(boc); return { hash: cell.hash().toString('hex'), cell }; };
+  /** Every transaction a web capture carries (operation, complete history, per case), once, in document order. */
+  const transactions = (capture: unknown) => {
+    const rows: Row[] = [], seen = new Set<string>();
+    const find = (v: any): void => {
+      if (Array.isArray(v)) v.forEach(find);
+      else if (v && typeof v === 'object') {
+        if (typeof v.transactionBoc === 'string') { if (!seen.has(v.transactionBoc)) { seen.add(v.transactionBoc); rows.push(row(v.transactionBoc)); } }
+        else Object.values(v).forEach(find);
+      }
+    };
+    find(capture); return rows;
+  };
+  const webRuns = (...runs: [string, RegExp][]) => (): Source[] => runs.flatMap(([run, pattern]) => {
+    const dir = o.runs(run), completion = completed(dir);
+    return readdirSync(join(dir, 'captures')).filter(file => pattern.test(file)).sort().map(file => {
+      const { bytes, capture } = output(completion, dir, file);
+      return { file: `runs/${run}/captures/${file}`, bytes, rows: transactions(capture) };
+    });
+  });
+  const contractsRun = (name: string) => (): Source[] => {
+    const dir = join(o.root, 'contracts', name);
+    return readdirSync(dir).filter(file => /^case-\d+\.json$/.test(file)).sort().map(file => {
+      const bytes = readFileSync(join(dir, file)), capture = JSON.parse(bytes.toString('utf8'));
+      assert.equal(capture.schema, 'tonswap.factory-original-boundaries.v1', `${name}/${file}`);
+      return { file: `contracts/${name}/${file}`, bytes, rows: (capture.transactions as { boc: string; hash: string }[]).map(t => {
+        const r = row(t.boc); assert.equal(r.hash, t.hash, `${name}/${file}: transaction hash`); return r;
+      }) };
+    });
+  };
+  const families: { family: string; roots: string[]; files: () => Source[] }[] = [
+    { family: 'directSpot', roots: ['runs/spot/captures'], files: webRuns(['spot', /^spot-.*\.json$/]) },
+    { family: 'route', roots: ['contracts/route'], files: contractsRun('route') },
+    { family: 'orders', roots: ['runs/order/captures', 'runs/order-physical/captures'], files: webRuns(['order', /^order-.*\.json$/], ['order-physical', /\.json$/]) },
+    { family: 'owed', roots: ['contracts/owed'], files: contractsRun('owed') },
+  ];
+  const records: Record<string, unknown>[] = [];
+  for (const { family, files } of families) {
+    const seen = new Set<string>(), count = new Map<number, number>();
+    for (const { file, bytes, rows } of files()) {
+      const digest = sha256(bytes);
+      for (const row of rows) {
+        const tx = loadTransaction(row.cell.beginParse()), bodies = [...(tx.inMessage ? [tx.inMessage.body] : []), ...[...tx.outMessages.values()].map(m => m.body)];
+        const visit = (cell: Cell) => {
+          const op = cell.bits.length >= 32 ? cell.beginParse().preloadUint(32) : null, hash = cell.hash().toString('hex');
+          if (op !== null && SPOT_WIRE_OPS.has(op) && !seen.has(hash) && (count.get(op) ?? 0) < SPOT_WIRES_PER_OP) {
+            seen.add(hash); count.set(op, (count.get(op) ?? 0) + 1);
+            records.push({ family, sourceFile: file, sourceSha256: digest, transactionHash: row.hash, op: op.toString(16).padStart(8, '0'), hash, boc: cell.toBoc().toString('base64') });
+          }
+          cell.refs.forEach(visit);
+        };
+        bodies.forEach(visit);
+      }
+    }
+  }
+  const file = join(o.web, 'tests/fixtures/fresh-spot/captured-wires.json');
+  writeFileSync(file, JSON.stringify({ buildHash, sourceRoots: families.flatMap(f => f.roots), records }, null, 2) + '\n');
+  const ops = (family: string) => [...new Set(records.filter(r => r.family === family).map(r => r.op as string))].sort();
+  return { records: records.length, ops: Object.fromEntries(families.map(f => [f.family, ops(f.family)])), sha256: sha256(readFileSync(file)) };
 }
 
 /**
