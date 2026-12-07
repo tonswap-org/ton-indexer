@@ -296,9 +296,13 @@ export async function decodeT3(input: ProjectionInput, nodes: Node[], flows: Flo
                 if (attempt.owner === input.owner)
                     debitOwner(original, initialIndex, w.t3Delivery(original.raw.outMessages[initialIndex])!, debit);
                 // A credit is identified by its receiving wallet transaction; the
-                // sender's original and retry transactions are its provenance.
+                // sender's original and retry transactions are its provenance. A
+                // send to oneself dispatches and receives at the same wallet: there
+                // the receiving transaction is the credit's only reference, and the
+                // original stays the debit's own.
+                const creditRefs = related.filter(n => n.id === recipient.id || n.account !== recipient.account).map(ref);
                 if (attempt.recipient === input.owner && recipient.event && !recipient.event.movements.some(m => m.id === `${recipient.id}:t3-transfer-in`))
-                    recipient.event.movements.push({ id: `${recipient.id}:t3-transfer-in`, direction: 'in', asset: input.wallets.get(recipient.account) ?? { kind: 'jetton', id: `${input.network}:jetton:${hub.root}`, master: hub.root, wallet: recipient.account, owner: attempt.recipient, symbol: 'T3', decimals: 9 }, amountRaw: String(attempt.amount), source: attempt.owner, destination: attempt.recipient, evidence: { kind: 'jetton_internal_transfer', opcode: w.T3_WALLET_DELIVERY, bodyHash: bodyCell(recipient.raw.inMessage)!.hash().toString('hex'), stateBeforeHash: credit.before.state.dataBoc ? Cell.fromBase64(credit.before.state.dataBoc).hash().toString('hex') : undefined, stateAfterHash: credit.afterState.dataHash, beforeSeqno: credit.before.seqno, afterSeqno: credit.after.seqno, transactions: refs } });
+                    recipient.event.movements.push({ id: `${recipient.id}:t3-transfer-in`, direction: 'in', asset: input.wallets.get(recipient.account) ?? { kind: 'jetton', id: `${input.network}:jetton:${hub.root}`, master: hub.root, wallet: recipient.account, owner: attempt.recipient, symbol: 'T3', decimals: 9 }, amountRaw: String(attempt.amount), source: attempt.owner, destination: attempt.recipient, evidence: { kind: 'jetton_internal_transfer', opcode: w.T3_WALLET_DELIVERY, bodyHash: bodyCell(recipient.raw.inMessage)!.hash().toString('hex'), stateBeforeHash: credit.before.state.dataBoc ? Cell.fromBase64(credit.before.state.dataBoc).hash().toString('hex') : undefined, stateAfterHash: credit.afterState.dataHash, beforeSeqno: credit.before.seqno, afterSeqno: credit.after.seqno, transactions: creditRefs } });
                 for (const n of related)
                     attach(anchor, n);
                 const confirmed = related.every(n => chainCoversTransaction(input.chains.get(n.account), n.raw));

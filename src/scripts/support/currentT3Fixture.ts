@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { brotliDecompressSync } from 'node:zlib';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { Address, Cell, beginCell, contractAddress } from '@ton/core';
@@ -24,23 +25,9 @@ const producers = {
         receiptSha256: 'd2972101ed8aed151a5d5c3c042aa717dd80de3b7845cf22d854dcb49228207e',
         bindingSha256: 'c8936458ad5e5fa9042f9f389ddd3f42db69b27ffdb6c96ff27b815285991efc' },
 } as const;
-export function currentT3Fixture(name = 'case-01.json', directory = 'hub') {
-    assert(directory === 'hub' || directory === 'recovery', 'Unknown current T3 producer');
-    const root = join(__dirname, '../fixtures/current-t3', directory), bytes = (name: string) => readFileSync(join(root, name));
-    const closure = join(root, '../source-closure'), inventoryBytes = readFileSync(join(closure, 'inventory.json'));
-    assert.equal(sha(inventoryBytes), '6724df1803f4110099359f0e4b1ae1632b430d5459f2859f633f6baa13135a1a');
-    const inventory = JSON.parse(inventoryBytes.toString());
-    for (const entry of inventory.files) {
-        const original = readFileSync(join(closure, entry.file));
-        assert.equal(original.length, entry.bytes);
-        assert.equal(sha(original), entry.sha256, `${entry.file}: original T3 source/artifact bytes`);
-    }
-    const snapshot = readCurrentCaptureManifest({ nativeRoot: join(closure, 'source'),
-        manifestPath: join(closure, 'manifest.json'), artifactRoot: join(closure, 'artifacts'),
-        expectedManifestSha256: '6bb464a564e249395aa511787607592de529f260bd6e36c18a774eed2d273d7a' });
-    const { binding } = assertCurrentCaptureProducer(snapshot, { ...producers[directory], directory: root, log: bytes('producer.log') });
-    assert(Object.hasOwn(binding.captures, name), 'T3 case must belong to the authenticated original producer');
-    const captured = JSON.parse(bytes(name).toString()), states = new Map<string, LedgerStateSnapshot>(), ambiguousStates = new Set<string>(), afterStates = new Set<string>();
+/** Every row authenticates against its own original before/after ShardAccount. */
+function authenticatedT3Rows(captured: any) {
+    const states = new Map<string, LedgerStateSnapshot>(), ambiguousStates = new Set<string>(), afterStates = new Set<string>();
     const key = (account: string, lt: string, hash: string) => `${account}:${lt}:${canonicalLedgerHash(hash)}`;
     const rows = captured.transactions.map((row: any) => {
         const verified = verifyOrderTransaction({ account: row.account, transactionBoc: row.boc, beforeShardAccountBoc: row.before.originalShardAccount, afterShardAccountBoc: row.after.originalShardAccount });
@@ -65,23 +52,49 @@ export function currentT3Fixture(name = 'case-01.json', directory = 'hub') {
         }
         return { account: row.account, raw: decodeOriginalTransaction(Cell.fromBase64(row.boc), Address.parse(row.account)), row };
     });
-    const hubCodeHash = binding.targets.T3Hub.codeHash, hubRows = rows.filter((r: any) => r.row.after.codeBoc && Cell.fromBase64(r.row.after.codeBoc).hash().toString('hex') === hubCodeHash), hub = hubRows[0].account;
-    const state = readCurrentT3Hub(hubRows.at(-1)!.row.after.dataBoc), v21 = binding.targets.JettonV21Wallet?.codeHash;
-    const stablecoinWallet = Cell.fromBoc(readFileSync(join(root, '../stablecoin/JettonWallet.code.boc')))[0];
-    const stablecoinMaster = Cell.fromBoc(readFileSync(join(root, '../stablecoin/JettonMinter.code.boc')))[0];
+    return { rows, states, ambiguousStates, key, stateAt: async (account: string, lt: string, hash: string) => states.get(key(account, lt, hash)) ?? null };
+}
+/** The hub's binding from its last captured state. A reserve uses only explicitly
+ * qualified wallet code: the vendored stablecoin, or Jetton v2.1 where the build has it. */
+function capturedT3Hub(rows: any[], hubCodeHash: string, jettonV21: { walletCodeHash?: string; minterCodeHash: () => string; walletCode: () => Cell } | null) {
+    const hubRows = rows.filter((r: any) => r.row.after.codeBoc && Cell.fromBase64(r.row.after.codeBoc).hash().toString('hex') === hubCodeHash), hub = hubRows[0].account;
+    const state = readCurrentT3Hub(hubRows.at(-1)!.row.after.dataBoc), v21 = jettonV21?.walletCodeHash;
+    const stablecoinWallet = Cell.fromBoc(readFileSync(join(__dirname, '../fixtures/current-t3/stablecoin/JettonWallet.code.boc')))[0];
+    const stablecoinMaster = Cell.fromBoc(readFileSync(join(__dirname, '../fixtures/current-t3/stablecoin/JettonMinter.code.boc')))[0];
     const t3Binding: LedgerT3RedemptionBinding = { network: 'localnet', hub, root: hub, governance: state.governance, hubCodeHash, walletCodeHash: state.walletCodeHash, proofCodeHash: state.proofCodeHash, configHash: state.configHash, immutableConfigHash: state.immutableConfigHash, activity: state.activity,
         reserveRoutes: [0, 1, 2].map(slot => {
             const profile = state.slots.get(slot)!, policy = state.policies.get(slot)!;
             const walletStorage = policy.codeHash === v21 ? 'jetton-v21' : policy.codeHash === stablecoinWallet.hash().toString('hex') ? 'stablecoin' : null;
             assert(walletStorage, 'capture reserve uses an explicitly qualified wallet code');
-            const masterCodeHash = walletStorage === 'stablecoin' ? stablecoinMaster.hash().toString('hex') : binding.targets.JettonV21Minter.codeHash;
+            const masterCodeHash = walletStorage === 'stablecoin' ? stablecoinMaster.hash().toString('hex') : jettonV21!.minterCodeHash();
             const masterRows = rows.filter((r: any) => r.account === profile.master && r.row.after.codeBoc);
             for (const row of masterRows)
                 assert.equal(Cell.fromBase64(row.row.after.codeBoc).hash().toString('hex'), masterCodeHash, 'captured reserve master code');
             assert(profile.wallet || walletStorage === 'jetton-v21', 'capture must retain a configured stablecoin vault');
-            return { slot, root: profile.master, vault: profile.wallet ?? contractAddress(0, { code: Cell.fromBoc(bytes('compiler/JettonV21Wallet.boc'))[0], data: beginCell().storeCoins(0).storeAddress(Address.parse(hub)).storeAddress(Address.parse(profile.master)).endCell() }).toRawString(), masterCodeHash, walletCodeHash: policy.codeHash, decimals: 9 - Math.log10(policy.scale), walletStorage, scale: policy.scale, lockExit: policy.lockExit, balanceExit: policy.balanceExit, profile };
+            return { slot, root: profile.master, vault: profile.wallet ?? contractAddress(0, { code: jettonV21!.walletCode(), data: beginCell().storeCoins(0).storeAddress(Address.parse(hub)).storeAddress(Address.parse(profile.master)).endCell() }).toRawString(), masterCodeHash, walletCodeHash: policy.codeHash, decimals: 9 - Math.log10(policy.scale), walletStorage, scale: policy.scale, lockExit: policy.lockExit, balanceExit: policy.balanceExit, profile };
         }) };
-    return { captured, rows, hubRows, hub, state, binding: t3Binding, states, ambiguousStates, key, stateAt: async (account: string, lt: string, hash: string) => states.get(key(account, lt, hash)) ?? null };
+    return { hubRows, hub, state, binding: t3Binding };
+}
+export function currentT3Fixture(name = 'case-01.json', directory = 'hub') {
+    assert(directory === 'hub' || directory === 'recovery', 'Unknown current T3 producer');
+    const root = join(__dirname, '../fixtures/current-t3', directory), bytes = (name: string) => readFileSync(join(root, name));
+    const closure = join(root, '../source-closure'), inventoryBytes = readFileSync(join(closure, 'inventory.json'));
+    assert.equal(sha(inventoryBytes), '6724df1803f4110099359f0e4b1ae1632b430d5459f2859f633f6baa13135a1a');
+    const inventory = JSON.parse(inventoryBytes.toString());
+    for (const entry of inventory.files) {
+        const original = readFileSync(join(closure, entry.file));
+        assert.equal(original.length, entry.bytes);
+        assert.equal(sha(original), entry.sha256, `${entry.file}: original T3 source/artifact bytes`);
+    }
+    const snapshot = readCurrentCaptureManifest({ nativeRoot: join(closure, 'source'),
+        manifestPath: join(closure, 'manifest.json'), artifactRoot: join(closure, 'artifacts'),
+        expectedManifestSha256: '6bb464a564e249395aa511787607592de529f260bd6e36c18a774eed2d273d7a' });
+    const { binding } = assertCurrentCaptureProducer(snapshot, { ...producers[directory], directory: root, log: bytes('producer.log') });
+    assert(Object.hasOwn(binding.captures, name), 'T3 case must belong to the authenticated original producer');
+    const captured = JSON.parse(bytes(name).toString()), { rows, states, ambiguousStates, key, stateAt } = authenticatedT3Rows(captured);
+    const { hubRows, hub, state, binding: t3Binding } = capturedT3Hub(rows, binding.targets.T3Hub.codeHash, { walletCodeHash: binding.targets.JettonV21Wallet?.codeHash,
+        minterCodeHash: () => binding.targets.JettonV21Minter.codeHash, walletCode: () => Cell.fromBoc(bytes('compiler/JettonV21Wallet.boc'))[0] });
+    return { captured, rows, hubRows, hub, state, binding: t3Binding, states, ambiguousStates, key, stateAt };
 }
 /** Financial rows are original native captures. The tx helper adds only empty
  * publication-refresh triggers and cannot qualify a product settlement. Sandbox
@@ -90,7 +103,41 @@ export function currentT3MintFixture(name = 'case-01.json') {
     const f = currentT3Fixture(name, 'recovery');
     const receipt = f.hubRows.flatMap((r: any) => r.raw.outMessages.map(t3ReceiptLog)).find((r: any) => r?.kind === 'credit' && r.mint);
     assert(receipt?.kind === 'credit');
-    const owner = receipt.credit.owner;
+    return currentT3LedgerFixture(f, receipt.credit.owner);
+}
+/** idx-t3b sandbox capture of T3 sends to oneself (not a contracts-repo producer, so it
+ * has no producer receipt): after the t3Recovery world's pair mint, the owner sends T3 to
+ * itself plainly and with JETTON_SNAPSHOT_REQUEST, recorded from the world's first
+ * treasury with each account's original before/after ShardAccount like the producers'
+ * rows. provenance.json pins the file, the contracts commit and build, the T3 code that
+ * ran and the producing script. */
+export function currentT3SelfSendFixture() {
+    const root = join(__dirname, '../fixtures/current-t3/self-send'), provenance = JSON.parse(readFileSync(join(root, 'provenance.json'), 'utf8'));
+    const bytes = brotliDecompressSync(readFileSync(join(root, provenance.file)));
+    assert.equal(sha(bytes), provenance.sha256, 'the recorded capture');
+    const captured = JSON.parse(bytes.toString());
+    for (const field of ['contracts', 'buildHash', 'sandboxVersion', 'owner', 'hub', 'wallet'] as const)
+        assert.equal(captured.producer[field], provenance[field], `capture ${field}`);
+    assert.deepEqual(captured.producer.targets, provenance.targets);
+    const { rows, states, ambiguousStates, key, stateAt } = authenticatedT3Rows(captured);
+    // Sandbox treasuries are topped up between transactions; the T3 hub and wallet are not.
+    assert(![...ambiguousStates].some(k => k.startsWith(`${provenance.hub}:`) || k.startsWith(`${provenance.wallet}:`)), 'one committed T3 state per boundary');
+    // Every account's history is complete: its rows link from its first transaction.
+    const previous = new Map<string, any>();
+    for (const r of rows) {
+        const before = previous.get(r.account);
+        assert.equal(r.raw.prevTransactionLt, before?.raw.lt ?? '0', `${r.account}: linked history`);
+        if (before) assert.equal(canonicalLedgerHash(r.raw.prevTransactionHash!), canonicalLedgerHash(before.raw.hash), `${r.account}: linked history`);
+        previous.set(r.account, r);
+    }
+    const hub = capturedT3Hub(rows, provenance.targets.T3Hub, null);
+    assert.equal(hub.hub, provenance.hub);
+    assert.equal(hub.binding.walletCodeHash, provenance.targets.T3Wallet);
+    assert.equal(hub.binding.proofCodeHash, provenance.targets.T3RecoveryProof);
+    return { ...currentT3LedgerFixture({ captured, rows, ...hub, states, ambiguousStates, key, stateAt }, provenance.owner), provenance };
+}
+/** The owner's ledger input over every captured account's complete history. */
+function currentT3LedgerFixture(f: ReturnType<typeof currentT3Fixture>, owner: string) {
     const wallets = new Map<string, LedgerAsset>(), latest = new Map<string, any>();
     for (const r of f.rows)
         latest.set(r.account, r);

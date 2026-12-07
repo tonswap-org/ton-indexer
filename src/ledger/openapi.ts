@@ -340,7 +340,7 @@ export const ledgerSchemas = {
           bodyHash: { type: "string" },
           requestBodyHash: { type: "string", pattern: "^[0-9a-f]{64}$" },
           queryId: { type: "string", pattern: "^(0|[1-9][0-9]*)$" },
-          transactions: { type: "array", uniqueItems: true, items: evidenceRef, description: "Original physical transactions behind the movement, each named once." },
+          transactions: { type: "array", uniqueItems: true, items: evidenceRef, description: "Original physical transactions behind the movement, each named once. A token credit names exactly one transaction at the credited wallet, the one that received it; a T3 transfer credit also names the sender's original and retry transactions at the sending wallet. A T3 send to oneself leaves and reaches the same wallet in two transactions: the debit names the dispatching one and the credit only the receiving one." },
           stateBeforeHash: { type: "string" },
           stateAfterHash: { type: "string" },
           beforeSeqno: { type: "integer" },
