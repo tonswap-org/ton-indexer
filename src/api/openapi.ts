@@ -541,7 +541,7 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
       '/api/indexer/v1/accounts/{addr}/original-transactions': {
         get: {
           summary: 'Original account transactions',
-          description: 'Reads the original transaction BOCs in descending order. An optional paired logical time and base64 transaction hash select an inclusive cursor.',
+          description: 'Reads the original transaction BOCs in descending order. An optional paired logical time and base64 transaction hash select an inclusive cursor. A cursor transaction the chain does not hold is 404 transaction_not_held; JSON-RPC getTransactions with lt and hash answers it as HTTP 404 with {"ok":false,"code":404,"error":"transaction_not_held"}.',
           parameters: [
             { $ref: '#/components/parameters/addr' },
             { name: 'limit', in: 'query', required: true, schema: { type: 'integer', minimum: 1, maximum: 50 } },
@@ -554,6 +554,8 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
                 properties: { data: { type: 'string' }, transaction_id: { type: 'object' } } } } },
             } },
             400: { description: 'Invalid address, limit or cursor.' },
+            404: { description: 'transaction_not_held: every lite server that answered located the account\'s block at the cursor logical time and it holds no transaction with that hash (at least two answered, none held it). Final for this cursor: no Retry-After.',
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
             503: { description: 'Original transaction history is unavailable.' },
           },
         },

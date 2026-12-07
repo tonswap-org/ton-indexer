@@ -1,10 +1,12 @@
-import { FakeLiteEngine } from './support/fakeLiteEngine';
+import { FakeLiteEngine, merkleProof } from './support/fakeLiteEngine';
 import { fixtureChainSource, type FixtureChainSource } from './support/chainFixture';
 import assert from 'node:assert/strict';
-import { Address, Cell, beginCell, loadTransaction } from '@ton/core';
+import { Address, Cell, beginCell, loadTransaction, storeShardIdent } from '@ton/core';
 import { Blockchain } from '@ton/sandbox';
 import fastify from 'fastify';
-import {RawTransaction} from '../data/dataSource';
+import { ChainReadError, RawTransaction, TransactionNotHeldError } from '../data/dataSource';
+import { LiteServerAnswerError } from '../data/boundedLiteEngine';
+import { RateLimiter } from '../api/rateLimit';
 import { decodeOriginalTransaction, assertOriginalTransactionPage, readOriginalTransactionEvidence, originalTransactionToToncenter } from '../data/transactionEvidence';
 import { createLiteChainSource } from '../data/liteClientSource';
 import { IndexerService } from '../indexerService';
@@ -140,6 +142,134 @@ export async function runTransactionEvidenceTests() {
       await assert.rejects(source.getTransactions(owner.address.toRawString(), 1, head.lt, head.hash),
         (error: any) => error.code === 'upstream_unavailable' && /workchain/.test(error.cause?.message));
     } finally { await source.close(); }
+  });
+  // Fake lite servers answering an exact read the way validator/impl/liteserver.cpp does (messages verbatim).
+  const missing = { lt: (BigInt(head.lt) + 1n).toString(), hash: Buffer.alloc(32, 9).toString('base64') };
+  type Peer = 'located' | 'mismatch' | 'pruned' | 'lagging' | 'restarted' | 'endsAt' | 'foreign' | 'unbound' | 'timeout' | 'unreachable' | 'held';
+  const lookups: any[] = [];
+  /** A header of a block of the account's (unsplit) shard with range [startLt, endLt), bound to its id by its root hash;
+   * `foreign`: of the half shard that does not contain the account; `unbound`: its id names another root hash. */
+  const blockHeader = (startLt: bigint, endLt: bigint, variant?: 'foreign' | 'unbound') => {
+    const other = BigInt(owner.address.hash[0] >> 7 ^ 1);
+    const shard = variant === 'foreign' ? { workchainId: 0, shardPrefixBits: 1, shardPrefix: other << 63n } : { workchainId: 0, shardPrefixBits: 0, shardPrefix: 0n };
+    const info = beginCell().storeUint(0x9bc7a987, 32).storeUint(0, 32).storeUint(128, 8).storeUint(0, 8).storeUint(7, 32).storeUint(0, 32)
+      .store(storeShardIdent(shard)).storeUint(1_700_000_000, 32).storeUint(startLt, 64).storeUint(endLt, 64).endCell();
+    const block = beginCell().storeUint(0x11ef55aa, 32).storeInt(-3, 32).storeRef(info).endCell();
+    return { kind: 'liteServer.blockHeader', mode: 0, headerProof: merkleProof(block).toBoc(),
+      id: { kind: 'tonNode.blockIdExt', workchain: 0, seqno: 7, fileHash: Buffer.alloc(32, 1),
+        shard: BigInt.asIntN(64, shard.shardPrefix | 1n << BigInt(63 - shard.shardPrefixBits)).toString(),
+        rootHash: variant === 'unbound' ? Buffer.alloc(32, 2) : block.hash() } };
+  };
+  const peer = (kind: Peer) => new FakeLiteEngine(async request => {
+    if (kind === 'unreachable') throw new Error('Liteserver disconnected');
+    if (request.kind === 'liteServer.lookupBlock') {
+      lookups.push(request);
+      const at = BigInt(request.lt);
+      // restarted: a pruned peer after a restart picks its oldest retained block, which starts after an older lt.
+      // endsAt: the block whose end lt equals lt is an exact match of the search, and does not hold lt.
+      return kind === 'restarted' ? blockHeader(at + 1_000_000n, at + 2_000_000n)
+        : kind === 'endsAt' ? blockHeader(at - 1_000_000n, at)
+          : blockHeader(at - 5n, at + 5n, kind === 'foreign' || kind === 'unbound' ? kind : undefined);
+    }
+    assert.equal(request.kind, 'liteServer.getTransactions');
+    if (kind === 'held') return { ids: [{ workchain: 0 }], transactions: emitted[0].raw.toBoc() };
+    if (kind === 'mismatch') throw new LiteServerAnswerError(-400, 'transaction hash mismatch');
+    if (kind === 'pruned') throw new LiteServerAnswerError(-400, 'cannot compute block with specified transaction: lt not in db');
+    if (kind === 'lagging') throw new LiteServerAnswerError(-400, 'cannot compute block with specified transaction: ltdb: block not found (possibly out of sync: shard_client_seqno=9 ls_seqno=9)');
+    if (kind === 'timeout') throw new LiteServerAnswerError(-503, 'timeout');
+    throw new LiteServerAnswerError(-400, 'cannot locate transaction in block with specified logical time');
+  });
+  const pool = (kinds: Peer[]) => {
+    const engines = kinds.map(peer);
+    return { engines, source: createLiteChainSource({ network: 'testnet', logger: { info() {}, debug() {}, warn() {}, error() {} },
+      peers: kinds.map((_, index) => ({ host: '127.0.0.1', port: index + 1, publicKey: Buffer.alloc(32) })), engineFactory: entry => engines[entry.port - 1] }) };
+  };
+  const outcome = async (kinds: Peer[], cursor = missing, options: { definiteAbsence?: boolean } = { definiteAbsence: true }) => {
+    const { source } = pool(kinds);
+    try { return await source.getTransactions(owner.address.toRawString(), 1, cursor.lt, cursor.hash, options); }
+    catch (error) { return error; } finally { await source.close(); }
+  };
+  const notHeld = (value: unknown) => value instanceof TransactionNotHeldError && value.cursor.lt === missing.lt && value.cursor.hash === missing.hash;
+  const unavailable = (value: unknown) => value instanceof ChainReadError && value.code === 'upstream_unavailable';
+  await test('an exact id is not held only when every lite server that answered located its block, and at least two did', async () => {
+    // Located: a header of the account's shard covering lt after "cannot locate", or another transaction at exactly lt.
+    // An unreachable peer is left out.
+    for (const kinds of [['located', 'located', 'mismatch'], ['mismatch', 'mismatch', 'located'], ['located', 'mismatch', 'unreachable']] as Peer[][]) {
+      assert.ok(notHeld(await outcome(kinds)), kinds.join());
+    }
+    // lookupBlock searches the account's 60-bit shard, the same blocks getTransactions searches by the account prefix.
+    const prefix = BigInt.asIntN(64, (owner.address.hash.readBigUInt64BE(0) & ~0xfn) | 0x8n).toString();
+    assert.ok(lookups.length && lookups.every(request => request.mode === 2 && request.lt === missing.lt
+      && request.id.workchain === 0 && request.id.shard === prefix));
+    // One pruned, lagging, restarted-pruned, block-ending-at-lt, other-shard, unbound-header or timed-out answer keeps it
+    // unavailable (503 as before), and so does one definite answer without a second: one lying peer cannot make an id
+    // not held.
+    for (const kinds of [...(['pruned', 'lagging', 'restarted', 'endsAt', 'foreign', 'unbound', 'timeout'] as Peer[]).map(other => ['located', 'mismatch', other]),
+      ['located', 'unreachable', 'unreachable'], ['located', 'pruned', 'pruned'], ['mismatch']] as Peer[][]) {
+      assert.ok(unavailable(await outcome(kinds)), kinds.join());
+    }
+    // A peer that holds it wins over peers that say otherwise: in the read itself, or past its three attempts in the census
+    // (there each peer that said "cannot locate" is asked again and looked up, and the fourth peer is asked once).
+    for (const [kinds, requests] of [[['located', 'mismatch', 'held'], [1, 1, 1]], [['located', 'located', 'mismatch', 'held'], [3, 3, 2, 1]]] as [Peer[], number[]][]) {
+      const { source, engines } = pool(kinds);
+      try {
+        const rows = await source.getTransactions(owner.address.toRawString(), 1, cursor.lt, cursor.hash, { definiteAbsence: true });
+        assert.ok(rows.length === 1 && rows[0].hash === head.hash && rows[0].rawBoc === head.rawBoc, kinds.join());
+        assert.deepEqual(engines.map(engine => engine.requests.length), requests, kinds.join());
+      } finally { await source.close(); }
+    }
+    // Every other reader of exact history (no definiteAbsence) is unchanged: no census, a ChainReadError.
+    const before = lookups.length, plain = pool(['located', 'located', 'mismatch']);
+    try {
+      assert.ok(unavailable(await plain.source.getTransactions(owner.address.toRawString(), 1, missing.lt, missing.hash).catch(error => error)));
+      assert.equal(lookups.length, before);
+      assert.deepEqual(plain.engines.map(engine => engine.requests.length), [1, 1, 1]);
+    } finally { await plain.source.close(); }
+    // An answer is not a peer fault: after a not-held census every answering peer stays healthy, its circuit closed.
+    const answering = pool(['located', 'located', 'mismatch']);
+    try {
+      assert.ok(notHeld(await answering.source.getTransactions(owner.address.toRawString(), 1, missing.lt, missing.hash, { definiteAbsence: true }).catch(error => error)));
+      assert.ok(answering.source.health().peers.every(row => !row.open && row.failures === 0));
+    } finally { await answering.source.close(); }
+  });
+  await test('both routes answer a definite 404 transaction_not_held without a retry hint; the rate limiter counts it as one request', async () => {
+    const defaults = loadConfig();
+    const config = { ...defaults, network: 'testnet' as const, initialHistoryTimeoutMs: 10000, rateLimitEnabled: true,
+      rateLimitBuckets: Object.fromEntries(Object.keys(defaults.rateLimitBuckets).map(key => [key, { max: 3, windowMs: 60000 }])) as typeof defaults.rateLimitBuckets };
+    const metadata = runtimeMetadataFixture(), headers = { 'x-tonswap-release': metadata.manifestHash! };
+    const url = `/api/indexer/v1/accounts/${owner.address.toRawString()}/original-transactions`;
+    const rpc = { method: 'getTransactions', params: { address: owner.address.toRawString(), limit: 1, lt: missing.lt, hash: missing.hash } };
+    const serve = async (kinds: Peer[], run: (app: ReturnType<typeof fastify>) => Promise<void>) => {
+      const { source } = pool(kinds);
+      const app = fastify({ logger: false });
+      registerRoutes(app, config, new IndexerService(config, new MemoryStore(config), source, loadOpcodes(), []), undefined, undefined, undefined, new RateLimiter(config), {}, metadata);
+      await app.ready();
+      try { await run(app); } finally { await app.close(); await source.close(); }
+    };
+    await serve(['located', 'located', 'mismatch'], async app => {
+      for (const remaining of ['2', '1', '0']) {
+        const rest = await app.inject({ method: 'GET', url, query: { limit: '1', ...missing }, headers });
+        assert.equal(rest.statusCode, 404, rest.body);
+        assert.deepEqual(rest.json(), { error: 'The chain does not hold this transaction.', code: 'transaction_not_held' });
+        assert.equal(rest.headers['cache-control'], 'no-store'); assert.equal(rest.headers['retry-after'], undefined);
+        assert.equal(rest.headers['x-ratelimit-remaining'], remaining);
+      }
+      const limited = await app.inject({ method: 'GET', url, query: { limit: '1', ...missing }, headers });
+      assert.equal(limited.statusCode, 429); assert.equal(limited.json().code, 'rate_limited');
+      for (const path of ['/jsonRPC', '/api/v2/jsonRPC']) {
+        const answer = await app.inject({ method: 'POST', url: path, payload: { id: 'missing', jsonrpc: '2.0', ...rpc } });
+        assert.equal(answer.statusCode, 404, answer.body);
+        assert.deepEqual(answer.json(), { id: 'missing', jsonrpc: '2.0', ok: false, code: 404, error: 'transaction_not_held' });
+        assert.equal(answer.headers['cache-control'], 'no-store'); assert.equal(answer.headers['retry-after'], undefined);
+      }
+    });
+    // Every other failure keeps its status: one pruned peer leaves both routes at 503 with a retry hint.
+    await serve(['located', 'mismatch', 'pruned'], async app => {
+      const rest = await app.inject({ method: 'GET', url, query: { limit: '1', ...missing }, headers });
+      assert.equal(rest.statusCode, 503); assert.equal(rest.json().code, 'upstream_unavailable'); assert.equal(rest.headers['retry-after'], '2');
+      const answer = await app.inject({ method: 'POST', url: '/jsonRPC', payload: { id: 2, ...rpc } });
+      assert.equal(answer.statusCode, 503); assert.deepEqual(answer.json(), { id: 2, jsonrpc: '2.0', ok: false, code: 503, error: 'upstream_unavailable' });
+    });
   });
   await test('RPC and release-bound REST routes return original BOCs without reading summary caches', async () => {
     const config = { ...loadConfig(), network: 'testnet' as const, initialHistoryTimeoutMs: 10000 };
