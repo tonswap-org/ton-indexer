@@ -8,6 +8,7 @@ import { readCurrentT3Wallet } from '../ledger/currentT3State';
 import type { PhysicalEvidenceStore } from './physicalEvidence';
 import { ProductEvidenceError, requireProduct, productUint, productAddress, productCell, productDispatch,
   collectProductPhysicalGraph, boundProductResponse, type ProductDispatch, type ProductPhysicalGraph } from './productEvidence';
+import { EVIDENCE_ANSWER_BYTES } from './evidenceSize';
 export type CurrentWalletTransferEvidenceRequest = { network:string;releaseId:string;manifestHash:string;owner:string;recipient:string;root:string;
  senderWallet:string;recipientWallet:string;queryId:string;amountRaw:string;bodyBoc:string;bodyHash:string;valueNano:string;createdAt:number;dispatch:ProductDispatch };
 export function readWalletTransferEvidenceRequest(value:unknown,manifest:RuntimeReleaseManifest){
@@ -33,7 +34,7 @@ export async function collectWalletTransferEvidence(manifest:RuntimeReleaseManif
  const {request:p,token,family}=parsed,head=await source.head({signal});assertFreshHeadTime(head.utime);
  const reader=createJettonWalletReader({source,tokens:[{master:token.root,masterCodeHash:token.masterCodeHash,walletCodeHash:token.walletCodeHash}]}),[sender,recipient]=await Promise.all([reader.identity(p.root,p.owner,{at:head,signal}),reader.identity(p.root,p.recipient,{at:head,signal})]);
  requireProduct(sender.wallet===p.senderWallet&&recipient.wallet===p.recipientWallet);
- const graph=await collectProductPhysicalGraph(source,store,head,{owner:p.owner,target:p.senderWallet,body:parsed.body,dispatch:p.dispatch,pins:new Map()},signal);
+ const graph=await collectProductPhysicalGraph(source,store,head,{answerBytes:EVIDENCE_ANSWER_BYTES,owner:p.owner,target:p.senderWallet,body:parsed.body,dispatch:p.dispatch,pins:new Map()},signal);
  try{for(const e of graph.transactions){const owner=e.account===p.senderWallet?p.owner:e.account===p.recipientWallet?p.recipient:null;if(!owner)continue;const tx=verifyOrderTransaction(e);
   for(const shard of [tx.before,tx.after])if(shard.account?.storage.state.type==='active'){const state=shard.account.storage.state.state,data=state.data;if(!state.code||!data||![CellType.Ordinary,CellType.Library].includes(state.code.type)||state.code.hash().toString('hex')!==token.walletCodeHash||data.isExotic||(state.splitDepth??null)!==(family==='v21'?8:null)||state.special!=null||(state.libraries&&state.libraries.size))throw Error('Wallet executable identity mismatch');
    if(family==='t3'){const s=readCurrentT3Wallet(data.toBoc().toString('base64'));if(s.owner!==owner||s.master!==p.root||s.proofCodeHash!==manifest.templates.T3RecoveryProof)throw Error('T3 wallet identity mismatch');}
@@ -41,5 +42,5 @@ export async function collectWalletTransferEvidence(manifest:RuntimeReleaseManif
   }
  }}catch{graph.coverage.complete=false;graph.coverage.gaps.push({code:'transfer_wallet_identity_mismatch',account:p.senderWallet});}
  signal?.throwIfAborted();assertFreshHeadTime(head.utime);
- return boundProductResponse<CurrentWalletTransferEvidence>({schema:'tonswap-wallet-transfer-evidence-v1',releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,asOf:{masterchainSeqno:head.seqno,unixTime:head.utime,blockRootHash:head.rootHashHex},request:{owner:p.owner,recipient:p.recipient,root:p.root,senderWallet:p.senderWallet,recipientWallet:p.recipientWallet,bodyHash:p.bodyHash},...graph},p.senderWallet);
+ return boundProductResponse<CurrentWalletTransferEvidence>({schema:'tonswap-wallet-transfer-evidence-v1',releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,asOf:{masterchainSeqno:head.seqno,unixTime:head.utime,blockRootHash:head.rootHashHex},request:{owner:p.owner,recipient:p.recipient,root:p.root,senderWallet:p.senderWallet,recipientWallet:p.recipientWallet,bodyHash:p.bodyHash},...graph});
 }

@@ -2,12 +2,13 @@ import { Address, TupleReader, beginCell, type Message } from '@ton/core';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainHead, ChainSource } from '../data/dataSource';
 import { SpotEvidenceError } from './spotOperationRequest';
+import { EVIDENCE_ANSWER_BYTES } from './evidenceSize';
 
 /** `historyTransactions` bounds the complete histories of the order and its input wallet, the only
  * accounts read from the head. Every other transaction is reached by a block-anchored lookup:
  * `lookups` proven account states per request, `lookupWindow` transaction cells per lookup. */
 export const SPOT_EVIDENCE_LIMITS = Object.freeze({ accounts: 16, historyTransactions: 1024, returnedTransactions: 1024,
-  newTransactions: 64, lookups: 256, lookupWindow: 256, messageEdges: 4096, responseBytes: 8 * 1024 * 1024, gaps: 256 });
+  newTransactions: 64, lookups: 256, lookupWindow: 256, messageEdges: 4096, responseBytes: EVIDENCE_ANSWER_BYTES, gaps: 256 });
 
 const unavailable = () => new SpotEvidenceError(503, 'upstream_unavailable');
 const budgetWidths = [['senderGas', 32], ['walletBounceGas', 32], ['burnWalletGas', 32], ['smallPayloadCells', 16],

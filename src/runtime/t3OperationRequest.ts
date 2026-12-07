@@ -1,5 +1,6 @@
 import { Address, Cell, beginCell } from '@ton/core';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
+import { EVIDENCE_TOO_LARGE_MESSAGE } from './evidenceSize';
 
 type RequestIdentity = { network: string; releaseId: string; manifestHash: string; owner: string; hub: string; queryId: string;
   amountRaw: string; recipient: string; minimumRaw: string; bodyBoc: string; bodyHash: string };
@@ -12,8 +13,9 @@ export type CurrentT3Request = RequestIdentity & (
   Deposit & ({ kind: 'mint'; dispatch:Dispatch|null } | { kind: 'swap'; outputToken: 0 | 1 | 2; dispatch:Dispatch|null } | { kind: 'pair'; counterpart: T3PairDeposit; dispatch:Dispatch|null })
   | { kind: 'redeem'; wallet: string; single: boolean; outputToken: 0 | 1 | 2; createdAt: number; dispatch:Dispatch|null });
 export class T3EvidenceError extends Error {
-  constructor(readonly status: 400 | 409 | 503, readonly code: 'bad_request' | 'release_mismatch' | 'upstream_unavailable') {
-    super(status === 400 ? 'The T3 operation request is invalid.' : status === 409 ? 'The T3 operation belongs to another release.' : 'Current T3 evidence is unavailable.');
+  constructor(readonly status: 400 | 409 | 422 | 503, readonly code: 'bad_request' | 'release_mismatch' | 'evidence_too_large' | 'upstream_unavailable') {
+    super(status === 400 ? 'The T3 operation request is invalid.' : status === 409 ? 'The T3 operation belongs to another release.'
+      : status === 422 ? EVIDENCE_TOO_LARGE_MESSAGE : 'Current T3 evidence is unavailable.');
   }
 }
 const requireRequest = (ok: unknown) => { if (!ok) throw new T3EvidenceError(400, 'bad_request'); };

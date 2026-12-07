@@ -7,6 +7,7 @@ import { activeOrderAccount, orderCell, orderShard, verifyOrderTransaction, type
 import { canonicalPhysicalMessage, createPhysicalEvidenceReader, PhysicalLookupGap, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
 import { assertPoolIdentity, isPlatformActivityNotice, SPOT_EVIDENCE_LIMITS } from './spotEvidenceIdentity';
 import { SpotEvidenceError, type ParsedRouteSpotOperationRequest } from './spotOperationRequest';
+import { evidenceAnswerBytes } from './evidenceSize';
 
 type PinnedAccount = { address: string; codeBoc: string; dataBoc: string };
 export type CurrentSpotRouteEvidence = {
@@ -145,12 +146,8 @@ export async function collectSpotRouteEvidence(manifest: RuntimeReleaseManifest,
     response.coverage.gaps = unique.length <= limits.gaps ? unique : [...unique.slice(0, limits.gaps - 1), { code: 'coverage_gap_limit', account: request.pool }];
     response.coverage.complete = response.coverage.gaps.length === 0;
     response.accounts = [...states].map(([address, state]) => ({ address, shardAccountBoc: state.shardAccountBoc! }));
-    if (Buffer.byteLength(JSON.stringify(response)) > limits.responseBytes) {
-      response.coverage.complete = false;
-      response.coverage.gaps = [...response.coverage.gaps.slice(0, limits.gaps - 1), { code: 'response_size_limit', account: request.pool }];
-      while (response.transactions.length && Buffer.byteLength(JSON.stringify(response)) > limits.responseBytes) response.transactions.pop();
-      if (Buffer.byteLength(JSON.stringify(response)) > limits.responseBytes) throw unavailable();
-    }
+    // Returned whole or refused with evidence_too_large (see evidenceSize.ts), never truncated.
+    if (evidenceAnswerBytes(response) > limits.responseBytes) throw new SpotEvidenceError(422, 'evidence_too_large');
     return response;
   };
   const origin = await lookup(() => reader.exact(pay, request.dispatch.lt, request.dispatch.hash), 'original_request_unobserved', pay, request.dispatch.lt);

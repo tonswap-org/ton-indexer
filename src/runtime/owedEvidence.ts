@@ -11,6 +11,7 @@ import { publicPoolIdentity } from './poolOperationEvidence';
 import { emptyOwedArchive, owedHolderPin, readCurrentOwedState } from './currentOwedState';
 import { productAddress, productCell, productDispatch, productUint, ProductEvidenceError, requireProduct,
   collectProductPhysicalGraph, boundProductResponse, type ProductDispatch } from './productEvidence';
+import { EVIDENCE_ANSWER_BYTES } from './evidenceSize';
 
 export type OwedRequest={network:string;releaseId:string;manifestHash:string;owner:string;holder:string;slot:number};
 const unavailable=()=>new ProductEvidenceError(503,'upstream_unavailable');
@@ -78,9 +79,9 @@ export async function collectOwedOperationEvidence(manifest:RuntimeReleaseManife
   // transaction before the dispatch whose original state was active (the freeze, or the wallet's last active row)
   // to its current head; rows before the dispatch are read for that proof only and never returned.
   for(const address of [c.holderWallet.wallet,c.ownerWallet.wallet]){const state=await reader.current(address);if(orderShard(state.shardAccountBoc!,address).shard.account?.storage.state.type==='frozen')historyOnlyAccounts.push(address);}
-  const graph=await collectProductPhysicalGraph(source,store,c.head,{owner:p.owner,target:p.holder,body:parsed.body,dispatch:p.dispatch,pins,reader,historyOnlyAccounts,historyLimit:historyOnlyAccounts.length?10000:256,
+  const graph=await collectProductPhysicalGraph(source,store,c.head,{answerBytes:EVIDENCE_ANSWER_BYTES,owner:p.owner,target:p.holder,body:parsed.body,dispatch:p.dispatch,pins,reader,historyOnlyAccounts,historyLimit:historyOnlyAccounts.length?10000:256,
     products:[p.holder,c.holderWallet.wallet],includeAccounts:historyOnlyAccounts.includes(c.ownerWallet.wallet)?[]:[c.ownerWallet.wallet],allowFrozenPins:new Set([c.holderWallet.wallet,c.ownerWallet.wallet])},signal);
   for(const row of graph.transactions)if(row.account===p.holder){const tx=verifyOrderTransaction(row);for(const shard of [tx.before,tx.after])if(shard.account?.storage.state.type==='active')c.readState(shard,emptyOwedArchive(),false);}
   signal?.throwIfAborted();assertFreshHeadTime(c.head.utime);
-  return boundProductResponse({schema:'tonswap-owed-operation-evidence-v1' as const,releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,asOf:{masterchainSeqno:c.head.seqno,unixTime:c.head.utime,blockRootHash:c.head.rootHashHex},request:{kind:p.kind,owner:p.owner,holder:p.holder,slot:p.slot,bodyHash:p.bodyHash},...graph},p.holder);
+  return boundProductResponse({schema:'tonswap-owed-operation-evidence-v1' as const,releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,asOf:{masterchainSeqno:c.head.seqno,unixTime:c.head.utime,blockRootHash:c.head.rootHashHex},request:{kind:p.kind,owner:p.owner,holder:p.holder,slot:p.slot,bodyHash:p.bodyHash},...graph});
 }

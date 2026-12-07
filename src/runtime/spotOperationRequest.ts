@@ -1,6 +1,7 @@
 import { Address, Cell, beginCell, type Slice } from '@ton/core';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import { parseOrderTerms, type OrderTerms } from '../orders/state';
+import { EVIDENCE_TOO_LARGE_MESSAGE } from './evidenceSize';
 
 type RequestIdentity = { network: string; releaseId: string; manifestHash: string; owner: string; pool: string };
 export type CurrentDirectSpotRequest = RequestIdentity & {
@@ -41,9 +42,9 @@ export type ParsedOrderSettlementSpotOperationRequest = Omit<ParsedOrderCreateSp
 export type ParsedSpotOperationRequest = ParsedDirectSpotOperationRequest | ParsedRouteSpotOperationRequest | ParsedOrderCreateSpotOperationRequest | ParsedOrderSettlementSpotOperationRequest;
 
 export class SpotEvidenceError extends Error {
-  constructor(readonly status: 400 | 409 | 503, readonly code: 'bad_request' | 'release_mismatch' | 'upstream_unavailable') {
+  constructor(readonly status: 400 | 409 | 422 | 503, readonly code: 'bad_request' | 'release_mismatch' | 'evidence_too_large' | 'upstream_unavailable') {
     super(status === 400 ? 'The Spot operation request is invalid.' : status === 409
-      ? 'The Spot operation belongs to another release.' : 'Current Spot evidence is unavailable.');
+      ? 'The Spot operation belongs to another release.' : status === 422 ? EVIDENCE_TOO_LARGE_MESSAGE : 'Current Spot evidence is unavailable.');
   }
 }
 function requireRequest(ok: unknown): asserts ok {
