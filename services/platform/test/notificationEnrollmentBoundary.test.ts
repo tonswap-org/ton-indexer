@@ -9,6 +9,7 @@ import { Providers } from '../src/providers.js';
 import { PushSender } from '../src/push.js';
 import type { Session } from '../src/types.js';
 import { applicationServerKey, address, secondAddress, database, pushConfig, session } from './helpers.js';
+import { released, walletConfig } from './walletRelease.js';
 
 let db: Database, store: Store, current: Session;
 let cleanup = async () => {};
@@ -64,7 +65,7 @@ function fetchEvents(events: LedgerEvent[], urls: URL[]) { return async (input: 
   return new Response(JSON.stringify(response(events, url.searchParams.get('since')!, url.searchParams.get('after_revision')!)));
 }; }
 
-function worker(fetcher: typeof fetch, target = store, push = new PushSender(cfg)) { return new Worker(cfg, target, new Providers(db, cfg), push, fetcher); }
+function worker(fetcher: typeof fetch, target = store, push = new PushSender(cfg)) { return new Worker(walletConfig(), target, new Providers(db, cfg), push, released(fetcher)); }
 function deferred() { let resolve!: () => void; const promise = new Promise<void>(done => { resolve = done; }); return { promise, resolve }; }
 
 describe('independent durable wallet-event activation epochs', () => {
