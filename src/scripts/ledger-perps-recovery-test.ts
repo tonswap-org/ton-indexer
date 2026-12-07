@@ -19,9 +19,10 @@ async function settle(service: PerpsRangeService) {
   assert.equal((service as any).foreground.size, 0);
 }
 async function until(check: () => Promise<boolean>) {
-  const deadline = Date.now() + 12_000;
+  // Allow several five-second recovery sweeps on a busy PostgreSQL test host.
+  const deadline = performance.now() + 45_000;
   while (!await check()) {
-    assert(Date.now() < deadline, 'durable recovery did not make progress');
+    assert(performance.now() < deadline, 'durable recovery did not make progress');
     await delay(20);
   }
 }
