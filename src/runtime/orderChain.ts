@@ -29,6 +29,12 @@ type PendingChild = {
   position: string; after: string; last: string;
 };
 const CREATION_PAGE = 32;
+/** The creations an open order item lists: the earliest, the original first, and always the one the child's state is
+ * explained by. Only an order's owner creates at its address (the factory derives it from the sender) and each repeat
+ * costs the owner the factory and child fees, the bond passed back; nothing on chain bounds the count. The web restores
+ * an order from at most 16 listed creations. One open order costs a cycle at most OPEN_ORDER_CREATIONS + 1 rows and a
+ * snapshot OPEN_ORDER_CREATIONS references. */
+export const OPEN_ORDER_CREATIONS = 16;
 function readCreation(child: PendingChild, id: string, bytes: Buffer) {
   const creation = readReplayJson<OrderCreation>(bytes);
   if (creation.address !== child.address || creation.owner !== child.owner || creation.nonce !== child.nonce || replayId(creation.factoryLt) !== id)
@@ -106,19 +112,16 @@ export class OrderFactoryReplay implements AccountReplay {
     return (await page.range(prefix, prefix + after, limit)).filter(r => r.key <= prefix + child.last)
       .map(r => readCreation(child, r.key.slice(prefix.length), r.value));
   }
-  static async creationReferences(page: ReplayPage, child: PendingChild, signal?: AbortSignal): Promise<OpenOrderItem['creations']> {
-    const references: OpenOrderItem['creations'] = [];
+  static async creationReferences(page: ReplayPage, child: PendingChild, live: OpenOrderItem['creations'][number]):
+    Promise<Pick<OpenOrderItem, 'creations' | 'creationsComplete'>> {
     // Include earlier, retired attempts as well. Their factory rows remain
     // immutable and can be consumed by an independent settlement proof.
-    let after = replayId(0);
-    while (after < child.last) {
-      signal?.throwIfAborted();
-      const rows = await this.creations(page, child, after, CREATION_PAGE);
-      if (!rows.length) throw Error('Pending order creation is missing');
-      for (const { factoryLt, factoryHash } of rows) references.push({ factoryLt, factoryHash });
-      after = replayId(rows.at(-1)!.factoryLt);
-    }
-    return references;
+    const rows = await this.creations(page, child, replayId(0), OPEN_ORDER_CREATIONS + 1);
+    const earliest = rows.slice(0, OPEN_ORDER_CREATIONS).map(({ factoryLt, factoryHash }) => ({ factoryLt, factoryHash }));
+    if (earliest.some(c => c.factoryLt === live.factoryLt && c.factoryHash === live.factoryHash))
+      return { creations: earliest, creationsComplete: rows.length <= OPEN_ORDER_CREATIONS };
+    if (rows.length <= OPEN_ORDER_CREATIONS) throw Error('Order creation identity mismatch');
+    return { creations: [...earliest.slice(0, OPEN_ORDER_CREATIONS - 1), { factoryLt: live.factoryLt, factoryHash: live.factoryHash }], creationsComplete: false };
   }
   static async candidates(page: ReplayPage, child: PendingChild, terms: string | null) {
     const first = (await this.creations(page, child, child.after, 1))[0];
@@ -201,8 +204,7 @@ export async function collectCurrentOrders(source: ChainSource, release: OrderRe
       const candidates = await view(page => OrderFactoryReplay.candidates(page, child, terms));
       const found = currentOrder(release, candidates, account);
       if (found.kind === 'open') {
-        const creations = await view(page => OrderFactoryReplay.creationReferences(page, child, signal));
-        orders.push({ ...found.item, creations });
+        orders.push({ ...found.item, ...await view(page => OrderFactoryReplay.creationReferences(page, child, found.item.creation)) });
         return;
       }
       if (found.kind === 'ended') { await retire(child, child.last); return; }

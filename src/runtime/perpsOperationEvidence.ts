@@ -10,6 +10,7 @@ import { createPhysicalEvidenceReader, type PhysicalEvidenceStore } from './phys
 import { boundProductResponse, collectProductPhysicalGraph, productAddress, productCell, productDispatch, productUint,
   ProductEvidenceError, PRODUCT_EVIDENCE_LIMITS, requireProduct, type ProductDispatch, type ProductPhysicalGraph } from './productEvidence';
 import { perpsCheck, readCurrentPerpsEngine, readCurrentPerpsRiskVault } from './perpsEvidenceState';
+import { EVIDENCE_ANSWER_BYTES } from './evidenceSize';
 const ops = { open: 0x50584f50, increase: 0x50584d44, addMargin: 0x5058414d, removeMargin: 0x5058524d, close: 0x5058434c, funding: 0x50584643 };
 export type CurrentPerpsEvidenceRequest = { network: string; releaseId: string; manifestHash: string; owner: string; engine: string; riskVault: string;
   kind: keyof typeof ops; marketId: number; queryId: string; gen: string | null; depositRaw: string; sourceWallet: string | null;
@@ -89,13 +90,13 @@ export type CurrentPerpsOperationEvidence = ProductPhysicalGraph & { schema: 'to
 export async function collectPerpsOperationEvidence(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore,
   parsed: ReturnType<typeof readPerpsOperationRequest>, signal?: AbortSignal): Promise<CurrentPerpsOperationEvidence> {
   const p = parsed.request, c = await readPerpsEvidenceContext(manifest, source, store, parsed, signal);
-  const graph = await collectProductPhysicalGraph(source, store, c.head, { activity: { manifest, sources: [p.engine] }, owner: p.owner, target: p.sourceWallet ?? p.engine, body: parsed.body, dispatch: p.dispatch,
+  const graph = await collectProductPhysicalGraph(source, store, c.head, { answerBytes: EVIDENCE_ANSWER_BYTES, activity: { manifest, sources: [p.engine] }, owner: p.owner, target: p.sourceWallet ?? p.engine, body: parsed.body, dispatch: p.dispatch,
     pins: c.pins, products: c.products, continuity: c.continuity, includeAccounts: c.includeAccounts, historyOnlyAccounts: c.historyOnlyAccounts,
     allowFrozenPins: c.allowFrozenPins, reader: c.reader }, signal);
   verifyPerpsEvidenceHistory(manifest, c, graph.transactions);
   assertFreshHeadTime(c.head.utime); signal?.throwIfAborted(); return boundProductResponse<CurrentPerpsOperationEvidence>({ schema: 'tonswap-perps-operation-evidence-v1',
     releaseId: manifest.releaseId, manifestHash: manifest.manifestHash, asOf: { masterchainSeqno: c.head.seqno, unixTime: c.head.utime, blockRootHash: c.head.rootHashHex },
-    request: { kind: p.kind, owner: p.owner, bodyHash: p.bodyHash }, ...graph }, p.engine);
+    request: { kind: p.kind, owner: p.owner, bodyHash: p.bodyHash }, ...graph });
 }
 
 export type CurrentPerpsExecutionEvidence = Omit<CurrentPerpsOperationEvidence, 'schema'> & { schema: 'tonswap-perps-execution-evidence-v1' };
@@ -118,7 +119,7 @@ export async function collectPerpsExecutionEvidence(manifest: RuntimeReleaseMani
   }, signal);
   const response = boundProductResponse<CurrentPerpsExecutionEvidence>({ schema: 'tonswap-perps-execution-evidence-v1',
     releaseId: manifest.releaseId, manifestHash: manifest.manifestHash, asOf: { masterchainSeqno: c.head.seqno,
-      unixTime: c.head.utime, blockRootHash: c.head.rootHashHex }, request: { kind: p.kind, owner: p.owner, bodyHash: p.bodyHash }, ...graph }, p.engine);
+      unixTime: c.head.utime, blockRootHash: c.head.rootHashHex }, request: { kind: p.kind, owner: p.owner, bodyHash: p.bodyHash }, ...graph });
   if (!response.coverage.complete) response.transactions = [];
   return response;
 }

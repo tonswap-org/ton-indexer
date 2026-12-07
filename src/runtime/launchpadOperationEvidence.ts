@@ -11,6 +11,7 @@ import { assertPoolIdentity } from './spotOperationEvidence';
 import type { PhysicalEvidenceStore } from './physicalEvidence';
 import { boundProductResponse, collectProductPhysicalGraph, productAddress, productCell, productDispatch, productUint, ProductEvidenceError, requireProduct, type ProductDispatch, type ProductPhysicalGraph } from './productEvidence';
 import { launchAddress, launchCheck, readLaunchChild, readLaunchFactory, readLaunchSaleConfig, readLaunchTerms, readLaunchpadProjectToken, type LaunchIdentity } from './launchpadEvidenceState';
+import { EVIDENCE_ANSWER_BYTES } from './evidenceSize';
 const kinds=['create','contribute','supply','vest-supply','claim','finalize','cancel','discover','lp-seed','lp-release','vest-claim','vest-return','owed','wallet-mark','wallet-retry','holder-claim','archive-claim'] as const;
 export type LaunchpadAsset={root:string;masterCodeHash:string;walletCodeHash:string;amountRaw:string;recipient:string};
 export type CurrentLaunchpadEvidenceRequest={network:string;releaseId:string;manifestHash:string;kind:typeof kinds[number];owner:string;factory:string;sale:string;target:string;creator:string;nonce:string;model:0|1|2;
@@ -133,8 +134,8 @@ export async function collectLaunchpadOperationEvidence(manifest:RuntimeReleaseM
       products.push(address,...poolWallets.map(w=>w.wallet));pins.set(address,manifest.templates.DlmmPool);
     }
   }
-  const graph=await collectProductPhysicalGraph(source,store,head,{activity:{manifest,sources:poolContext?[p.sale,poolContext.pool]:[p.sale]},owner:p.owner,target:parsed.dispatchTarget,body:parsed.body,dispatch:p.dispatch,pins,products,includeAccounts:[...includeAccounts]},signal);
+  const graph=await collectProductPhysicalGraph(source,store,head,{answerBytes:EVIDENCE_ANSWER_BYTES,activity:{manifest,sources:poolContext?[p.sale,poolContext.pool]:[p.sale]},owner:p.owner,target:parsed.dispatchTarget,body:parsed.body,dispatch:p.dispatch,pins,products,includeAccounts:[...includeAccounts]},signal);
   if(poolContext)for(const row of graph.transactions)if(row.account===poolContext.pool)for(const shard of [verifyOrderTransaction(row).before,verifyOrderTransaction(row).after])if(shard.account?.storage.state.type==='active')verifyPoolEvidenceIdentity(activeOrderAccount(shard,manifest.templates.DlmmPool).data,poolContext.identityManifest,poolContext);
   assertFreshHeadTime(head.utime);signal?.throwIfAborted();return boundProductResponse<CurrentLaunchpadOperationEvidence>({schema:'tonswap-launchpad-operation-evidence-v1',releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,
-    asOf:{masterchainSeqno:head.seqno,unixTime:head.utime,blockRootHash:head.rootHashHex},request:{kind:p.kind,owner:p.owner,bodyHash:p.bodyHash},...graph},p.factory);
+    asOf:{masterchainSeqno:head.seqno,unixTime:head.utime,blockRootHash:head.rootHashHex},request:{kind:p.kind,owner:p.owner,bodyHash:p.bodyHash},...graph});
 }

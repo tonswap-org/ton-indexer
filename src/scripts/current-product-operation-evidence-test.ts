@@ -98,7 +98,7 @@ async function main() {
       const mismatched=await collectProductPhysicalGraph(a.source,a.store,a.head,{...input,body:Cell.EMPTY});assert(!mismatched.coverage.complete);
       a.control.missingAccount=input.target;const missing=await collectProductPhysicalGraph(a.source,a.store,a.head,input);assert(!missing.coverage.complete);a.control.missingAccount='';
       const abort=new AbortController();abort.abort();await assert.rejects(collectProductPhysicalGraph(a.source,a.store,a.head,input,abort.signal));
-      const bounded=boundProductResponse({coverage:{complete:true,gaps:[]},transactions:[{...dispatch,transactionBoc:'a'.repeat(PRODUCT_EVIDENCE_LIMITS.bytes)}]},input.target);assert(!bounded.coverage.complete&&bounded.transactions.length===0);
+      assert.throws(()=>boundProductResponse({coverage:{complete:true,gaps:[]},transactions:[{...dispatch,transactionBoc:'a'.repeat(PRODUCT_EVIDENCE_LIMITS.bytes)}]}),(e:unknown)=>e instanceof ProductEvidenceError&&e.status===422&&e.code==='evidence_too_large');
       console.log('Original continuous native graph, exact owner dispatch, full message links, missing-history/wrong-dispatch and abort refusals passed.');
     }finally{Date.now=originalNow;}
   }

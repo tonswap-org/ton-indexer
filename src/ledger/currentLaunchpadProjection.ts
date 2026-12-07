@@ -1,4 +1,4 @@
-import { decodeCurrentLaunchpadOperations } from './currentLaunchpad';
+import { decodeCurrentLaunchpadOperations, type CurrentLaunchpadEconomics } from './currentLaunchpad';
 import { currentT3OriginalBoundary } from './currentT3Proof';
 import { canonicalLedgerAddress, canonicalLedgerHash } from './normalize';
 import { INTERNAL, tokenWire } from './wire';
@@ -16,6 +16,9 @@ const rawAddress = (value?: string) => { try { return value ? canonicalLedgerAdd
 
 /** Allocation rights, LP funding and creator/fee splits are accounting facts.
  * Only independently verified wallet debits/credits create token movements. */
+/** Unproven LP shares are an operation's own reason when its proof otherwise completed. */
+const sharesUnproven = (economics: CurrentLaunchpadEconomics) =>
+  economics.issues.includes('launchpad_lp_share_boundary_required') && !economics.issues.includes('launchpad_current_evidence_incomplete');
 export async function projectCurrentLaunchpad(input: ProjectionInput, nodes: Node[], attach: (a: Node, b: Node) => void): Promise<CurrentLaunchpadLedgerOperation[]> {
   const binding = input.currentLaunchpadBinding; if (!binding) return [];
   const evidence: OrderTransactionEvidence[] = [];
@@ -81,7 +84,9 @@ export async function projectCurrentLaunchpad(input: ProjectionInput, nodes: Nod
     result.push({ anchor, kind: 'launchpad_operation', queryId: economics.queryId, confirmed: complete, evidence: refs,
       settlement: { status: complete ? 'confirmed' : 'incomplete', protocol: 'launchpad', operation: 'launchpad_operation',
         factory: economics.factory, queryId: economics.queryId, evidence: refs, currentLaunchpad: economics },
-      ...(!complete ? { issue: pending ? 'launchpad_physical_payout_pending' : 'launchpad_current_evidence_incomplete' } : {}) });
+      // Why it is not confirmed: unproven LP shares, else a payout without proved delivery, else incomplete evidence.
+      ...(!complete ? { issue: sharesUnproven(economics) ? 'launchpad_lp_share_boundary_required'
+        : pending ? 'launchpad_physical_payout_pending' : 'launchpad_current_evidence_incomplete' } : {}) });
   }
   return result;
 }

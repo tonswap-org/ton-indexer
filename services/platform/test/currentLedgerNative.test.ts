@@ -201,6 +201,37 @@ describe('current native ledger platform consumption', () => {
     expect(ledgerNotification(detached)).toBeNull();
   });
 
+  it('reports a returned T3 for every SwapCoordinator refusal reason and refuses an inconsistent refusal', () => {
+    // The recorded coordinator refund (the case above) is a DEADLINE refusal; for every reason a confirmed record
+    // carrying T3 output gets the route a coordinator refusal projects. route_credit refunds the first hop's
+    // T3 with MALFORMED 1, DEADLINE 4, ADDRESS 5, VALUE 6 and PAYLOAD_SIZE 11.
+    const original = samples.find(s => s.event.settlement?.currentDlmm && s.event.settlement.status === 'confirmed' &&
+      s.event.settlement.currentDlmm.paidOutT3Raw !== '0' && ledgerNotification(s.event))?.event;
+    expect(original).toBeDefined();
+    const other = `0:${'33'.repeat(32)}`, hash = (n: string) => n.repeat(64);
+    const refunded = (reason: number, change: (route: any) => void = () => {}) => {
+      const event: any = structuredClone(original!), d = event.settlement.currentDlmm;
+      d.route = { coordinator: other, pool2: `0:${'44'.repeat(32)}`, outputRoot: d.t3Root, minIntermediateRaw: '1', minOutRaw: '1', stage: 'coordinator-refunded',
+        hops: [{ pool: d.pool, side: 1, poolTransactionHash: hash('a'), status: 'executed', reason: 0, amountInRaw: '1', amountOutRaw: d.paidOutT3Raw, grossFeeT3Raw: '0', protocolFeeT3Raw: '0' }],
+        coordinatorRefusal: { reason, plain: reason === 6, amountRaw: d.paidOutT3Raw, coordinatorTransactionHash: hash('b') } };
+      change(d.route); return ledgerEventSchema.safeParse(event);
+    };
+    for (const reason of [1, 4, 5, 6, 11]) {
+      const parsed = refunded(reason);
+      expect(parsed.success, `reason ${reason}`).toBe(true);
+      expect(ledgerNotification(parsed.data!)?.title, `reason ${reason}`).toBe('Route stopped before the second pool: T3 returned');
+    }
+    for (const reason of [0, 2, 3, 7, 8, 10, 12]) expect(refunded(reason).success, `reason ${reason}`).toBe(false);
+    for (const change of [
+      (route: any) => { route.coordinatorRefusal.amountRaw = String(BigInt(route.coordinatorRefusal.amountRaw) + 1n); },
+      (route: any) => { delete route.coordinatorRefusal; },
+      (route: any) => { route.stage = 'second-refunded'; },
+    ]) {
+      const parsed = refunded(11, change);
+      expect(parsed.success).toBe(true); expect(ledgerNotification(parsed.data!)).toBeNull();
+    }
+  });
+
   it('does not call accounting allocations or owed recovery additional income', () => {
     const events = samples.filter(s => s.event.settlement?.currentOptions?.aggregateOwed && s.event.settlement.status === 'confirmed');
     expect(events.length).toBeGreaterThan(0);

@@ -153,7 +153,7 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
           const p = transfer.payload.beginParse(); need(p.loadUint(32) === LAUNCH_OP.CONTRIBUTE); const minimum = p.loadCoins(); p.endParse();
           const acquired = (next?.tokens ?? 0n) - (old?.tokens ?? 0n), paid = (next?.paid ?? 0n) - (old?.paid ?? 0n);
           if (paid === transfer.amount) { need(acquired >= minimum && acquired === currentLaunchpadQuote(a, paid, executed.tx.now) && z.raised - a.raised === paid && z.sold - a.sold === acquired); e.contributionRaw = String(paid); e.allocationAcquiredRaw = String(acquired); }
-          else { need(paid === 0n && acquired === 0n); refundAmount = transfer.amount; e.issues.push('launchpad_contribution_refund'); }
+          else { need(paid === 0n && acquired === 0n); refundAmount = transfer.amount; }
         } else {
           const growth = kind === 'vest-supply' ? decodeLaunchVesting(after).deposited - decodeLaunchVesting(before).deposited : decodeLaunchSale(after).inventory - decodeLaunchSale(before).inventory;
           need(growth === transfer.amount); e.inventorySuppliedRaw = String(growth);
@@ -183,7 +183,7 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
         proveLpShares = true;
       } else if (kind === 'lp-release') {
         const s = message.body.beginParse(); s.skip(96); s.loadCoins(); s.loadCoins(); proveLpShares = s.loadBit(); s.endParse();
-      } else { e.issues.push('launchpad_recovery_economics_unresolved'); }
+      }
       if (proveLpShares) {
         const liquidity = verifyCurrentLaunchpadLiquidity(executed, binding, txs, tokens);
         if (liquidity.status === 'unavailable') e.issues.push('launchpad_lp_share_boundary_required');
@@ -207,7 +207,7 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
       }
       const refund = refundAmount !== null;
       if (refund) need(e.cash.some(c => c.to === owner && c.root === binding.manifest.contracts.T3Hub!.address && BigInt(c.amountRaw) === refundAmount) || !payoutComplete);
-      e.outcome = payoutComplete && !e.issues.some(i => i.endsWith('_required') || i.endsWith('_unresolved')) ? (refund ? 'refunded' : 'delivered') : 'accepted';
+      e.outcome = payoutComplete && !e.issues.includes('launchpad_lp_share_boundary_required') ? (refund ? 'refunded' : 'delivered') : 'accepted';
     } catch { e.outcome = 'unresolved'; e.issues.push('launchpad_current_evidence_incomplete'); }
   }
   if(binding.manifest.schema==='tonswap-release-v2')for(const executed of txs){

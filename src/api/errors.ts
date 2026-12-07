@@ -18,7 +18,8 @@ export type ErrorCode = 'upstream_timeout' | 'upstream_unavailable' | 'indexer_u
   | 'debug_disabled'
   | 'unauthorized'
   | 'not_found'
-  | 'bad_request';
+  | 'bad_request'
+  | 'evidence_too_large';
 
 const retryDefault = (status: number): number | null => status === 503 ? 2 : status === 429 || status === 504 ? 1 : null;
 export const sendError = (reply: FastifyReply, status: number, code: ErrorCode, message: string,

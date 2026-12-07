@@ -12,6 +12,7 @@ import { collectProductExecutionGraph } from './productExecutionEvidence';
 import type { PhysicalEvidenceStore } from './physicalEvidence';
 import { ProductEvidenceError, requireProduct, productUint, productAddress, productCell, productDispatch,
   collectProductPhysicalGraph, isProvenAbsentWallet, boundProductResponse, type ProductDispatch, type ProductPhysicalGraph } from './productEvidence';
+import { EVIDENCE_ANSWER_BYTES } from './evidenceSize';
 
 export type CurrentPoolEvidenceRequest = {
   network: ChainSource['network']; releaseId: string; manifestHash: string; kind: 'add'|'farm-create'|'farm-action'|'remove'|'owed';
@@ -162,13 +163,13 @@ export async function collectPoolExecutionEvidence(manifest: RuntimeReleaseManif
   return boundProductResponse<CurrentPoolExecutionEvidence>({ schema: 'tonswap-pool-execution-evidence-v1',
     releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
     asOf: { masterchainSeqno: head.seqno, unixTime: head.utime, blockRootHash: head.rootHashHex },
-    request: { kind: request.kind, owner: request.owner, bodyHash: request.bodyHash }, ...graph }, request.pool);
+    request: { kind: request.kind, owner: request.owner, bodyHash: request.bodyHash }, ...graph });
 }
 
 export async function collectPoolOperationEvidence(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore, parsed: ReturnType<typeof readPoolOperationRequest>, signal?: AbortSignal): Promise<CurrentPoolOperationEvidence> {
   const {request}=parsed,context=await readPoolEvidenceContext(manifest,source,parsed,signal),{head,pins,products,includeAccounts}=context;
-  const graph=await collectProductPhysicalGraph(source,store,head,{activity:{manifest,sources:[request.pool]},owner:request.owner,target:parsed.target,body:parsed.body,dispatch:request.dispatch,pins,products,includeAccounts},signal);
+  const graph=await collectProductPhysicalGraph(source,store,head,{answerBytes:EVIDENCE_ANSWER_BYTES,activity:{manifest,sources:[request.pool]},owner:request.owner,target:parsed.target,body:parsed.body,dispatch:request.dispatch,pins,products,includeAccounts},signal);
   verifyHistoricalPoolIdentity(graph, manifest, context);
   signal?.throwIfAborted();assertFreshHeadTime(head.utime);
-  return boundProductResponse<CurrentPoolOperationEvidence>({schema:'tonswap-pool-operation-evidence-v1',releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,asOf:{masterchainSeqno:head.seqno,unixTime:head.utime,blockRootHash:head.rootHashHex},request:{kind:request.kind,owner:request.owner,bodyHash:request.bodyHash},...graph},request.pool);
+  return boundProductResponse<CurrentPoolOperationEvidence>({schema:'tonswap-pool-operation-evidence-v1',releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,asOf:{masterchainSeqno:head.seqno,unixTime:head.utime,blockRootHash:head.rootHashHex},request:{kind:request.kind,owner:request.owner,bodyHash:request.bodyHash},...graph});
 }

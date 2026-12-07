@@ -13,7 +13,7 @@ import type { ChainSource } from '../data/dataSource';
 import { factoryOrderCreation, orderHash, type OrderCreation, type OrderRelease } from '../orders/discovery';
 import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { decodeOrderState } from '../orders/state';
-import { collectCurrentOrders, OrderFactoryReplay } from '../runtime/orderChain';
+import { collectCurrentOrders, OPEN_ORDER_CREATIONS, OrderFactoryReplay } from '../runtime/orderChain';
 import { ReplayPage, replayId, replayJson } from '../runtime/replayPage';
 import { MemoryReplayStore } from '../runtime/replayStore';
 import { createAccountReplayIndex, shareAccountReplays } from '../runtime/accountReplayIndex';
@@ -73,10 +73,24 @@ async function duplicateCreationPages() {
     assert.equal(remaining.position, position);
     assert.deepEqual(await match(remaining, a), ['2501', '4999']);
     assert.deepEqual(sizes, [1, 1, 1, 1]);
-    const references = await OrderFactoryReplay.creationReferences(page, remaining);
-    assert.equal(references.length, 5000, 'publish prior and pending factory attempts through the selected head');
-    assert.deepEqual(references[0], { factoryLt: '1', factoryHash: a });
-    assert.deepEqual(references.at(-1), { factoryLt: '5000', factoryHash: a });
+    // 5000 creations of one order (only its owner can make them, at fee cost each): the item lists the earliest
+    // OPEN_ORDER_CREATIONS, says the list is cut, and the cycle reads one page of OPEN_ORDER_CREATIONS + 1 rows.
+    sizes.length = 0;
+    const references = await OrderFactoryReplay.creationReferences(page, remaining, { factoryLt: '1', factoryHash: a });
+    assert.equal(references.creations.length, OPEN_ORDER_CREATIONS, 'the published list is bounded');
+    assert.equal(references.creationsComplete, false);
+    assert.deepEqual(references.creations[0], { factoryLt: '1', factoryHash: a }, 'the original creation comes first');
+    assert.deepEqual(references.creations.at(-1), { factoryLt: String(OPEN_ORDER_CREATIONS), factoryHash: a });
+    assert.deepEqual(sizes, [OPEN_ORDER_CREATIONS + 1], 'one bounded read');
+    // The creation the child's state is explained by (here the unretired 4999 with terms a) is always listed.
+    sizes.length = 0;
+    const live = await OrderFactoryReplay.creationReferences(page, remaining, { factoryLt: '4999', factoryHash: a });
+    assert.equal(live.creations.length, OPEN_ORDER_CREATIONS); assert.equal(live.creationsComplete, false);
+    assert.deepEqual(live.creations.slice(0, -1), references.creations.slice(0, -1), 'with the earliest before it');
+    assert.deepEqual(live.creations.at(-1), { factoryLt: '4999', factoryHash: a });
+    assert.deepEqual(sizes, [OPEN_ORDER_CREATIONS + 1]);
+    await assert.rejects(OrderFactoryReplay.creationReferences(page, { ...remaining, last: replayId(3) }, { factoryLt: '4999', factoryHash: a }),
+      /identity mismatch/, 'a complete list without the explaining creation is refused');
     assert.deepEqual((await OrderFactoryReplay.creations(page, pending, replayId(4997), 32)).map(c => c.factoryLt), ['4998', '4999', '5000']);
     await OrderFactoryReplay.forget(page, remaining, replayId(5000)); await page.flush();
     assert.equal(page.get('pending/' + position), null);
@@ -131,8 +145,9 @@ async function main() {
           const creation = factoryOrderCreation(release, row, 0);
           return creation?.address === item.address ? [{ factoryLt: creation.factoryLt, factoryHash: creation.factoryHash }] : [];
         });
-        assert.deepEqual(item.creations, original,
-          'the public history retains every original creation through the publication head');
+        assert.deepEqual(item.creations, original.slice(0, OPEN_ORDER_CREATIONS),
+          'the public history lists the earliest original creations through the publication head');
+        assert.equal(item.creationsComplete, original.length <= OPEN_ORDER_CREATIONS);
       }
       // The kept replay walks back only to its last factory row: the new factory rows are the only archive reads,
       // besides the lookup of where a pending creation's initialization went (the factory row and the child's row).

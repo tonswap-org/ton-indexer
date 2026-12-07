@@ -193,9 +193,10 @@ export const currentReleaseSchemas = {
       factoryAddress: address, fromLt: { anyOf: [uint, { type: 'null' }] }, toLt: uint, complete: { type: 'boolean' },
       gaps: { type: 'array', items: { type: 'object', required: ['code', 'account'], properties: { code: { type: 'string' }, account: address, lt: uint } } } } },
     owner: address,
-    orders: { type: 'array', maxItems: 100, items: { type: 'object', required: ['owner', 'nonce', 'address', 'creationLt', 'creationTxHash', 'stage', 'creations'],
+    orders: { type: 'array', maxItems: 100, items: { type: 'object', required: ['owner', 'nonce', 'address', 'creationLt', 'creationTxHash', 'stage', 'creations', 'creationsComplete'],
       properties: { owner: address, nonce: uint, address, creationLt: uint, creationTxHash: hash, stage: { enum: ['ACTIVE', 'EXECUTING'] },
-        creations: { type: 'array', minItems: 1, items: object({ factoryLt: uint, factoryHash: hash }) } } } },
+        creations: { type: 'array', minItems: 1, maxItems: 16, description: 'The earliest factory creations of the order, the original first, and always the creation the order\'s state is explained by.', items: object({ factoryLt: uint, factoryHash: hash }) },
+        creationsComplete: { type: 'boolean', description: 'False when the order has more creations than are listed.' } } } },
     nextCursor: { type: ['string', 'null'], maxLength: 1024 } }),
 };
 const error = (description: string) => ({ description, content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } });
@@ -212,12 +213,12 @@ export const currentReleasePaths = {
   '/api/indexer/v1/pools/execution-evidence': { post: {
     summary:'Verify a credited deposit or delivered liquidity withdrawal',description:'The exact signed dispatch and contiguous authenticated history bind the original mint or removal and all required wallet credits. Incomplete evidence cannot establish refund, absence or payment.',
     requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentPoolEvidenceRequest'}}}},
-    responses:{200:response('PoolExecutionEvidenceResponse','Original positive proof or explicit gaps'),400:error('Invalid add or remove request'),409:error('Release mismatch'),413:error('Request exceeds 192 KiB'),503:error('Current evidence unavailable')},
+    responses:{200:response('PoolExecutionEvidenceResponse','Original positive proof or explicit gaps'),400:error('Invalid add or remove request'),409:error('Release mismatch'),413:error('Request exceeds 192 KiB'),422:error('evidence_too_large: the original evidence exceeds one 8 MiB answer; final for this operation'),503:error('Current evidence unavailable')},
   } },
   '/api/indexer/v1/pools/operation-evidence': { post: {
     summary:'Read current Pool operation original physical evidence',description:'Exact current native one-bin add, farm create/action, bounded remove or owed claim and owner TON wallet dispatch. Canonical release pool and both token identities bind full original product/source histories and causal physical transfers. Maximum256 original transactions/8MiB, explicit gaps, shared live gate and no cache. Browser independently proves acceptance and physical delivery.',
     requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentPoolEvidenceRequest'}}}},
-    responses:{200:response('PoolOperationEvidenceResponse','Current original evidence and explicit coverage'),400:error('Invalid exact native Pool request'),409:error('Release mismatch'),413:error('Request exceeds192KiB'),503:error('Original current evidence unavailable')},
+    responses:{200:response('PoolOperationEvidenceResponse','Current original evidence and explicit coverage'),400:error('Invalid exact native Pool request'),409:error('Release mismatch'),413:error('Request exceeds192KiB'),422:error('evidence_too_large: the original evidence exceeds one 8 MiB answer; final for this operation'),503:error('Original current evidence unavailable')},
   } },
 
   '/api/indexer/v1/launchpad/sales': { get: {
@@ -237,13 +238,13 @@ export const currentReleasePaths = {
     summary:'Read original settled Perps execution evidence',
     description:'Returns original transaction and account state cells only for a positively verified open or close. The collector authenticates the signed dispatch and successful causal deliveries at a fresh head. The client independently verifies engine, RiskVault, collateral and payouts. Other outcomes use the operation evidence endpoint.',
     requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentPerpsEvidenceRequest'}}}},
-    responses:{200:response('PerpsExecutionEvidenceResponse','Original evidence and explicit coverage'),400:error('Invalid exact request'),409:error('Release mismatch'),413:error('Request exceeds192KiB'),503:error('Original evidence unavailable')},
+    responses:{200:response('PerpsExecutionEvidenceResponse','Original evidence and explicit coverage'),400:error('Invalid exact request'),409:error('Release mismatch'),413:error('Request exceeds192KiB'),422:error('evidence_too_large: the original evidence exceeds one 8 MiB answer; final for this operation'),503:error('Original evidence unavailable')},
   } },
   '/api/indexer/v1/perps/operation-evidence': { post: {
     summary:'Read original current Perps operation evidence',
     description:'Read-only. Exact current six-kind request and owner TON dispatch, pinned engine/RiskVault/market identities and canonical T3 wallets bind complete product histories plus physical message graph. Current recipient intervals retain later retry credits without inventing execution. Business effects and actual payment are independently verified by the browser. Shared live gate, exact release header, no cache,192KiB request/8MiB response and explicit incomplete gaps.',
     requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentPerpsEvidenceRequest'}}}},
-    responses:{200:response('PerpsOperationEvidenceResponse','Original evidence and explicit coverage'),400:error('Invalid exact request'),409:error('Release mismatch'),413:error('Request exceeds192KiB'),503:error('Original evidence unavailable')},
+    responses:{200:response('PerpsOperationEvidenceResponse','Original evidence and explicit coverage'),400:error('Invalid exact request'),409:error('Release mismatch'),413:error('Request exceeds192KiB'),422:error('evidence_too_large: the original evidence exceeds one 8 MiB answer; final for this operation'),503:error('Original evidence unavailable')},
   } },
   '/api/indexer/v1/perps/wallet-claim-evidence': { post: {
     summary:'Read original current Perps wallet claim evidence',
@@ -255,13 +256,13 @@ export const currentReleasePaths = {
     summary:'Read original current wallet transfer evidence',
     description:'Read-only. Exact original owner TON dispatch and manifest token pins bind canonical source/recipient wallet identities, uninterrupted current-to-dispatch original histories and full outgoing-to-incoming messages. Browser separately authenticates actual sender debit and recipient credit. Shared live gate, exact release header, no cache,192KiB request/8MiB response and explicit incomplete gaps.',
     requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentWalletTransferEvidenceRequest'}}}},
-    responses:{200:response('WalletTransferEvidenceResponse','Original evidence and explicit coverage'),400:error('Invalid exact request'),409:error('Release mismatch'),413:error('Request exceeds192KiB'),503:error('Original evidence unavailable')},
+    responses:{200:response('WalletTransferEvidenceResponse','Original evidence and explicit coverage'),400:error('Invalid exact request'),409:error('Release mismatch'),413:error('Request exceeds192KiB'),422:error('evidence_too_large: the original evidence exceeds one 8 MiB answer; final for this operation'),503:error('Original evidence unavailable')},
   } },
   '/api/indexer/v1/launchpad/token-evidence': { post: {
     summary:'Read original canonical creator-token deployment and mint evidence',
     description:'Read-only. Exact owner TON dispatch, StateInit and native V21 mint body bind the approved minter/wallet pair, canonical root and same-head owner wallet. Complete original root/wallet histories and full causal message links retain physical recipient credit or bounced mint supply reversal. Maximum16 accounts,256 original transactions/8MiB; explicit incomplete gaps, shared live gate, release header and no cache. Browser independently verifies first deployment and actual mint credit.',
     requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentLaunchpadTokenRequest'}}}},
-    responses:{200:response('LaunchpadTokenEvidenceResponse','Original creation and mint boundaries'),400:error('Invalid exact creator request'),409:error('Release or code pair mismatch'),413:error('Request exceeds192KiB'),503:error('Original current evidence unavailable')},
+    responses:{200:response('LaunchpadTokenEvidenceResponse','Original creation and mint boundaries'),400:error('Invalid exact creator request'),409:error('Release or code pair mismatch'),413:error('Request exceeds192KiB'),422:error('evidence_too_large: the original evidence exceeds one 8 MiB answer; final for this operation'),503:error('Original current evidence unavailable')},
   } },
   '/api/indexer/v1/launchpad/wallet-claim-evidence': { post: {
     summary:'Read current causal Launchpad T3 wallet claims',
@@ -279,7 +280,7 @@ export const currentReleasePaths = {
     summary:'Read original owed-token claim and physical delivery evidence',
     description:'Read-only. Exact CLMJ or CLMA request, original owner external dispatch, native holder code and canonical token wallets bind a bounded physical graph. Book consumption alone is never payment. Browser independently verifies the native book transition, full linked transfer and recipient balance credit. Shared live gate, no-store, release header,192KiB request/8MiB response and explicit incomplete coverage.',
     requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentOwedOperationRequest'}}}},
-    responses:{200:response('OwedOperationEvidenceResponse','Original claim graph and explicit coverage'),400:error('Invalid exact claim request'),409:error('Release mismatch'),413:error('Request exceeds192KiB'),503:error('Original claim evidence unavailable')},
+    responses:{200:response('OwedOperationEvidenceResponse','Original claim graph and explicit coverage'),400:error('Invalid exact claim request'),409:error('Release mismatch'),413:error('Request exceeds192KiB'),422:error('evidence_too_large: the original evidence exceeds one 8 MiB answer; final for this operation'),503:error('Original claim evidence unavailable')},
   } },
   '/api/indexer/v1/owed/wallet-claim-evidence': { post: {
     summary:'Read current fixed-recipient T3 recovery witnesses for an original owed claim',
@@ -309,19 +310,19 @@ export const currentReleasePaths = {
     summary:'Read original current Launchpad operation and physical token legs',
     description:'Read-only. Exact current SFNW, TEP74 contribution/supply, native sale/LP/vesting control or CLMJ body and original owner TON-wallet dispatch bind the operation. Canonical sale/LP/vesting identities derive from the release-pinned factory code dictionary and original StateInit. Current peers, project master family and canonical token wallets share one authenticated head. Reviewed assets never authorize a new decoder or override installed code pins; browser independently derives every physical leg from original state/messages. Complete product/source histories and original causal graph include independent creator, fee, LP and vesting flows. Maximum16 accounts,256 history/returned transactions,64 new archive boundaries,1024 edges and8MiB, explicit incomplete coverage, shared live gate and no completed cache.',
     requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentLaunchpadEvidenceRequest'}}}},
-    responses:{200:response('LaunchpadOperationEvidenceResponse','Original current product boundaries and explicit coverage'),400:error('Invalid exact native Launchpad request'),409:error('Release mismatch'),413:error('Request exceeds192KiB'),503:error('Original current evidence unavailable')},
+    responses:{200:response('LaunchpadOperationEvidenceResponse','Original current product boundaries and explicit coverage'),400:error('Invalid exact native Launchpad request'),409:error('Release mismatch'),413:error('Request exceeds192KiB'),422:error('evidence_too_large: the original evidence exceeds one 8 MiB answer; final for this operation'),503:error('Original current evidence unavailable')},
   } },
   '/api/indexer/v1/options/operation-evidence': { post: {
     summary: 'Read original current Options execution and payment evidence',
     description: 'Read-only. Exact current buy/fund TEP74, OSWW, FEXC/OFEX or slot0 CLMJ request. dispatch identifies the original owner TON wallet transaction and its exact emitted value, not the target first hop. Payout queryId remains the original purchase escrow query; an OFEX exercise query is independently encoded in its body. Owed has seriesId 0 and null series/sourceWallet/notionalRaw/tokenId. Current factory/series and wallet identities, complete bounded original histories and full outgoing-to-incoming message links supply raw physical facts; event/status or dispatch acceptance never proves a cash payment. Browser independently verifies original purchase identity, state transitions and final debit/credit. Maximum 16 accounts, aggregate 256 history/returned transactions, 64 new archive boundaries, 1024 message edges and 8 MiB. Missing evidence or any limit yields explicit incomplete coverage. Shared live request gate and no completed cache.',
     requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentOptionsEvidenceRequest'}}}},
-    responses:{200:response('OptionsOperationEvidenceResponse','Original boundaries and explicit coverage'),400:error('Invalid original operation'),409:error('Release mismatch'),413:error('Request exceeds 192 KiB'),503:error('Original evidence unavailable')},
+    responses:{200:response('OptionsOperationEvidenceResponse','Original boundaries and explicit coverage'),400:error('Invalid original operation'),409:error('Release mismatch'),413:error('Request exceeds 192 KiB'),422:error('evidence_too_large: the original evidence exceeds one 8 MiB answer; final for this operation'),503:error('Original evidence unavailable')},
   } },
   '/api/indexer/v1/faucet/operation-evidence': { post: {
     summary:'Read original faucet claim and token delivery evidence',
     description:'Read-only. Exact FCLM request and original owner TON wallet dispatch bind the operation. Browser derives allocated wire and grant from original pinned faucet boundaries, then independently verifies source wallet debit and recipient wallet credit. Current claimer state or balance delta alone does not certify delivery. Complete bounded original faucet/token-wallet histories and linked outgoing/incoming messages share the Options graph limits, current release/head fence, live request cap and no completed cache.',
     requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentFaucetEvidenceRequest'}}}},
-    responses:{200:response('FaucetOperationEvidenceResponse','Original boundaries and explicit coverage'),400:error('Invalid original claim'),409:error('Release mismatch'),413:error('Request exceeds 192 KiB'),503:error('Original evidence unavailable')},
+    responses:{200:response('FaucetOperationEvidenceResponse','Original boundaries and explicit coverage'),400:error('Invalid original claim'),409:error('Release mismatch'),413:error('Request exceeds 192 KiB'),422:error('evidence_too_large: the original evidence exceeds one 8 MiB answer; final for this operation'),503:error('Original evidence unavailable')},
   } },
   '/api/indexer/v1/options/wallet-claim-evidence': { post: {
     summary:'Read current failed vault transfer witnesses for an exact Options operation',
@@ -366,14 +367,14 @@ export const currentReleasePaths = {
     requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CurrentSpotRequest' } } } },
     responses: { 200: response('SpotOperationEvidenceResponse', 'Current original evidence and explicit coverage'),
       400: error('Invalid original request or reviewed terms'), 409: error('Request or header belongs to another release'),
-      413: error('Request exceeds 192 KiB') },
+      413: error('Request exceeds 192 KiB'), 422: error('evidence_too_large: the original evidence exceeds one 8 MiB answer; final for this operation') },
   } },
   '/api/indexer/v1/t3/operation-evidence': { post: {
     summary: 'Read original evidence for current T3 mint, paired mint, reserve swap or redemption',
     description: 'Read-only. Exact request fields and original body hash bind the release and operation. All current accounts share one authenticated head. Paired mint retains both deposits, opposite core slots and matching minimum/recipient intents. Every request binds the exact source-wallet LT/hash that executed it (each side of a pair separately); the source wallet is never walked for it. A null dispatch never proves non-delivery: a mint or redemption without one reports original_request_unobserved. Receipt witnesses establish membership only; clients must independently verify linked physical legs. Incomplete history and bounded-work limits return coverage.complete=false. At most 32 candidates, 256 related transactions and 8 MiB are returned; a truncated response is never complete. Missing current service or chain evidence returns 503.',
     requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CurrentT3Request' } } } },
     responses: { 200: response('T3OperationEvidenceResponse', 'Current original evidence and explicit coverage'), 400: error('Invalid original operation request'),
-      409: error('Request or header belongs to another release'), 413: error('Request exceeds 192 KiB') },
+      409: error('Request or header belongs to another release'), 413: error('Request exceeds 192 KiB'), 422: error('evidence_too_large: the original evidence exceeds one 8 MiB answer; final for this operation') },
   } },
   '/api/indexer/v1/orders/open': { get: {
     summary: 'Current orders from an immutable release and chain snapshot',

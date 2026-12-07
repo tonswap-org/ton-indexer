@@ -166,7 +166,7 @@ async function groups() {
     const baseline = (value: any) => {
       const { snapshotId, ...snapshot } = value;
       assert.equal(typeof snapshotId, 'string');
-      return { ...snapshot, orders: snapshot.orders.map(({ creations, ...item }: any) => item) };
+      return { ...snapshot, orders: snapshot.orders.map(({ creations, creationsComplete, ...item }: any) => item) };
     };
     const factoryHistory = replayNamespace();
     for (const [i, { row }] of rows.entries()) {
