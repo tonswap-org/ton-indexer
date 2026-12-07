@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { PROXY_ERROR_BODY } from '../api/errors';
+import { renderProxyTemplate } from '../config/proxyTemplate';
 
 const root=resolve(__dirname,'../..');
 const listen=(server:Server,port=0)=>new Promise<number>((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',()=>{server.removeListener('error',reject);resolve((server.address() as {port:number}).port);});});
@@ -39,8 +40,8 @@ async function runMount(mount:string,template:string,body:Buffer){
   try{
     const backendPort=await listen(backend);backendLive=true;await close(backend);backendLive=false;
     const port=await freePort();await mkdir(join(prefix,'logs'));await writeFile(join(prefix,'proxy-error.json'),body);
-    const values:Record<string,string>={PUBLIC_MOUNT:mount,LISTEN:`127.0.0.1:${port}`,BACKEND:`127.0.0.1:${backendPort}`,ERROR_ROOT:prefix};
-    const rendered=template.replace(/\{\{([A-Z_]+)\}\}/g,(_,key)=>{assert(values[key],`unknown template variable ${key}`);return values[key];});
+    // The testnet browser origin is this test's deployment configuration; the template itself names none.
+    const rendered=renderProxyTemplate(template,{PUBLIC_MOUNT:mount,LISTEN:`127.0.0.1:${port}`,BACKEND:`127.0.0.1:${backendPort}`,ERROR_ROOT:prefix,ALLOW_ORIGIN:'https://test.tonswap.org'},'testnet');
     const file=join(prefix,'nginx.conf');
     const tempPaths = ['client_body', 'proxy', 'fastcgi', 'uwsgi', 'scgi']
       .map(name => `${name}_temp_path ${name}_temp;`).join('\n');
@@ -90,7 +91,7 @@ async function runMount(mount:string,template:string,body:Buffer){
   }finally{if(child)await stop(child);if(backendLive)await close(backend);await rm(prefix,{recursive:true,force:true});}
 }
 async function main(){
-  const available=spawnSync('nginx',['-v'],{encoding:'utf8'});if(available.error&&(available.error as NodeJS.ErrnoException).code==='ENOENT'){console.log('SKIP proxy-config-test: nginx is not on PATH.');return;}
+  const available=spawnSync('nginx',['-v'],{encoding:'utf8'});if(available.error&&(available.error as NodeJS.ErrnoException).code==='ENOENT'){console.log('SKIP proxy-config-test: nginx is not on PATH, so the rendered proxy was not run (the template rendering rules are covered by mainnet-production-config-test).');return;}
   assert.equal(available.status,0,available.stderr);
   const template=await readFile(join(root,'config/nginx-indexer.conf'),'utf8'),body=await readFile(join(root,'config/proxy-error.json'));
   assert.deepEqual(body,Buffer.from(JSON.stringify(PROXY_ERROR_BODY)));

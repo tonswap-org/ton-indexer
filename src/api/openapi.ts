@@ -4,6 +4,8 @@ import { currentNativeRuntime, resolveServiceMetadata, type ServiceMetadataConfi
 import { publicIndexerPath } from './publicMount';
 import { currentReleasePaths, currentReleaseSchemas } from './currentReleaseOpenapi';
 
+const TESTNET_FAUCET_PATHS = ['/api/indexer/v1/faucet/operation-evidence', '/api/indexer/v1/faucet/recovery-evidence', '/api/indexer/v1/t3/faucet-proof-session'];
+
 export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryMetadata) => {
   const { serviceId } = resolveServiceMetadata(config, metadata);
   const spec = {
@@ -786,7 +788,9 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
     }
   }
   const indexer = currentNativeRuntime(config.network, metadata)?.services.indexer;
-  spec.paths = Object.fromEntries(Object.entries(spec.paths).map(([route, operation]) =>
+  // The testnet faucet routes are not registered on mainnet, so they are not documented there either.
+  const faucet = new Set(config.network === 'mainnet' ? TESTNET_FAUCET_PATHS : []);
+  spec.paths = Object.fromEntries(Object.entries(spec.paths).filter(([route]) => !faucet.has(route)).map(([route, operation]) =>
     [publicIndexerPath(indexer, route), operation])) as typeof spec.paths;
   return spec;
 };
