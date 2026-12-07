@@ -279,7 +279,7 @@ export function createPhysicalEvidenceReader(source: ChainSource, store: Physica
     const wanted = canonicalPhysicalMessage(message).hash().toString('hex'), created = createdLt(message);
     if (store.evidenceAfter) {
       // A retained boundary is itself archived from proven blocks; one that consumed exactly this message is its consumer.
-      for (const row of await store.evidenceAfter(account, created.toString(), 4, 'message-probe')) {
+      for (const row of await store.evidenceAfter(account, created.toString(), 4)) {
         const checked = verifiedOrderTransaction(row.evidence);
         if (!checked.incoming || canonicalPhysicalMessage(checked.incoming).hash().toString('hex') !== wanted) continue;
         try { verify(row, account, row.lt, row.hash, head.seqno); } catch { throw new PhysicalLookupGap('archive_evidence_unavailable', account, row.lt); }
@@ -301,7 +301,7 @@ export function createPhysicalEvidenceReader(source: ChainSource, store: Physica
     const wanted = canonicalPhysicalMessage(incoming).hash().toString('hex'), created = createdLt(incoming);
     const emits = (outgoing: Iterable<Cell>) => [...outgoing].some(cell => canonicalPhysicalMessage(cell).hash().toString('hex') === wanted);
     if (store.evidenceChain && created > 1n) {
-      for (const row of await store.evidenceChain(account, (created - 1n).toString(), 1, 'message-probe')) {
+      for (const row of await store.evidenceChain(account, (created - 1n).toString(), 1)) {
         if (!emits(verifiedOrderTransaction(row.evidence).outgoing.values())) continue;
         try { verify(row, account, row.lt, row.hash, head.seqno); } catch { throw new PhysicalLookupGap('archive_evidence_unavailable', account, row.lt); }
         if (row.seqno > receiver.seqno) throw new PhysicalLookupGap('anchor_mismatch', account, row.lt);
