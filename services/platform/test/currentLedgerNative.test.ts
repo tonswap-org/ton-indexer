@@ -37,9 +37,9 @@ function optionsCapture(name: string) {
   const root = resolve(__dirname, '../../../src/scripts/fixtures/current-options-native');
   const build = resolve(root, '../current-capture-build');
   const indexBytes = readFileSync(resolve(root, 'index.json')), index = JSON.parse(indexBytes.toString());
-  assert.equal(sha(indexBytes), '04d6fb937ee9ecec37b61940a0d52afcde197185c4e7b045436aee96d6ca560c');
+  assert.equal(sha(indexBytes), '075cbd779947abb1ba05e8725ce42d04eefbd2f4ef4927ca181897329b46b234');
   const snapshot = readCurrentCaptureManifest({ nativeRoot: resolve(build, 'source'), artifactRoot: resolve(build, 'artifacts'),
-    manifestPath: resolve(build, 'manifest.json'), expectedManifestSha256: '6bb464a564e249395aa511787607592de529f260bd6e36c18a774eed2d273d7a' });
+    manifestPath: resolve(build, 'manifest.json'), expectedManifestSha256: '533799a0d5f09dfd757faabd056ad8ce044d5440cca0cbb8693acf5b7f794c0a' });
   assertCurrentCaptureTargets(snapshot, Object.keys(snapshot.manifest.targets));
   assert.equal(index.manifestSha256, snapshot.sha256);
   const receiptBytes = readFileSync(resolve(root, 'producer-receipt.json')), receipt = JSON.parse(receiptBytes.toString());
@@ -48,7 +48,7 @@ function optionsCapture(name: string) {
   assert.equal(sha(log), index.logSha256);
   assert.equal(sha(readFileSync(resolve(root, 'source-inventory.json'))), index.sourceInventorySha256);
   assert.equal(receipt.exitCode, 0); assert.equal(receipt.completed, true); assert.equal(receipt.sourcePrePostEqual, true);
-  assert.equal(receipt.manifestSha256, snapshot.sha256); assert.match(log.toString(), /^\s+Tests\s+10 passed \(10\)$/m);
+  assert.equal(receipt.manifestSha256, snapshot.sha256); assert.match(log.toString(), /^\s+Tests\s+14 passed \(14\)$/m);
   const entry = index.files.find((f: any) => f.originalFile === name); assert(entry);
   const compressed = readFileSync(resolve(root, entry.file)); assert.equal(sha(compressed), entry.sha256);
   const bytes = brotliDecompressSync(compressed);

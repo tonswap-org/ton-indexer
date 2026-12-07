@@ -13,10 +13,10 @@ export function currentRouteRefundFixture(root = join(__dirname, '../fixtures/cu
   const closure = join(root, 'source-closure');
   const snapshot = readCurrentCaptureManifest({ nativeRoot: join(closure, 'source'), artifactRoot: join(closure, 'artifacts'),
     manifestPath: join(closure, 'manifest.json'), expectedManifestSha256: manifestSha256 });
-  const { binding } = assertCurrentCaptureProducer(snapshot, { producer: 'routeRefund', suite: 'tests/dex/RouteRefundCapture.spec.ts', tests: 6,
+  const { binding } = assertCurrentCaptureProducer(snapshot, { producer: 'routeRefund', suite: 'tests/dex/RouteRefundCapture.spec.ts', tests: 8,
     directory: join(root, 'producer'), log: readFileSync(join(root, 'producer.log')),
-    receiptSha256: '4ce356023d4a19470ec5feb1085ce49a1123ce625ddb15614ddb42136603cb37',
-    bindingSha256: '388282d20c8cd3807098840de9bce060709578c7d8f04cace0196eda730e853c' });
+    receiptSha256: '4259284353c95857656064f2f20aacea2eb4272e7f26a04dc7b75a7f2314913f',
+    bindingSha256: 'e24c0100f0a42e75466761a770ae9ebd52c1ebdadcd66a4067b1946f6c6ec596' });
   const opcodes = JSON.parse(readFileSync(join(closure, 'source/config/opcodes.json'), 'utf8'));
   const cases = Object.keys(binding.captures).map(name => {
     const captured = JSON.parse(readFileSync(join(root, 'producer', name), 'utf8'));
