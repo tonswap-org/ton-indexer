@@ -2,6 +2,7 @@ import { readDatabaseUrl } from './database';
 import { readSecretText } from './secrets';
 import { mainnetOriginProblem } from './mainnetValues';
 import { dirname, resolve } from 'node:path';
+import { isIP } from 'node:net';
 
 export type Network = 'mainnet' | 'testnet' | 'localnet';
 export type IndexerMode = 'dev' | 'production';
@@ -164,11 +165,15 @@ const rateLimitBucketsFromEnv = (defaultBuckets: RateLimitBuckets): RateLimitBuc
   return merged;
 };
 
+const listensOnLoopback = (host: string) => {
+  const address = host.replace(/^\[|\]$/g, '').toLowerCase();
+  return address === 'localhost' || address === '::1' || (isIP(address) === 4 && address.startsWith('127.'));
+};
 /**
  * TON mainnet (global id -239) starts only with explicit production values: no development default, no testnet
- * pool, no wildcard or single fallback origin, no in-memory ledger. Each refusal names the setting to supply.
+ * pool, no wildcard or single fallback origin, no in-memory ledger, no shared rate-limit bucket. Each refusal names the setting to supply.
  */
-const assertMainnetConfig = (loaded: { corsEnabled: boolean; corsAllowOrigins: string[]; databaseUrl?: string }) => {
+const assertMainnetConfig = (loaded: { corsEnabled: boolean; corsAllowOrigins: string[]; databaseUrl?: string; host: string; edgeKey?: string }) => {
   if (process.env.INDEXER_MODE?.trim().toLowerCase() !== 'production')
     throw new Error('INDEXER_MODE must be set to production when TON_NETWORK=mainnet.');
   const pool = stringFromEnv('LITESERVER_POOL_MAINNET')?.trim();
@@ -185,6 +190,10 @@ const assertMainnetConfig = (loaded: { corsEnabled: boolean; corsAllowOrigins: s
   }
   if (!loaded.databaseUrl)
     throw new Error('INDEXER_DATABASE_URL (or INDEXER_DATABASE_URL_FILE) must name the mainnet ledger database when TON_NETWORK=mainnet.');
+  // Behind the proxy every visitor arrives from loopback: only the edge key selects a per-visitor rate-limit bucket and
+  // stream allowance, so without it the whole public shares one.
+  if (loaded.edgeKey === undefined && listensOnLoopback(loaded.host))
+    throw new Error('INDEXER_EDGE_KEY (or INDEXER_EDGE_KEY_FILE) must be set when TON_NETWORK=mainnet and the indexer listens on loopback behind the proxy; without it every visitor shares one rate-limit bucket.');
 };
 
 export const loadConfig = (): Config => {
@@ -221,11 +230,12 @@ export const loadConfig = (): Config => {
   const corsEnabled = booleanFromEnv('CORS_ENABLED', true);
   const corsAllowOrigins = listFromEnv(['CORS_ALLOW_ORIGINS']);
   const databaseUrl = readDatabaseUrl();
-  if (network === 'mainnet') assertMainnetConfig({ corsEnabled, corsAllowOrigins, databaseUrl });
+  const host = stringFromEnv('HOST', '127.0.0.1')!;
+  if (network === 'mainnet') assertMainnetConfig({ corsEnabled, corsAllowOrigins, databaseUrl, host, edgeKey });
 
   return {
     port,
-    host: stringFromEnv('HOST', '127.0.0.1')!,
+    host,
     mode,
     network,
     corsEnabled,

@@ -20,9 +20,11 @@ const mainnetEnv: Record<string, string> = {
   LITESERVER_POOL_MAINNET: `192.0.2.10:30310:${key}`,
   CORS_ALLOW_ORIGINS: 'https://app.mainnet.invalid',
   INDEXER_DATABASE_URL: 'postgresql://indexer@db.mainnet.invalid/tonswap',
+  INDEXER_EDGE_KEY: 'synthetic-edge-key-for-the-config-test-only-000',
 };
 const touched = ['TON_NETWORK', 'INDEXER_MODE', 'LITESERVER_POOL_MAINNET', 'LITESERVER_POOL_TESTNET', 'LITESERVER_POOL_LOCALNET',
-  'CORS_ENABLED', 'CORS_ALLOW_ORIGIN', 'CORS_ALLOW_ORIGINS', 'INDEXER_DATABASE_URL', 'INDEXER_DATABASE_URL_FILE', 'RATE_LIMIT_ENABLED', 'PORT'];
+  'CORS_ENABLED', 'CORS_ALLOW_ORIGIN', 'CORS_ALLOW_ORIGINS', 'INDEXER_DATABASE_URL', 'INDEXER_DATABASE_URL_FILE', 'RATE_LIMIT_ENABLED', 'PORT',
+  'HOST', 'INDEXER_EDGE_KEY', 'INDEXER_EDGE_KEY_FILE'];
 const saved = Object.fromEntries(touched.map(name => [name, process.env[name]]));
 const withEnv = <T>(env: Record<string, string | undefined>, run: () => T): T => {
   for (const name of touched) delete process.env[name];
@@ -104,6 +106,14 @@ function configRefusals() {
 
   const database = /^Error: INDEXER_DATABASE_URL \(or INDEXER_DATABASE_URL_FILE\) must name the mainnet ledger database when TON_NETWORK=mainnet\.$/;
   refuses({ ...mainnetEnv, INDEXER_DATABASE_URL: undefined }, database, 'database unset');
+
+  // Behind the proxy (the indexer on loopback) only the edge key gives each visitor a bucket of its own.
+  const edge = /^Error: INDEXER_EDGE_KEY \(or INDEXER_EDGE_KEY_FILE\) must be set when TON_NETWORK=mainnet and the indexer listens on loopback behind the proxy; without it every visitor shares one rate-limit bucket\.$/;
+  for (const host of [undefined, '127.0.0.1', '127.0.0.2', 'localhost', '::1', '[::1]'])
+    refuses({ ...mainnetEnv, INDEXER_EDGE_KEY: undefined, HOST: host }, edge, `edge key unset on ${host ?? 'the default host'}`);
+  assert.equal(withEnv({ ...mainnetEnv, INDEXER_EDGE_KEY: undefined, HOST: '0.0.0.0' }, loadConfig).edgeKey, undefined,
+    'an indexer that faces visitors directly keys them by their own socket address');
+  assert.equal(withEnv(mainnetEnv, loadConfig).edgeKey, mainnetEnv.INDEXER_EDGE_KEY);
 
   // Testnet keeps its development defaults exactly.
   const testnet = withEnv({}, loadConfig);
