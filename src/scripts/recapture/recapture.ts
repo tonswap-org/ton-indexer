@@ -419,6 +419,13 @@ async function main() {
         for (const [stage, op] of T3_RECOVERY_STAGES) if (op !== null)
           await collector(`T3 wallet-claim collector ${stage}`, c(stage), tsx('current-t3-operation-evidence-test.ts', capture, c(stage), t3RecoveryStageLt(capture, c('cancelled'), op)));
       } },
+      // The T3 collector over the t3Recovery capture's second case (x6 fees); with the complete case-01 export above it gives
+      // the web's fresh-t3/operation-evidence.json.gz.
+      't3-operations-case-02': { after: ['contracts-governance-t3'], work: async () => {
+        mkdirSync(join(root, 'collectors', 't3'), { recursive: true });
+        const output = join(root, 'collectors', 't3', 'case-02.json');
+        await collector('T3 collector case-02', output, tsx('current-t3-operation-evidence-test.ts', join(root, 'contracts', 't3Recovery'), output, '--case=case-02.json'));
+      } },
       // Settlement and wallet-claim evidence the indexer collects over each TWAP family (the web's collector fixtures).
       'twap-collectors': { after: ['order-physical'], work: async () => {
         const captures = join(runs('order-physical'), 'captures'), c = (name: string) => join(root, 'collectors', 'twap', `${name}.json`), build = { TONSWAP_CONTRACT_BUILD_DIR: join(contracts, 'build') };

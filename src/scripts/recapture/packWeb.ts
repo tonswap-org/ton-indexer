@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { Cell, loadTransaction } from '@ton/core';
 import { sha256 } from './pool';
-import { packWebGovernance, packWebOptions, packWebRelease, packWebRoute, packWebWalletTransfer } from './packWebNative';
+import { packWebGovernance, packWebOptions, packWebRelease, packWebRoute, packWebT3Operations, packWebWalletTransfer } from './packWebNative';
 
 /**
  * The web's own copies of native corpora (tonswap_web tests/fixtures). The web loaders (tests/helpers) define the
@@ -224,6 +224,8 @@ export function packWeb(o: WebPack) {
   repinWeb(o.web, 'tests/t3RedemptionSettlement.test.ts', /toMatchObject\(\{id:'\d+',originLt:'\d+',attempt:'\d+',queryId:'\d+'\}\)/,
     `toMatchObject({id:'${record.id}',originLt:'${record.originLt}',attempt:'${record.attempt}',queryId:'${record.queryId}'})`);
   out.capturedWalletClaim = { sha256: shaOf(w('fresh-t3/captured-wallet-claim.json')), stages: claim.recoveryStages.length, refusedBurn: record.queryId };
+  // T3 mint and redeem operation evidence: the same collector's operation responses over both t3Recovery cases.
+  out.t3Operations = packWebT3Operations(o);
   // Owed claims: the web's selection of the owed producer's run and the indexer owed wallet-claim collector's responses.
   out.owed = packWebOwed(o);
   // Coordinator routes, native wallet transfers, Options evidence, the Governance family wires and the release manifests (packWebNative.ts).
