@@ -46,6 +46,7 @@ import { packOrderRecovery } from './packOrderRecovery';
 import { packPoolFactory } from './packPoolFactory';
 import { packGovernance, packProtocol, packRouteRefund } from './packProtocol';
 import { T3_RECOVERY_STAGES, TWAP_CLAIMS, TWAP_FAMILIES, TWAP_INDEXER_FAMILIES, packWeb, t3RecoveryStageLt } from './packWeb';
+import { optionsWalletClaimInputs } from './packWebNative';
 import { SCRIPTS, repin, repinArchiveLoader, repinCount, repinDigest, repinLiteral, repinTests } from './pins';
 import { sha256 } from './pool';
 
@@ -443,6 +444,18 @@ async function main() {
         const output = join(root, 'collectors', 'owed-wallet-claims.json');
         if (!(RESUME && existsSync(output))) rmSync(join(root, 'collectors', 'owed-wallet-claims-responses'), { recursive: true, force: true });
         await collector('owed wallet-claim collector', output, tsx('current-owed-wallet-claim-evidence-test.ts', join(runs('owed'), 'captures'), output));
+      } },
+      // The web's wallet-transfer corpus is the indexer wallet-transfer collector's export over the wallet producer's captures.
+      'wallet-transfer-collector': { after: ['wallet'], work: () => collector('wallet-transfer collector', join(root, 'collectors', 'wallet-transfer.json'),
+        tsx('current-wallet-transfer-evidence-test.ts', join(runs('wallet'), 'captures'), join(root, 'collectors', 'wallet-transfer.json'))) },
+      // The web's Options backend evidence: the operation collector over every Options capture, the wallet-claim collector
+      // over the retry flow's captures (it asserts per retry stage, so it reads only those).
+      'options-collectors': { after: ['options'], work: async () => {
+        await collector('options operation collector', join(root, 'collectors', 'options-operations.json'),
+          tsx('current-options-operation-evidence-test.ts', join(runs('options'), 'captures'), join(root, 'collectors', 'options-operations.json')));
+        const retry = optionsWalletClaimInputs(runs('options'), join(root, 'web', 'options-retry'));
+        await collector('options wallet-claim collector', join(root, 'collectors', 'options-wallet-claims.json'),
+          tsx('current-options-wallet-claim-evidence-test.ts', retry, join(root, 'collectors', 'options-wallet-claims.json')));
       } },
       'governance-probe': { after: ['contracts-governance-t3'], work: governanceProbe },
       // Storage cells the contracts' own code writes (contract-layouts-native.json.gz), from the checkout the capture build just built.

@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
+import { sha256 } from './pool';
+
+/**
+ * Web fixtures packed from this run's producer captures and indexer collector exports (tonswap_web tests/fixtures and
+ * e2e/fixtures): the coordinator routes, the native wallet transfers, the Options native and backend evidence, and the
+ * release manifests the unit and browser suites install. The web loaders define the formats; every case is an
+ * unchanged capture or collector record, reduced only by dropping fields the web never reads.
+ */
+export type WebNativePack = { web: string; root: string; runs: (name: string) => string };
+
+const json = (file: string) => JSON.parse(readFileSync(file, 'utf8'));
+const completed = (run: string) => {
+  const completion = json(join(run, 'completion.json'));
+  assert.equal(completion.exitCode, 0, `${run}: completed`); assert.deepEqual(completion.changedSources, [], `${run}: unchanged sources`);
+  return completion;
+};
+const output = (completion: any, run: string, file: string) => {
+  const bytes = readFileSync(join(run, 'captures', file)), digest = sha256(bytes);
+  assert.equal(completion.outputs.find((o: { path: string }) => o.path === `captures/${file}`)?.sha256, digest, `${file}: completion receipt`);
+  return { bytes, digest, capture: JSON.parse(bytes.toString('utf8')) };
+};
+
+/** The route modes in the order the web tests index them (currentSpotRouteFixture(3) is second-refund default,
+ * currentSpotRouteFixture(6) success default); the coordinator refund comes last so those indices hold. */
+export const ROUTE_MODES = ['first-refund', 'second-refund', 'success', 'coordinator-refund'] as const;
+const ROUTE_CONFIGS = ['default', 'stress', 'x6'] as const;
+const ROUTE_WEB_FIELDS = ['mode', 'config', 'manifest', 'pending', 'binding', 'unixTime', 'transactions', 'currentAccounts', 'expected', 'outcome'];
+
+/** current-route/physical.json.gz: every capture of the route producer (tests/wire/currentSpotRoute.native.test.ts), with
+ * the fields tests/helpers/currentSpotRouteFixture.ts reads, and the run's source lock, completion and original digests. */
+export function packWebRoute(o: WebNativePack) {
+  const run = o.runs('route'), completion = completed(run);
+  const files = readdirSync(join(run, 'captures')).filter(file => /^route-.*\.json$/.test(file));
+  const order = (file: string) => { const m = /^route-(.+)-(default|stress|x6)\.json$/.exec(file); assert(m, file);
+    const mode = ROUTE_MODES.indexOf(m[1] as typeof ROUTE_MODES[number]), config = ROUTE_CONFIGS.indexOf(m[2] as typeof ROUTE_CONFIGS[number]);
+    assert(mode >= 0 && config >= 0, file); return mode * ROUTE_CONFIGS.length + config; };
+  assert.equal(files.length, ROUTE_MODES.length * ROUTE_CONFIGS.length, 'every route mode in every configuration');
+  const cases = files.map(file => ({ file, ...output(completion, run, file) })).sort((a, b) => order(a.file) - order(b.file));
+  const physical = { schema: 'tonswap-current-route-physical-v1',
+    producer: { sourceLockSha256: sha256(readFileSync(join(run, 'source-lock.json'))), completionSha256: sha256(readFileSync(join(run, 'completion.json'))),
+      originals: [...cases].sort((a, b) => a.file.localeCompare(b.file)).map(c => ({ file: c.file, sha256: c.digest })) },
+    cases: cases.map(({ file, capture }) => Object.fromEntries(ROUTE_WEB_FIELDS.map(field => { assert(Object.hasOwn(capture, field), `${file}: ${field}`); return [field, capture[field]]; }))) };
+  const file = join(o.web, 'tests/fixtures/current-route/physical.json.gz');
+  mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, gzipSync(Buffer.from(JSON.stringify(physical)), { level: 9 }));
+  return { cases: cases.length, order: cases.map(c => c.file), sha256: sha256(readFileSync(file)) };
+}
+
+/** current-wallet-transfer: the indexer wallet-transfer collector's export over the wallet producer's two captures
+ * (tests/wire/parity.wallet.test.ts), brotli-compressed, and index.json with its digests and the run's receipts. */
+export function packWebWalletTransfer(o: WebNativePack) {
+  const run = o.runs('wallet'), completion = completed(run), dir = join(o.web, 'tests/fixtures/current-wallet-transfer');
+  const original = readFileSync(join(o.root, 'collectors', 'wallet-transfer.json')), exported = JSON.parse(original.toString('utf8'));
+  assert.equal(exported.schema, 'current-wallet-transfer-collector-native-v1');
+  const files = readdirSync(join(run, 'captures')).filter(file => /^wallet-transfer-.*\.json$/.test(file)).sort();
+  assert.deepEqual(files, ['wallet-transfer-default.json', 'wallet-transfer-x6.json']);
+  const captures = files.map(file => ({ file, sha256: output(completion, run, file).digest }));
+  for (const c of exported.cases) assert.equal(c.sourceSha256, captures.find(x => x.file === c.file)?.sha256, `${c.file}: collector source`);
+  const compressed = brotliCompressSync(original, { params: { [zlib.BROTLI_PARAM_QUALITY]: 11, [zlib.BROTLI_PARAM_SIZE_HINT]: original.length } });
+  rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'collector.json.br'), compressed);
+  const index = { schema: 'current-native-wallet-transfer-browser-fixture-v1', file: 'collector.json.br', sha256: sha256(compressed), bytes: compressed.length,
+    originalSha256: sha256(original), originalBytes: original.length, completionSha256: sha256(readFileSync(join(run, 'completion.json'))),
+    sourceLockSha256: sha256(readFileSync(join(run, 'source-lock.json'))), captures };
+  writeFileSync(join(dir, 'index.json'), JSON.stringify(index, null, 2) + '\n');
+  return { cases: exported.cases.length, sha256: index.sha256 };
+}
+
+/** The Options producer's retry-flow stage captures; the web reads them only through the wallet-claim collector. */
+export const OPTIONS_RETRY_STAGE = /^retry-(?:before-mark|marked)-(?:default|x6)\.json$/;
+/** The captures the Options wallet-claim collector reads (it asserts per retry stage, so only these). */
+export const OPTIONS_WALLET_CLAIM = /^retry(?:-before-mark|-marked)?-(?:default|x6)\.json$/;
+
+/**
+ * fresh-options: native-evidence.json.gz holds each Options operation capture (tests/wire/parity.options*.test.ts) without
+ * its account-complete history, named by its source digest; backend-evidence.json.gz the indexer collectors' exact
+ * responses over them: the operation-evidence response of every operation capture, and the wallet-claim response of the
+ * retry flow's captures, each with the capture's binding, request, transactions and time.
+ */
+export function packWebOptions(o: WebNativePack) {
+  const run = o.runs('options'), completion = completed(run), dir = join(o.web, 'tests/fixtures/fresh-options');
+  const files = readdirSync(join(run, 'captures')).filter(file => file.endsWith('.json')).sort();
+  const captures = new Map(files.map(file => [file, output(completion, run, file)]));
+  const operations = files.filter(file => !OPTIONS_RETRY_STAGE.test(file));
+  const native = operations.map(file => {
+    const { capture, digest } = captures.get(file)!, { completeTransactions: _complete, ...kept } = capture;
+    assert.equal(capture.schema, 'tonswap-browser-options-native-evidence-v1', file); assert.equal(`${capture.name}.json`, file);
+    return { ...kept, source: `runs/options/captures/${file}`, sourceSha256: digest };
+  });
+  const row = (file: string, response: unknown) => {
+    const { capture, digest } = captures.get(file)!;
+    return { file, source: `runs/options/captures/${file}`, sourceSha256: digest, binding: capture.binding, request: capture.request, unixTime: capture.unixTime, transactions: capture.transactions, response };
+  };
+  const exported = (name: string, schema: string) => { const e = json(join(o.root, 'collectors', name)); assert.equal(e.schema, schema, name); return e.cases as any[]; };
+  const operationCases = exported('options-operations.json', 'tonswap-native-options-collector-test-v1');
+  const claimCases = exported('options-wallet-claims.json', 'tonswap-native-options-wallet-claim-test-v1');
+  const backend = [
+    ...operations.map(file => { const c = operationCases.filter(x => x.file === file); assert.equal(c.length, 1, `${file}: one operation response`);
+      assert.equal(c[0].sourceSha256, captures.get(file)!.digest); assert.equal(c[0].response.schema, 'tonswap-options-operation-evidence-v1'); return row(file, c[0].response); }),
+    ...files.filter(file => OPTIONS_WALLET_CLAIM.test(file)).map(file => { const c = claimCases.filter(x => x.file === file); assert.equal(c.length, 1, `${file}: one wallet-claim response`);
+      assert.equal(c[0].sourceSha256, captures.get(file)!.digest); assert.equal(c[0].response.schema, 'tonswap-options-wallet-claim-evidence-v1'); return row(file, c[0].response); })];
+  assert.equal(claimCases.length, files.filter(file => OPTIONS_WALLET_CLAIM.test(file)).length, 'the wallet-claim collector read only the retry flow');
+  rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'native-evidence.json.gz'), gzipSync(Buffer.from(JSON.stringify(native)), { level: 9 }));
+  writeFileSync(join(dir, 'backend-evidence.json.gz'), gzipSync(Buffer.from(JSON.stringify(backend)), { level: 9 }));
+  return { native: native.length, backend: backend.length, names: native.map(n => n.name) };
+}
+/** The retry-flow captures the wallet-claim collector reads, copied into their own directory. */
+export function optionsWalletClaimInputs(run: string, into: string) {
+  rmSync(into, { recursive: true, force: true }); mkdirSync(into, { recursive: true });
+  const files = readdirSync(join(run, 'captures')).filter(file => OPTIONS_WALLET_CLAIM.test(file)).sort();
+  assert.equal(files.length, 6, 'retry, retry-before-mark and retry-marked in both fee profiles');
+  for (const file of files) copyFileSync(join(run, 'captures', file), join(into, file));
+  return into;
+}
+
+/**
+ * The release manifests the web installs: tests/fixtures/release-manifest.localnet.json is the exact localnet release the
+ * owed producer's in-process sandbox apply wrote (the same bytes as the indexer's nativeLocalnetManifestText);
+ * e2e/fixtures/release-manifest.testnet.json, which the Playwright suite serves, is that release named for testnet
+ * (network ton:testnet, releaseId testnet-browser-fixture-<build>), rehashed and validated by the web's own codec.
+ */
+export function packWebRelease(o: WebNativePack) {
+  const bytes = readFileSync(join(o.runs('owed'), 'captures/deployment-default/manifest.json')), local = JSON.parse(bytes.toString('utf8'));
+  writeFileSync(join(o.web, 'tests/fixtures/release-manifest.localnet.json'), bytes);
+  const script = `import { manifestHash, validateReleaseManifest } from ${JSON.stringify(join(o.web, 'releaseManifestCodec.mjs'))};
+const m = JSON.parse(process.argv[1]), local = JSON.parse(process.argv[2]);
+if (manifestHash(local) !== local.manifestHash) throw Error('the localnet release hash');
+const { manifestHash: _hash, ...rest } = m; const named = { ...rest, manifestHash: manifestHash(rest) };
+const checked = validateReleaseManifest(named, 'ton:testnet'); if (!checked.ok) throw Error(JSON.stringify(checked));
+process.stdout.write(JSON.stringify(named, null, 2) + '\\n');`;
+  const testnet = { ...local, network: 'ton:testnet', releaseId: `testnet-browser-fixture-${String(local.source.build).slice(0, 12)}` };
+  const named = execFileSync('node', ['--input-type=module', '-e', script, JSON.stringify(testnet), bytes.toString('utf8')], { cwd: o.web, encoding: 'utf8' });
+  writeFileSync(join(o.web, 'e2e/fixtures/release-manifest.testnet.json'), named);
+  return { localnet: { releaseId: local.releaseId, schema: local.schema, manifestHash: local.manifestHash }, testnet: { releaseId: testnet.releaseId, manifestHash: JSON.parse(named).manifestHash } };
+}
