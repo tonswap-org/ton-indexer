@@ -134,7 +134,9 @@ export async function collectLaunchpadOperationEvidence(manifest:RuntimeReleaseM
       products.push(address,...poolWallets.map(w=>w.wallet));pins.set(address,manifest.templates.DlmmPool);
     }
   }
-  const graph=await collectProductPhysicalGraph(source,store,head,{answerBytes:EVIDENCE_ANSWER_BYTES,activity:{manifest,sources:poolContext?[p.sale,poolContext.pool]:[p.sale]},owner:p.owner,target:parsed.dispatchTarget,body:parsed.body,dispatch:p.dispatch,pins,products,includeAccounts:[...includeAccounts]},signal);
+  // A contribution or LP payout whose T3 delivery bounced and was retried is settled by the retry's delivery and
+  // what it notifies (the sale's or the pool's transaction): the graph follows T3 wallet retries of its own deliveries.
+  const graph=await collectProductPhysicalGraph(source,store,head,{answerBytes:EVIDENCE_ANSWER_BYTES,t3WalletCodeHash:manifest.templates.T3Wallet,activity:{manifest,sources:poolContext?[p.sale,poolContext.pool]:[p.sale]},owner:p.owner,target:parsed.dispatchTarget,body:parsed.body,dispatch:p.dispatch,pins,products,includeAccounts:[...includeAccounts]},signal);
   if(poolContext)for(const row of graph.transactions)if(row.account===poolContext.pool)for(const shard of [verifyOrderTransaction(row).before,verifyOrderTransaction(row).after])if(shard.account?.storage.state.type==='active')verifyPoolEvidenceIdentity(activeOrderAccount(shard,manifest.templates.DlmmPool).data,poolContext.identityManifest,poolContext);
   assertFreshHeadTime(head.utime);signal?.throwIfAborted();return boundProductResponse<CurrentLaunchpadOperationEvidence>({schema:'tonswap-launchpad-operation-evidence-v1',releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,
     asOf:{masterchainSeqno:head.seqno,unixTime:head.utime,blockRootHash:head.rootHashHex},request:{kind:p.kind,owner:p.owner,bodyHash:p.bodyHash},...graph});
