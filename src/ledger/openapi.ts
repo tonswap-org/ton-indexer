@@ -240,7 +240,7 @@ export const ledgerSchemas = {
     required: ['schema', 'ecosystem', 'network', 'chainId', 'serviceId', 'publicBaseUrl', 'release', 'build', 'database', 'checkedAt'],
     properties: {
       schema: { const: 'tonswap-native-ledger-readiness-v1' }, ecosystem: { const: 'ton' },
-      network: { const: 'testnet' }, chainId: { const: 'ton:testnet' },
+      network: { enum: ['testnet', 'mainnet'] }, chainId: { enum: ['ton:testnet', 'ton:mainnet'] },
       serviceId: { type: 'string' }, publicBaseUrl: { type: 'string', format: 'uri' },
       release: { type: 'object', additionalProperties: false, required: ['releaseId', 'manifestHash'],
         properties: { releaseId: { type: 'string' }, manifestHash: hash256 } },
@@ -687,7 +687,7 @@ export const ledgerSchemas = {
 export const ledgerPaths = {
   '/api/indexer/v1/ledger/readiness': {
     get: {
-      summary: 'Native testnet durable-ledger deployment readiness',
+      summary: 'Native durable-ledger deployment readiness for the loaded testnet or mainnet release',
       description: 'Authenticates the pinned running compiled JavaScript and SQL and reads the exact current release namespace, full manifest identity, canonical catalog and table access in one read-only snapshot. Does not enroll accounts or collect history. Response is never cached.',
       responses: {
         200: { description: 'Authenticated compiled build and current canonical PostgreSQL namespace',

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import Fastify from 'fastify';
@@ -20,12 +20,36 @@ const runtime = runtimeManifestFixture({ services: { indexer: 'https://test.tons
 const metadata: RegistryMetadata = { runtime, releaseId: runtime.releaseId, manifestHash: runtime.manifestHash, registryHash: '' };
 const schema = releaseDatabaseSchema(runtime.manifestHash);
 const route = '/api/indexer/v1/ledger/readiness';
+// The form of a mainnet release (global id -239). The hosts are reserved `.invalid` names: a shape, never a value.
+const mainnetServices = { indexer: 'https://indexer.mainnet.invalid/api/indexer', tonRpc: 'https://rpc.mainnet.invalid/jsonRPC',
+  platform: 'https://indexer.mainnet.invalid/api/platform' };
+const mainnetRuntime = runtimeManifestFixture({ network: 'ton:mainnet', globalId: -239, releaseId: `mainnet-unit-${'b'.repeat(12)}`,
+  services: mainnetServices });
+const mainnetMetadata: RegistryMetadata = { runtime: mainnetRuntime, releaseId: mainnetRuntime.releaseId,
+  manifestHash: mainnetRuntime.manifestHash, registryHash: '' };
+const mainnetSchema = releaseDatabaseSchema(mainnetRuntime.manifestHash);
+const metadataOf = (manifest: typeof runtime): RegistryMetadata =>
+  ({ runtime: manifest, releaseId: manifest.releaseId, manifestHash: manifest.manifestHash, registryHash: '' });
+
+/** The contracts release tool's own readiness check (`deploy/ledgerAdmission.ts`), when its checkout is beside this one. */
+async function contractsReadinessValidator() {
+  const contracts = process.env.TONSWAP_TOLK_DIR ? resolve(process.env.TONSWAP_TOLK_DIR) : resolve(root, '../tonswap_tolk');
+  const file = join(contracts, 'deploy/ledgerAdmission.ts');
+  if (!existsSync(file)) {
+    if (process.env.TONSWAP_TOLK_DIR) throw Error(`TONSWAP_TOLK_DIR names no contracts checkout with deploy/ledgerAdmission.ts: ${contracts}`);
+    console.log(`Contracts readiness cross-check not run: no contracts checkout at ${contracts} (set TONSWAP_TOLK_DIR).`);
+    return null;
+  }
+  const module = await import(file) as { validateReadiness(value: unknown, manifest: unknown, build: unknown, now?: number): unknown };
+  return module.validateReadiness;
+}
 
 async function main() {
   // This is an explicitly disposable, newly owned unit-test fixture. No release
   // candidates, running service, credentials or operational journals are copied.
   const fixture = mkdtempSync(join(tmpdir(), 'ton-indexer-readiness-unit-'));
   const db = new PGlite();
+  const mainnetDb = new PGlite();
   try {
     cpSync(join(root, 'dist'), join(fixture, 'dist'), { recursive: true });
     mkdirSync(join(fixture, 'sql'));
@@ -54,7 +78,7 @@ async function main() {
       (SELECT count(*) FROM ledger_watch_accounts) AS watched,(SELECT count(*) FROM ledger_perps_ranges) AS ranges`)).rows;
     const before = await tableCounts();
 
-    const response = async (overrides: { pool?: LedgerSqlPool; metadata?: RegistryMetadata; build?: AuthenticatedLedgerBuild; network?: 'testnet' | 'mainnet' } = {}) => {
+    const response = async (overrides: { pool?: LedgerSqlPool; metadata?: RegistryMetadata; build?: AuthenticatedLedgerBuild; network?: 'testnet' | 'mainnet' | 'localnet' } = {}) => {
       const app = Fastify();
       registerLedgerReadinessRoute(app, { config: { network: overrides.network ?? 'testnet' }, metadata: overrides.metadata ?? metadata,
         pool, build, ...overrides });
@@ -86,6 +110,58 @@ async function main() {
     await unavailable({ network: 'mainnet' });
     await unavailable({ build: { ...build, assertCurrent() { throw Error('Changed compiled process'); } } });
     await unavailable({ pool: { ...pool, connect: async () => { throw Error('postgres://secret-password@private-db'); } } });
+
+    // Mainnet: the same answer for the network the loaded release names, -239 with mainnet and -3 with testnet.
+    const mainnetQuery = async (statement: string, params?: any[]) => mainnetDb.query(statement, params);
+    const mainnetPool: LedgerSqlPool = { query: mainnetQuery, connect: async () => ({ query: mainnetQuery }), end: async () => undefined };
+    await mainnetDb.exec(`CREATE SCHEMA ${mainnetSchema}; SET search_path TO ${mainnetSchema}; ${RELEASE_IDENTITY_DDL}; ${sql}`);
+    await mainnetDb.query('INSERT INTO release_identity(singleton,manifest_hash) VALUES(true,$1)', [mainnetRuntime.manifestHash]);
+    const mainnetOk = await response({ network: 'mainnet', metadata: mainnetMetadata, pool: mainnetPool });
+    assert.equal(mainnetOk.statusCode, 200, mainnetOk.body);
+    assert.equal(mainnetOk.headers['cache-control'], 'no-store');
+    const mainnetBody = mainnetOk.json();
+    assert.deepEqual({ ...mainnetBody, checkedAt: undefined }, {
+      schema: 'tonswap-native-ledger-readiness-v1', ecosystem: 'ton', network: 'mainnet', chainId: 'ton:mainnet',
+      serviceId: 'indexer.mainnet.invalid/api/indexer', publicBaseUrl: mainnetServices.indexer,
+      release: { releaseId: mainnetRuntime.releaseId, manifestHash: mainnetRuntime.manifestHash },
+      build: { sha256: build.identity.sha256, sqlSha256: build.identity.sqlSha256 },
+      database: { schema: mainnetSchema, manifestHash: mainnetRuntime.manifestHash }, checkedAt: undefined,
+    });
+    // Every other pairing of service network, release network and global id fails closed.
+    await unavailable({ network: 'testnet', metadata: mainnetMetadata, pool: mainnetPool });
+    await unavailable({ network: 'mainnet', metadata, pool });
+    await unavailable({ network: 'mainnet', pool: mainnetPool, metadata: metadataOf(runtimeManifestFixture({ network: 'ton:mainnet', globalId: -3,
+      releaseId: mainnetRuntime.releaseId, services: mainnetServices })) });
+    await unavailable({ network: 'mainnet', pool: mainnetPool, metadata: { ...mainnetMetadata, runtime: { ...mainnetRuntime, globalId: -3 } } });
+    await unavailable({ network: 'localnet', metadata: metadataOf(runtimeManifestFixture({ network: 'ton:localnet', globalId: -3,
+      releaseId: `localnet-unit-${'b'.repeat(12)}` })) });
+    await unavailable({ network: 'mainnet', metadata: { ...mainnetMetadata, releaseId: 'wrong-release' }, pool: mainnetPool });
+    await unavailable({ network: 'mainnet', metadata: mainnetMetadata, pool });
+    await unavailable({ network: 'testnet', metadata, pool: mainnetPool });
+
+    // The contracts' activate-ledger/publish check accepts exactly these answers and refuses each identity mismatch.
+    const validateReadiness = await contractsReadinessValidator();
+    if (validateReadiness) {
+      const identity = { sha256: build.identity.sha256, sqlSha256: build.identity.sqlSha256 };
+      const accepts = (answer: unknown, manifest: unknown, pin = identity) => validateReadiness(structuredClone(answer), manifest, pin);
+      const refuses = (answer: unknown, manifest: unknown, pin = identity) =>
+        assert.throws(() => validateReadiness(structuredClone(answer), manifest, pin), /release\/build\/database\/URL identity mismatch/);
+      accepts(body, runtime);
+      accepts(mainnetBody, mainnetRuntime);
+      refuses(mainnetBody, runtime);
+      refuses(body, mainnetRuntime);
+      refuses({ ...mainnetBody, network: 'testnet', chainId: 'ton:testnet' }, mainnetRuntime);
+      refuses(mainnetBody, { ...mainnetRuntime, releaseId: `mainnet-other-${'b'.repeat(12)}` });
+      refuses(mainnetBody, { ...mainnetRuntime, manifestHash: 'e'.repeat(64) });
+      refuses(mainnetBody, mainnetRuntime, { ...identity, sha256: 'e'.repeat(64) });
+      refuses(mainnetBody, mainnetRuntime, { ...identity, sqlSha256: 'e'.repeat(64) });
+      refuses({ ...mainnetBody, database: { ...mainnetBody.database, schema } }, mainnetRuntime);
+      refuses({ ...mainnetBody, database: { ...mainnetBody.database, manifestHash: runtime.manifestHash } }, mainnetRuntime);
+      refuses(mainnetBody, { ...mainnetRuntime, services: { ...mainnetServices, indexer: 'https://other.mainnet.invalid/api/indexer' } });
+      refuses({ ...mainnetBody, serviceId: 'other.mainnet.invalid/api/indexer' }, mainnetRuntime);
+      refuses({ ...mainnetBody, checkedAt: new Date(Date.now() - 120_000).toISOString() }, mainnetRuntime);
+      console.log('Contracts readiness cross-check passed: testnet and mainnet answers accepted; network, release, build, database, URL and staleness mismatches refused.');
+    }
 
     await db.exec('SET search_path TO public');
     await unavailable();
@@ -157,6 +233,7 @@ async function main() {
     console.log('Ledger readiness passed: compiled identity pin, JS/SQL mutations, native route identity, read-only catalog, namespace/full-hash collisions, schema drift, and no enrollment.');
   } finally {
     await db.close();
+    await mainnetDb.close();
     rmSync(fixture, { recursive: true, force: true });
   }
 }

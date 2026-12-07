@@ -10,11 +10,12 @@
  *   - response bytes and an output digest (equal digests mean equal answers across checkouts).
  * Scenarios: readFresh swap and DEX price batches, balances, account state, a getter, wallet history, candles.
  *
- *   record: tsx src/scripts/endpoint-bench.ts record --manifest <release manifest JSON> \
- *             --peers <absolute lite pool file> --out <answers JSON> [--owner <address>]
+ *   record: tsx src/scripts/endpoint-bench.ts record --network <mainnet|testnet> --manifest <release manifest JSON> \
+ *             --peers <lite pool of that network> --out <answers JSON> [--owner <address>]
  *   replay: tsx src/scripts/endpoint-bench.ts replay --answers <answers JSON> [--rtt-ms 40] [--iterations 15]
  *
- * Recording sends a few dozen read-only lite queries at one pinned head. Replay needs no network.
+ * Recording sends a few dozen read-only lite queries at one pinned head. The target network comes only from --network,
+ * which must be the manifest's network; the recording keeps it and replay uses it. Replay needs no network access.
  */
 import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
@@ -35,8 +36,13 @@ import { MemoryStore } from '../store/memoryStore';
 import { loadOpcodes } from '../utils/opcodes';
 
 type Token = { symbol: string; root: string; decimals: number; masterCodeHash: string; walletCodeHash: string };
-type Recording = { recordedAt: number; bin: string; owner: string; tokens: Token[]; markets: Array<{ symbol: string; pool: string }>;
+type BenchNetwork = 'mainnet' | 'testnet';
+type Recording = { network: BenchNetwork; recordedAt: number; bin: string; owner: string; tokens: Token[]; markets: Array<{ symbol: string; pool: string }>;
   head: unknown; answers: Record<string, unknown> };
+const benchNetwork = (value: unknown, source: string): BenchNetwork => {
+  if (value !== 'mainnet' && value !== 'testnet') throw Error(`${source} must be mainnet or testnet`);
+  return value;
+};
 const argument = (name: string, fallback?: string) => {
   const index = process.argv.indexOf(`--${name}`);
   const value = index > 0 ? process.argv[index + 1] : fallback;
@@ -85,26 +91,28 @@ function scenarios(recording: Pick<Recording, 'bin' | 'owner' | 'tokens' | 'mark
   } as Record<string, (s: Services) => Promise<unknown>>;
 }
 type Services = ReturnType<typeof services>;
-function services(engineFactory: (peer: LiteserverPeer) => LiteEngine, tokens: Token[], peers: LiteserverPeer[]) {
-  const source = createLiteChainSource({ network: 'testnet', logger, engineFactory, peers });
+function services(network: BenchNetwork, engineFactory: (peer: LiteserverPeer) => LiteEngine, tokens: Token[], peers: LiteserverPeer[]) {
+  const source = createLiteChainSource({ network, logger, engineFactory, peers });
   const roots = tokens.map(token => ({ master: token.root, symbol: token.symbol, decimals: token.decimals,
     masterCodeHash: token.masterCodeHash, walletCodeHash: token.walletCodeHash }));
-  const config = { ...loadConfig(), network: 'testnet' as const };
+  const config = { ...loadConfig(), network };
   const service = new IndexerService(config, new MemoryStore(config), source, loadOpcodes(), roots);
-  const balances = new BalanceService({ head: options => source.head(options), roots, network: 'testnet',
+  const balances = new BalanceService({ head: options => source.head(options), roots, network,
     reader: createJettonWalletReader({ source, tokens: roots }) });
   return { source, service, balances };
 }
 
 async function record() {
+  const network = benchNetwork(argument('network'), '--network');
   const manifest = JSON.parse(readFileSync(argument('manifest'), 'utf8'));
+  if (manifest.network !== `ton:${network}`) throw Error(`--network ${network} differs from the manifest's network ${manifest.network}`);
   const tokens: Token[] = manifest.tokens.map((token: Token) => ({ symbol: token.symbol, root: token.root, decimals: token.decimals,
     masterCodeHash: token.masterCodeHash, walletCodeHash: token.walletCodeHash }));
   const markets: Recording['markets'] = manifest.spotMarkets.map((market: { symbol: string; pool: string }) => ({ symbol: market.symbol, pool: market.pool }));
   const answers: Record<string, unknown> = {};
   let head: unknown, recordedAt = 0;
   // Every head query after the first returns the first answer, so every recorded read is at one block.
-  const live = services(peer => {
+  const live = services(network, peer => {
     const engine = new AbortableLitePeer(`tcp://${peer.host}:${peer.port}`, peer.publicKey);
     const query = engine.query.bind(engine);
     engine.query = (async (f: TLFunction<unknown, unknown>, request: any, options?: LiteQueryOptions) => {
@@ -125,7 +133,7 @@ async function record() {
     }
     const info = probe.results[0], active = info.kind === 'getter' ? info.stack[7] : undefined;
     if (active?.type !== 'int') throw Error('get_pool_info has no active bin');
-    const recording = { bin: active.value.toString(), owner: raw(argument('owner', usdt.pool)), tokens, markets };
+    const recording = { network, bin: active.value.toString(), owner: raw(argument('owner', usdt.pool)), tokens, markets };
     for (const [name, run] of Object.entries(scenarios(recording))) { await run(live); console.log('recorded', name); }
     writeFileSync(argument('out'), JSON.stringify({ recordedAt, ...recording, head, answers } satisfies Recording));
     console.log(`recorded ${Object.keys(answers).length} answers at one head into ${argument('out')}`);
@@ -154,6 +162,7 @@ class ReplayEngine extends EventEmitter implements LiteEngine {
 
 async function replay() {
   const recording: Recording = JSON.parse(readFileSync(argument('answers'), 'utf8'));
+  benchNetwork(recording.network, 'The recording\'s network (re-record with --network)');
   const rttMs = Number(argument('rtt-ms', '40')), iterations = Number(argument('iterations', '15'));
   const realNow = Date.now.bind(Date);
   let offset = 0;
@@ -164,7 +173,7 @@ async function replay() {
     let bytes = 0, digest = '';
     for (let iteration = 0; iteration < iterations + 2; iteration++) {
       offset = realNow() - recording.recordedAt; // the recorded head is current for this iteration
-      const live = services(() => new ReplayEngine(recording, rttMs), recording.tokens, [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }]);
+      const live = services(recording.network, () => new ReplayEngine(recording, rttMs), recording.tokens, [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }]);
       try {
         for (const phase of ['cold', 'warm'] as const) {
           ReplayEngine.run = { queries: 0, done: 0, depth: 0 };

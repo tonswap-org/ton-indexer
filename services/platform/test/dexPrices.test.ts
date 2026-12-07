@@ -135,10 +135,15 @@ describe('release-bound DEX configuration', () => {
     expect((await unavailable.prices('testnet', [ASSET])).quotes[0]!.issues).toEqual(['dex_release_not_configured']);
     expect(fetcher).not.toHaveBeenCalled();
     expect(() => loadConfig({ ...environment, INDEXER_URL_TESTNET: 'https://other.example.test/v1' })).toThrow('must match');
-    expect(() => loadConfig({ ...environment, NETWORKS: 'mainnet' })).toThrow('must match');
+    // Serving mainnet first needs public mainnet values (shapes on reserved `.invalid` hosts), then the mainnet release.
+    const mainnetPublic = { APP_ORIGIN: 'https://app.mainnet.invalid', PLATFORM_URL: 'https://app.mainnet.invalid/api/platform',
+      TON_RPC_URL_MAINNET: 'https://rpc.mainnet.invalid/jsonRPC' };
+    expect(() => loadConfig({ ...environment, NETWORKS: 'mainnet' })).toThrow('when NETWORKS includes mainnet');
+    expect(() => loadConfig({ ...environment, ...mainnetPublic, NETWORKS: 'mainnet' })).toThrow('INDEXER_RELEASE_MANIFEST must name the mainnet release manifest');
     for (const NETWORKS of ['testnet', 'testnet,mainnet']) {
-      expect(() => loadConfig({ ...environment, NETWORKS,
-        INDEXER_URL_MAINNET: 'https://other.example.test/api/indexer/v1' })).toThrow('must match');
+      expect(() => loadConfig({ ...environment, ...(NETWORKS === 'testnet' ? {} : mainnetPublic), NETWORKS,
+        INDEXER_URL_MAINNET: 'https://other.example.test/api/indexer/v1' }))
+        .toThrow(NETWORKS === 'testnet' ? 'must match' : 'INDEXER_RELEASE_MANIFEST must name the mainnet release manifest');
     }
     writeFileSync(path, JSON.stringify(dexManifest()).replace('"schema":', '"schema":"tonswap-release-v1","schema":'));
     expect(() => loadDexReleaseManifest(path)).toThrow('duplicate JSON keys');

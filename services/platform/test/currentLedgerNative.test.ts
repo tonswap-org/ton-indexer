@@ -27,6 +27,7 @@ import { Providers } from '../src/providers.js';
 import { PushSender } from '../src/push.js';
 import { postgres, type Database } from '../src/db.js';
 import { migrate } from '../src/migrate.js';
+import { released, walletConfig } from './walletRelease.js';
 
 // These are unchanged native financial envelopes, producer receipts and source
 // closures. The maintained adapters supply explicitly synthetic sandbox heads;
@@ -272,7 +273,7 @@ describe('current native ledger platform consumption', () => {
       const since = (await store.walletMonitoring(complete.account, 'testnet')).activity!;
       const timestamp = new Date(Date.now()).toISOString(), checkpoint = `ledger-discovery:testnet:${complete.account}`;
       let revision = 1, current = pending;
-      const worker = new Worker(cfg, store, new Providers(db, cfg), new PushSender(cfg), async () => {
+      const worker = new Worker(walletConfig(), store, new Providers(db, cfg), new PushSender(cfg), released(async () => {
         const generation = randomUUID();
         return new Response(JSON.stringify({ network: 'testnet', account: complete.account, since,
           throughRevision: String(revision), nextCursor: null,
@@ -280,7 +281,7 @@ describe('current native ledger platform consumption', () => {
             evidenceUtime: Math.max(...complete.settlement!.evidence.map(r => r.utime)), event: current }],
           coverage: { generation, publishedAt: timestamp, headObservedAt: timestamp, checkedAt: timestamp,
             snapshotComplete: true, historyComplete: true, decodingComplete: true, syncing: false, issues: [] } }));
-      });
+      }));
       await worker.pollWallet(job); expect((await store.inbox(owner, 100)).notifications).toHaveLength(0);
       current = complete; revision++; await worker.pollWallet(job);
       const delivered = (await store.inbox(owner, 100)).notifications;

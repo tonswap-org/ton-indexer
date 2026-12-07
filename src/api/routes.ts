@@ -350,6 +350,7 @@ export const registerRoutes = (
   };
   const { serviceId, publicBaseUrl, freshReads } = resolveServiceMetadata(config, registryMetadata);
   const nativeRuntime = currentNativeRuntime(config.network, registryMetadata);
+  const faucetRoutes = network !== 'mainnet';
   let governanceSnapshot: ReturnType<typeof createGovernanceSnapshotReader> | undefined;
   const indexer = nativeRuntime?.services.indexer;
   const serviceIdentity = {
@@ -411,9 +412,9 @@ export const registerRoutes = (
       ...(freshReads && runtime.orders?.launchpadOperationEvidence ? { launchpadOperationEvidence: '/api/indexer/v1/launchpad/operation-evidence' } : {}),
       ...(freshReads && runtime.orders?.optionsOperationEvidence ? { optionsOperationEvidence: '/api/indexer/v1/options/operation-evidence' } : {}),
       ...(freshReads && runtime.orders?.optionsWalletClaimEvidence ? { optionsWalletClaimEvidence: '/api/indexer/v1/options/wallet-claim-evidence' } : {}),
-      ...(freshReads && runtime.orders?.faucetProofSession ? { faucetProofSession: '/api/indexer/v1/t3/faucet-proof-session' } : {}),
-      ...(freshReads && runtime.orders?.faucetRecoveryEvidence ? { faucetRecoveryEvidence: '/api/indexer/v1/faucet/recovery-evidence' } : {}),
-      ...(freshReads && runtime.orders?.faucetOperationEvidence ? { faucetOperationEvidence: '/api/indexer/v1/faucet/operation-evidence' } : {}),
+      ...(faucetRoutes && freshReads && runtime.orders?.faucetProofSession ? { faucetProofSession: '/api/indexer/v1/t3/faucet-proof-session' } : {}),
+      ...(faucetRoutes && freshReads && runtime.orders?.faucetRecoveryEvidence ? { faucetRecoveryEvidence: '/api/indexer/v1/faucet/recovery-evidence' } : {}),
+      ...(faucetRoutes && freshReads && runtime.orders?.faucetOperationEvidence ? { faucetOperationEvidence: '/api/indexer/v1/faucet/operation-evidence' } : {}),
       marketCandles: '/api/indexer/v1/markets/{market}/candles'
     }).map(([name, route]) => [name, publicIndexerPath(indexer, route)])),
     release: {
@@ -709,48 +710,51 @@ export const registerRoutes = (
       return sendError(reply, 503, 'upstream_unavailable', 'Current options evidence is unavailable.');
     }
   });
-  app.post('/api/indexer/v1/faucet/operation-evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {
-    reply.header('cache-control', 'no-store');
-    if (!nativeRuntime || !runtime.orders?.faucetOperationEvidence) return sendError(reply, 503, 'upstream_unavailable', 'Current faucet evidence is unavailable.');
-    try {
-      if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
-      const parsed = readFaucetOperationRequest(request.body, nativeRuntime);
-      return await runtime.orders.faucetOperationEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
-    } catch (error) {
-      if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
-      runtime.logger?.warn('current faucet evidence unavailable', { error: errorDiagnostic(error) });
-      if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current faucet evidence is unavailable.' });
-      return sendError(reply, 503, 'upstream_unavailable', 'Current faucet evidence is unavailable.');
-    }
-  });
-  app.post('/api/indexer/v1/faucet/recovery-evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {
-    reply.header('cache-control', 'no-store');
-    if (!nativeRuntime || !runtime.orders?.faucetRecoveryEvidence) return sendError(reply, 503, 'upstream_unavailable', 'Current faucet recovery evidence is unavailable.');
-    try {
-      if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
-      const parsed = readFaucetRecoveryRequest(request.body, nativeRuntime);
-      return await runtime.orders.faucetRecoveryEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
-    } catch (error) {
-      if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
-      runtime.logger?.warn('current faucet recovery evidence unavailable', { error: errorDiagnostic(error) });
-      if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current faucet recovery evidence is unavailable.' });
-      return sendError(reply, 503, 'upstream_unavailable', 'Current faucet recovery evidence is unavailable.');
-    }
-  });
-  app.post('/api/indexer/v1/t3/faucet-proof-session', { bodyLimit: 192 * 1024 }, async (request, reply) => {
-    reply.header('cache-control', 'no-store');
-    if (!nativeRuntime || !runtime.orders?.faucetProofSession) return sendError(reply, 503, 'upstream_unavailable', 'Current faucet proof session is unavailable.');
-    try {
-      if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
-      const parsed = readFaucetProofSessionRequest(request.body, nativeRuntime);
-      return await runtime.orders.faucetProofSession(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
-    } catch (error) {
-      if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
-      runtime.logger?.warn('current faucet proof session unavailable', { error: errorDiagnostic(error) });
-      if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current faucet proof session is unavailable.' });
-      return sendError(reply, 503, 'upstream_unavailable', 'Current faucet proof session is unavailable.');
-    }
-  });
+  // The testnet faucet does not exist on mainnet: these paths answer exactly like any unknown route there.
+  if (faucetRoutes) {
+    app.post('/api/indexer/v1/faucet/operation-evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {
+      reply.header('cache-control', 'no-store');
+      if (!nativeRuntime || !runtime.orders?.faucetOperationEvidence) return sendError(reply, 503, 'upstream_unavailable', 'Current faucet evidence is unavailable.');
+      try {
+        if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
+        const parsed = readFaucetOperationRequest(request.body, nativeRuntime);
+        return await runtime.orders.faucetOperationEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
+      } catch (error) {
+        if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
+        runtime.logger?.warn('current faucet evidence unavailable', { error: errorDiagnostic(error) });
+        if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current faucet evidence is unavailable.' });
+        return sendError(reply, 503, 'upstream_unavailable', 'Current faucet evidence is unavailable.');
+      }
+    });
+    app.post('/api/indexer/v1/faucet/recovery-evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {
+      reply.header('cache-control', 'no-store');
+      if (!nativeRuntime || !runtime.orders?.faucetRecoveryEvidence) return sendError(reply, 503, 'upstream_unavailable', 'Current faucet recovery evidence is unavailable.');
+      try {
+        if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
+        const parsed = readFaucetRecoveryRequest(request.body, nativeRuntime);
+        return await runtime.orders.faucetRecoveryEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
+      } catch (error) {
+        if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
+        runtime.logger?.warn('current faucet recovery evidence unavailable', { error: errorDiagnostic(error) });
+        if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current faucet recovery evidence is unavailable.' });
+        return sendError(reply, 503, 'upstream_unavailable', 'Current faucet recovery evidence is unavailable.');
+      }
+    });
+    app.post('/api/indexer/v1/t3/faucet-proof-session', { bodyLimit: 192 * 1024 }, async (request, reply) => {
+      reply.header('cache-control', 'no-store');
+      if (!nativeRuntime || !runtime.orders?.faucetProofSession) return sendError(reply, 503, 'upstream_unavailable', 'Current faucet proof session is unavailable.');
+      try {
+        if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
+        const parsed = readFaucetProofSessionRequest(request.body, nativeRuntime);
+        return await runtime.orders.faucetProofSession(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
+      } catch (error) {
+        if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
+        runtime.logger?.warn('current faucet proof session unavailable', { error: errorDiagnostic(error) });
+        if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current faucet proof session is unavailable.' });
+        return sendError(reply, 503, 'upstream_unavailable', 'Current faucet proof session is unavailable.');
+      }
+    });
+  }
   app.post('/api/indexer/v1/options/wallet-claim-evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {
     reply.header('cache-control', 'no-store');
     if (!nativeRuntime || !runtime.orders?.optionsWalletClaimEvidence) return sendError(reply, 503, 'upstream_unavailable', 'Current Options wallet claim evidence is unavailable.');

@@ -1,5 +1,6 @@
 import type { Network } from './index';
 import { createHash } from 'node:crypto';
+import { mainnetServiceUrlProblem } from './mainnetValues';
 
 export const RUNTIME_CONTRACT_ROLES = [
   'Governance', 'USDT', 'USDC', 'KUSD', 'T3Hub', 'Treasury', 'GasVault', 'BuybackExecutor', 'FeeRouter',
@@ -307,7 +308,14 @@ export function parseRuntimeReleaseManifest(value: unknown, expectedNetwork: Net
     throw Error(`Release manifest is invalid: ${result.errors.join(', ')}`);
   }
   if (result.m.network !== `ton:${expectedNetwork}`)
-    throw Error(`Release manifest network mismatch: expected ${expectedNetwork}, got ${result.m.network}`);
+    throw Error(`Release manifest network mismatch: TON_NETWORK=${expectedNetwork} but the manifest names ${result.m.network}`);
+  if (result.m.network === 'ton:mainnet') {
+    for (const name of ['indexer', 'tonRpc', 'platform'] as const) {
+      const problem = mainnetServiceUrlProblem(result.m.services[name]);
+      if (problem) throw Error(`Release manifest services.${name} must be an https URL on a public host for ton:mainnet (${result.m.services[name]} ${problem})`);
+    }
+    if (result.m.contracts.TestnetFaucet) throw Error('Release manifest for ton:mainnet must not name a TestnetFaucet contract.');
+  }
   return result.m;
 }
 export function parseRuntimeReleaseManifestText(raw: string, expectedNetwork: Network): RuntimeReleaseManifest {

@@ -10,6 +10,7 @@ import { Worker, ledgerNotification, type LedgerEvent } from '../src/worker.js';
 import { address, secondAddress, config, database, session } from './helpers.js';
 import { perpsEvent } from './fixtures/perps.js';
 import { currentSwap, currentOption } from './fixtures/currentLedger.js';
+import { released, walletConfig } from './walletRelease.js';
 
 let db: Database; let store: Store; let current: Session; let job: Job; let floor: number;
 let revision = 0; let since: string;
@@ -46,7 +47,7 @@ function page(events: LedgerEvent[] = [event()]) {
       snapshotComplete: true, historyComplete: true, decodingComplete: true, syncing: false, issues: [] as string[] } };
 }
 function polling(fetcher: typeof fetch, push = new PushSender(pushConfig())) {
-  return new Worker(pushConfig(), store, new Providers(db, pushConfig()), push, fetcher);
+  return new Worker(walletConfig(), store, new Providers(db, walletConfig()), push, released(fetcher));
 }
 async function notices() { return (await store.inbox(current, 100)).notifications; }
 
