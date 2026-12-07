@@ -275,8 +275,10 @@ this identity when it imports the readiness module and rechecks the files on
 every readiness request. Replacing an ID cannot change that running pin.
 
 `GET /api/indexer/v1/ledger/readiness` returns the
-`tonswap-native-ledger-readiness-v1` document only for the exact native testnet
-manifest, authenticated compiled build and configured durable ledger. Its
+`tonswap-native-ledger-readiness-v1` document only for the exact native release
+manifest of the configured network (testnet with global id -3, mainnet with -239;
+any other pairing or a manifest/`TON_NETWORK` disagreement answers 503),
+authenticated compiled build and configured durable ledger. Its
 `release`, `build: { sha256, sqlSha256 }`, `database: { schema, manifestHash }`,
 manifest-derived service identity and canonical ISO `checkedAt` support the
 native deployment guard. A repeatable-read, read-only transaction checks the
