@@ -1,14 +1,17 @@
+Capture timeout scale: 12 (every Jest test and hook time limit x12)
 59 targets, 0 compiled, buildHash eb71c9039c3e84a90736de905b28a53e161e2491f9af89f09a2fb699f2bea4cd
-PASS default tests/dex/RouteRefundCapture.spec.ts (317.238 s)
-  ✓ refuses the second hop at the coordinator on deadline and refunds the first hop T3 to refundTo: default (53418 ms)
-  ✓ refuses the second hop at the coordinator on deadline and refunds the first hop T3 to refundTo: x6 (47189 ms)
-  ✓ refuses the second hop at the coordinator on value and refunds the first hop T3 to refundTo: default (48568 ms)
-  ✓ refuses the second hop at the coordinator on value and refunds the first hop T3 to refundTo: x6 (50843 ms)
-  ✓ refuses the second hop at the coordinator on address and refunds the first hop T3 to refundTo: default (52993 ms)
-  ✓ refuses the second hop at the coordinator on address and refunds the first hop T3 to refundTo: x6 (51987 ms)
+PASS default tests/dex/RouteRefundCapture.spec.ts (122.956 s)
+  ✓ refuses the second hop at the coordinator on deadline and refunds the first hop T3 to refundTo: default (14977 ms)
+  ✓ refuses the second hop at the coordinator on deadline and refunds the first hop T3 to refundTo: x6 (15091 ms)
+  ✓ refuses the second hop at the coordinator on value and refunds the first hop T3 to refundTo: default (18523 ms)
+  ✓ refuses the second hop at the coordinator on value and refunds the first hop T3 to refundTo: x6 (20138 ms)
+  ✓ refuses the second hop at the coordinator on address and refunds the first hop T3 to refundTo: default (14101 ms)
+  ✓ refuses the second hop at the coordinator on address and refunds the first hop T3 to refundTo: x6 (12251 ms)
+  ✓ refuses the second hop at the coordinator on plain and refunds the first hop T3 to refundTo: default (11912 ms)
+  ✓ refuses the second hop at the coordinator on plain and refunds the first hop T3 to refundTo: x6 (12482 ms)
 
 Test Suites: 1 passed, 1 total
-Tests:       6 passed, 6 total
+Tests:       8 passed, 8 total
 Snapshots:   0 total
-Time:        317.862 s
+Time:        123.058 s
 Ran all test suites within paths "tests/dex/RouteRefundCapture.spec.ts".

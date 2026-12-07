@@ -2,18 +2,18 @@
   "schema": "tonswap-capture-producer-v1",
   "producer": "routeRefund",
   "suite": "tests/dex/RouteRefundCapture.spec.ts",
-  "tests": 6,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/corpora/runs/route-refund/routeRefund",
+  "tests": 8,
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/wp5/run-1/contracts/routeRefund",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "08d303039dff2ce17efdf7faa5b0b9f759ac2f1122df74becadee0440a330b17",
+  "logSha256": "ba104896c32541a3d80ef68a0856c56d9cc0c9264d4bd0897f82f9a202eea5fc",
   "build": {
     "file": "build-binding.json",
-    "sha256": "388282d20c8cd3807098840de9bce060709578c7d8f04cace0196eda730e853c",
+    "sha256": "e24c0100f0a42e75466761a770ae9ebd52c1ebdadcd66a4067b1946f6c6ec596",
     "manifestSha256": "533799a0d5f09dfd757faabd056ad8ce044d5440cca0cbb8693acf5b7f794c0a",
     "buildHash": "eb71c9039c3e84a90736de905b28a53e161e2491f9af89f09a2fb699f2bea4cd"
   },
@@ -55,13 +55,15 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "388282d20c8cd3807098840de9bce060709578c7d8f04cace0196eda730e853c",
+    "build-binding.json": "e24c0100f0a42e75466761a770ae9ebd52c1ebdadcd66a4067b1946f6c6ec596",
     "case-01.json": "bbd15d4eaf6ae953466f48230e88cbe72b113927f785728f1a24c9084ccf6492",
     "case-02.json": "85b0606ef50ea823bea90e1f1e3131fcbeb29361981990894e77c7bcd55fd5c3",
     "case-03.json": "9819ba586fd0923fb84aa22dab4d4886a75016de37cce0a59ea76f64be633b65",
     "case-04.json": "9f9564f0bc215b3aa6a562abe43e5d744150976522e655d39d11818b0ad31c75",
     "case-05.json": "8cafeeb49a1b307a64dac8f8bfbad8bb1927cf1aa4935ea2a74cbfe07b54eb4b",
     "case-06.json": "f9b3a7dcae2aef6556ada1b0bbaee5347f023dbfabe84bbc0deeedff263194e7",
+    "case-07.json": "5f1d401a7f12d39138264b19c67b0adfca059ec4747cbdac0b3a9ab392d3e4cb",
+    "case-08.json": "97ab5ddb5a706d890df2d5e938cb56491c505cc35234f54cea7ffa9abc1d66be",
     "compiler/DlmmPool.boc": "83fd22e79fdcaf96ab6204b78db444fda9494c8bb16fd8a63aa7bfa717807770",
     "compiler/JettonV21Minter.boc": "e6e9ca2348b06b4414b966592fd895f4fcd7bbfc0ca3290bf9ad3c0722292234",
     "compiler/JettonV21Wallet.boc": "332b673ea75b5d30f7b467299ea8c6b8814dc6f439f573184843ee3ed640152c",
