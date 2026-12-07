@@ -30,7 +30,8 @@ function identity(shard: ReturnType<typeof loadShardIdent>, seqno: number, expec
   if (shard.workchainId !== expected.workchain || seqno !== expected.seqno || id !== expected.shard)
     throw new Error('Anchor shard identity mismatch');
 }
-export function blockHeaderTime(block: Cell, expected: Block): number {
+/** The block's BlockInfo, checked against the expected id, read up to `gen_utime`. */
+function headerInfo(block: Cell, expected: Block) {
   if (!block.hash(0).equals(expected.rootHash)) throw new Error('Anchor block hash mismatch');
   const root = block.beginParse();
   if (root.loadUint(32) !== 0x11ef55aa) throw new Error('Invalid anchor block');
@@ -40,7 +41,16 @@ export function blockHeaderTime(block: Cell, expected: Block): number {
   info.loadUint(32); info.loadUint(8); info.loadUint(8);
   const seqno = info.loadUint(32); info.loadUint(32);
   identity(loadShardIdent(info), seqno, expected);
-  return info.loadUint(32);
+  return info;
+}
+export function blockHeaderTime(block: Cell, expected: Block): number {
+  return headerInfo(block, expected).loadUint(32);
+}
+/** The block's logical-time range from its header: every transaction in the block has `startLt <= lt < endLt`. */
+export function blockHeaderLtRange(block: Cell, expected: Block): { startLt: bigint; endLt: bigint } {
+  const info = headerInfo(block, expected);
+  info.loadUint(32);
+  return { startLt: info.loadUintBig(64), endLt: info.loadUintBig(64) };
 }
 
 /** Bind account time to its requested masterchain context and authenticated

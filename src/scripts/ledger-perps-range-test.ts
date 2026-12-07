@@ -51,6 +51,10 @@ async function main() {
   }
   assert.equal(calls, beforeHeadChecks);
   assert.equal(ledgerFailureCode({code: '22P05'}), 'ledger_storage_unavailable');
+  // A socket or file failure carries an errno name; EPIPE, EPERM, EBADF and E2BIG have the SQLSTATE shape but are not the database's.
+  for (const code of ['EPIPE', 'EPERM', 'EBADF', 'E2BIG'])
+    assert.equal(ledgerFailureCode(Object.assign(Error(`write ${code}`), {code, errno: -32, syscall: 'write'})), 'history_source_unavailable', code);
+  for (const code of ['40001', '57P01', 'XX000', 'HV00R']) assert.equal(ledgerFailureCode({code}), 'ledger_storage_unavailable', code);
   assert.equal(ledgerFailureCode(Error('provider unavailable')), 'history_source_unavailable');
   assert.equal(ledgerFailureCode(Error('perps_range_chain_unverified')), 'perps_range_chain_unverified');
   const probes: number[] = [];

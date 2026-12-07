@@ -228,8 +228,10 @@ export const readOriginalTransactionEvidence = async (
   while (result.length < limit) {
     options.signal?.throwIfAborted();
     const remaining = limit - result.length;
+    // Only the id the caller named can be definitely not held; a predecessor cursor comes from a held transaction.
+    const definiteAbsence = requestedCursor !== undefined && result.length === 0;
     const page = assertOriginalTransactionPage(
-      await source.getTransactions(rawAddress, remaining, cursor.lt, cursor.hash, options), account, cursor,
+      await source.getTransactions(rawAddress, remaining, cursor.lt, cursor.hash, { ...options, ...(definiteAbsence ? { definiteAbsence } : {}) }), account, cursor,
     );
     if (page.length > remaining) throw new Error('Transaction evidence provider exceeded the requested page bound.');
     result.push(...page);

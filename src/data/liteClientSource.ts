@@ -12,11 +12,11 @@ import {
 } from '@ton/core';
 import { provenShardAccount, provenConfig, proofRoots } from './liteProof';
 import { LiteClient, type LiteEngine } from 'ton-lite-client';
-import { AbortableLitePeer, afterIo, BoundedLiteEngine, BoundedLiteQueryError, UnusableLiteAnswer } from './boundedLiteEngine';
+import { AbortableLitePeer, afterIo, BoundedLiteEngine, BoundedLiteQueryError, LiteServerAnswerError, UnusableLiteAnswer } from './boundedLiteEngine';
 import type { LiteserverPeer } from './liteserverPool';
 import { HeadTracker } from './headTracker';
 import { createLiteClientCache } from './liteAccountCache';
-import { readAccountAnchor, blockHeaderTime } from './accountAnchor';
+import { readAccountAnchor, blockHeaderTime, blockHeaderLtRange, shardContainsAccount } from './accountAnchor';
 import { emptyHistoricalShardAccount } from './accountState';
 import { executeFreshCalls, freshMasterchainBlock,
   FreshReadUnavailableError, type FreshReadCall } from './freshRead';
@@ -28,7 +28,7 @@ import {
   AccountStateResponse,
   RawTransaction,
   ChainReadError, type ChainSource, type ChainHead, type ReadOptions,
-  TransactionCursor,
+  TransactionCursor, TransactionNotHeldError,
   type RecoveryProofAnchor, type RecoveryProofHistory,
 } from './dataSource';
 import { validateRecoveryProofHistory } from './t3ProofBundle';
@@ -77,6 +77,31 @@ type Lane = { engine: BoundedLiteEngine; client: LiteClient };
 const liteBlock = (head: ChainHead): LiteBlockId => ({ workchain: head.workchain, shard: head.shard, seqno: head.seqno,
   rootHash: Buffer.from(head.rootHashHex, 'hex'), fileHash: Buffer.from(head.fileHashHex, 'hex') });
 
+/** The lite-server answers of a failed bounded query, newest first; none when no peer answered. */
+const liteAnswers = (error: unknown): LiteServerAnswerError[] => {
+  for (let current = error, depth = 0; current && depth < 8; current = (current as { cause?: unknown }).cause, depth++) {
+    if (current instanceof BoundedLiteQueryError) return current.attempts.map(attempt => attempt.cause)
+      .filter((cause): cause is LiteServerAnswerError => cause instanceof LiteServerAnswerError).reverse();
+  }
+  return [];
+};
+const someLiteAnswer = (error: unknown) => liteAnswers(error).length > 0;
+const liteAnswer = (error: unknown): LiteServerAnswerError | undefined => liteAnswers(error)[0];
+/** One getTransactions answer as original rows: the cursor transaction first, then its linked predecessors. */
+function transactionPage(answer: { ids: readonly { workchain: number }[]; transactions: Buffer }, account: Address, lt: string, hash: string): RawTransaction[] {
+  const cells = Cell.fromBoc(answer.transactions);
+  if (answer.ids.length !== cells.length || answer.ids.some((block) => block.workchain !== account.workChain)) {
+    throw new Error('Transaction evidence block identities do not match the requested account workchain.');
+  }
+  const page = cells.map((cell) => decodeOriginalTransaction(cell, account));
+  if (page.length === 0) return [];
+  return assertOriginalTransactionPage(page, account, { lt: BigInt(lt).toString(), hash: Buffer.from(hash, 'base64').toString('base64') });
+}
+
+/** At most this many exact-transaction censuses run at once per source: each peer then carries at most this many
+ * census queries beside the workers' own. */
+export const MAX_CONCURRENT_CENSUSES = 4;
+
 export function createLiteChainSource(options: SourceOptions): LiteClientDataSource { return new LiteClientDataSource(options); }
 
 export class LiteClientDataSource implements ChainSource {
@@ -87,6 +112,8 @@ export class LiteClientDataSource implements ChainSource {
   private closed = false;
   private readonly heads: HeadTracker;
   private readonly flights = new Map<string, Flight>();
+  /** Exact-transaction censuses in flight (transactionCensus). */
+  private censuses = 0;
   private readonly logger: Logger;
   constructor(private readonly options: SourceOptions) {
     if (!options.peers.length) throw new Error('No liteserver endpoints configured');
@@ -495,8 +522,24 @@ export class LiteClientDataSource implements ChainSource {
     };
   }
 
-  async getTransactions(address: string, limit: number, lt?: string, hash?: string, options: { signal?: AbortSignal } = {}): Promise<RawTransaction[]> {
-    return this.scope({ ...options, archive: !!lt && !!hash }, signal => this.readTransactions(address, limit, lt, hash, signal));
+  async getTransactions(address: string, limit: number, lt?: string, hash?: string, options: { signal?: AbortSignal; definiteAbsence?: boolean } = {}): Promise<RawTransaction[]> {
+    try {
+      return await this.scope({ ...options, archive: !!lt && !!hash }, signal => this.readTransactions(address, limit, lt, hash, signal));
+    } catch (error) {
+      // Only a read that some lite server answered, rather than one no peer could serve, can turn out not held.
+      if (!options.definiteAbsence || !lt || !hash || !someLiteAnswer(error)) throw error;
+      // A census asks every configured peer (up to 2N lite queries) for one public request, on the lane the workers
+      // use. The rate limiter counts requests, not lite queries, so concurrent censuses are bounded here; a read
+      // past the bound keeps its own failure (503, as before item 7).
+      if (this.censuses >= MAX_CONCURRENT_CENSUSES) throw error;
+      this.censuses++;
+      let census: Awaited<ReturnType<LiteClientDataSource['transactionCensus']>>;
+      try { census = await this.transactionCensus(address, limit, lt, hash, options.signal); }
+      finally { this.censuses--; }
+      if (census === 'not_held') throw new TransactionNotHeldError({ lt, hash });
+      if (census) return census;
+      throw error;
+    }
   }
   private async readTransactions(address: string, limit: number, lt: string | undefined, hash: string | undefined, signal: AbortSignal): Promise<RawTransaction[]> {
     const parsed = Address.parse(address);
@@ -512,14 +555,71 @@ export class LiteClientDataSource implements ChainSource {
     const txs = await this.call((client) =>
       client.getAccountTransactions(parsed, cursorLt, Buffer.from(cursorHash, 'base64'), limit)
     );
-
-    const cells = Cell.fromBoc(txs.transactions);
-    if (txs.ids.length !== cells.length || txs.ids.some((block) => block.workchain !== parsed.workChain)) {
-      throw new Error('Transaction evidence block identities do not match the requested account workchain.');
-    }
-    const page = cells.map((cell) => decodeOriginalTransaction(cell, parsed));
-    if (page.length === 0) return [];
-    return assertOriginalTransactionPage(page, parsed, { lt: BigInt(cursorLt).toString(), hash: Buffer.from(cursorHash, 'base64').toString('base64') });
+    return transactionPage(txs, parsed, cursorLt, cursorHash);
+  }
+  /** Whether the chain holds the exact transaction `lt`/`hash` of `address`, asked of every configured lite server
+   * after an exact read failed with at least one lite-server answer. Each peer's own answers decide its verdict:
+   * - a page that starts with that transaction: held. The page is returned, whatever the other peers say.
+   * - "transaction hash mismatch": the peer found the account's transaction at exactly `lt` with another hash. An
+   *   account has at most one transaction at a logical time, so this is absent, from an archive peer or any other.
+   * - "cannot locate transaction in block with specified logical time": the block the peer looked in has no
+   *   transaction of the account at `lt`. The peer chooses that block by `lt` without an exact match (the first
+   *   block of the account's shard whose end lt is at least `lt`, ArchiveSlice::get_block_common): a pruned peer
+   *   that restarted chooses its oldest retained block for an older `lt`, and a block that ends exactly at `lt`
+   *   cannot hold it either. So it is absent only when the same peer's lookupBlock by `lt` (the same block search)
+   *   returns a header, bound to its block id, of a block of the account's shard whose range holds `lt`
+   *   (startLt <= lt < endLt). Otherwise it is unknown.
+   * - any other answer ("lt not in db" or "block not found" from a pruned or lagging peer, a timeout answer, a
+   *   malformed or empty page): unknown.
+   * - no answer within the census budget (transport failure, timeout, peer not ready or benched): unreachable.
+   * The chain does not hold the id when every peer that answered answered absent and at least two servers (distinct
+   * public keys) did. So one lying server cannot make an id not held, even listed twice, one pruned or lagging peer
+   * keeps it unavailable, and an unreachable peer is left out. A held transaction is answered not held only when every
+   * peer that answered lies and at least two servers do.
+   * Returns the held page, 'not_held', or null (unavailable: the caller keeps its own failure). */
+  private async transactionCensus(address: string, limit: number, lt: string, hash: string, outer?: AbortSignal): Promise<RawTransaction[] | 'not_held' | null> {
+    const engine = this.ensure(), client = this.client;
+    const account = Address.parse(address), target = BigInt(lt), hashBytes = Buffer.from(hash, 'base64');
+    const controller = new AbortController();
+    const cancelTimer = afterIo(3_000, () => controller.abort(new ChainReadError('upstream_timeout')));
+    const signal = AbortSignal.any([controller.signal, ...(outer ? [outer] : [])]);
+    const ask = <T>(peer: number, run: () => Promise<T>) => engine.withOptions({ signal, peer, archive: false }, run);
+    // getTransactions searches by the account's 64-bit prefix (extract_addr_prefix) and lookupBlock by the shard it is
+    // given; both search shard prefixes of at most 60 bits (shard_prefix), so the account's 60-bit shard, a valid shard
+    // id, makes lookupBlock the same search.
+    const prefix = BigInt.asIntN(64, (account.hash.readBigUInt64BE(0) & ~0xfn) | 0x8n).toString();
+    const verdict = async (peer: number): Promise<RawTransaction[] | 'absent' | 'unknown' | 'unreachable'> => {
+      let answer: Awaited<ReturnType<LiteClient['getAccountTransactions']>>;
+      try { answer = await ask(peer, () => client.getAccountTransactions(account, lt, hashBytes, limit)); }
+      catch (error) {
+        const refusal = liteAnswer(error);
+        if (!refusal) return 'unreachable';
+        if (refusal.message === 'transaction hash mismatch') return 'absent';
+        if (refusal.message !== 'cannot locate transaction in block with specified logical time') return 'unknown';
+        try {
+          const header = await ask(peer, () => engine.query(Functions.liteServer_lookupBlock, { kind: 'liteServer.lookupBlock', mode: 2,
+            id: { kind: 'tonNode.blockId', workchain: account.workChain, shard: prefix, seqno: 0 }, lt, utime: null }));
+          if (!shardContainsAccount(header.id, account)) return 'unknown';
+          const { startLt, endLt } = blockHeaderLtRange(proofRoots(header.headerProof, 1)[0], header.id);
+          return startLt <= target && target < endLt ? 'absent' : 'unknown';
+        } catch { return 'unknown'; }
+      }
+      try { const page = transactionPage(answer, account, lt, hash); return page.length ? page : 'unknown'; }
+      catch { return 'unknown'; }
+    };
+    try {
+      const verdicts = await Promise.all(this.options.peers.map((_, peer) => verdict(peer)));
+      const held = verdicts.find((entry): entry is RawTransaction[] => Array.isArray(entry));
+      const answered = verdicts.filter(entry => entry !== 'unreachable');
+      // Two configured entries with one public key are one server (its host name and its address, or two ports of one
+      // proxy; the pool removes only exact host:port:key repeats): they are one vote.
+      const servers = new Set(verdicts.flatMap((entry, peer) => entry === 'absent' ? [this.options.peers[peer].publicKey.toString('hex')] : []));
+      const notHeld = !held && servers.size >= 2 && answered.every(entry => entry === 'absent');
+      this.logger.info('exact transaction census', { address: account.toRawString(), lt, held: !!held, notHeld,
+        absent: answered.filter(entry => entry === 'absent').length, unknown: answered.filter(entry => entry === 'unknown').length,
+        unreachable: verdicts.length - answered.length });
+      return held ?? (notHeld ? 'not_held' : null);
+    } finally { cancelTimer(); }
   }
 
   async runGetMethod(address: string, method: string, args: TupleItem[] = [], options: ReadOptions = {}): Promise<{ exitCode: number; stack: TupleItem[] }> {

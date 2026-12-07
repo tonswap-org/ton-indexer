@@ -28,7 +28,7 @@ import { buildDocsHtml } from './docsHtml';
 import { publicIndexerPath } from './publicMount';
 import { installErrorHandlers, sendError, sendFailure } from './errors';
 import { requestDeadline, ROUTE_DEADLINE_MS } from './deadline';
-import { ChainReadError, type ChainSource, type ChainHead, type TonBlockIdExt } from '../data/dataSource';
+import { ChainReadError, TransactionNotHeldError, type ChainSource, type ChainHead, type TonBlockIdExt } from '../data/dataSource';
 import type { BalanceService } from '../balances/balanceService';
 import { BalanceStreamCapacityError, type BalanceStreamHub } from '../balances/balanceStream';
 import { BalanceStreamAdmission, BalanceStreamWriter } from './balanceStreamTransport';
@@ -996,6 +996,8 @@ export const registerRoutes = (
 
       return sendToncenterCompat(reply, { ok: false, code: 404, error: `unsupported method: ${method}` }, id);
     } catch (error) {
+      // getTransactions at an exact id the chain does not hold: the same definite answer as the original-transactions route.
+      if (error instanceof TransactionNotHeldError) return sendToncenterCompat(reply, { ok: false, code: 404, error: 'transaction_not_held' }, id);
       const status = error instanceof ChainReadError ? error.code === 'upstream_timeout' ? 504 : 503 : 500;
       return sendToncenterCompat(reply, { ok: false, code: status, error: status === 500 ? 'JSON-RPC request failed' : error instanceof ChainReadError ? error.code : 'upstream_unavailable' }, id, status);
     }

@@ -1,5 +1,5 @@
 import { FastifyInstance, FastifyReply } from 'fastify';
-import { ChainReadError } from '../data/dataSource';
+import { ChainReadError, TransactionNotHeldError } from '../data/dataSource';
 import { FreshReadUnavailableError } from '../data/freshRead';
 
 export type ErrorCode = 'upstream_timeout' | 'upstream_unavailable' | 'indexer_unavailable' | 'ledger_unavailable' | 'internal_error'
@@ -19,7 +19,8 @@ export type ErrorCode = 'upstream_timeout' | 'upstream_unavailable' | 'indexer_u
   | 'unauthorized'
   | 'not_found'
   | 'bad_request'
-  | 'evidence_too_large';
+  | 'evidence_too_large'
+  | 'transaction_not_held';
 
 const retryDefault = (status: number): number | null => status === 503 ? 2 : status === 429 || status === 504 ? 1 : null;
 export const sendError = (reply: FastifyReply, status: number, code: ErrorCode, message: string,
@@ -33,7 +34,10 @@ export const sendError = (reply: FastifyReply, status: number, code: ErrorCode, 
 
 export const PROXY_ERROR_BODY = { error: 'The indexer is temporarily unavailable.', code: 'indexer_unavailable' } as const;
 
+export const TRANSACTION_NOT_HELD_MESSAGE = 'The chain does not hold this transaction.';
 export function sendFailure(reply: FastifyReply, error: unknown, fallback: { code: ErrorCode; message: string }): FastifyReply {
+  // Final for this id: no retry hint (only exact-id original-transaction reads raise it).
+  if (error instanceof TransactionNotHeldError) return sendError(reply, 404, 'transaction_not_held', TRANSACTION_NOT_HELD_MESSAGE);
   if (error instanceof FreshReadUnavailableError) return sendError(reply, 503, 'upstream_unavailable', fallback.message);
   if (error instanceof ChainReadError) return sendError(reply, error.code === 'upstream_timeout' ? 504 : 503, error.code, fallback.message);
   return sendError(reply, 500, 'internal_error', fallback.message);

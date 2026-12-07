@@ -41,6 +41,14 @@ function timedPool(pool: LedgerSqlPool): LedgerSqlPool {
   timedPools.set(pool, result); timedPools.set(result, result); return result;
 }
 
+/** The ledger database itself failed: a PostgreSQL error carries a five-character SQLSTATE. A Node system error (a
+ * socket or file failure, normally the chain source's) carries an errno name, and some have the same shape (EPIPE,
+ * EPERM, EBADF, E2BIG); every errno name begins with E and no SQLSTATE class does (PostgreSQL errcodes: 00-58, F0,
+ * HV, P0, XX). */
+export function isLedgerStorageError(error: unknown): boolean {
+  return !!error && typeof error === 'object' && 'code' in error && /^[0-9A-DF-Z][0-9A-Z]{4}$/.test(String(error.code));
+}
+
 /** A session-level lock can outlive failed work. Drop the connection if its unlock is unconfirmed. */
 export async function releaseLedgerLock(client: LedgerSqlClient, key?: string): Promise<void> {
   let destroy = false;

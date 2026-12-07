@@ -177,6 +177,23 @@ async function main() {
     assert.ok(answering.health()[0].failures > 0, 'a transport failure remains a peer failure');
   } finally { answering.close(); }
 
+  // `peer` collects one peer's own answer: no other peer, no hedge, and a benched peer fails at once.
+  const own = [new FakeLiteEngine(async () => { throw new LiteServerAnswerError(-400, 'transaction hash mismatch'); }),
+    new FakeLiteEngine(async () => 21), new FakeLiteEngine(async () => { throw new Error('connection reset'); })];
+  const census = new BoundedLiteEngine(own);
+  try {
+    const refused = await census.withOptions({ peer: 0 }, () => census.query(method, {})).then(() => undefined, (caught: unknown) => caught);
+    assert.ok(refused instanceof BoundedLiteQueryError && refused.attempts.length === 1 && refused.attempts[0].endpointIndex === 0
+      && answeredUnavailable(refused), 'an answer from the asked peer is its answer; no other peer is asked');
+    assert.equal(await census.withOptions({ peer: 1 }, () => census.query(method, {})), 21);
+    const started = performance.now();
+    const unreachable = await census.withOptions({ peer: 2 }, () => census.query(method, {})).then(() => undefined, (caught: unknown) => caught);
+    assert.ok(unreachable instanceof BoundedLiteQueryError && !answeredUnavailable(unreachable)
+      && unreachable.attempts.every(attempt => attempt.endpointIndex === 2), 'a transport failure stays that peer\'s');
+    assert.ok(performance.now() - started < 1_000, 'a benched asked peer ends the query instead of waiting for the deadline');
+    assert.deepEqual(own.map(peer => peer.requests.length), [1, 1, 2]);
+  } finally { census.close(); }
+
   const uncertain = new FakeLiteEngine(async () => { throw new Error('connection lost after write'); });
   const duplicate = new FakeLiteEngine(async () => 1);
   const submitter = new BoundedLiteEngine([uncertain, duplicate]);
