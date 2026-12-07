@@ -197,6 +197,13 @@ describe('current native ledger platform consumption', () => {
     t3.settlement.t3.reserveRoots = []; expect(ledgerEventSchema.safeParse(t3).success).toBe(false);
   });
 
+  it('rejects the retired Perps balance asset kind, which the indexer no longer publishes', () => {
+    const original = samples.find(s => s.event.settlement?.currentPerps && s.event.movements.some(m => m.asset.kind === 'jetton'))!.event;
+    expect(ledgerEventSchema.safeParse(original).success).toBe(true);
+    const retired: any = structuredClone(original); retired.movements.find((m: any) => m.asset.kind === 'jetton').asset.kind = 'perps_balance';
+    expect(ledgerEventSchema.safeParse(retired).success).toBe(false);
+  });
+
   it('rejects retired product formats retained as historical evidence', () => {
     for (const name of ['t3-mint', 'perps-open', 'option-activation', 'option-exercise', 'launchpad-fixed-refund-confirmed']) {
       const fixture = JSON.parse(readFileSync(resolve(__dirname, `fixtures/${name}.json`), 'utf8'));

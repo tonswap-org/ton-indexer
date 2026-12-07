@@ -5,8 +5,10 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { readOwedWalletClaimRequest, collectOwedWalletClaimEvidence } from '../runtime/owedWalletClaimEvidence';
-import { ProductEvidenceError } from '../runtime/productEvidence';
-import { verifyOrderTransaction } from '../orders/evidence';
+import { collectProductPhysicalGraph, ProductEvidenceError } from '../runtime/productEvidence';
+import { readOwedEvidenceContext } from '../runtime/owedEvidence';
+import { createPhysicalEvidenceReader } from '../runtime/physicalEvidence';
+import { orderShard, verifyOrderTransaction } from '../orders/evidence';
 import { currentOwedNativeAdapter } from './support/currentOwedNativeAdapter';
 import { currentOwedFixture } from './support/currentOwedFixture';
 
@@ -69,6 +71,23 @@ async function main() {
           assert.equal(increased.coverage.complete, true); assert.equal(increased.claims.records.length, 1);
           assert.equal(increased.claims.records[0].amountRaw, record.amountRaw, 'CLMJ retains the actual original whole-balance debit');
         }
+      }
+      // A frozen owner wallet is read back only to the transaction that froze it: its
+      // whole history no longer counts against the history bound. Here the bound
+      // admits the rows from the freeze but not the wallet's earlier ones.
+      const context = await readOwedEvidenceContext(a.manifest, a.source, parsed.request);
+      const recipient = await a.source.getAccountState(context.ownerWallet.wallet, { at: context.head });
+      if (orderShard(recipient.shardAccountBoc!, context.ownerWallet.wallet).shard.account?.storage.state.type === 'frozen') {
+        const lifetime = capture.completeTransactions.slice(0, capture.stages.after.transactionCount).filter((r: any) => r.account === context.ownerWallet.wallet).map(verifyOrderTransaction);
+        const froze = lifetime.filter((t: any) => t.before.account?.storage.state.type === 'active' && t.tx.prevTransactionLt < BigInt(capture.dispatch.lt)).at(-1)!;
+        const sinceFreeze = lifetime.filter((t: any) => t.tx.lt >= froze.tx.lt).length;
+        assert(sinceFreeze < lifetime.length, `${file}: the frozen wallet has history before its freeze`);
+        const pins = new Map([[p.scope.holder, context.pin.codeHash], [context.holderWallet.wallet, a.manifest.templates.T3Wallet], [context.ownerWallet.wallet, a.manifest.templates.T3Wallet]]);
+        const graph = await collectProductPhysicalGraph(a.source, a.store, context.head, { owner: p.scope.owner, target: p.scope.holder, body: parsed.body,
+          dispatch: capture.dispatch, pins, reader: createPhysicalEvidenceReader(a.source, a.store, context.head, { newTransactions: 64 }),
+          historyOnlyAccounts: [context.ownerWallet.wallet], historyLimit: sinceFreeze + 1, allowFrozenPins: new Set([context.ownerWallet.wallet]) });
+        assert.equal(graph.coverage.complete, true, `${file}: ${JSON.stringify(graph.coverage)}`);
+        console.log(file, `frozen owner wallet proved from its freeze: ${sinceFreeze} of ${lifetime.length} rows`);
       }
       a.control.missingBoundary = `${p.scope.owner}:${capture.dispatch.lt}:${capture.dispatch.hash}`;
       const missing = await collect(); assert.equal(missing.coverage.complete, false); assert.equal(missing.claims.records.length, 0);

@@ -269,7 +269,7 @@ async function main() {
       assert(result.events.every(event => event.kind !== 'perps_operation'
         && event.settlement?.protocol !== 'perps' && !('perps' in (event.settlement ?? {})) && !event.settlement?.currentPerps),
         'Old code pins and exact replay cannot enroll a retired business decoder');
-      assert(result.events.every(event => event.movements.every(movement => movement.asset.kind !== 'perps_balance')),
+      assert(result.events.every(event => event.movements.every(movement => ['native', 'jetton', 'lp_position', 'option_position', 'unknown'].includes(movement.asset.kind))),
         'Archived position bookkeeping cannot create a current financial balance');
     }
     assert.deepEqual(replayed.events, missing.events,
