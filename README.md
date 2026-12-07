@@ -1126,7 +1126,11 @@ incomplete with `dlmm_physical_payout_pending`.
 Cash legs are the physical transfers between the owner's and the pool's canonical
 wallets in the operation's causal graph, each with its original debit and credit.
 A protected T3 payout that its wallet retries counts once, under its original
-debit. Every transaction needs its original before/after account states; the lite
+debit. Like every token debit, a cash debit names the outgoing message of its
+original wallet transaction that carries it; a debit that cannot be tied to exactly
+one such message is not published as DLMM cash, and the operation stays incomplete
+with `dlmm_cash_debit_message_unresolved`, which takes precedence over
+`dlmm_physical_payout_pending` and the code below. Every transaction needs its original before/after account states; the lite
 source can reconstruct a bounded internal-transaction segment using the
 authenticated replay described below. A missing archive or related history leaves
 the operation incomplete (`dlmm_current_evidence_incomplete`), and pool state

@@ -233,6 +233,39 @@ async function testImmediateSwapFinalization() {
     assert(!before.issues.includes('settlement_not_decoded'));
   }
 }
+/** A cash debit that cannot be tied to exactly one outgoing message of its
+ * original wallet transaction is not published as DLMM cash: the operation stays
+ * incomplete and names that, ahead of a pending payout and the generic gap.
+ * Every original transaction stays authentic (a changed message is refused
+ * earlier, as unauthentic evidence); the projection is instead told that the
+ * pool's X root is the release T3 hub, so it looks for the debit's leg in the
+ * other token family's message and finds none. */
+async function testUnresolvedCashDebit() {
+  let cases = 0;
+  for (const c of spotCaptures.filter(c => /default/.test(c.file) && /spot-0-success|spot-1-refund/.test(c.file))) {
+    const r = c.request, binding = currentDlmmFixtureBinding(c), full = operationEvent((await spotLedger(c)).events, r.bodyHash, c.file).settlement!.currentDlmm!;
+    const credit = full.cash.filter(l => l.direction === 'in');
+    assert.equal(full.cash.filter(l => l.direction === 'out').length, 1, `${c.file}: one owner cash debit`);
+    assert.equal(credit.length, 1, `${c.file}: one payout credit`);
+    const creditLt = originalLt(c.completeTransactions.find((t: CurrentT3TransactionEvidence) => originalHash(t) === credit[0].creditTransaction)!);
+    for (const pending of [false, true]) {
+      const input = ledgerInput(binding, r.owner, c.completeTransactions.filter((t: CurrentT3TransactionEvidence) => !pending || originalLt(t) < creditLt));
+      const release = input.currentDlmmBinding!.release;
+      input.currentDlmmBinding = { ...input.currentDlmmBinding!, release: { ...release, contracts: { ...release.contracts, T3Hub: { ...release.contracts.T3Hub!, address: binding.pools[0].x.root } } } };
+      const e = operationEvent((await projectOwnerLedger(input)).events, r.bodyHash, c.file);
+      assert.equal(e.settlement!.status, 'incomplete', c.file);
+      assert.equal(e.settlement!.currentDlmm!.pendingOutT3Raw !== '0' || e.settlement!.currentDlmm!.pendingOutXRaw !== '0', pending, `${c.file}: payout pending`);
+      assert.deepEqual(e.issues.filter(i => i.startsWith('dlmm_')), ['dlmm_cash_debit_message_unresolved'], `${c.file} (pending payout: ${pending}): ${e.issues}`);
+      // The debit keeps its generic token evidence (with the debiting transaction's
+      // own body hash, which a DLMM cash leg never carries).
+      const debits = e.movements.filter(m => m.direction === 'out' && m.asset.kind === 'jetton');
+      assert.equal(debits.length, 1, c.file);
+      assert.equal(typeof debits[0].evidence.bodyHash, 'string', `${c.file}: the debit is not published as DLMM cash`);
+      cases++;
+    }
+  }
+  assert.equal(cases, 4);
+}
 /** The pool's own SWE3 log and the ledger's settlement agree on every swap. */
 async function testPoolSettlementEvidence() {
   for (const c of spotCaptures) {
@@ -534,6 +567,7 @@ async function testArchive() {
 async function main() {
   await testSwap();
   await testImmediateSwapFinalization();
+  await testUnresolvedCashDebit();
   await testPoolSettlementEvidence();
   await testAuthenticPoolSettlementEvidence();
   await testCandlePoolEvidenceConsumer();

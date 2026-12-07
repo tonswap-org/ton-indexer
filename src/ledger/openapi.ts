@@ -406,7 +406,8 @@ export const ledgerSchemas = {
         description:
           "Classifier hints; these do not certify downstream settlement.",
       },
-      issues: { type: "array", items: { type: "string" } },
+      issues: { type: "array", items: { type: "string" },
+        description: "Stable codes for what is missing or unverified. An incomplete current DLMM operation names one, in this order of precedence: dlmm_cash_debit_message_unresolved (a cash debit cannot be tied to exactly one outgoing message of its original wallet transaction; it is not published as DLMM cash and its amount stays in settlement.currentDlmm.cash), dlmm_physical_payout_pending (pendingOutT3Raw or pendingOutXRaw is not zero), dlmm_current_evidence_incomplete (other original or related evidence is missing)." },
       settlement: {
         type: "object",
         required: ["status", "protocol", "operation", "evidence"],

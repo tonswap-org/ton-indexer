@@ -110,6 +110,17 @@ export type LedgerMovement = {
   });
 };
 
+/** Why a current DLMM operation is published incomplete, in order of
+ * precedence: a cash debit that cannot be tied to exactly one outgoing message
+ * of its original wallet transaction (that debit is not published as DLMM cash;
+ * its amount stays in settlement.currentDlmm.cash); a payout still pending
+ * (pendingOutT3Raw or pendingOutXRaw is not zero); any other missing original
+ * or related evidence. */
+export type CurrentDlmmIssue =
+  | "dlmm_cash_debit_message_unresolved"
+  | "dlmm_physical_payout_pending"
+  | "dlmm_current_evidence_incomplete";
+
 /** Account-level chain evidence. Actions are decoding hints, never a tax classification or proof of order settlement. */
 export type LedgerEvent = {
   id: string;
@@ -131,6 +142,8 @@ export type LedgerEvent = {
   totalFeesRaw: string | null;
   movements: LedgerMovement[];
   actions: TxAction[];
+  /** Stable codes for what is missing or unverified. An incomplete current
+   * DLMM operation names one CurrentDlmmIssue. */
   issues: string[];
   /** Authenticated partial lifecycle facts; never proof of target execution or physical cash. */
   protocolObservations?: import("./currentProtocolEvents").CurrentProtocolObservation[];
