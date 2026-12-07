@@ -74,8 +74,9 @@ export async function collectOwedOperationEvidence(manifest:RuntimeReleaseManife
   const p=parsed.request,c=await readOwedEvidenceContext(manifest,source,p,signal),pins=new Map([[p.holder,c.pin.codeHash],[c.holderWallet.wallet,c.token.walletCodeHash],[c.ownerWallet.wallet,c.token.walletCodeHash]]);
   const reader=createPhysicalEvidenceReader(source,store,c.head,{signal,newTransactions:64}),historyOnlyAccounts:string[]=[];
   // The owner's wallet is read back to the dispatch; the holder and its wallet are shared and found at the blocks
-  // of the operation's rows. A frozen wallet's identity is its frozen state commitment, proven over its whole
-  // chain from its first transaction (exceptional; O(that wallet's lifetime), never returned before the dispatch).
+  // of the operation's rows. A frozen wallet's identity is its frozen state commitment, proven from the latest
+  // transaction before the dispatch whose original state was active (the freeze, or the wallet's last active row)
+  // to its current head; rows before the dispatch are read for that proof only and never returned.
   for(const address of [c.holderWallet.wallet,c.ownerWallet.wallet]){const state=await reader.current(address);if(orderShard(state.shardAccountBoc!,address).shard.account?.storage.state.type==='frozen')historyOnlyAccounts.push(address);}
   const graph=await collectProductPhysicalGraph(source,store,c.head,{owner:p.owner,target:p.holder,body:parsed.body,dispatch:p.dispatch,pins,reader,historyOnlyAccounts,historyLimit:historyOnlyAccounts.length?10000:256,
     products:[p.holder,c.holderWallet.wallet],includeAccounts:historyOnlyAccounts.includes(c.ownerWallet.wallet)?[]:[c.ownerWallet.wallet],allowFrozenPins:new Set([c.holderWallet.wallet,c.ownerWallet.wallet])},signal);
