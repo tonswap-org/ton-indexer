@@ -274,6 +274,9 @@ async function main() {
     const initialized = verifyOrderTransaction(responseRows[1]);
     assert(!initialized.before.account || initialized.before.account.storage.state.type === 'uninit');
     const init = initialized.tx.inMessage!.body.beginParse(); assert.equal(init.loadUint(32), 0x4f494e49); init.loadUintBig(64);
+    // OrderInit{queryId, key, terms} (spot_order_messages.tolk:104): key is the factory queue key (startAt<<32)|seq of an
+    // automated child, else 0 (spot_order_factory.tolk:104-108).
+    const queueKey = init.loadUintBig(64); assert(queueKey === 0n || queueKey >> 32n === BigInt(terms.startAt), `OrderInit key ${queueKey}`);
     assert(init.loadRef().equals(canonicalOrderTerms(termsCell, message.info.src, tx.tx.now))); init.endParse();
     assert.equal(terms.startAt, tx.tx.now, 'G14 covers equality, not a nonzero startAt clamp');
     const changed = orderTermsToCell({ ...terms, minOutTotal: terms.minOutTotal + 1n });
@@ -295,6 +298,7 @@ async function main() {
       const child = originalRows.map(row => ({ account: row.account, ...verifyOrderTransaction(row) })).find(t => t.account === clamp.delayed.order && t.succeeded && t.incoming
         && [...f.outgoing.values()].some(raw => canonicalPhysicalMessage(raw).equals(canonicalPhysicalMessage(t.incoming!)))); assert(child);
       const initialized = child.tx.inMessage!.body.beginParse(); assert.equal(initialized.loadUint(32), 0x4f494e49); initialized.loadUintBig(64);
+      const queueKey = initialized.loadUintBig(64); assert(queueKey === 0n || queueKey >> 32n === BigInt(parseOrderTerms(transformed).startAt), `OrderInit key ${queueKey}`);
       assert(initialized.loadRef().equals(transformed)); initialized.endParse();
       exported.push({ capturePath: process.argv[5], captureSha256: hash(clampBytes),
         scope: 'Shared canonicalOrderTerms matches original native factory/child delayed processing with a one-second clamp. This fixture uses placeholder pool/input addresses and does not qualify the full collector or a current pool.' });
