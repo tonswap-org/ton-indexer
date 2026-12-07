@@ -59,11 +59,15 @@ const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const root = resolve(runArg ?? join(INDEXER, '.local/recapture', stamp));
 const jobs = Number(process.env.RECAPTURE_JOBS ?? 3), wrap = (process.env.RECAPTURE_WRAP ?? '').split(' ').filter(Boolean);
 const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH}` };
-// Jest 30 and Vitest change their output when they detect a coding agent (Jest then omits the PASS line every capture
-// log keeps and the verifier requires); every step runs with the environment of a person's shell instead, and without
-// colour codes, so the retained logs read the same whoever ran the re-capture.
-for (const name of ['AI_AGENT', 'CLAUDECODE', 'CLAUDE_CODE', 'REPL_ID', 'GEMINI_CLI', 'CODEX_SANDBOX', 'CODEX_THREAD_ID', 'OPENCODE', 'AUGMENT_AGENT',
-  'GOOSE_PROVIDER', 'JUNIE_DATA', 'JUNIE_SHIM_PATH', 'COPILOT_AGENT', 'COPILOT_CLI', 'CURSOR_AGENT', 'FORCE_COLOR']) delete env[name];
+// Vitest changes its output when it detects a coding agent (its minimal reporter drops the summary the web producers'
+// logs keep and the loaders match); the web and indexer steps run with the environment of a person's shell instead, and
+// without colour codes, so the retained logs read the same whoever ran the re-capture. The contracts' own capture
+// (`npm run capture`) keeps its PASS lines in an agent shell and runs with the caller's environment as it is
+// (AGENT_ENV), so its receipts are produced the way a run from any shell produces them.
+const AGENT_NAMES = ['AI_AGENT', 'CLAUDECODE', 'CLAUDE_CODE', 'REPL_ID', 'GEMINI_CLI', 'CODEX_SANDBOX', 'CODEX_THREAD_ID', 'OPENCODE', 'AUGMENT_AGENT',
+  'GOOSE_PROVIDER', 'JUNIE_DATA', 'JUNIE_SHIM_PATH', 'COPILOT_AGENT', 'COPILOT_CLI', 'CURSOR_AGENT'];
+const AGENT_ENV = Object.fromEntries(AGENT_NAMES.flatMap(name => process.env[name] === undefined ? [] : [[name, process.env[name]!]]));
+for (const name of [...AGENT_NAMES, 'FORCE_COLOR']) delete env[name];
 env.NO_COLOR = '1';
 const say = (line: string) => { console.log(`[recapture ${new Date().toISOString().slice(11, 19)}] ${line}`); };
 
@@ -196,7 +200,7 @@ async function contractsCapture(name: string) {
   rmSync(out, { recursive: true, force: true }); rmSync(`${out}.log`, { force: true });
   await attempts(`contracts-${name}`, out, [`${out}.log`], async log => {
     await quietEnough(`contracts capture ${name}`);
-    await must(`contracts capture ${name}`, ['npm', 'run', 'capture', '--', name, out, ...SCALE], contracts, log);
+    await must(`contracts capture ${name}`, ['npm', 'run', 'capture', '--', name, out, ...SCALE], contracts, log, AGENT_ENV);
   });
 }
 /** An indexer collector export; with RECAPTURE_RESUME=1 an export already written in this run directory is kept. */
