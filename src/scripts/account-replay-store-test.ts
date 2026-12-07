@@ -155,7 +155,8 @@ async function numericBoundaryRanges(pool: LedgerSqlPool) {
 }
 
 async function childWriter(directory: string) {
-  const native = directory.startsWith('postgres://'), db = native ? undefined : new PGlite(directory);
+  // libpq accepts both URI schemes; anything else is a PGlite data directory.
+  const native = /^postgres(ql)?:\/\//.test(directory), db = native ? undefined : new PGlite(directory);
   const pool = native ? new Pool({ connectionString: directory, max: 1 }) as unknown as LedgerSqlPool : embeddedReplayPool(db!);
   const store = new PostgresReplayStore(pool, manifest);
   await store.transaction(scope, account, version, async tx => {
