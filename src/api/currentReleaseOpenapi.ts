@@ -193,9 +193,10 @@ export const currentReleaseSchemas = {
       factoryAddress: address, fromLt: { anyOf: [uint, { type: 'null' }] }, toLt: uint, complete: { type: 'boolean' },
       gaps: { type: 'array', items: { type: 'object', required: ['code', 'account'], properties: { code: { type: 'string' }, account: address, lt: uint } } } } },
     owner: address,
-    orders: { type: 'array', maxItems: 100, items: { type: 'object', required: ['owner', 'nonce', 'address', 'creationLt', 'creationTxHash', 'stage', 'creations'],
+    orders: { type: 'array', maxItems: 100, items: { type: 'object', required: ['owner', 'nonce', 'address', 'creationLt', 'creationTxHash', 'stage', 'creations', 'creationsComplete'],
       properties: { owner: address, nonce: uint, address, creationLt: uint, creationTxHash: hash, stage: { enum: ['ACTIVE', 'EXECUTING'] },
-        creations: { type: 'array', minItems: 1, items: object({ factoryLt: uint, factoryHash: hash }) } } } },
+        creations: { type: 'array', minItems: 1, maxItems: 16, description: 'The earliest factory creations of the order, the original first, and always the creation the order\'s state is explained by.', items: object({ factoryLt: uint, factoryHash: hash }) },
+        creationsComplete: { type: 'boolean', description: 'False when the order has more creations than are listed.' } } } },
     nextCursor: { type: ['string', 'null'], maxLength: 1024 } }),
 };
 const error = (description: string) => ({ description, content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } });

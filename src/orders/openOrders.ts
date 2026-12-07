@@ -14,9 +14,11 @@ export type FactoryCoverage = { factoryAddress: string; codeHash: string; asOf: 
 export type OpenOrderItem = {
   address: string; codeHash: string; factory: string; owner: string; nonce: string; termsHash: string; terms: Record<string, unknown>;
   creationLt: string; creationTxHash: string; creation: { factoryLt: string; factoryHash: string; messageHash: string }; observed: { lastTxLt: string; lastTxHash: string };
-  /** Every creation of this order the factory received, oldest first (the original, then any recovery or duplicate).
-   * A consumer reads each factory transaction by this exact LT and hash; the list is the indexer's word. */
-  creations: { factoryLt: string; factoryHash: string }[];
+  /** The creations of this order the factory received, oldest first, at most 16: the earliest (the original, then any
+   * recovery or duplicate) and always `creation`, the one the child's state is explained by. A consumer reads each
+   * factory transaction by this exact LT and hash; the list is the indexer's word. `creationsComplete` is false when
+   * the order has more creations than are listed. */
+  creations: { factoryLt: string; factoryHash: string }[]; creationsComplete: boolean;
   stage: 'ACTIVE' | 'EXECUTING'; executedSlices: number; execId: number; lastExecutedAt: number; attemptAt: number;
   cancelRequested: boolean; refundSeen: boolean; refundKind: number; refusal: number;
   inputWallet: string | null; keeper: string | null; prevKeeper: string | null;
@@ -46,7 +48,7 @@ function snapshotDigest(snapshot: Omit<OpenOrderSnapshot, 'snapshotId'>): string
  * last transaction so a caller can tell a delivery still in flight from one already consumed. A child whose immutable
  * identity or terms differ from the factory's creations is refused. */
 export function currentOrder(release: OrderRelease, creations: readonly OrderCreation[], account: CurrentOrderAccount):
-  { kind: 'open'; item: Omit<OpenOrderItem, 'creations'> } | { kind: 'ended' } | { kind: 'uninitialized'; lastTxLt: bigint } {
+  { kind: 'open'; item: Omit<OpenOrderItem, 'creations' | 'creationsComplete'> } | { kind: 'ended' } | { kind: 'uninitialized'; lastTxLt: bigint } {
   const first = creations[0];
   requireOrder(first && creations.every(c => c.address === account.address && c.owner === first.owner && c.nonce === first.nonce), 'creation identity mismatch');
   const shard = orderShard(account.shardAccountBoc, account.address).shard, type = shard.account?.storage.state.type;

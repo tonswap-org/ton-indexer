@@ -22,18 +22,21 @@ export class PostgresReplayStore implements ReplayStore {
 
   /** Deletes a bounded amount of derived state that no transaction can select
    * again: heads replaced by a reset, heads derived from originals since
-   * replaced (their account's source revision moved on), and heads of other
-   * replay code unused for the grace period. A dead head is deactivated first,
-   * under its row lock, so no transaction selects it while its entries are
-   * deleted; the head row goes last. Returns what it removed. */
+   * replaced (the invalidation trigger deactivated them with the revision), and
+   * heads of other replay code unused for the grace period. A dead head is
+   * deactivated first, under its row lock, so no transaction selects it while
+   * its entries are deleted; the head row goes last. Every statement reads only
+   * through an index of what it can take (see sql/ledger.sql), so a cycle with
+   * nothing to collect costs the same at any number of heads. Returns what it
+   * removed. */
   async collectGarbage(version: string, limits: { rows: number; statements: number } = REPLAY_GARBAGE) {
     const removed = { deactivated: 0, entries: 0, heads: 0 };
     // SKIP LOCKED leaves a head in use alone; FOR UPDATE rechecks the
     // conditions on its newest version, so a head just used is not taken.
-    const dead = await this.pool.query(`WITH dead AS (SELECT r.id FROM current_account_replays r
-        JOIN current_replay_sources s ON s.manifest_hash=r.manifest_hash AND s.account=r.account
-        WHERE r.manifest_hash=$1 AND r.active AND (s.revision<>r.source_revision OR r.decoder_version<>$2 AND r.used_at<now()-$3::interval)
-        LIMIT 1000 FOR UPDATE OF r SKIP LOCKED)
+    // Two index ranges instead of decoder_version<>$2, which no index serves.
+    const dead = await this.pool.query(`WITH dead AS (SELECT id FROM current_account_replays
+        WHERE manifest_hash=$1 AND active AND (decoder_version<$2 OR decoder_version>$2) AND used_at<now()-$3::interval
+        LIMIT 1000 FOR UPDATE SKIP LOCKED)
       UPDATE current_account_replays r SET active=false FROM dead WHERE r.id=dead.id RETURNING r.id`,
     [this.manifestHash, this.decoder(version), REPLAY_GARBAGE.grace]);
     removed.deactivated = dead.rows.length;
@@ -88,19 +91,28 @@ export class PostgresReplayStore implements ReplayStore {
       if (row.idle) await client.query('UPDATE current_account_replays SET used_at=now() WHERE id=$1', [row.id]);
       let id: string = row.id;
       let cursor: ReplayCursor | null = row.lt === null ? null : { lt: row.lt, hash: row.hash, seqno: Number(row.seqno) };
+      // One statement at a time on this client, and none once the callback has settled: pg deprecates overlapping
+      // statements on one client (an error in pg 9), and a queued one could follow ROLLBACK or reach a released client.
+      let busy = false, closed = false;
+      const one = async <R>(statement: () => Promise<R>): Promise<R> => {
+        if (closed) throw Error('Replay transaction has ended');
+        if (busy) throw Error('Replay transaction statements must not overlap');
+        busy = true;
+        try { return await statement(); } finally { busy = false; }
+      };
       const result = await fn({
         get cursor() { return cursor && { ...cursor }; },
         sourceRevision,
         get generation() { return id; },
-        get: async keys => {
+        get: keys => one(async () => {
           const values = new Map<string, Buffer>();
           if (!keys.length) return values;
           keys.forEach(key => checkReplayKey(key));
           const found = await client.query('SELECT key,value FROM current_account_replay_entries WHERE replay_id=$1 AND key=ANY($2::text[])', [id, keys]);
           for (const { key, value } of found.rows) values.set(key, Buffer.from(value));
           return values;
-        },
-        scan: async (prefix, after, limit) => {
+        }),
+        scan: (prefix, after, limit) => one(async () => {
           checkReplayPage(prefix, after, limit);
           // Both range ends constrain the B-tree scan even when the prefix
           // is absent. The DEL sentinel sorts above every permitted key byte.
@@ -110,8 +122,8 @@ export class PostgresReplayStore implements ReplayStore {
             WHERE replay_id=$1 AND key ${inclusive ? '>=' : '>'} $2 AND key < $3 ORDER BY key LIMIT $4`,
             [id, start, prefix + '\x7f', limit]);
           return found.rows.map(({ key, value }) => ({ key: String(key), value: Buffer.from(value) }));
-        },
-        write: async changes => {
+        }),
+        write: changes => one(async () => {
           const removed: string[] = [], keys: string[] = [], bytes: string[] = [];
           for (const [key, value] of changes) {
             checkReplayKey(key);
@@ -122,22 +134,22 @@ export class PostgresReplayStore implements ReplayStore {
           if (keys.length) await client.query(`INSERT INTO current_account_replay_entries(replay_id,key,value)
             SELECT $1,k,decode(v,'hex') FROM unnest($2::text[],$3::text[]) AS entries(k,v)
             ON CONFLICT(replay_id,key) DO UPDATE SET value=EXCLUDED.value`, [id, keys, bytes]);
-        },
-        advance: async next => {
+        }),
+        advance: next => one(async () => {
           checkReplayAdvance(cursor, next);
           const updated = await client.query(`UPDATE current_account_replays r SET last_lt=$2,last_hash=$3,last_seqno=$4
             FROM current_transaction_evidence e WHERE r.id=$1 AND e.manifest_hash=r.manifest_hash AND e.account=r.account
             AND e.lt=$2 AND e.hash=$3 AND e.containing_seqno=$4 RETURNING r.id`, [id, next.lt, next.hash, next.seqno]);
           if (!updated.rows.length) throw Error('Replay cursor lacks its original retained boundary');
           cursor = { ...next };
-        },
-        reset: async () => {
+        }),
+        reset: () => one(async () => {
           await client.query('UPDATE current_account_replays SET active=false WHERE id=$1', [id]);
           const next = await client.query(`INSERT INTO current_account_replays(manifest_hash,account,scope,decoder_version,source_revision)
             VALUES($1,$2,$3,$4,$5) RETURNING id`, params);
           id = next.rows[0].id; cursor = null;
-        },
-      });
+        }),
+      }).finally(() => { closed = true; });
       await client.query('COMMIT');
       return result;
     } catch (error) {

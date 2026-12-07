@@ -480,7 +480,9 @@ export class CurrentT3WalletReplay {
         const current = this.current;
         if (!current) throw Error('current_wallet_state_mismatch');
         const records: CurrentT3WalletClaim[] = [], failures: Extract<CurrentT3WalletClaimsResult, { status: 'ok' }>['failures'] = [];
-        const selectedIds = origins && (await Promise.all([...new Set(origins)].map(lt => this.page.scan('origin/' + replayId(lt) + '/')))).flat().map(row => BigInt(row.value.toString()));
+        // One origin after another: the page reads through one PostgreSQL client, which runs one statement at a time.
+        let selectedIds: bigint[] | undefined;
+        if (origins) { selectedIds = []; for (const lt of new Set(origins)) for (const row of await this.page.scan('origin/' + replayId(lt) + '/')) selectedIds.push(BigInt(row.value.toString())); }
         const ids = selectedIds ? [...new Set(selectedIds)].sort((a, b) => a < b ? -1 : 1) : Array.from({ length: this.recordCount }, (_, i) => BigInt(i));
         await this.page.load(ids.map(id => this.key(id)));
         const allFailures = new Map<string, Array<{ key: string; value: Buffer }>>();

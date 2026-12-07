@@ -117,6 +117,15 @@ async function sqlOperations(pool: LedgerSqlPool) {
   } finally { client.release?.(); }
   assert.deepEqual(await state(store), expected(3));
   assert.deepEqual(await state(new PostgresReplayStore(pool, 'f'.repeat(64))), [null, undefined]);
+  // One client runs one statement at a time: overlapping statements of a replay transaction are refused (the driver
+  // would queue them, deprecated in pg 8 and an error in pg 9) and the transaction rolls back; none runs after it ends.
+  await assert.rejects(store.transaction(scope, account, version, async tx => {
+    await tx.write(values('root', 'overlap')); await Promise.all([tx.scan('k/', null, 10), tx.get(['root'])]);
+  }), /must not overlap/);
+  assert.deepEqual(await state(store), expected(3));
+  let leaked!: Parameters<Parameters<ReplayStore['transaction']>[3]>[0];
+  await store.transaction(scope, account, version, async tx => { leaked = tx; });
+  await assert.rejects(leaked.get(['root']), /has ended/);
 }
 
 async function numericBoundaryRanges(pool: LedgerSqlPool) {
