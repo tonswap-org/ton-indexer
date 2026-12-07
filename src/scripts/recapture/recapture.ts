@@ -4,14 +4,16 @@
  *   npm run recapture -- <tonswap_tolk checkout> <tonswap_web checkout> [<new run directory>]
  *
  * 1. Capture build: current-capture-build-producer.ts builds every target in the contracts checkout and retains the
- *    build; it replaces fixtures/current-capture-build, and the manifest digest is re-pinned in every loader.
+ *    build; it replaces fixtures/current-capture-build, and the manifest digest is re-pinned in every loader. With
+ *    RECAPTURE_BUILD_HASH set, the run stops before anything is recorded unless the build's buildHash equals it (a
+ *    different hash is a contract change nobody named).
  * 2. Producers: every web and contracts capture suite runs once against that build through producer-runner.py (or the
- *    contracts' own `npm run capture`, in two chains: the protocol producers; governance, `hub`, `t3Recovery` and
- *    `routeRefund`), with the indexer collectors the holder, pool, Launchpad wallet-claim, TWAP and T3 wallet-claim
- *    corpora need in between; a suite that fails runs again from a clean directory. contract-layouts-native-test.ts
- *    --refresh rewrites the storage cells the contracts' own code writes. The contracts checkout must contain the
- *    `t3Recovery` producer (tests/system/T3RecoveryCapture.spec.ts) and the `routeRefund` producer
- *    (tests/dex/RouteRefundCapture.spec.ts).
+ *    contracts' own `npm run capture`, in two chains: the protocol producers; governance, `hub`, `t3Recovery`,
+ *    `t3SelfSend` and `routeRefund`), with the indexer collectors the holder, pool, Launchpad wallet-claim, TWAP, T3 wallet-claim and
+ *    owed wallet-claim corpora need in between; a suite that fails runs again from a clean directory.
+ *    contract-layouts-native-test.ts --refresh rewrites the storage cells the contracts' own code writes. The contracts
+ *    checkout must contain the `t3Recovery` producer (tests/system/T3RecoveryCapture.spec.ts), the `t3SelfSend`
+ *    producer (tests/system/T3SelfSendCapture.spec.ts) and the `routeRefund` producer (tests/dex/RouteRefundCapture.spec.ts).
  * 3. Localnet manifest: the owed producer's in-process sandbox release (deployment-default/manifest.json) becomes
  *    fixtures/runtimeManifest.ts nativeLocalnetManifestText.
  * 4. Packers rewrite each committed corpus from its run and re-pin the loaders (digests, test and case counts); packWeb.ts
@@ -43,7 +45,7 @@ import { packOrderExpired } from './packOrderExpired';
 import { packOrderRecovery } from './packOrderRecovery';
 import { packPoolFactory } from './packPoolFactory';
 import { packGovernance, packProtocol, packRouteRefund } from './packProtocol';
-import { T3_RECOVERY_STAGES, TWAP_CLAIMS, TWAP_FAMILIES, packWeb, t3RecoveryStageLt } from './packWeb';
+import { T3_RECOVERY_STAGES, TWAP_CLAIMS, TWAP_FAMILIES, TWAP_INDEXER_FAMILIES, packWeb, t3RecoveryStageLt } from './packWeb';
 import { SCRIPTS, repin, repinArchiveLoader, repinCount, repinDigest, repinLiteral, repinTests } from './pins';
 import { sha256 } from './pool';
 
@@ -130,8 +132,8 @@ const SPECS: Record<string, Spec> = {
 /** The contracts' own capture producers (`npm run capture -- <producer> <dir>`), kept in current-protocol / current-governance. */
 const PROTOCOL = ['claims', 'remint', 'route', 'gasVault', 'owed'], GOVERNANCE = 'governance';
 /** The contracts' T3 capture producers, kept in current-t3: the release smoke's T3Hub boundaries (`hub`, also reduced
- * into the web's fresh-t3/captured-hub.json) and the T3 recovery flows. */
-const T3 = ['hub', 't3Recovery'];
+ * into the web's fresh-t3/captured-hub.json), the T3 recovery flows and the owner's sends to itself. */
+const T3 = ['hub', 't3Recovery', 't3SelfSend'];
 /** The contracts' coordinator-level route refund producer (SwapCoordinator refusing a route's second hop on deadline,
  * value and address), kept in current-route-refund. */
 const ROUTE_REFUND = 'routeRefund';
@@ -254,6 +256,9 @@ async function captureBuild() {
   rmSync(out, { recursive: true, force: true });
   await must('capture build', tsx('current-capture-build-producer.ts', contracts, out), INDEXER, join(root, 'logs', 'capture-build.log'));
   const before = sha256(readFileSync(join(fixture, 'manifest.json'))), after = sha256(readFileSync(join(out, 'manifest.json')));
+  const buildHash = JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8')).buildHash, expected = process.env.RECAPTURE_BUILD_HASH;
+  if (expected !== undefined) assert.equal(buildHash, expected, `the capture build's buildHash ${buildHash} is not RECAPTURE_BUILD_HASH; nothing was recorded`);
+  say(`capture build buildHash ${buildHash}${expected === undefined ? ' (RECAPTURE_BUILD_HASH unset: not asserted)' : ' = RECAPTURE_BUILD_HASH'}`);
   rmSync(fixture, { recursive: true }); cpSync(out, fixture, { recursive: true });
   const changed = before === after ? [] : repinLiteral(MANIFEST_LOADERS(), before, after);
   say(`capture build ${after} (was ${before}); manifest pin moved in ${changed.length} files`);
@@ -358,7 +363,7 @@ const PLATFORM = ['test/currentLedgerNative.test.ts', 'test/dexPrices.native.tes
 /** Every web unit test that reads a web corpus this run rewrites. */
 const WEB = ['currentOrderExpiredRecovery', 'currentOrderHistory', 'currentT3BasketEvidence', 'currentT3BasketPreparation', 'currentT3BasketStore',
   'currentT3CaptureAuthorization', 'freshT3Contracts', 'jettonWalletState', 'launchpadWalletClaims', 'launchpadWalletRecoveryPlan', 'nativeTwapCollector',
-  'nativeTwapPhysicalEvidence', 'nativeTwapPhysicalReads', 'nativeTwapRecoveryClaimReads', 'nativeTwapRecoveryClaims', 'poolWalletClaims',
+  'owedClaimsNative', 'owedWalletRecoveryNative', 'evidenceReview2.clock', 'nativeTwapPhysicalEvidence', 'nativeTwapPhysicalReads', 'nativeTwapRecoveryClaimReads', 'nativeTwapRecoveryClaims', 'poolWalletClaims',
   'poolWalletRecoveryActions', 'poolWalletRecoveryPlan', 'releaseT3RedemptionAuthorization', 't3Redemption', 't3RedemptionSettlement', 't3RedemptionStore',
   'uiT3RedemptionOutcome'].map(name => `tests/${name}.test.ts`);
 
@@ -416,7 +421,7 @@ async function main() {
         // A failed-delivery family's settlement is collectable only once the frozen recipient is restored: its recovered cases.
         const selected = (family: string) => family.endsWith('recovery-native') ? [JSON.parse(readFileSync(join(captures, `${family}.json`), 'utf8')).cases
           .flatMap((x: { scenario: string }, i: number) => x.scenario.endsWith('-recovered') ? [i] : []).join(',')] : [];
-        for (const [family, out] of Object.entries(TWAP_FAMILIES))
+        for (const [family, out] of Object.entries({ ...TWAP_FAMILIES, ...TWAP_INDEXER_FAMILIES }))
           await collector(`TWAP settlement collector ${family}`, c(out), tsx('current-order-settlement-evidence-test.ts', join(captures, `${family}.json`), c(out), ...selected(family)), build);
         for (const [family, out] of Object.entries(TWAP_CLAIMS))
           await collector(`TWAP wallet-claim collector ${family}`, c(out), tsx('current-order-wallet-claim-evidence-test.ts', join(captures, `${family}.json`), c(out)), build);
@@ -428,6 +433,12 @@ async function main() {
         await collector('launchpad operation collector', c('launchpad-operations.json'), tsx('current-launchpad-native-evidence-test.ts', complete, requests, c('launchpad-operations.json')));
         await collector('launchpad wallet recovery collector', c('launchpad-wallet-recovery.json'),
           tsx('current-launchpad-wallet-recovery-capture-test.ts', join(runs('launchpad-wallet'), 'captures'), c('launchpad-wallet-recovery.json')));
+      } },
+      // Owed wallet-claim evidence over the owed producer's cases; its per-case responses are the web's current-owed/wallet-claims.
+      'owed-wallet-claims': { after: ['owed'], work: async () => {
+        const output = join(root, 'collectors', 'owed-wallet-claims.json');
+        if (!(RESUME && existsSync(output))) rmSync(join(root, 'collectors', 'owed-wallet-claims-responses'), { recursive: true, force: true });
+        await collector('owed wallet-claim collector', output, tsx('current-owed-wallet-claim-evidence-test.ts', join(runs('owed'), 'captures'), output));
       } },
       'governance-probe': { after: ['contracts-governance-t3'], work: governanceProbe },
       // Storage cells the contracts' own code writes (contract-layouts-native.json.gz), from the checkout the capture build just built.

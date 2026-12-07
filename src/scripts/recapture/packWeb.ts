@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { Cell, loadTransaction } from '@ton/core';
 import { sha256 } from './pool';
 
@@ -82,15 +83,79 @@ export function capturedWalletClaim(exports: (stage: string) => string) {
 /** The TWAP families the web producer order-physical writes, and the indexer collector exports over them the web reads. */
 export const TWAP_FAMILIES = { physical: 'collector', permissionless: 'permissionless-collector', 'recovery-gaps': 'controls-collector',
   'recovery-native': 'recovery-operation-collector', 'firstleg-recovery-native': 'firstleg-recovery-operation-collector' } as const;
+/** Families only the indexer's settlement collector reads in the re-capture (kept in the run, never packed into the web).
+ * pool-claim: slice payouts parked as the pool's owed debt, then claimed by the owner. How an order card counts such an
+ * output is an open owner decision (p2-wp3 I7), so no web fixture or test carries it until that decision lands. */
+export const TWAP_INDEXER_FAMILIES = { 'pool-claim': 'pool-claim-collector' } as const;
 export const TWAP_CLAIMS = { 'recovery-native': 'recovery-claims-collector', 'firstleg-recovery-native': 'firstleg-recovery-claims-collector' } as const;
 
 type WebPack = { web: string; webCommit: string; runs: (name: string) => string; root: string; fixtures: string; manifest: { targets: Record<string, { codeHash: string }> } };
 
+/** The owed producer's 14 operation cases (tests/wire/currentOwedRecovery.native.test.ts), as the web loader counts them. */
+export const OWED_CASE = /^(?:(?:direct|archive)-(?:delivered|refused)|protected-(?:failed|marked|delivered))-(?:default|x6)\.json$/;
+/** The protected failed and marked cases, whose owed wallet-claim collector responses the web replays. */
+export const OWED_CLAIM_CASE = /^protected-(?:failed|marked)-(?:default|x6)\.json$/;
+/** The fields of each owed case the web reads; the account-complete histories stay in the indexer's current-owed. */
+const OWED_WEB_FIELDS = ['schema', 'config', 'mode', 'manifest', 'plan', 'dispatch', 'stages', 'transactions', 'readSnapshots', 'expected', 'unixTime'];
+
+/**
+ * Strings of 64 or more characters that occur more than once are stored once, in `strings`, and referred to as
+ * `{originalString: <index>}` (tests/helpers/currentOwedFixture.ts restores them); every other value is unchanged.
+ */
+function poolStrings(cases: unknown[]) {
+  const seen = new Map<string, number>(), walk = (v: unknown): void => {
+    if (typeof v === 'string') { if (v.length >= 64) seen.set(v, (seen.get(v) ?? 0) + 1); }
+    else if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+  };
+  cases.forEach(walk);
+  const strings = [...seen].filter(([, n]) => n > 1).map(([s]) => s), index = new Map(strings.map((s, i) => [s, i]));
+  const pool = (v: unknown): unknown => typeof v === 'string' ? (index.has(v) ? { originalString: index.get(v) } : v)
+    : Array.isArray(v) ? v.map(pool) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, pool(x)])) : v;
+  return { strings, cases: cases.map(pool) };
+}
+
+/**
+ * tests/fixtures/current-owed: the web's selection of the owed producer's run (the same run the indexer's current-owed
+ * corpus packs). native.json.gz holds each of the 14 operation cases with the fields the web reads, unchanged
+ * (recoveryActions only where the producer recorded them, else empty); wallet-claims.json.gz the indexer owed wallet-claim
+ * collector's exact responses for the four protected failed/marked cases; provenance.json the run's completion receipt,
+ * each case's original digest, and the digests of both files and of the indexer corpus they come from.
+ */
+export function packWebOwed(o: WebPack) {
+  const run = o.runs('owed'), captures = join(run, 'captures'), dir = join(o.web, 'tests/fixtures/current-owed');
+  const responses = join(o.root, 'collectors', 'owed-wallet-claims-responses');
+  const files = readdirSync(captures).filter(file => OWED_CASE.test(file)).sort();
+  assert.equal(files.length, 14, 'the owed producer records 14 operation cases');
+  const completion = JSON.parse(readFileSync(join(run, 'completion.json'), 'utf8'));
+  assert.equal(completion.exitCode, 0); assert.deepEqual(completion.changedSources, []);
+  const selected = files.map(file => {
+    const bytes = readFileSync(join(captures, file)), original = JSON.parse(bytes.toString('utf8')), originalSha256 = sha256(bytes);
+    assert.equal(completion.outputs.find((output: { path: string }) => output.path === `captures/${file}`)?.sha256, originalSha256, `${file}: completion receipt`);
+    const capture = Object.fromEntries(OWED_WEB_FIELDS.map(field => { assert(Object.hasOwn(original, field), `${file}: ${field}`); return [field, original[field]]; }));
+    return { file, originalSha256, capture: { ...capture, recoveryActions: original.recoveryActions ?? [] } };
+  });
+  const native = gzipSync(Buffer.from(JSON.stringify({ schema: 'tonswap-current-owed-web-inputs-v1', ...poolStrings(selected) })), { level: 9 });
+  const claimFiles = readdirSync(responses).filter(file => OWED_CLAIM_CASE.test(file)).sort();
+  assert.equal(claimFiles.length, 4, 'four protected failed/marked collector responses');
+  const claims = gzipSync(Buffer.from(JSON.stringify({ schema: 'tonswap-current-owed-wallet-claim-fixture-v1',
+    cases: claimFiles.map(file => ({ file, response: JSON.parse(readFileSync(join(responses, file), 'utf8')) })) })), { level: 9 });
+  rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'native.json.gz'), native); writeFileSync(join(dir, 'wallet-claims.json.gz'), claims);
+  const indexer = (file: string) => sha256(readFileSync(join(o.fixtures, 'current-owed', file)));
+  const provenance = { schema: 'tonswap-current-owed-web-provenance-v1',
+    scope: 'Unchanged selected native proof inputs and exact-head observations; full original/source closure qualified by the indexer ordinary currentOwedFixture gate. Synthetic sandbox consensus/transport only.',
+    nativeSha256: sha256(native), originalsSha256: indexer('originals.json.gz'), sourceArchiveSha256: indexer('source-closure.json.gz'), producerCommit: o.webCommit,
+    completion, cases: selected.map(({ file, originalSha256 }) => ({ file, originalSha256 })), walletClaimsSha256: sha256(claims),
+    walletClaimsScope: 'Exact current collector responses from all four original protected failed/marked cases. Full corresponding native source/transactions retained in the indexer currentOwedFixture.' };
+  writeFileSync(join(dir, 'provenance.json'), JSON.stringify(provenance, null, 2) + '\n');
+  return { cases: selected.length, nativeSha256: provenance.nativeSha256, walletClaimsSha256: provenance.walletClaimsSha256 };
+}
+
 /**
  * Re-writes the web's native fixtures from this run: copies of the indexer corpora just packed (expired and delayed-init
  * orders, T3 basket, pool operations), the web TWAP producer's corpora and the indexer collector exports over them, the
- * web's own packers over this run's captures and collector exports (pool recovery reads, Launchpad wallet claims), and
- * the T3Hub reduction of the contracts `hub` capture. Returns digests.
+ * web's own packers over this run's captures and collector exports (pool recovery reads, Launchpad wallet claims), the
+ * T3Hub reduction of the contracts `hub` capture, and the owed selection (packWebOwed). Returns digests.
  */
 export function packWeb(o: WebPack) {
   const w = (file: string) => join(o.web, 'tests/fixtures', file), f = (file: string) => join(o.fixtures, file), out: Record<string, unknown> = {};
@@ -118,12 +183,21 @@ export function packWeb(o: WebPack) {
   repinWeb(o.web, 'tests/helpers/currentT3BasketFixture.ts', /assert\.equal\(sha\(receiptBytes\),'[0-9a-f]{64}'\);/, `assert.equal(sha(receiptBytes),'${shaOf(w('current-t3-basket/completion.json'))}');`);
   repinWeb(o.web, 'tests/helpers/currentT3BasketFixture.ts', /pooled\.cases\.length,\d+\)/, `pooled.cases.length,${basketCases})`);
   out.orders = { expired: shaOf(w('fresh-order/expired-recovery/originals.json.gz')), delayed: shaOf(join(delayed, 'originals.json.gz')), basketCases };
-  // TWAP settlement: the web producer's five families (tests/wire/nativeTwapPhysical.native.test.ts) and the indexer's
-  // settlement and wallet-claim collector exports over them.
-  const twap = join(o.runs('order-physical'), 'captures');
-  for (const family of Object.keys(TWAP_FAMILIES)) copy(join(twap, `${family}.json`), w(`fresh-order/${family}.json`));
-  for (const name of [...Object.values(TWAP_FAMILIES), ...Object.values(TWAP_CLAIMS)]) copy(join(o.root, 'collectors', 'twap', `${name}.json`), w(`fresh-order/${name}.json`));
-  out.twap = Object.fromEntries(Object.keys(TWAP_FAMILIES).map(family => [family, JSON.parse(readFileSync(w(`fresh-order/${family}.json`), 'utf8')).cases.length]));
+  // TWAP settlement: the web producer's families (tests/wire/nativeTwapPhysical.native.test.ts) and the indexer's
+  // settlement and wallet-claim collector exports over them, each stored brotli-compressed as <name>.json.br;
+  // tests/helpers/orderCorpus.ts pins the length and digest of every uncompressed original.
+  const twap = join(o.runs('order-physical'), 'captures'), originals: [string, string][] = [
+    ...Object.keys(TWAP_FAMILIES).map(family => [family, join(twap, `${family}.json`)] as [string, string]),
+    ...[...Object.values(TWAP_FAMILIES), ...Object.values(TWAP_CLAIMS)].map(name => [name, join(o.root, 'collectors', 'twap', `${name}.json`)] as [string, string])];
+  for (const file of readdirSync(w('fresh-order')).filter(file => /\.json(\.br)?$/.test(file))) rmSync(w(`fresh-order/${file}`));
+  const pins: string[] = [];
+  for (const [name, source] of originals.sort(([a], [b]) => a.localeCompare(b))) {
+    const bytes = readFileSync(source);
+    writeFileSync(w(`fresh-order/${name}.json.br`), brotliCompressSync(bytes, { params: { [zlib.BROTLI_PARAM_QUALITY]: 11, [zlib.BROTLI_PARAM_SIZE_HINT]: bytes.length } }));
+    pins.push(`  ${JSON.stringify(name)}: [${bytes.length}, '${sha256(bytes)}'],`);
+  }
+  repinWeb(o.web, 'tests/helpers/orderCorpus.ts', /const originals = \{\n(?:  "[a-z-]+": \[\d+, '[0-9a-f]{64}'\],\n)+\} as const;/, `const originals = {\n${pins.join('\n')}\n} as const;`);
+  out.twap = Object.fromEntries(Object.keys(TWAP_FAMILIES).map(family => [family, JSON.parse(readFileSync(join(twap, `${family}.json`), 'utf8')).cases.length]));
   // Pools: the indexer's pooled pool-operation export, and the final-head reads of the six withdrawal retry captures.
   copy(f('current-dlmm-native/pool-operations.json.gz'), w('fresh-pools/wallet-claims-collector.json.gz'));
   const retry = join(o.root, 'web', 'pool-retry'); rmSync(retry, { recursive: true, force: true }); mkdirSync(retry, { recursive: true });
@@ -148,6 +222,8 @@ export function packWeb(o: WebPack) {
   repinWeb(o.web, 'tests/t3RedemptionSettlement.test.ts', /toMatchObject\(\{id:'\d+',originLt:'\d+',attempt:'\d+',queryId:'\d+'\}\)/,
     `toMatchObject({id:'${record.id}',originLt:'${record.originLt}',attempt:'${record.attempt}',queryId:'${record.queryId}'})`);
   out.capturedWalletClaim = { sha256: shaOf(w('fresh-t3/captured-wallet-claim.json')), stages: claim.recoveryStages.length, refusedBurn: record.queryId };
+  // Owed claims: the web's selection of the owed producer's run and the indexer owed wallet-claim collector's responses.
+  out.owed = packWebOwed(o);
   return out;
 }
 
