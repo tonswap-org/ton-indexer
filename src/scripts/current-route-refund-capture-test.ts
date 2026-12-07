@@ -28,15 +28,16 @@ function withRefundTransfer(t: CurrentT3Transaction, change: (r: RefundTransfer)
 }
 
 // Each original routeRefund case is a real two-pool route that SwapCoordinator refused at the second hop: exactly one
-// coordinator RouteEvent, with the case's reason (DEADLINE 4, ADDRESS 5, VALUE 6) and a refund status (REFUND 1 or
-// REFUND_PLAIN 3); in the same transaction the coordinator sends the first hop's T3 (the event's amount) to the event's
+// coordinator RouteEvent, with the case's reason (DEADLINE 4, ADDRESS 5, VALUE 6) and a refund status: REFUND 1, or
+// REFUND_PLAIN 3 for the plain case (a VALUE refusal whose inner refund forward the request does not fund, so the
+// coordinator refunds with forward 0 and no SwapResult); in the same transaction the coordinator sends the first hop's T3 (the event's amount) to the event's
 // beneficiary through its T3 wallet, whose transaction is captured; and the second pool has no transaction after it.
-const REASON: Record<string, number> = { deadline: 4, address: 5, value: 6 };
+const REASON: Record<string, number> = { deadline: 4, address: 5, value: 6, plain: 6 };
 const TEP74_TRANSFER = 0x0f8a7ea5;
 const parse = (row: { boc: string }) => loadTransaction(Cell.fromBase64(row.boc).beginParse());
 export function routeRefundEvents(fixture = currentRouteRefundFixture()) {
   return fixture.cases.map(c => {
-    const kind = /on (deadline|value|address) and/.exec(c.testName)?.[1]; assert(kind, c.testName);
+    const kind = /on (deadline|value|address|plain) and/.exec(c.testName)?.[1]; assert(kind, c.testName);
     const coordinator = c.rows.filter(row => Cell.fromBase64(row.codeBoc).hash().toString('hex') === fixture.coordinatorCodeHash);
     const events = coordinator.flatMap(row => [...parse(row).outMessages.values()]
       .filter(m => m.info.type === 'external-out' && m.body.bits.length >= 32 && m.body.beginParse().preloadUint(32) === fixture.routeEventOp)
@@ -56,11 +57,11 @@ export function routeRefundEvents(fixture = currentRouteRefundFixture()) {
 }
 export function assertRouteRefunds(fixture = currentRouteRefundFixture()) {
   const cases = routeRefundEvents(fixture);
-  assert.equal(cases.length, 6);
-  assert.deepEqual(cases.map(c => c.kind).sort(), ['address', 'address', 'deadline', 'deadline', 'value', 'value']);
+  assert.equal(cases.length, 8);
+  assert.deepEqual(cases.map(c => c.kind).sort(), ['address', 'address', 'deadline', 'deadline', 'plain', 'plain', 'value', 'value']);
   for (const c of cases) {
     assert.equal(c.events.length, 1, c.name); const [e] = c.events;
-    assert.equal(e.reason, REASON[c.kind], c.name); assert(e.status === 1 || e.status === 3, c.name); assert(e.amount > 0n && e.pool, c.name);
+    assert.equal(e.reason, REASON[c.kind], c.name); assert.equal(e.status, c.kind === 'plain' ? 3 : 1, `${c.name}: REFUND_PLAIN exactly in the plain case`); assert(e.amount > 0n && e.pool, c.name);
     assert.equal(e.refunds.length, 1, `${c.name}: one refund transfer`); const [refund] = e.refunds;
     assert.equal(refund.amount, e.amount, c.name); assert.equal(refund.destination, e.beneficiary, c.name);
     const debit = c.rows.filter(row => row.account === refund.wallet).map(parse).filter(tx => tx.inMessage?.info.type === 'internal'
@@ -69,7 +70,7 @@ export function assertRouteRefunds(fixture = currentRouteRefundFixture()) {
     assert(!c.rows.some(row => row.account === e.pool && BigInt(row.lt) > e.lt), `${c.name}: the second pool executed after the refusal`);
     console.log(c.name, c.kind, e.status === 1 ? 'refund' : 'plain refund', e.amount.toString());
   }
-  console.log('Current route refunds: six original coordinator refusals (deadline, value, address; default/x6) each refund the first hop once.');
+  console.log('Current route refunds: eight original coordinator refusals (deadline, value, address, plain; default/x6) each refund the first hop once.');
 }
 
 /** The route proof's coordinator-refund step on each original refusal. The capture is not an owner ledger (its request
@@ -145,7 +146,7 @@ export function assertCoordinatorRefundProofs(fixture = currentRouteRefundFixtur
     assert(prove(), `${c.name}: the unchanged refusal is still proved`);
     refused++;
   }
-  assert.equal(refused, 6);
-  console.log('Current route refunds: the route proof\'s coordinator-refund step proves all six original refusals to the owner\'s T3 credit and refuses changed owner, pools, pin, debit, credit, forward value and every RTE3, refund transfer and receipt term.');
+  assert.equal(refused, 8);
+  console.log('Current route refunds: the route proof\'s coordinator-refund step proves all eight original refusals to the owner\'s T3 credit and refuses changed owner, pools, pin, debit, credit, forward value and every RTE3, refund transfer and receipt term.');
 }
 if (require.main === module) { assertRouteRefunds(); assertCoordinatorRefundProofs(); }
