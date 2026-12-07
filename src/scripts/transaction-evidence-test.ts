@@ -232,6 +232,31 @@ export async function runTransactionEvidenceTests() {
       assert.ok(answering.source.health().peers.every(row => !row.open && row.failures === 0));
     } finally { await answering.source.close(); }
   });
+  await test('at most four exact-transaction censuses run at once; a refused read past them keeps its 503', async () => {
+    // A census costs up to 2N lite queries for one request the rate limiter counts once, on the workers' lane.
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const engines = [0, 1, 2].map(() => new FakeLiteEngine(async request => {
+      if (request.kind === 'liteServer.lookupBlock') { await gate; const at = BigInt(request.lt); return blockHeader(at - 5n, at + 5n); }
+      throw new LiteServerAnswerError(-400, 'cannot locate transaction in block with specified logical time');
+    }));
+    const source = createLiteChainSource({ network: 'testnet', logger: { info() {}, debug() {}, warn() {}, error() {} },
+      peers: engines.map((_, index) => ({ host: '127.0.0.1', port: index + 1, publicKey: Buffer.alloc(32, index + 1) })), engineFactory: entry => engines[entry.port - 1] });
+    const lookupsOf = () => engines.reduce((sum, engine) => sum + engine.requests.filter(row => row.request.kind === 'liteServer.lookupBlock').length, 0);
+    const read = () => source.getTransactions(owner.address.toRawString(), 1, missing.lt, missing.hash, { definiteAbsence: true })
+      .then(() => 'held', error => notHeld(error) ? 'not_held' : unavailable(error) ? 'unavailable' : error);
+    try {
+      const reads = Array.from({ length: 6 }, read);
+      for (let tick = 0; tick < 400 && lookupsOf() < 12; tick++) await new Promise(resolve => setTimeout(resolve, 5));
+      await new Promise(resolve => setTimeout(resolve, 50));
+      release();
+      const outcomes = await Promise.all(reads);
+      assert.deepEqual([outcomes.filter(row => row === 'not_held').length, outcomes.filter(row => row === 'unavailable').length], [4, 2], String(outcomes));
+      assert.equal(lookupsOf(), 12);
+      // The bound is released when a census ends: the next refused read gets its census.
+      assert.equal(await read(), 'not_held');
+    } finally { await source.close(); }
+  });
   await test('both routes answer a definite 404 transaction_not_held without a retry hint; the rate limiter counts it as one request', async () => {
     const defaults = loadConfig();
     const config = { ...defaults, network: 'testnet' as const, initialHistoryTimeoutMs: 10000, rateLimitEnabled: true,

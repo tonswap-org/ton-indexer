@@ -98,6 +98,10 @@ function transactionPage(answer: { ids: readonly { workchain: number }[]; transa
   return assertOriginalTransactionPage(page, account, { lt: BigInt(lt).toString(), hash: Buffer.from(hash, 'base64').toString('base64') });
 }
 
+/** At most this many exact-transaction censuses run at once per source: each peer then carries at most this many
+ * census queries beside the workers' own. */
+export const MAX_CONCURRENT_CENSUSES = 4;
+
 export function createLiteChainSource(options: SourceOptions): LiteClientDataSource { return new LiteClientDataSource(options); }
 
 export class LiteClientDataSource implements ChainSource {
@@ -108,6 +112,8 @@ export class LiteClientDataSource implements ChainSource {
   private closed = false;
   private readonly heads: HeadTracker;
   private readonly flights = new Map<string, Flight>();
+  /** Exact-transaction censuses in flight (transactionCensus). */
+  private censuses = 0;
   private readonly logger: Logger;
   constructor(private readonly options: SourceOptions) {
     if (!options.peers.length) throw new Error('No liteserver endpoints configured');
@@ -522,7 +528,14 @@ export class LiteClientDataSource implements ChainSource {
     } catch (error) {
       // Only a read that some lite server answered, rather than one no peer could serve, can turn out not held.
       if (!options.definiteAbsence || !lt || !hash || !someLiteAnswer(error)) throw error;
-      const census = await this.transactionCensus(address, limit, lt, hash, options.signal);
+      // A census asks every configured peer (up to 2N lite queries) for one public request, on the lane the workers
+      // use. The rate limiter counts requests, not lite queries, so concurrent censuses are bounded here; a read
+      // past the bound keeps its own failure (503, as before item 7).
+      if (this.censuses >= MAX_CONCURRENT_CENSUSES) throw error;
+      this.censuses++;
+      let census: Awaited<ReturnType<LiteClientDataSource['transactionCensus']>>;
+      try { census = await this.transactionCensus(address, limit, lt, hash, options.signal); }
+      finally { this.censuses--; }
       if (census === 'not_held') throw new TransactionNotHeldError({ lt, hash });
       if (census) return census;
       throw error;
