@@ -7,7 +7,7 @@ import type { Logger } from '../utils/logger';
 import type { OpcodeSets } from '../utils/opcodes';
 import type { DependencyRefresh, OwnerCycle, RefreshDependency } from './cycle';
 import { canonicalLedgerAddress, canonicalLedgerHash, ledgerAccountHead, normalizeLedgerEvent } from './normalize';
-import type { PostgresLedgerStore } from './store';
+import { isLedgerStorageError, type PostgresLedgerStore } from './store';
 import type { LedgerAsset } from './types';
 
 export type ChainSyncDeps = {
@@ -30,8 +30,7 @@ function accountHead(state: AccountStateResponse): Head {
   catch { throw new SyncFailure('head_unavailable'); }
 }
 const failureCode = (error: unknown) => error instanceof SyncFailure ? error.message
-  : error && typeof error === 'object' && 'code' in error && /^[0-9A-Z]{5}$/.test(String(error.code))
-    ? 'ledger_storage_unavailable' : 'source_unavailable';
+  : isLedgerStorageError(error) ? 'ledger_storage_unavailable' : 'source_unavailable';
 const states = new WeakMap<PostgresLedgerStore, Map<string, string>>();
 function report(deps: ChainSyncDeps, account: string, code: string | null) {
   let map = states.get(deps.store);
