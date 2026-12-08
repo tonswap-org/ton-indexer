@@ -55,7 +55,8 @@ async function worker(mode: string, dbPath: string, added: number, rounds: numbe
       const one = async () => {
         const result = await collectT3OperationEvidence(fixture.manifest, fixture.source, store, request);
         assert.deepEqual(result.coverage, { complete: true, gaps: [] });
-        assert.equal(result.receipts.length, 1); assert.equal(result.transactions.length, 7);
+        assert.equal(result.receipts.length, 1);
+        assert.equal(result.transactions.length, 8, 'retained mint transaction evidence');
         const bytes = JSON.stringify(result);
         resultBytes = Buffer.byteLength(bytes);
         const digest = createHash('sha256').update(bytes).digest('hex');
