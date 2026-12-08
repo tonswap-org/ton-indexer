@@ -16,8 +16,23 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    env:
+      TONSWAP_TOLK_REV: 0fb1b598fb44123f6de822771df03fd365b50059
+    defaults:
+      run:
+        working-directory: ton-indexer
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          path: ton-indexer
+      - name: Check out the contracts readiness validator
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: tonswap-org/tonswap_tolk
+          ref: ${{ env.TONSWAP_TOLK_REV }}
+          path: tonswap_tolk
+          ssh-key: ${{ secrets.TONSWAP_TOLK_DEPLOY_KEY }}
+          persist-credentials: false
       - name: Branch flow audit
         run: |
           bash ./scripts/test-branch-flow-audit.sh
@@ -32,9 +47,23 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: |
+            ton-indexer/package-lock.json
+            tonswap_tolk/package-lock.json
       - run: npm ci
+      - name: Prepare the pinned contracts validator
+        working-directory: tonswap_tolk
+        run: |
+          npm ci
+          npm run generate:opcodes
       - run: npm audit --omit=dev
-      - run: npm test
+      - name: Require nginx for the rendered proxy tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nginx
+          node --import tsx src/scripts/proxy-config-prerequisite-test.ts
+      - name: Run the indexer suite including contracts readiness and nginx
+        run: npm test
       - run: npm run build
 
   platform:
