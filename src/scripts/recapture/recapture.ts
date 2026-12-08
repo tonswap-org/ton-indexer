@@ -11,7 +11,7 @@
  *    contracts' own `npm run capture`, in two chains: the protocol producers and `orders`; governance, `hub`, `t3Recovery`,
  *    `t3SelfSend` and `routeRefund`), with the indexer collectors the holder, pool, Launchpad wallet-claim, TWAP, T3 wallet-claim,
  *    owed wallet-claim and spot corpora need in between; a suite that fails runs again from a clean directory.
- *    contract-layouts-native-test.ts --refresh rewrites the storage cells the contracts' own code writes. The contracts
+ *    contract-layouts-native-test.ts --refresh (after packing, step 4) rewrites the storage cells the contracts' own code writes. The contracts
  *    checkout must contain the `t3Recovery` producer (tests/system/T3RecoveryCapture.spec.ts), the `t3SelfSend`
  *    producer (tests/system/T3SelfSendCapture.spec.ts) and the `routeRefund` producer (tests/dex/RouteRefundCapture.spec.ts).
  * 3. Localnet manifest: the owed producer's in-process sandbox release (deployment-default/manifest.json) becomes
@@ -551,10 +551,12 @@ async function main() {
         await collector('spot collector', output, tsx('current-spot-operation-evidence-test.ts', physical, join(root, 'contracts', ORDERS), output));
       } },
       'chain-degraded-probe': { after: ['spot-collector', 'contracts-governance-t3'], work: chainDegradedProbe },
-      // Storage cells the contracts' own code writes (contract-layouts-native.json.gz), from the checkout the capture build just built.
-      'contract-layouts': { work: () => must('contract layouts', tsx('contract-layouts-native-test.ts', '--refresh'), INDEXER, join(root, 'logs', 'contract-layouts.log'), { TONSWAP_TOLK_DIR: contracts }) },
     });
     pack(manifestSha256, run.contracts, producerCommit);
+    // Storage cells the contracts' own code writes (contract-layouts-native.json.gz), from the checkout the capture build
+    // just built. After packing: its check also decodes the packed current-launchpad-lp-v2 states
+    // (support/currentReleaseLayoutCases.ts), which must be this run's when a contract layout changed.
+    await must('contract layouts', tsx('contract-layouts-native-test.ts', '--refresh'), INDEXER, join(root, 'logs', 'contract-layouts.log'), { TONSWAP_TOLK_DIR: contracts });
     // The classifier candidate's flows come from four corpora just packed (spot originals, pool operations, the default
     // wallet transfer, the T3 basket) and the contracts checkout's wallet code (classifier-test.ts --refresh).
     await must('classifier candidate', tsx('classifier-test.ts', '--refresh'), INDEXER, join(root, 'logs', 'classifier.log'), { TONSWAP_TOLK_DIR: contracts });
