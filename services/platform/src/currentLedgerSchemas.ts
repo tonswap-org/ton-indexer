@@ -72,13 +72,15 @@ export const currentOptionsSchema = z.object({
 const tokenAmounts = z.record(address, uint).refine(values => Object.keys(values).length <= 32);
 export const currentLaunchpadSchema = z.object({
   ...common, kind: z.enum(['vest-supply', 'contribute', 'supply', 'claim', 'finalize', 'cancel', 'owed',
-    'lp-seed', 'lp-release', 'vest-claim', 'vest-return', 'vest-sync', 'archive-claim', 'holder-claim']), outcome,
+    'lp-seed', 'lp-seed-automatic', 'lp-release', 'vest-claim', 'vest-return', 'vest-sync', 'archive-claim', 'holder-claim']),
+  outcome: z.enum(['unresolved', 'accepted', 'delivered', 'refunded', 'owed', 'superseded', 'bounced']),
   factory: address, child: address, creator: address.nullable(), nonce: uint.nullable(),
   model: z.number().int().min(0).max(2).nullable(), role: z.number().int().min(0).max(2).nullable(),
   projectRoot: address.nullable(), contributionRaw: uint, allocationAcquiredRaw: uint,
   allocationRetiredRaw: uint, contributionRetiredRaw: uint, inventorySuppliedRaw: uint,
   feeAllocatedRaw: uint, lpFundingAllocatedRaw: uint, creatorProceedsAllocatedRaw: uint,
   recoveredAccountingRaw: uint, owedRetiredRaw: uint, recoveryBeneficiary: address.nullable(), owedCreditedRaw: uint,
+  owedCredits: z.array(z.object({ holder: address, root: address, beneficiary: address, amountRaw: uint, creditTransaction: hash }).strict()).max(1000),
   lpShares: z.array(shares.extend({ owner: address, pool: address }).strict()).max(1000),
   lpSeed: z.object({ beneficiary: address, unlockAt: z.number().int().nonnegative(), side: z.union([z.literal(0), z.literal(1)]),
     amountRaw: uint, reserveBeforeRaw: uint, reserveAfterDispatchRaw: uint }).strict().optional(),

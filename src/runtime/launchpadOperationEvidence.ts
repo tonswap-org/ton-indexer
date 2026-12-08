@@ -119,6 +119,9 @@ export async function collectLaunchpadOperationEvidence(manifest:RuntimeReleaseM
   // The owner's own wallets are read back to the dispatch; the sale, its children and wallets, and the pool are
   // shared and are found at the blocks that hold the operation's rows.
   const includeAccounts=new Set<string>(context.ownerAccounts),products=[...context.products];
+  // A later creator command can replace a pending VVSY independently of its
+  // wallet messages. Return the pinned vault chain from this dispatch to the head.
+  if (p.kind === 'vest-sync') includeAccounts.add(p.target);
   for(const asset of p.assets){const identity=await context.wallets.identity(asset.root,asset.recipient,{at:head,signal});includeAccounts.add(identity.wallet);}
   let poolContext:{pool:string;identityManifest:RuntimeReleaseManifest;market:RuntimeReleaseManifest['spotMarkets'][number];poolWallets:readonly{root:string;wallet:string}[]}|null=null;
   if(p.kind==='lp-seed'||p.kind==='lp-release'){

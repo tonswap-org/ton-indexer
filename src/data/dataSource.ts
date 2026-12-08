@@ -254,6 +254,7 @@ export interface ChainSource {
   getRecoveryProofAnchor?(address: string, options?: ReadOptions): Promise<RecoveryProofAnchor>;
   getRecoveryProofHistory?(anchor: ChainHead, options?: ReadOptions): Promise<RecoveryProofHistory>;
   runGetMethod(address: string, method: string, args?: TupleItem[], options?: ReadOptions): Promise<{ exitCode: number; stack: TupleItem[] }>;
+  getMasterchainHeadAtSeqno(seqno: number, options?: { signal?: AbortSignal }): Promise<ChainHead>;
   getAccountStateAtSeqno(address: string, seqno: number, options?: { signal?: AbortSignal }): Promise<AccountStateResponse>;
   /** Search hint only. Account membership and exact transaction cursors are verified separately. */
   getMasterchainSeqnoAtTime?(utime: number, options?: { signal?: AbortSignal }): Promise<number>;

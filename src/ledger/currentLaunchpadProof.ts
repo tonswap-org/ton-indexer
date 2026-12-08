@@ -43,6 +43,20 @@ export function linked(a: CurrentLaunchpadTransaction, b: CurrentLaunchpadTransa
 export function receives(a: CurrentLaunchpadTransaction, outgoing: Message, b: CurrentLaunchpadTransaction) {
   return b.tx.lt > a.tx.lt && messages(b).incoming === beginCell().store(storeMessage(outgoing)).endCell().hash().toString('hex');
 }
+/** Match the original transfer body and send identity carried by a rich wallet bounce. */
+export function originalLaunchpadBounce(tx: CurrentLaunchpadTransaction, command: Message) {
+  const m = tx.tx.inMessage;
+  if (!tx.succeeded || command.info.type !== 'internal' || m?.info.type !== 'internal' || !m.info.bounced
+    || !m.info.src.equals(command.info.dest) || !m.info.dest.equals(command.info.src) || m.body.isExotic) return false;
+  const s = m.body.beginParse();
+  if (s.loadUint(32) !== 0xfffffffe || !s.loadRef().equals(command.body)) return false;
+  const info = s.loadRef().beginParse();
+  info.loadCoins(); if (info.loadBit()) info.loadRef();
+  const lt = info.loadUintBig(64), time = info.loadUint(32); info.endParse();
+  s.loadUint(8); s.loadInt(32); if (s.loadBit()) { s.loadUint(32); s.loadUint(32); } s.endParse();
+  return lt === command.info.createdLt && time === command.info.createdAt;
+}
+
 export function descendants(first: CurrentLaunchpadTransaction, txs: CurrentLaunchpadTransaction[]) {
   const reached = new Set([first.hash]);
   for (const t of txs) if (txs.some(a => reached.has(a.hash) && linked(a, t))) reached.add(t.hash);

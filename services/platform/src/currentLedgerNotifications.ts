@@ -169,6 +169,7 @@ export function currentLedgerNotification(event: LedgerEvent, common: Common): N
       ' The recorded T3 payout was credited to your wallet.';
   } else {
     const l = s.currentLaunchpad!;
+    if (l.outcome === 'superseded' || l.outcome === 'bounced') return null;
     if (s.protocol !== 'launchpad' || s.operation !== 'launchpad_operation' || s.factory !== l.factory ||
       !refs.some(ref => ref.account === l.child) || !refs.some(ref => ref.account === l.factory) ||
       Object.values(l.pendingOut).some(n => n !== '0')) return null;
@@ -183,11 +184,21 @@ export function currentLedgerNotification(event: LedgerEvent, common: Common): N
       const roots = new Set([...Object.keys(amounts), ...legs.filter(c => c.direction === direction).map(c => c.root!)]);
       for (const root of roots) if (total(legs.filter(c => c.root === root), direction) !== BigInt(amounts[root] ?? '0')) return null;
     }
-    title = l.outcome === 'refunded' ? 'Launchpad refund confirmed' : l.aggregateOwed ? 'Launchpad recovery confirmed' :
+    const incoming = legs.some(c => c.direction === 'in');
+    if ((l.outcome === 'owed') !== (l.owedCredits.length > 0) || (l.outcome === 'refunded' && !incoming)) return null;
+    if (l.owedCredits.some(c => c.holder !== l.child || !positive(c.amountRaw)
+      || !refs.some(r => r.account === c.holder && hex(r.hash) === c.creditTransaction))) return null;
+    const ownerCredits = l.owedCredits.filter(c => c.beneficiary === event.account);
+    const refundOwed = ownerCredits.length > 0 && (l.kind === 'contribute' && l.contributionRaw === '0'
+      || l.kind === 'claim' && positive(l.contributionRetiredRaw) && ownerCredits.some(c => c.root !== l.projectRoot && c.amountRaw === l.contributionRetiredRaw));
+    title = refundOwed ? 'Launchpad refund owed' : l.outcome === 'refunded' ? 'Launchpad refund confirmed' : l.aggregateOwed ? 'Launchpad recovery confirmed' :
       l.kind === 'contribute' ? 'Launchpad contribution confirmed' : 'Launchpad operation confirmed';
     body = 'The sale accounting change was verified. Allocations and retired claims are not token delivery.';
-    if (legs.some(c => c.direction === 'in')) body += ' The recorded token payout was credited to your wallet.';
-    if (positive(l.owedCreditedRaw)) body += ' A payout your wallet refused was credited to your owed balance at the sale; claim it there.';
+    if (incoming) body += ' The recorded token payout was credited to your wallet.';
+    for (const c of ownerCredits) {
+      const asset = c.root === l.projectRoot ? 'project token' : 'T3';
+      body += ` The contract recorded a claim for ${c.amountRaw} atomic units of ${asset} in your name.`;
+    }
   }
   const timed = stageTime(common, refs);
   return { ...timed, category: 'activity', title, body,

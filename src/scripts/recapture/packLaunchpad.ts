@@ -86,7 +86,7 @@ export function packLaunchpadLp(run: string, fixture: string, build: { contracts
   writeFileSync(join(fixture, 'ordinary.json.br'), brotliCompressSync(original, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_LGWIN]: 24, [constants.BROTLI_PARAM_SIZE_HINT]: original.length } }));
   writeFileSync(join(fixture, 'build.json'), json({ source: build.contractsCommit, buildHash: build.manifest.buildHash,
     templates: Object.fromEntries(LP_TEMPLATES.map(t => [t, build.manifest.targets[t].codeHash])) }));
-  repin('ledger-current-launchpad-automatic-test.ts', /digest\('hex'\),'[0-9a-f]{64}'\);/, `digest('hex'),'${sha256(original)}');`);
+  repin('support/currentLaunchpadAutomaticFixture.ts', /digest\('hex'\),'[0-9a-f]{64}'\);/, `digest('hex'),'${sha256(original)}');`);
   return { originalSha256: sha256(original), bytes: original.length };
 }
 

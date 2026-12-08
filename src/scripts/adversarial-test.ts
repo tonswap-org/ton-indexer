@@ -707,7 +707,9 @@ const testGetterRoutesRejectMalformedJsonShapesBeforeServiceCall = async () => {
 const testJsonRpcAddressInformationRejectsUnavailableAnchor = async () => {
   let calls = 0;
   const app = fastify();
-  registerTestRoutes(app, testConfig(), { async getAccountAnchor() { calls++; throw new ChainReadError('upstream_unavailable'); } });
+  const config = testConfig(), source = makeSource({ physicalCurrentReads: true,
+    async getAccountState() { calls++; throw new ChainReadError('upstream_unavailable'); } });
+  registerTestRoutes(app, config, new IndexerService(config, new MemoryStore(config), source, loadOpcodes(), []));
   const response = await app.inject({method:'POST',url:'/jsonRPC',payload:{id:'missing-anchor',jsonrpc:'2.0',method:'getAddressInformation',params:{address:validAddress}}});
   assert.equal(response.statusCode,503); assert.equal(response.json().ok,false); assert.equal(response.json().result,undefined);
   assert.equal(response.headers['retry-after'],'2'); assert.equal(calls,1); await app.close();
@@ -984,12 +986,11 @@ const testDebugEndpointReturnsDisabledWithoutService = async () => {
 
 const testOperationalRoutesRequireAdminAndPublicReadsStayOpen = async () => {
   const app = fastify({ logger: false });
-  const service = {
-    async runGetMethod() {
-      return { stack: [['num', '7']], exit_code: 0, gas_used: 12 };
-    },
-  };
-  registerRoutes(app, { ...loadConfig() }, service as any, undefined, undefined, undefined, undefined, undefined, runtimeMetadataFixture(({ ...loadConfig() }).network));
+  const config = loadConfig(), source = makeSource({
+    async head() { return { seqno: 1, utime: Math.floor(Date.now() / 1000) }; },
+    async runGetMethod() { return { stack: [{ type: 'int', value: 7n }], exitCode: 0 }; },
+  });
+  registerTestRoutes(app, config, new IndexerService(config, new MemoryStore(config), source, loadOpcodes(), []));
   await app.ready();
 
   const metrics = await app.inject({ method: 'GET', url: '/api/indexer/v1/metrics' });

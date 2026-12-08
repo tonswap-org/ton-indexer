@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { Cell, loadTransaction } from '@ton/core';
@@ -178,40 +178,76 @@ export function packWebLaunchpadCaptures(o: WebPack) {
   const w = (file: string) => join(o.web, 'tests/fixtures/fresh-launchpad', file), c = (name: string) => join(o.root, 'collectors', name);
   const json = (path: string) => JSON.parse(readFileSync(path, 'utf8'));
   const write = (path: string, value: unknown) => { writeFileSync(path, gzipSync(JSON.stringify(value), { level: 9 })); return sha256(readFileSync(path)); };
+  const verifiedJson = (path: string, digest: string) => {
+    const bytes = readFileSync(path);
+    assert.equal(sha256(bytes), digest, path);
+    return JSON.parse(bytes.toString('utf8'));
+  };
   const holder = (collector: string, output: string) => {
     const data = json(c(collector)), strings: string[] = [], index = new Map<string, number>();
     assert(data.schema === 'tonswap-native-launchpad-holder-qualification-v1' && data.cases.length > 0, `${collector}: a holder collector export`);
     const ref = (text: string) => { let i = index.get(text); if (i === undefined) { i = strings.push(text) - 1; index.set(text, i); } return { originalString: i }; };
     const pool = (v: unknown): unknown => typeof v === 'string' ? (v.length < 128 ? v : ref(v)) : Array.isArray(v) ? v.map(pool)
       : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, pool(x)])) : v;
-    const cases = data.cases.map((one: { completePath: string }, world: number) => pool({ ...one, world })), worlds = data.cases.map((one: { completePath: string }) => pool(json(one.completePath)));
+    const cases = data.cases.map((one: object, world: number) => pool({ ...one, world }));
+    const worlds = data.cases.map((one: { completePath: string; completeSha256: string;
+      originalPath?: string; originalSha256?: string; request?: unknown; response?: unknown }) => {
+      if (one.originalPath !== undefined || one.originalSha256 !== undefined || one.request !== undefined || one.response !== undefined) {
+        assert(one.originalPath && one.originalSha256);
+        const original = verifiedJson(one.originalPath, one.originalSha256);
+        assert.deepEqual(original.request, one.request, one.originalPath);
+        const { kind, owner, bodyHash, releaseId, manifestHash } = original.request;
+        const response = one.response as { request: unknown; releaseId: string; manifestHash: string };
+        assert.deepEqual(response.request, { kind, owner, bodyHash }, one.originalPath);
+        assert.equal(response.releaseId, releaseId);
+        assert.equal(response.manifestHash, manifestHash);
+      }
+      return pool(verifiedJson(one.completePath, one.completeSha256));
+    });
     return { cases: cases.length, sha256: write(w(output), { schema: data.schema, qualification: data.qualification, cases, worlds, strings }) };
   };
   const out: Record<string, unknown> = { holderRecovery: holder('holder-collector.json', 'holder-recovery-collector.json.gz'), holderEmpty: holder('holder-empty-collector.json', 'holder-empty-collector.json.gz') };
   const captures: unknown[] = [];
   for (const config of ['default', 'x6']) {
-    const answers: { stage: string; sourceSha256: string; response: unknown }[] = json(c(`launchpad-archive-${config}.json`)).cases;
+    const answers: { stage: string; sourceSha256: string; metadataSha256: string; request: { network: string; releaseId: string; manifestHash: string; sale: string };
+      response: { request: unknown; releaseId: string; manifestHash: string } }[] = json(c(`launchpad-archive-${config}.json`)).cases;
     for (const name of ['appended', 'consumed', 'appended-again']) {
       const dir = join(o.runs('launchpad-archive'), 'captures', config, name), files = readdirSync(dir).filter(file => file.endsWith('-complete.json'));
       assert.equal(files.length, 1, `${config}/${name}: one complete archive capture`);
-      const source = join(dir, files[0]), bytes = readFileSync(source), capture = JSON.parse(bytes.toString('utf8')), stage = json(join(dir, 'archive.json'));
-      const answer = answers.find(a => a.stage === name);
-      assert(answer && answer.sourceSha256 === sha256(bytes), `${config}/${name}: the owed-archive collector answered this capture`);
+      const matches = answers.filter(a => a.stage === name);
+      assert.equal(matches.length, 1, `${config}/${name}: one collector answer`);
+      const answer = matches[0], source = join(dir, files[0]);
+      const capture = verifiedJson(source, answer.sourceSha256);
+      const stage = verifiedJson(join(dir, 'archive.json'), answer.metadataSha256);
+      assert.deepEqual(stage.request, answer.request, `${config}/${name}: original archive request`);
+      const { network, releaseId, manifestHash, ...identity } = answer.request;
+      assert.deepEqual(answer.response.request, identity, `${config}/${name}: collector response identity`);
+      assert.equal(answer.response.releaseId, releaseId);
+      assert.equal(answer.response.manifestHash, manifestHash);
       const read = (address: string) => {
         const i = capture.calls.findIndex((call: { kind: string; address: string }) => call.kind === 'account' && call.address === address);
         assert(i >= 0 && capture.results[i]?.kind === 'account', `${config}/${name}: the capture read account ${address}`);
         return { address, ...capture.results[i] };
       };
-      captures.push({ config, name, source, sourceSha256: sha256(bytes), binding: capture.bindings, head: capture.head,
-        accounts: [read(capture.bindings.factory), read(stage.request.sale)], request: stage.request, response: answer.response });
+      captures.push({ config, name, source, sourceSha256: answer.sourceSha256, binding: capture.bindings, head: capture.head,
+        accounts: [read(capture.bindings.factory), read(answer.request.sale)], request: answer.request, response: answer.response });
     }
   }
   out.archive = { captures: captures.length, sha256: write(w('archive-native.json.gz'), { schema: 'tonswap-launchpad-native-archive-parser-v1',
     qualification: 'Native original transaction and account cells. Synthetic sandbox release/head only; no deployment or consensus authority.', captures }) };
-  const retry = w('create-retry-native.json.gz');
-  rmSync(retry, { force: true });
-  execFileSync('node', [join(o.web, 'tests/helpers/extractLaunchpadCreationNativeFixture.mjs'), join(o.runs('create-recovery'), 'captures'), retry], { cwd: o.web, stdio: 'inherit' });
-  out.createRetry = sha256(readFileSync(retry));
+  const retry = w('create-retry-native.json.gz'), temp = mkdtempSync(w('.create-retry-'));
+  try {
+    // The extractor validates all six original anchors and final account reads
+    // before writing a new file. Publish that exact file only on successful exit.
+    const candidate = join(temp, 'create-retry-native.json.gz');
+    execFileSync('node', [join(o.web, 'tests/helpers/extractLaunchpadCreationNativeFixture.mjs'), join(o.runs('create-recovery'), 'captures'), candidate], { cwd: o.web, stdio: 'inherit' });
+    const stat = lstatSync(candidate);
+    assert(stat.isFile() && stat.size > 0, 'Expected a completed creation retry fixture');
+    out.createRetry = sha256(readFileSync(candidate));
+    renameSync(candidate, retry);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
   return out;
 }
 

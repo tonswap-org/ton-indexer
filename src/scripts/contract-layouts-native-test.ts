@@ -527,6 +527,13 @@ function check(f: Fixture) {
   const funded = decodeLaunchVesting(child(L.vesting.funded)), synced = decodeLaunchVesting(child(L.vesting.synced));
   assert.deepEqual({ deposited: funded.deposited, sweeps: funded.sweeps }, { deposited: BigInt(L.vesting.deposited), sweeps: null });
   assert(synced.deposited === BigInt(L.vesting.syncedDeposited) && synced.claimed === 0n && synced.returned === 0n && synced.sweeps, 'the synced vesting book'); checks++;
+  const completedBook = child(L.vesting.synced).book;
+  for (const malformed of [Cell.EMPTY, beginCell().storeUint(1, 256).storeDict(null).endCell(),
+    beginCell().storeSlice(completedBook.refs[0].beginParse()).storeBit(true).endCell()]) {
+    const book = new Cell({ bits: completedBook.bits, refs: [malformed] });
+    rejects(() => decodeLaunchVesting(decodeLaunchChild(withBook(cell(L.vesting.synced), book))), 'invalid vesting sweep');
+    checks++;
+  }
   const coinsBook = beginCell().storeCoins(funded.deposited).storeCoins(0).storeCoins(0).storeUint(funded.start, 32).storeBit(funded.failed).endCell();
   rejects(() => decodeLaunchVesting(decodeLaunchChild(withBook(cell(L.vesting.funded), coinsBook))), 'a vesting book with coins counters');
   const overClaimed = beginCell().storeUint(1, 256).storeUint(2, 256).storeUint(0, 256).storeUint(0, 32).storeBit(false).storeMaybeRef(null).endCell();

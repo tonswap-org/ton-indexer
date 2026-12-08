@@ -2,7 +2,7 @@ import { ChainReadError, type ChainHead, type ChainSource } from '../data/dataSo
 
 type Reuse = { maxAgeMs: number; account?: string };
 export type SnapshotReadOptions<T extends object> = {
-  key: string; deadlineMs: number; signal?: AbortSignal; reuse?: Reuse;
+  key: string; deadlineMs: number; signal?: AbortSignal; reuse?: Reuse; at?: ChainHead;
   load: (context: {head: ChainHead; signal: AbortSignal}) => Promise<T>;
 };
 export type SnapshotReader = { read<T extends object>(options: SnapshotReadOptions<T>): Promise<T & {asOfSeqno: number}> };
@@ -48,9 +48,12 @@ export function createSnapshotReader(source: ChainSource): SnapshotReader {
         throw new ChainReadError('upstream_timeout');
       if (!options.key || options.key.length > 4096 || options.reuse && (!Number.isFinite(options.reuse.maxAgeMs) || options.reuse.maxAgeMs < 0))
         throw new TypeError('Invalid snapshot reader options');
-      let flight = flights.get(options.key);
+      const at = options.at && { ...options.at };
+      const key = at ? JSON.stringify([options.key, at.workchain, at.shard, at.seqno, at.rootHashHex, at.fileHashHex, at.utime])
+        : JSON.stringify([options.key]);
+      let flight = flights.get(key);
       if (flight && (flight.controller.signal.aborted || flight.expiresAt <= Date.now())) {
-        flight.controller.abort(new ChainReadError('upstream_timeout')); flights.delete(options.key); flight = undefined;
+        flight.controller.abort(new ChainReadError('upstream_timeout')); flights.delete(key); flight = undefined;
       }
       if (flight) {
         // A caller demanding a fresh value cannot receive another caller's
@@ -59,9 +62,9 @@ export function createSnapshotReader(source: ChainSource): SnapshotReader {
         else flight.reuse.maxAgeMs = Math.min(flight.reuse.maxAgeMs, options.reuse.maxAgeMs);
         return consume(flight, options);
       }
-      const cached = cache.get(options.key);
+      const cached = cache.get(key);
       if (fresh(cached, options.reuse) && !options.reuse!.account) {
-        remember(options.key, cached!); return cached!.value as T & {asOfSeqno:number};
+        remember(key, cached!); return cached!.value as T & {asOfSeqno:number};
       }
       if (flights.size >= MAX_ENTRIES) throw new ChainReadError('upstream_unavailable');
       const controller = new AbortController();
@@ -70,29 +73,29 @@ export function createSnapshotReader(source: ChainSource): SnapshotReader {
       const current = flight;
       // Install the entry before the microtask starts source work, so all
       // concurrent callers join the same pinned-head load.
-      flights.set(options.key, current);
+      flights.set(key, current);
       current.promise = new Promise((resolve, reject) => {
         const timeout = setTimeout(() => controller.abort(new ChainReadError('upstream_timeout')), options.deadlineMs);
         const finish = () => {
           current.settled = true; clearTimeout(timeout); controller.signal.removeEventListener('abort', cancel);
-          if (flights.get(options.key) === current) flights.delete(options.key);
+          if (flights.get(key) === current) flights.delete(key);
         };
         const cancel = () => {finish(); reject(aborted(controller.signal));};
         controller.signal.addEventListener('abort', cancel, {once:true});
         void Promise.resolve().then(async () => {
           controller.signal.throwIfAborted();
-          const head = await source.head({signal:controller.signal});
+          const head = at ?? await source.head({signal:controller.signal});
           controller.signal.throwIfAborted();
           const account = current.reuse?.account;
           const state = account ? await source.getAccountState(account,{at:head,signal:controller.signal}) : undefined;
           controller.signal.throwIfAborted();
           const pointer = state ? JSON.stringify([state.lastTxLt ?? null,state.lastTxHash ?? null]) : undefined;
           if (fresh(cached,current.reuse) && current.reuse?.account === account && cached!.pointer === pointer) {
-            remember(options.key,cached!); return cached!.value;
+            remember(key,cached!); return cached!.value;
           }
           const value = {...await options.load({head,signal:controller.signal}),asOfSeqno:head.seqno};
           controller.signal.throwIfAborted();
-          if (current.reuse && current.reuse.account === account) remember(options.key,{value,savedAt:Date.now(),account,pointer});
+          if (current.reuse && current.reuse.account === account) remember(key,{value,savedAt:Date.now(),account,pointer});
           return value;
         }).then(value=>{if(!current.settled){finish();resolve(value);}},error=>{if(!current.settled){finish();reject(error);}});
       });

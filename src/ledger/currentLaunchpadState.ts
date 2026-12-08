@@ -111,11 +111,28 @@ export function decodeLaunchLp(child:ReturnType<typeof decodeLaunchChild>) {
   const s=ordinary(child.config!),p=ordinary(s.loadRef()),peers=end(p,{sale:addr(p),lpRecipient:addr(p),dlmmFactory:addr(p)}),seedBin=s.loadInt(32),poolId=s.loadRef(),automation=decodeLpAutomation(s.loadRef());s.endParse();
   const b=ordinary(child.book);return{...child,...peers,seedBin,poolId,automation,...end(b,{pool:optionalAddr(b),armedAt:b.loadUint(32),unlockAt:b.loadUint(32),t3Bal:b.loadCoins(),tokenBal:b.loadCoins()})};
 }
+// VestingVault only probes its unprotected project wallet in slot zero. A
+// non-null book is written by probe(), and keeps the last sequence after clear.
+function vestingSweep(cell: Cell) {
+  const s = ordinary(cell), busy = s.loadUintBig(256);
+  const slots = s.loadDict(Dictionary.Keys.Uint(8), codec(r => {
+    const attempt = { seq: r.loadUintBig(64), allowance: r.loadCoins(), pending: r.loadBit(),
+      amount: r.loadCoins(), base: r.loadCoins(), limit: r.loadCoins(), credits: r.loadCoins() };
+    if (r.loadMaybeRef()) fail('Unexpected protected vesting probe');
+    return end(r, attempt);
+  }));
+  s.endParse();
+  const attempt = slots.get(0);
+  if (slots.size !== 1 || !attempt || !attempt.seq || busy !== BigInt(attempt.pending)) fail('Invalid vesting sweep slot');
+  if (attempt.pending ? attempt.allowance !== 0n || attempt.limit === 0n || attempt.amount !== attempt.base + attempt.limit || attempt.credits > attempt.limit
+    : !!(attempt.amount || attempt.base || attempt.limit || attempt.credits)) fail('Invalid vesting sweep attempt');
+  return attempt;
+}
 export function decodeLaunchVesting(child:ReturnType<typeof decodeLaunchChild>) {
   if(child.identity.role!==2||!child.config)fail('Unconfigured vesting vault');
   const s=ordinary(child.config!),sale=addr(s),v=ordinary(s.loadRef());s.endParse();const terms=end(v,{beneficiary:addr(v),amount:v.loadCoins(),cliff:v.loadUint(32),duration:v.loadUint(32),period:v.loadUint(32)});
-  const b=ordinary(child.book),book=end(b,{deposited:b.loadUintBig(256),claimed:b.loadUintBig(256),returned:b.loadUintBig(256),start:b.loadUint(32),failed:b.loadBit(),sweeps:b.loadMaybeRef()});
+  const b=ordinary(child.book),book=end(b,{deposited:b.loadUintBig(256),claimed:b.loadUintBig(256),returned:b.loadUintBig(256),start:b.loadUint(32),failed:b.loadBit(),sweeps: b.loadMaybeRef()});
   // Counted outstanding tokens are deposited - claimed - returned; the sweep state exists only after the creator's first VVSY.
-  if(book.claimed+book.returned>book.deposited||book.sweeps?.isExotic)fail('Invalid vesting book');
-  return{...child,sale,terms,...book};
+  if(book.claimed+book.returned>book.deposited)fail('Invalid vesting book');
+  return{...child,sale,terms,...book, sweeps: book.sweeps ? vestingSweep(book.sweeps) : null};
 }

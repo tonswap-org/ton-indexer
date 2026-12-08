@@ -361,6 +361,18 @@ REST request errors use the flat body: `{ "error": "safe explanation", "code": "
 
 `/jsonRPC` and `/api/v2/jsonRPC` use the same configured chain source. Masterchain responses use real head hashes; account responses use the actual shard anchor and chain creation time. Missing anchors never become wall-clock timestamps or fabricated blocks. Only explicit unused accounts receive a zero transaction cursor. `sendBoc` and `sendBocReturnHash` send one validated BOC through that source when `INDEXER_ENABLE_WRITE_RPC=true`; other writes and external JSON-RPC forwarding are unavailable.
 
+On both RPC mounts, `runGetMethod`, `getAddressInformation` and `getAddressBalance`
+accept an optional JSON integer `params.seqno` from 1 through 4294967295. Every
+success returns `result.block_id` with the complete masterchain ID and
+`result.sync_utime` with its block time. Account information also returns
+`shard_utime` for the account's authenticated shard block. The balance result
+contains `balance` as an atomic string alongside the block ID and time.
+Omit the selector to start a current observation, then send the first result's
+seqno on every subsequent call and compare the complete IDs. A malformed selector
+or a selector on another RPC method returns 400. An unavailable block returns
+503 and a deadline returns 504. Run
+`npx tsx src/scripts/jsonrpc-block-observation-test.ts` for these cases.
+
 Wallet receipt readers use `GET /api/indexer/v1/accounts/{addr}/original-transactions?limit=32` under the manifest's indexer mount. The read accepts 1–50 original transactions and an optional inclusive `lt` and base64 `hash` pair. Without a cursor it reads the account's chain head. Each row contains the original transaction BOC in `data`, checked against the account and predecessor chain. Responses are release-bound and uncached.
 
 When a peer reports that it cannot serve an archive read, later historical reads prefer other ready peers for one minute. Current reads retain their usual peer order. Every request still uses its configured attempt limit and deadline.
@@ -1641,8 +1653,25 @@ amount and separately proved T3 cash to classify refunds. Holder and archived
 owed recovery require their exact original command, witness and physical payout;
 archive accounting does not fabricate complete ordinary ledger history.
 
+A vesting count binds the creator's exact message to the vault's slot-zero probe
+and sequence. A successful notification books the allowance less intervening
+credits. The ledger distinguishes a delivered zero count, a bounced probe and a
+superseded probe. None creates a wallet cash movement.
+
+Launchpad `owedCredits` records each booking with its token root, holder,
+beneficiary, atomic amount and booking transaction hash. For a purchase,
+`owedCreditedRaw` identifies the part of its T3 tender credited back as a
+claim. `paidOut` records physical wallet deliveries. An owed refund and a
+paid refund have distinct ledger outcomes and notifications.
+
 Run `npm run test:ledger:launchpad` for the current native business, discovery,
-holder, recovery and archive suites. The portable v2 corpus retains 44 unchanged
+holder, recovery and archive suites. Eight additional native continuations in
+`current-launchpad-review` exercise default and x6 fees, including a bounced
+change payment, a refused purchase with a direct claim, two payout assets and
+overlapping vesting counts. The archive suite traces the 1,025th buyer’s
+original T3 payment through the archive booking to the later permissionless
+claim and beneficiary wallet credit under both fee profiles. The wallet-freeze
+scenarios inject rent at an explicit sandbox boundary. The portable v2 corpus retains 44 unchanged
 native capture files, all 180 source files and the passing producer receipt.
 All eight worlds qualify the actual discovery graph from exact same-head current
 account envelopes and canonical getters, including explicit original cold-wallet
