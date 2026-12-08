@@ -176,6 +176,34 @@ try {
   shapeFail('missing-execution', { execution: undefined }, 'execution');
   shapeFail('wrong-execution', { execution: 'manual' }, 'execution');
 
+  const sccp = { network: 'ton_testnet', networkTag: 0x45, domain: 6, routeId: 'taira_ton_testnet_xor',
+    toriiUrl: '/api/taira', connectToriiUrl: 'https://taira.sora.org',
+    tairaNetworkId: `hash:${'4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D9'}1#ABCD`,
+    consensusInstance: 'b2e4'.padStart(64, '0'), minter: runtimeAddress(940),
+    feeLimit: { assetDefinitionId: '5ZQwxKZd6jDcAFWr2sNRkBGqV7Kzp', maxAmount: '0.5' } };
+  const sccpBound = parseCanonicalReleaseManifest(runtimeManifestFixture({ sccp }), 'testnet');
+  assert.deepEqual(sccpBound.runtime.sccp, sccp);
+  assert.equal(sccpBound.manifestHash, hashReleaseManifest({ ...runtimeManifestFixture(), sccp }), 'the binding is part of the hashed manifest');
+  const tamperedSccp = { ...runtimeManifestFixture({ sccp }), sccp: { ...sccp, minter: runtimeAddress(941) } };
+  assert.deepEqual(validateReleaseManifest(tamperedSccp), { ok: false, errors: ['manifestHash'] });
+  for (const [label, change] of [
+    ['mainnet-profile', { network: 'ton_mainnet', networkTag: 0x44, domain: 4, routeId: 'taira_ton_xor' }],
+    ['other-domain', { domain: 4 }],
+    ['taira-tag', { networkTag: 0x40 }],
+    ['plain-http-torii', { toriiUrl: 'http://taira.sora.org' }],
+    ['dot-segment-torii', { toriiUrl: '/api/../taira' }],
+    ['connect-torii-path', { connectToriiUrl: 'https://taira.sora.org/v1' }],
+    ['short-network-id', { tairaNetworkId: 'hash:4978D0BD#ABCD' }],
+    ['zero-consensus-instance', { consensusInstance: '0'.repeat(64) }],
+    ['zero-minter', { minter: `0:${'0'.repeat(64)}` }],
+    ['zero-fee-limit', { feeLimit: { ...sccp.feeLimit, maxAmount: '0' } }],
+    ['fee-limit-without-asset', { feeLimit: { maxAmount: '1' } }],
+    ['extra-member', { extra: true }],
+  ] as const) shapeFail(`sccp-${label}`, { sccp: { ...sccp, ...change } }, 'sccp');
+  shapeFail('sccp-not-an-object', { sccp: null }, 'sccp');
+  shapeFail('sccp-minter-contract-collision', { sccp: { ...sccp, minter: contracts.Governance } }, 'sccp.minter duplicates an address');
+  shapeFail('sccp-minter-pool-collision', { sccp: { ...sccp, minter: fixture.spotMarkets[0].pool } }, 'spotMarkets[0] duplicates an address');
+
   assert.throws(() => readCanonicalReleaseManifest('good.json', 'testnet'), /canonical absolute path/);
   const symlinkPath = join(root, 'symlink.json'); symlinkSync(path, symlinkPath);
   assert.throws(() => readCanonicalReleaseManifest(symlinkPath, 'testnet'), /symlink/); unlinkSync(symlinkPath);

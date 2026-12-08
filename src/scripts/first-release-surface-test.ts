@@ -79,7 +79,6 @@ const activeRoots = [
   'README.md',
 ];
 const forbidden = new RegExp([
-  'sc' + 'cp',
   'cross' + 'chain',
   'cross' + '-chain',
   'bridge_' + 'burn',
