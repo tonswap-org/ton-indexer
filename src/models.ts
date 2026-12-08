@@ -119,6 +119,12 @@ export type UiTx = {
   actions: TxAction[];
 };
 
+/** Atomic quantities in account-history responses. Stored transaction summaries retain source units. */
+export const historyDetailAmounts = ['payAmount', 'receiveAmount', 'minimumReceiveAmount', 'amountA', 'amountB',
+  'inputAmount', 'outputAmount', 'amount'] as const;
+export const historyActionAmounts = ['amountIn', 'amountOut', 'minOut', 'amountA', 'amountB',
+  'lpMinted', 'minLpOut', 'lpBurned', 'amount'] as const;
+
 export type IndexedTx = {
   address: string;
   lt: string;

@@ -47,8 +47,8 @@ const txEntry =
   spec.components?.schemas?.TxEntry?.properties?.detail?.properties ??
   ({} as Record<string, unknown>);
 assert.ok('executionType' in txEntry);
-assert.ok('twapSlice' in txEntry);
-assert.ok('twapTotal' in txEntry);
+assert.equal('twapSlice' in txEntry, false);
+assert.equal('twapTotal' in txEntry, false);
 assert.ok('queryId' in txEntry);
 assert.ok('querySequence' in txEntry);
 assert.ok('queryNonce' in txEntry);

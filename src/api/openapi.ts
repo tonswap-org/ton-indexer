@@ -1,3 +1,4 @@
+import { historyActionAmounts, historyDetailAmounts } from '../models';
 import type { RegistryMetadata } from '../config/releaseManifest';
 import { ledgerPaths, ledgerSchemas } from '../ledger/openapi';
 import { currentNativeRuntime, resolveServiceMetadata, type ServiceMetadataConfig } from './serviceMetadata';
@@ -8,6 +9,10 @@ const TESTNET_FAUCET_PATHS = ['/api/indexer/v1/faucet/operation-evidence', '/api
 /** The request and response schemas only those routes use. */
 const TESTNET_FAUCET_SCHEMAS = ['CurrentFaucetEvidenceRequest', 'CurrentFaucetProofSessionRequest', 'FaucetOperationEvidenceResponse',
   'FaucetRecoveryEvidenceResponse', 'FaucetProofSessionResponse'];
+
+const atomicAmount = { type: 'string', pattern: '^(0|[1-9][0-9]*)$' } as const;
+const amountProperties = (names: readonly string[]) =>
+  Object.fromEntries(names.map(name => [name + 'Raw', atomicAmount]));
 
 export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryMetadata) => {
   const { serviceId } = resolveServiceMetadata(config, metadata);
@@ -204,7 +209,7 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
             reason: { type: 'string' },
             txType: { type: 'string' },
             inSource: { type: 'string' },
-            inValue: { type: 'string' },
+            inValueRaw: atomicAmount,
             outCount: { type: 'integer' },
             detail: {
               type: 'object',
@@ -212,19 +217,15 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
                 kind: { type: 'string' },
                 payToken: { type: 'string' },
                 receiveToken: { type: 'string' },
-                payAmount: { type: 'string' },
-                receiveAmount: { type: 'string' },
-                minimumReceiveAmount: { type: 'string' },
+                ...amountProperties(historyDetailAmounts),
                 queryId: { type: 'string' },
                 executionType: { type: 'string', enum: ['market', 'limit', 'twap', 'unknown'] },
-                twapSlice: { type: 'integer' },
-                twapTotal: { type: 'integer' },
                 querySequence: { type: 'integer' },
                 queryNonce: { type: 'integer' },
               },
             },
             kind: { type: 'string' },
-            actions: { type: 'array', items: { type: 'object' } },
+            actions: { type: 'array', items: { type: 'object', properties: amountProperties(historyActionAmounts) } },
             lt: { type: 'string' },
             hash: { type: 'string' },
             prevTransactionLt: { type: 'string', description: 'Logical time of the previous account transaction, or zero at the start of history.' },
@@ -234,7 +235,7 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
               properties: {
                 source: { type: 'string' },
                 destination: { type: 'string' },
-                value: { type: 'string' },
+                valueRaw: atomicAmount,
                 op: { type: 'integer' },
                 body: { type: 'string' },
               },
@@ -246,7 +247,7 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
                 properties: {
                   source: { type: 'string' },
                   destination: { type: 'string' },
-                  value: { type: 'string' },
+                  valueRaw: atomicAmount,
                   op: { type: 'integer' },
                   body: { type: 'string' },
                 },
