@@ -29,7 +29,13 @@
  * RECAPTURE_CONTRACTS_MAX_LOAD (start
  * a contracts capture only below this one- and five-minute load average), RECAPTURE_RESUME=1 (continue an
  * interrupted run in its directory: producers, captures and collector exports that finished there are kept; the
- * commits and capture build must be unchanged), RECAPTURE_ONLY_TESTS=1 (skip 1-4 and only run the consuming tests).
+ * commits and capture build must be unchanged), RECAPTURE_ONLY_TESTS=1 (skip 1-4 and only run the consuming tests),
+ * RECAPTURE_RECOLLECT=1 (in a finished run directory: keep every producer's and contracts capture's recording as it is,
+ * make every indexer collector export and getter probe again with this indexer checkout, then 3-5; for a change in the
+ * indexer's collectors. The contracts commit and capture build must be the run's; the web checkout may have moved, and
+ * the packed fixtures keep naming the web commit the producers ran from. A producer that read a collector export
+ * (holder-proof) refuses if that export changed: it needs a new run), RECAPTURE_SKIP_TESTS=1 (stop after 4; run the
+ * suites yourself).
  * The web checkout must be a sibling of this indexer checkout (web suites import ../ton-indexer and ../tonswap_tolk).
  */
 import assert from 'node:assert/strict';
@@ -147,6 +153,8 @@ const ROUTE_REFUND = 'routeRefund';
 const ORDERS = 'orders';
 
 const ATTEMPTS = Math.max(1, Number(process.env.RECAPTURE_ATTEMPTS ?? 2)), RESUME = process.env.RECAPTURE_RESUME === '1';
+const RECOLLECT = process.env.RECAPTURE_RECOLLECT === '1';
+assert(!(RESUME && RECOLLECT), 'RECAPTURE_RESUME and RECAPTURE_RECOLLECT exclude each other');
 /** RECAPTURE_TIMEOUT_SCALE: every capture suite's own time limits are multiplied by it, and each producer records it. */
 const TIMEOUT_SCALE = Number(process.env.RECAPTURE_TIMEOUT_SCALE ?? 1);
 assert(/^[1-9][0-9]*$/.test(String(process.env.RECAPTURE_TIMEOUT_SCALE ?? 1)) && TIMEOUT_SCALE <= 100, 'RECAPTURE_TIMEOUT_SCALE is an integer from 1 to 100');
@@ -160,8 +168,13 @@ function scaled(spec: Spec): Spec & { timeoutScale?: number } {
   return { ...spec, timeoutScale: TIMEOUT_SCALE, command: [...spec.command, '--testEnvironment', join(contracts, TIMEOUT_ENVIRONMENT)],
     seeds: [...(spec.seeds ?? []), `contracts:${TIMEOUT_ENVIRONMENT}`] };
 }
-/** With RECAPTURE_RESUME=1, a step whose receipt shows it finished in this run directory is kept. */
-const finished = (receipt: string) => RESUME && existsSync(receipt) && JSON.parse(readFileSync(receipt, 'utf8')).exitCode === 0;
+/** With RECAPTURE_RESUME=1, a step whose receipt shows it finished in this run directory is kept; with RECAPTURE_RECOLLECT=1
+ * every capture step must have finished. */
+const finished = (receipt: string, name: string) => {
+  const done = existsSync(receipt) && JSON.parse(readFileSync(receipt, 'utf8')).exitCode === 0;
+  assert(done || !RECOLLECT, `RECAPTURE_RECOLLECT keeps the run's captures, and ${name} has no finished receipt (${receipt})`);
+  return (RESUME || RECOLLECT) && done;
+};
 /**
  * A suite that fails (for example a per-test time limit hit under machine load) runs again from a clean directory, up to
  * RECAPTURE_ATTEMPTS times in all. The failed attempt's own logs are kept under logs/.
@@ -179,7 +192,12 @@ async function attempts(name: string, out: string, logs: string[], attempt: (log
 }
 async function producer(name: string) {
   const spec = SPECS[name], file = join(root, 'specs', `${name}.json`);
-  if (finished(join(runs(name), 'completion.json'))) return say(`kept producer ${name}`);
+  if (RECOLLECT) for (const [input, path] of Object.entries(spec.inputs ?? {})) {
+    // The suite ran over the collector export snapshotted in its run (producer-runner.py); a re-made export must be the same.
+    const ran = join(runs(name), 'source', 'inputs', input, basename(path));
+    assert.equal(sha256(readFileSync(path)), sha256(readFileSync(ran)), `producer ${name} read ${input} (${ran}); the collector now writes another export, so it needs a new run`);
+  }
+  if (finished(join(runs(name), 'completion.json'), `producer ${name}`)) return say(`kept producer ${name}`);
   rmSync(runs(name), { recursive: true, force: true });
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify({ web, contracts, indexer: INDEXER, out: runs(name), ...scaled(spec) }, null, 2) + '\n');
@@ -200,7 +218,7 @@ async function quietEnough(name: string) {
 async function contractsCapture(name: string) {
   mkdirSync(join(root, 'contracts'), { recursive: true });
   const out = join(root, 'contracts', name);
-  if (finished(join(out, 'producer-receipt.json'))) return say(`kept contracts capture ${name}`);
+  if (finished(join(out, 'producer-receipt.json'), `contracts capture ${name}`)) return say(`kept contracts capture ${name}`);
   rmSync(out, { recursive: true, force: true }); rmSync(`${out}.log`, { force: true });
   await attempts(`contracts-${name}`, out, [`${out}.log`], async log => {
     await quietEnough(`contracts capture ${name}`);
@@ -416,15 +434,18 @@ async function consumers() {
 }
 
 async function main() {
-  assert(!existsSync(root) || RESUME || process.env.RECAPTURE_ONLY_TESTS,
+  assert(!existsSync(root) || RESUME || RECOLLECT || process.env.RECAPTURE_ONLY_TESTS,
     `${root} already exists; every re-capture gets a new run directory (RECAPTURE_RESUME=1 continues an interrupted one)`);
+  assert(!RECOLLECT || existsSync(join(root, 'run.json')), `RECAPTURE_RECOLLECT works in an existing run directory; ${root} has no run.json`);
   mkdirSync(join(root, 'collectors'), { recursive: true });
-  say(`run ${root}; contracts ${contracts}; web ${web}; node ${process.version}`);
+  say(`run ${root}; contracts ${contracts}; web ${web}; node ${process.version}${RECOLLECT ? '; collectors made again over the kept captures' : ''}`);
   if (!process.env.RECAPTURE_ONLY_TESTS) {
     // The commits are read before any producer runs; a resumed run must use the same checkouts and capture build.
     const git = (dir: string) => execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-    const run = { contracts: git(contracts), web: git(web), manifestSha256: await captureBuild() }, runFile = join(root, 'run.json');
-    if (existsSync(runFile)) assert.deepEqual(JSON.parse(readFileSync(runFile, 'utf8')), run, 'a resumed run uses the same commits and capture build');
+    const runFile = join(root, 'run.json'), current = { contracts: git(contracts), web: git(web), manifestSha256: await captureBuild() };
+    // A re-collection keeps the web commit the producers ran from; only the collectors (this indexer checkout) are new.
+    const run = RECOLLECT ? { ...current, web: JSON.parse(readFileSync(runFile, 'utf8')).web } : current;
+    if (existsSync(runFile)) assert.deepEqual(JSON.parse(readFileSync(runFile, 'utf8')), run, `a ${RECOLLECT ? 're-collected' : 'resumed'} run uses the same commits and capture build`);
     else writeFileSync(runFile, JSON.stringify(run, null, 2) + '\n');
     const manifestSha256 = run.manifestSha256;
     await pool({
@@ -514,6 +535,7 @@ async function main() {
     writeFileSync(join(root, 'packed-web.json'), JSON.stringify(webPacked, null, 2) + '\n');
     say('packed every corpus; loaders re-pinned');
   }
+  if (process.env.RECAPTURE_SKIP_TESTS === '1') return say('consuming tests not run (RECAPTURE_SKIP_TESTS=1)');
   const failed = await consumers();
   say(failed.length ? `${failed.length} consuming test(s) failed:\n${failed.join('\n')}` : 'every consuming test passed');
   process.exitCode = failed.length ? 1 : 0;
