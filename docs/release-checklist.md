@@ -17,6 +17,8 @@ Use this checklist for every TON indexer release PR from `develop` to `master`.
   audit findings.
 - Confirm public builds work without private overlays.
 - Confirm production starts with a fixed port and rate limiting enabled.
+- Mainnet service URLs and browser origins must name a public mainnet host.
+  メインネットのサービス URL とブラウザーのオリジンには、公開用のメインネットホストを指定してください。
 - Provide the reviewed native-deployer `tonswap-release-v2` manifest through
   required `INDEXER_RELEASE_MANIFEST` (file path or HTTPS URL; loopback HTTP
   allowed). Confirm its network/globalId, addresses, approved code pins and
@@ -30,6 +32,10 @@ Use this checklist for every TON indexer release PR from `develop` to `master`.
 - Run or confirm green CI for branch-flow audit, public artifact audit,
   TODO-debt audit, install, production dependency audit, tests, build, and
   release-bound OpenAPI smoke.
+- Install `nginx` on the test runner's `PATH` so the proxy test can validate
+  the rendered configuration and exercise both networks over loopback.
+  生成したプロキシ設定を検証し、両ネットワークの設定をループバック接続でテストできるように、
+  テスト環境の `PATH` が通った場所に `nginx` をインストールしてください。
 - Confirm the canonical manifest `services.indexer` public mount and the
   intended `INDEXER_ENABLE_WRITE_RPC` posture.
 - For every release, pin `TON_INDEXER_EXPECTED_NETWORK`,
