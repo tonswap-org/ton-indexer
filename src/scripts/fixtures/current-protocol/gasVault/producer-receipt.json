@@ -3,19 +3,19 @@
   "producer": "gasVault",
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/wp5/run-1/contracts/gasVault",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/run-b1/contracts/gasVault",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "aa539d86cff8fc3857da7de65122ec06d9a1897f857b23bbacf01b2381520495",
+  "logSha256": "9c04725fa45eed970357f6446d0546a2525b131cb2fcf07ae1612cdb15a055bb",
   "build": {
     "file": "build-binding.json",
-    "sha256": "17dfe1578ddd53585876c33c9503799c22605838b24429c8975c3732e339e93c",
-    "manifestSha256": "533799a0d5f09dfd757faabd056ad8ce044d5440cca0cbb8693acf5b7f794c0a",
-    "buildHash": "eb71c9039c3e84a90736de905b28a53e161e2491f9af89f09a2fb699f2bea4cd"
+    "sha256": "7724832e8005b172246bb7245e909dba6915e83b1a3a00511f650748fcb2a4be",
+    "manifestSha256": "2f3c3e09e9c1bded955df276499e838f5f3eb67ff3bd3eb5e3f4f748b2a2ec03",
+    "buildHash": "a3b2523316a433382ba9752e8cca64537224ef5103fba7f0ebc2a87876339e24"
   },
   "compiled": {
     "FeeRouter": {
@@ -34,9 +34,9 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "17dfe1578ddd53585876c33c9503799c22605838b24429c8975c3732e339e93c",
-    "case-01.json": "3335a3489d3633d8cc5a3880d84f3cbefb708151b748f2c2b222b73aca70781f",
-    "case-02.json": "a2b4489d6e634d6ec4ebd91a3d209ef79c15c5860968aac0067980912329ee9c",
+    "build-binding.json": "7724832e8005b172246bb7245e909dba6915e83b1a3a00511f650748fcb2a4be",
+    "case-01.json": "59b90d932f6d4fd7c8830d31e3d2f52af5a66f02da65ceeef9cfc51d42292cea",
+    "case-02.json": "4332f11fce5a42a0810504af159c8804ec24c40d1f6533ebee0c2b97b2e31122",
     "compiler/FeeRouter.boc": "1fbb1756c8de421f964b5f00ee2f0eedbb9c3391e010a70e74829917a5a77aef",
     "compiler/GasVault.boc": "ef28eb9d7ce2236af73380a5dc1910fc9e9bd910a7f7da2577ad8c571a661a07",
     "current-compiled/FeeRouter.json": "11f635b6ccd5bc6e20d208a42d8ad475d196b8310eed3f0ece36cd7089bfbd5d",

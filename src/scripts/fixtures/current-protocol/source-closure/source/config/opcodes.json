@@ -255,6 +255,7 @@
     "vest_result": { "tag": "0x56565253", "group": "launchpad", "ascii": "VVRS", "struct": "VestResult" },
     "vest_claim": { "tag": "0x5656434c", "group": "launchpad", "ascii": "VVCL", "struct": "VestClaim" },
     "vest_return": { "tag": "0x56565254", "group": "launchpad", "ascii": "VVRT", "struct": "VestReturn" },
+    "vest_sync": { "tag": "0x56565359", "group": "launchpad", "ascii": "VVSY", "struct": "VestSync" },
     "sale_event": { "tag": "0x53455654", "group": "launchpad", "ascii": "SEVT", "struct": "SaleEvent" },
     "platform_activity": { "tag": "0x47564143", "group": "automation", "ascii": "GVAC", "struct": "PlatformActivity" },
     "gas_set_job": { "tag": "0x47564a42", "group": "automation", "ascii": "GVJB", "struct": "GasSetJob" },

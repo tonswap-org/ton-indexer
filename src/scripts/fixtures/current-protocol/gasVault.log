@@ -1,5 +1,5 @@
 Capture timeout scale: 12 (every Jest test and hook time limit x12)
-59 targets, 0 compiled, buildHash eb71c9039c3e84a90736de905b28a53e161e2491f9af89f09a2fb699f2bea4cd
+59 targets, 0 compiled, buildHash a3b2523316a433382ba9752e8cca64537224ef5103fba7f0ebc2a87876339e24
   console.info
     release order settlement lag { refused: false, logicalTime: '8000000' }
 
@@ -20,12 +20,12 @@ Capture timeout scale: 12 (every Jest test and hook time limit x12)
 
       at releaseUserSmoke (tests/helpers/releaseUserSmoke.ts:196:17)
 
-PASS default tests/system/ReleaseUserSmoke.spec.ts (509.445 s)
-  ✓ runs every public product from a non-deployer after handoff at default (315728 ms)
-  ✓ runs every public product from a non-deployer after handoff at x6 (190934 ms)
+PASS default tests/system/ReleaseUserSmoke.spec.ts (722.933 s)
+  ✓ runs every public product from a non-deployer after handoff at default (363477 ms)
+  ✓ runs every public product from a non-deployer after handoff at x6 (355753 ms)
 
 Test Suites: 1 passed, 1 total
 Tests:       2 passed, 2 total
 Snapshots:   0 total
-Time:        509.562 s
+Time:        723.076 s, estimated 744 s
 Ran all test suites within paths "tests/system/ReleaseUserSmoke.spec.ts".
