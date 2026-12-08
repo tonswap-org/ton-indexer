@@ -52,11 +52,15 @@ const testDepositNotificationLayout = () => {
   assert.deepEqual([seeded.binId, seeded.minLpOut], [-7, '123']);
   assert.ok(seeded.owner && Address.parse(seeded.owner).equals(owner));
 
-  // A LiqAdd the pool would refuse still names its sender, without inventing a bin.
+  // The notification still names its sender and amount when the nested row count is invalid.
   const twoRows = beginCell().storeUint(0x4c514133, 32).storeAddress(owner).storeBit(true).storeUint(2, 3).storeRef(add.refs[0]).endCell();
-  const refused = deposit(poolNotified(notification(payer, 556n, twoRows)));
-  assert.deepEqual([refused.amountA, refused.binId, refused.minLpOut], ['556', undefined, undefined]);
-  assert.ok(refused.owner && Address.parse(refused.owner).equals(payer));
+  const refused = poolNotified(notification(payer, 556n, twoRows));
+  assert.equal(refused.kind, 'transfer');
+  assert.equal(refused.actions.length, 1);
+  const payment = refused.actions[0];
+  assert(payment.kind === 'transfer' && payment.asset.kind === 'jetton');
+  assert.equal(payment.amount, '556');
+  assert.ok(payment.from && Address.parse(payment.from).equals(payer));
 };
 
 const testCanonicalTransferDirection = () => {
