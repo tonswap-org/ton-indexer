@@ -20,7 +20,7 @@ export type AccountReplayLimits = { walk: number };
 export const ACCOUNT_REPLAY_VERSION = 'authenticated-account-replay-v1';
 export type AccountReplayIndex = ReturnType<typeof createAccountReplayIndex>;
 type Tip = { lt: string; hash: string; shard: string };
-type Walk = { tip: Tip; beforeBoc?: string; beforeSeqno?: number; ready?: boolean };
+type Walk = { tip: Tip; beforeBoc?: string; beforeSeqno?: number; ready?: boolean; retiring?: boolean };
 const segmentKey = (tip: Tip, from: ReplayPoint | null) => ['segment', tip.hash, from?.hash ?? 'genesis'].join('/');
 const hexHash = (value: string) => Buffer.from(canonicalLedgerHash(value), 'base64').toString('hex');
 const same = (a: ReplayPoint | null, b: ReplayPoint | null) => a?.lt === b?.lt && a?.hash === b?.hash;
@@ -98,10 +98,20 @@ export function createAccountReplayIndex(store: ReplayStore = new MemoryReplaySt
             // Finish an older authenticated work target before extending to a newer one.
             // Otherwise a busy account can change tip on every poll and starve bootstrap.
             const resume = walk && (same(walk.tip, at) && walk.tip.shard === at.shard || BigInt(walk.tip.lt) < BigInt(at.lt));
+            if (walk && (!resume || walk.retiring)) {
+              // A superseded target may have many staged pages. Persist retirement
+              // with each bounded deletion so a racing worker cannot resume half a walk.
+              const rows = await tx.scan('segment/' + walk.tip.hash + '/', null, ACCOUNT_REPLAY_LIMITS.walk);
+              const changes = new Map<string, Buffer | null>(rows.map(row => [row.key, null]));
+              changes.set('walk', rows.length === ACCOUNT_REPLAY_LIMITS.walk ? replayJson({ tip: walk.tip, retiring: true }) : null);
+              await tx.write(changes);
+              return { retiring: true };
+            }
             const segment = resume && walk.ready ? (await tx.get([segmentKey(walk.tip, cursor)])).get(segmentKey(walk.tip, cursor)) : null;
             return { cursor, revision, generation: tx.generation, walk: resume ? walk : undefined, segment, progress };
           });
           if (snapshot.answer) return snapshot.answer;
+          if (snapshot.retiring) { available = []; continue; }
           const { cursor, revision, walk } = snapshot;
           const tip = walk?.tip ?? at;
           const unchanged = async (tx: ReplayTransaction) => {

@@ -6,7 +6,12 @@ import { PostgresReplayStore } from './pgReplayStore';
 import type { ReplayStore } from './replayStore';
 
 function storedBoundary(row: { evidence: unknown; containing_seqno: unknown }, account: string, lt: string, hash: string) {
-  const evidence = row.evidence as OrderTransactionEvidence, checked = verifiedOrderTransaction(evidence);
+  // JSONB reorders object keys. Project the same wire fields in the same order
+  // as an exact archive read before any public probe can return this evidence.
+  const stored = row.evidence as OrderTransactionEvidence;
+  const evidence = { account: stored.account, transactionBoc: stored.transactionBoc,
+    beforeShardAccountBoc: stored.beforeShardAccountBoc, afterShardAccountBoc: stored.afterShardAccountBoc };
+  const checked = verifiedOrderTransaction(evidence);
   if (evidence.account !== account || checked.tx.lt.toString() !== lt || checked.hash !== hash) throw Error('Stored order evidence identity mismatch');
   const seqno = Number(row.containing_seqno);
   if (!Number.isSafeInteger(seqno) || seqno < 0) throw Error('Stored evidence masterchain boundary is invalid');

@@ -21,6 +21,8 @@ function fakeBuild() {
   write('dist/runtime/page.js', '"use strict";\nconst e = require("../ledger/tree");\n');
   write('dist/ledger/tree.js', '"use strict";\nmodule.exports = 1;\n');
   write('dist/api/routes.js', '"use strict";\nconst r = require("../runtime/replay");\n');
+  write('node_modules/@ton/core/package.json', JSON.stringify({ name: '@ton/core', version: '1', dependencies: { decoder: '1' } }), false);
+  write('node_modules/@ton/core/node_modules/decoder/package.json', JSON.stringify({ name: 'decoder', version: '1' }), false);
   return { root, files, write };
 }
 
@@ -29,7 +31,17 @@ function main() {
   try {
     const roots = ['dist/runtime/replay.js'], first = replayCodeIdentity(root, files, roots);
     assert.deepEqual(first.modules, ['dist/ledger/tree.js', 'dist/runtime/page.js', 'dist/runtime/replay.js']);
-    assert.deepEqual(Object.keys(first.packages), ['@ton/core'], 'built-in modules are not packages');
+    assert.deepEqual(Object.keys(first.packages), ['node_modules/@ton/core', 'node_modules/@ton/core/node_modules/decoder']);
+    write('node_modules/@ton/core/node_modules/decoder/package.json', JSON.stringify({ name: 'decoder', version: '2' }), false);
+    assert.notEqual(replayCodeIdentity(root, files, roots).sha256, first.sha256, 'an installed nested dependency changed under an unchanged parent');
+    write('node_modules/@ton/core/node_modules/decoder/package.json', JSON.stringify({ name: 'decoder', version: '1' }), false);
+    const decoderPath = 'node_modules/@ton/core/node_modules/decoder/package.json';
+    write(decoderPath, JSON.stringify({ name: 'decoder', version: '1', peerDependencies: { '@ton/core': '1' },
+      optionalDependencies: { addon: '1' } }), false);
+    const absent = replayCodeIdentity(root, files, roots);
+    write('node_modules/addon/package.json', JSON.stringify({ name: 'addon', version: '1' }), false);
+    assert.notEqual(replayCodeIdentity(root, files, roots).sha256, absent.sha256, 'installed optional dependency changes identity through a peer cycle');
+    write(decoderPath, JSON.stringify({ name: 'decoder', version: '1' }), false);
     write('dist/api/routes.js', '"use strict";\nconst r = require("../runtime/replay");\nconsole.log(r);\n');
     assert.equal(replayCodeIdentity(root, files, roots).sha256, first.sha256, 'a module outside the replay code keeps the generation');
     write('dist/ledger/tree.js', '"use strict";\nmodule.exports = 2;\n');
@@ -45,7 +57,7 @@ function main() {
     // The nearest installed package wins, as Node resolves it.
     write('node_modules/@ton/core/package.json', JSON.stringify({ name: '@ton/core', version: '0.0.0-replay-test' }), false);
     const upgraded = replayCodeIdentity(root, files, roots);
-    assert.equal(upgraded.packages['@ton/core'], '0.0.0-replay-test');
+    assert.equal(upgraded.packages['node_modules/@ton/core'], '@ton/core@0.0.0-replay-test');
     assert.notEqual(upgraded.sha256, changed.sha256, 'a package version change selects a new generation');
     assert.throws(() => replayCodeIdentity(root, files, ['dist/runtime/absent.js']), /not part of the authenticated build/);
   } finally { rmSync(root, { recursive: true, force: true }); }
@@ -60,7 +72,7 @@ function main() {
     assert(identity.modules.includes(file), 'replay code includes ' + file);
   for (const file of ['dist/index.js', 'dist/server.js', 'dist/runtime/ordersRuntime.js'])
     assert(!identity.modules.includes(file), 'replay code excludes ' + file);
-  assert(identity.packages['@ton/core']);
+  assert(identity.packages['node_modules/@ton/core']);
   console.log(`Replay code identity: ${identity.modules.length} of ${Object.keys(build.identity.files).length - 1} compiled modules, packages ${JSON.stringify(identity.packages)}.`);
 }
 main();

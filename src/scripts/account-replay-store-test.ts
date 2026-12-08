@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fork } from 'node:child_process';
@@ -10,6 +10,7 @@ import type { LedgerSqlPool } from '../ledger/store';
 import { embeddedReplayPool } from './support/embeddedReplayPool';
 import { droppingPool } from './support/droppedConnection';
 import { persistentBoundaryMismatch } from './account-replay-boundary-test';
+import { abandonedWalk } from './account-replay-abandoned-walk-test';
 import { t3OperationFixture } from './current-t3-operation-evidence-test';
 import { bindOrderRelease } from '../orders/discovery';
 import { verifiedOrderTransaction } from '../orders/evidence';
@@ -243,8 +244,16 @@ async function messageProbes(pool: LedgerSqlPool, fixture: ReturnType<typeof t3O
     const info = loadCommonMessageInfo(incoming.beginParse()), origin = emitted.get(canonicalPhysicalMessage(incoming).hash().toString('hex'));
     if (info.type !== 'internal' || !origin) continue;
     const received = verifiedOrderTransaction(receiver.evidence).tx.lt, sent = verifiedOrderTransaction(origin.evidence).tx.lt;
-    assert.equal(id(await reader.consumer(receiver.evidence.account, incoming, origin)), id(receiver), 'retained consumer of a message created at ' + info.createdLt);
-    assert.equal(id(await reader.sender(origin.evidence.account, receiver)), id(origin), 'retained sender of a message created at ' + info.createdLt);
+    const consumer = await reader.consumer(receiver.evidence.account, incoming, origin);
+    const sender = await reader.sender(origin.evidence.account, receiver);
+    assert.equal(id(consumer), id(receiver), 'retained consumer of a message created at ' + info.createdLt);
+    assert.equal(id(sender), id(origin), 'retained sender of a message created at ' + info.createdLt);
+    for (const [probe, lt] of [[consumer, received], [sender, sent]] as const) {
+      const exact = await reader.exact(probe.evidence.account, String(lt), id(probe));
+      // Compare a digest to keep large original BOCs out of assertion diagnostics.
+      assert.equal(createHash('sha256').update(JSON.stringify(probe.evidence)).digest('hex'),
+        createHash('sha256').update(JSON.stringify(exact.evidence)).digest('hex'), 'probe and exact evidence bytes');
+    }
     probes++;
     if (new Set([sent, info.createdLt, received].map(v => String(v).length)).size > 1) crossing++;
   }
@@ -317,6 +326,7 @@ async function main() {
   assert.deepEqual(await state(mem), [null, undefined]); assert.notEqual(await generation(mem), old);
   await embeddedTests();
   await persistentBoundaryMismatch();
+  await abandonedWalk();
   console.log('Memory and embedded PostgreSQL passed replay atomicity, dropped connections, forked-writer SIGKILL/disk reopen, cursor/source binding, version isolation, re-ingestion invalidation and ordered byte reads.');
   const url = process.env.INDEXER_TEST_DATABASE_URL;
   if (!url) { console.log('Native PostgreSQL independent connections skipped (INDEXER_TEST_DATABASE_URL absent).'); return; }
