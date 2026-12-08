@@ -3,19 +3,19 @@
   "producer": "hub",
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/wp5/run-1/contracts/hub",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/run-b1/contracts/hub",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "07228c871dcae9220d3a2c8420ac41f592d623a32ec3ec0026c8d95c29809dda",
+  "logSha256": "31fff3aacf177a533a93c4c9ac7d01852d9d671d34bed31b7928e6218dd0ac9f",
   "build": {
     "file": "build-binding.json",
-    "sha256": "f3e8c0fb861f7bd26a1d312f09520f368832f2cc7ece05be86c6b53fabfd5047",
-    "manifestSha256": "533799a0d5f09dfd757faabd056ad8ce044d5440cca0cbb8693acf5b7f794c0a",
-    "buildHash": "eb71c9039c3e84a90736de905b28a53e161e2491f9af89f09a2fb699f2bea4cd"
+    "sha256": "0dc2abfad07f0a09a4fd64d15aed756253cef3615538299bb7068f7ab71e31c5",
+    "manifestSha256": "2f3c3e09e9c1bded955df276499e838f5f3eb67ff3bd3eb5e3f4f748b2a2ec03",
+    "buildHash": "a3b2523316a433382ba9752e8cca64537224ef5103fba7f0ebc2a87876339e24"
   },
   "compiled": {
     "JettonV21Minter": {
@@ -41,9 +41,9 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "f3e8c0fb861f7bd26a1d312f09520f368832f2cc7ece05be86c6b53fabfd5047",
-    "case-01.json": "1d790a7f3c908efa2d7e51f54acf5e22fb6f85e7e6329c769d0b1c6b3f0c592e",
-    "case-02.json": "d5e2170610461cc87d7ddba1716194614a419344531bdab1e0775520e9b78c29",
+    "build-binding.json": "0dc2abfad07f0a09a4fd64d15aed756253cef3615538299bb7068f7ab71e31c5",
+    "case-01.json": "8b9093e313a405c3d93a7d5d076601a16de7e41c80ddd60ad79274c22c77c064",
+    "case-02.json": "a6d757e5abab9d565615d621895ecd2f2d7ba0b7b3884f9b3d5e4dadfcbce8d5",
     "compiler/JettonV21Minter.boc": "e6e9ca2348b06b4414b966592fd895f4fcd7bbfc0ca3290bf9ad3c0722292234",
     "compiler/JettonV21Wallet.boc": "332b673ea75b5d30f7b467299ea8c6b8814dc6f439f573184843ee3ed640152c",
     "compiler/T3Hub.boc": "771d5ed11eb391efcd1b66ad841e27ababb98964dbcf04ff51975b9a62f2b1b8",
