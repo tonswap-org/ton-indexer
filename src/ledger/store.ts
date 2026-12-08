@@ -90,7 +90,7 @@ export function ledgerTransaction<T>(pool: LedgerSqlPool, work: (client: LedgerS
 
 async function unlock(client: LedgerSqlClient, key: string) {
   const { rows } = await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [key]);
-  if (rows[0]?.pg_advisory_unlock !== true) throw new Error('Ledger advisory unlock was not confirmed');
+  if (rows[0]?.pg_advisory_unlock !== true) markDatabaseFailure(new Error('Ledger advisory unlock was not confirmed'));
 }
 
 export function withLedgerSchemaLock<T>(pool: LedgerSqlPool, work: (client: LedgerSqlClient) => Promise<T>) {

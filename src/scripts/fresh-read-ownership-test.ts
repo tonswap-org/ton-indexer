@@ -97,31 +97,34 @@ async function realDisconnect() {
 
 async function sourceCancellation() {
   const block = proofBlock(100, Math.floor(Date.now() / 1_000), -1);
-  for (const cancelAtHead of [true, false]) {
+  for (const [cancelAtHead, peers] of [[true, 1], [false, 1], [false, 4]] as const) {
+    const expectedReads = cancelAtHead ? 0 : Math.min(4 * peers, FRESH_READ_CONCURRENCY);
     const entered = deferred(), gate = deferred();
     let reads = 0;
-    const peer = new FakeLiteEngine(async request => {
+    const connections: FakeLiteEngine[] = [];
+    const createPeer = () => new FakeLiteEngine(async request => {
       if (request.kind === 'liteServer.getMasterchainInfoExt') {
         if (cancelAtHead) { entered.resolve(); await gate.promise; }
         return masterAnswer(block);
       }
       reads++;
-      if (reads === FRESH_READ_CONCURRENCY) entered.resolve();
+      if (reads === expectedReads) entered.resolve();
       await gate.promise;
       return { id: request.id, shardblk: request.id, exitCode: 17, result: null };
     });
     const source = createLiteChainSource({ network: 'testnet', logger,
-      peers: [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }], engineFactory: () => peer });
+      peers: Array.from({ length: peers }, (_, i) => ({ host: '127.0.0.1', port: i + 1, publicKey: Buffer.alloc(32, i) })),
+      engineFactory: () => { const peer = createPeer(); connections.push(peer); return peer; } });
     const owner = new AbortController();
     try {
       const operation = source.read(calls, { signal: owner.signal });
       const rejected = assert.rejects(operation, ChainReadError);
       await within(entered.promise, 'owned source entry');
       owner.abort(); await rejected; await tick();
-      assert.equal(peer.active, 0, 'Real cancellable wire ownership ends on cancellation');
-      assert.equal(reads, cancelAtHead ? 0 : FRESH_READ_CONCURRENCY, 'Cancelled head or batch cannot dispatch queued getters');
+      assert(connections.every(peer => peer.active === 0), 'Real cancellable wire ownership ends on cancellation');
+      assert.equal(reads, expectedReads, 'Cancelled head or batch cannot dispatch queued getters');
       gate.resolve(); await tick();
-      assert.equal(reads, cancelAtHead ? 0 : FRESH_READ_CONCURRENCY, 'Late underlying work cannot launch another batch');
+      assert.equal(reads, expectedReads, 'Late underlying work cannot launch another batch');
     } finally { gate.resolve(); await source.close(); }
   }
   const cancelled = new AbortController(); cancelled.abort(); let dispatched = 0;

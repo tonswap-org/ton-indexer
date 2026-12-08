@@ -82,7 +82,9 @@ async function cleanupFailureCases() {
     connect: async () => ({ query: unconfirmed.query, release: destroyed => { discard = destroyed; } }),
     query: async () => ({ rows: [{ pg_advisory_unlock: false }] }), end: async () => {},
   };
-  await assert.rejects(new PostgresMarketStore(unconfirmed, 'dlmm-market-ledger-v2').initialize(), /unlock/i);
+  await assert.rejects(new PostgresMarketStore(unconfirmed, 'dlmm-market-ledger-v2').initialize(),
+    error => error instanceof Error && /unlock/i.test(error.message) && isLedgerStorageError(error),
+    'the database could not confirm its own advisory unlock');
   assert.equal(discard, true);
   const causes = [Error('market schema query failed'), Error('readiness statement failed')];
   for (const [index, primary] of causes.entries()) {

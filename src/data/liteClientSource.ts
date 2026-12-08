@@ -579,7 +579,7 @@ export class LiteClientDataSource implements ChainSource {
     const controller = new AbortController();
     const cancelTimer = afterIo(3_000, () => controller.abort(new ChainReadError('upstream_timeout')));
     const signal = AbortSignal.any([controller.signal, ...(outer ? [outer] : [])]);
-    const ask = <T>(peer: number, run: () => Promise<T>) => engine.withOptions({ signal, peer, archive: false }, run);
+    const ask = <T>(peer: number, run: () => Promise<T>) => engine.withOptions({ signal, peer }, run);
     // getTransactions searches by the account's 64-bit prefix (extract_addr_prefix) and lookupBlock by the shard it is
     // given; both search shard prefixes of at most 60 bits (shard_prefix), so the account's 60-bit shard, a valid shard
     // id, makes lookupBlock the same search.

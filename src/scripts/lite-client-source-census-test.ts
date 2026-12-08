@@ -5,7 +5,7 @@ import { createLiteChainSource } from '../data/liteClientSource';
 import { LiteServerAnswerError } from '../data/boundedLiteEngine';
 import { FakeLiteEngine } from './support/fakeLiteEngine';
 
-async function main() {
+export async function exactReadAdmissionTest() {
   const chain = await Blockchain.create();
   const owner = await chain.treasury('exact-read-admission');
   const [tx] = await chain.getTransactions(owner.address, { limit: 1 });
@@ -33,12 +33,12 @@ async function main() {
     assert((await excess).every(r => r.status === 'rejected' && code('upstream_unavailable')(r.reason)));
     const ordinary = read(false);
     await new Promise<void>(resolve => setImmediate(resolve));
-    assert.equal(engine.requests.length, 5, 'ordinary history reads have separate admission');
+    assert.equal(engine.requests.length, 4, 'ordinary history waits for capacity on the same peer');
     abort.abort();
     await cancelled;
     const replacement = read(true);
     await new Promise<void>(resolve => setImmediate(resolve));
-    assert.equal(engine.requests.length, 6, 'an abort returns its slot');
+    assert.equal(engine.requests.length, 5, 'an ordinary history read takes the freed wire slot');
     release();
     for (const page of [...await admitted, await ordinary, await replacement, await read(true)])
       assert.equal(page[0].rawBoc, tx.raw.toBoc().toString('base64'));
@@ -51,4 +51,4 @@ async function main() {
   } finally { release(); await source.close(); }
   console.log('Exact-read admission bounds first wire attempts and releases slots after success, abort and unavailable history.');
 }
-void main().catch(error => { console.error(error); process.exitCode = 1; });
+if (require.main === module) exactReadAdmissionTest().catch(error => { console.error(error); process.exitCode = 1; });
