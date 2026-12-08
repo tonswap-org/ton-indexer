@@ -2,8 +2,8 @@
 
 ## Durable-ledger deployment readiness — 2026-10-06
 
-`GET /api/indexer/v1/ledger/readiness` is a read-only native testnet deployment
-gate. HTTP 200 uses `tonswap-native-ledger-readiness-v1` with exact manifest
+`GET /api/indexer/v1/ledger/readiness` is a read-only deployment gate for native
+testnet (globalId -3) and mainnet (globalId -239). HTTP 200 uses `tonswap-native-ledger-readiness-v1` with exact manifest
 service/release identity, the pinned compiled JS/SQL hashes, the full durable
 database release identity and canonical ISO `checkedAt`. The actual configured
 PostgreSQL namespace must match the generated canonical SQL catalog in one
@@ -12,12 +12,14 @@ compiled files returns HTTP 503. Requests do not initialize storage, enroll
 accounts or collect history, and responses cannot be cached. The native release
 producer separately qualifies the installed compiled store on its owned native
 PostgreSQL runtime before its guard admits this build and endpoint.
+ネイティブ台帳の準備状態はテストネット（globalId -3）とメインネット（globalId -239）で確認できます。
 
 ## Current design
 
 The current service has one reviewed manifest and one locally configured liteserver pool. All mainnet, testnet and localnet peers are supplied through an absolute local global-config path or explicit inline peer list. Testnet is the default network. There is no HTTP provider, remote peer discovery, static address registry or opcode file loading. Native release metadata and deployment/code bindings come only from the manifest; opcodes are bundled.
 
-Current reads pin one monotonic network-authenticated head. Account responses include real shard-block anchors and creation times. The source shares only active identical queries and bounds cancellation, retries and hedges. Current balances contain GRAM plus all manifest tokens with exact atomic values and explicit ok/not_deployed/unavailable states. No failed token read becomes zero. A single HeadFeed drives shared SSE refreshes. Completed getter/balance caches are absent; snapshot reuse is explicit, bounded and keeps its original asOfSeqno. Time-dependent farms and volatility snapshots do not reuse results.
+Current reads pin one monotonic network-authenticated head. Account responses include real shard-block anchors and creation times. The source shares only active identical queries and bounds cancellation, retries and hedges. Current balances contain GRAM plus all manifest tokens with exact atomic values and explicit ok/not_deployed/unavailable states. No failed token read becomes zero. A single HeadFeed drives shared SSE refreshes. Completed getter/balance caches are absent; snapshot reuse is explicit, bounded and keeps its original asOfSeqno. Time-dependent Governance reads require a fresh snapshot.
+時刻に依存するガバナンスの読み取りでは、毎回新しいスナップショットを取得します。
 
 The public surfaces are the current OpenAPI contract: balances, paginated activity, current account state, pinned readFresh, runGetMethod, selected product snapshots, candles, contracts/service identity, health and the two local-source JSON-RPC mounts. Durable owner ledger, discovery and historical market routes provide separately qualified evidence. Removed balance/asset aliases, payload construction, swap-list, Options/Perps/DeFi snapshot and multi-getter batch routes have no compatibility aliases. Activity hints never certify settlement.
 

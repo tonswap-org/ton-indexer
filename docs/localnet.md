@@ -16,15 +16,37 @@ The listener starts before chain, database and native authentication. Health mus
 
 The public mount, network, release ID/hash, contracts and fresh-read context must match the manifest. Balance rows include GRAM and every manifest token with explicit status/precision; ledger incompleteness remains pending. Candle output requires actual successful token movements and exact market metadata, never minimum-output estimates.
 
-Run release-bound smoke after startup. MANIFEST_PATH must be a canonical stable single-link retained file in a non-symlink, non-group/other-writable parent. With no transport override the manifest's URL is used; an optional TON_INDEXER_BASE_URL must have that exact mount.
+After startup, use the local listener to check health, release identity and one
+account history page. Set `LOCAL_INDEXER` to the loopback URL including
+`/api/indexer/v1`, `MANIFEST_PATH` to the local release manifest, and
+`OWNER_ADDRESS` to an account on that chain. The example requires Bash, curl
+and jq. A healthy worker can serve an empty page for an account with no history.
+起動後はローカルの待受アドレスで、稼働状態、リリースの識別情報、
+アカウントの履歴1ページを確認してください。`LOCAL_INDEXER` には
+`/api/indexer/v1` まで含めたループバック URL、`MANIFEST_PATH` にはローカルの
+リリースマニフェスト、`OWNER_ADDRESS` には確認するローカルネットのアカウントを
+指定します。次の例では Bash、curl、jq を使用します。
 
 ```bash
-TON_INDEXER_EXPECTED_NETWORK=localnet \
-TON_INDEXER_EXPECTED_RELEASE_ID="$RELEASE_ID" \
-TON_INDEXER_EXPECTED_RELEASE_MANIFEST_HASH="$MANIFEST_HASH" \
-TON_INDEXER_EXPECTED_RELEASE_MANIFEST_PATH="$MANIFEST_PATH" \
-TON_INDEXER_EXPECTED_CORS_ORIGIN=http://127.0.0.1:5173 \
-npm run smoke:production
+set -eo pipefail
+manifest_hash=$(jq -er '.manifestHash' "${MANIFEST_PATH:?}")
+release_id=$(jq -er '.releaseId' "$MANIFEST_PATH")
+base=${LOCAL_INDEXER:?}
+get_local() { curl -fsS -H "x-tonswap-release: $manifest_hash" "$base$1"; }
+
+get_local /health | jq -e '.network == "localnet" and (.chain.peersReady | type == "number" and . > 0)'
+for route in /contracts /service-info; do
+  get_local "$route" | jq -e --arg id "$release_id" --arg hash "$manifest_hash" \
+    '.network == "localnet" and .release.releaseId == $id and .release.manifestHash == $hash'
+done
+get_local "/accounts/${OWNER_ADDRESS:?}/txs?page=1" | \
+  jq -e '.network == "localnet" and .page == 1 and (.txs | type == "array")'
 ```
+
+Localnet returns HTTP 503 for native `/ledger/readiness`. Use the release-bound
+`npm run smoke:production` gate on native testnet or mainnet.
+ローカルネットではネイティブの `/ledger/readiness` は HTTP 503 を返します。
+リリースに対する `npm run smoke:production` の検証はネイティブのテストネットまたは
+メインネットで実行してください。
 
 Current Perps uses pinned `readFresh` intake/funding getters and manifest-bound PxStorage. Localnet remains distinct from public-consensus and deployed-release qualification. Gate-only native database tests use INDEXER_TEST_DATABASE_URL and an isolated loopback PostgreSQL server; they do not mutate the localnet application database.

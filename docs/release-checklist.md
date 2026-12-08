@@ -32,10 +32,14 @@ Use this checklist for every TON indexer release PR from `develop` to `master`.
 - Run or confirm green CI for branch-flow audit, public artifact audit,
   TODO-debt audit, install, production dependency audit, tests, build, and
   release-bound OpenAPI smoke.
-- Install `nginx` on the test runner's `PATH` so the proxy test can validate
-  the rendered configuration and exercise both networks over loopback.
-  生成したプロキシ設定を検証し、両ネットワークの設定をループバック接続でテストできるように、
-  テスト環境の `PATH` が通った場所に `nginx` をインストールしてください。
+- Follow the [test runner setup](../README.md#test-runner-setup) and confirm
+  the rendered proxy tests ran with nginx. For the exact release candidate,
+  require a successful `contracts-readiness` check using the pinned contracts
+  checkout prepared with `npm ci` and `npm run generate:opcodes`.
+  [テスト環境の準備](../README.md#test-runner-setup)に従い、生成したプロキシ設定が
+  nginx でテストされたことを確認してください。リリース候補のコミットについて、
+  指定リビジョンのコントラクトで `npm ci` と `npm run generate:opcodes` を
+  実行したうえで、`contracts-readiness` チェックの成功を確認してください。
 - Confirm the canonical manifest `services.indexer` public mount and the
   intended `INDEXER_ENABLE_WRITE_RPC` posture.
 - For every release, pin `TON_INDEXER_EXPECTED_NETWORK`,
@@ -69,4 +73,27 @@ Use this checklist for every TON indexer release PR from `develop` to `master`.
 - Re-run `npm run smoke:production`
   with the same pinned release inputs and confirm health, service-info, OpenAPI,
   balances, state, history and candle endpoint coverage.
-- Monitor latency, RPC error rates, cache hit rates, and response-shape errors.
+- Monitor latency, RPC error rates, cache hit rates and response-shape errors.
+  For the first 24 hours, compare the following two measurements with their traffic
+  volumes. The Prometheus ratio counts failed peer attempts by peer. Its denominator
+  includes redundant attempts cancelled after another peer answered.
+  リリース後の24時間について、以下の2つの割合をリクエスト件数と併せて確認してください。
+  Prometheus の式はピアごとの通信失敗率です。分母には別のピアから応答が届いたため
+  取り消した試行も含まれます。
+
+  ```promql
+  sum by (peer) (increase(indexer_runtime_chain_queries{outcome="failure"}[24h]))
+    / sum by (peer) (increase(indexer_runtime_chain_queries[24h]))
+  ```
+
+  Export the same 24 hours of combined-format edge access logs to
+  `readfresh-24h.access.log`. Adjust the route to the public manifest mount.
+  The output is the 503/504 count, all matching POST requests and their ratio,
+  including periods with zero failures.
+  同じ24時間分のエッジのアクセスログを combined 形式で `readfresh-24h.access.log` に
+  書き出し、マニフェストの公開パスに合わせてください。出力は HTTP 503・504 の件数、
+  対象の POST の総件数、その総件数に対する割合です。失敗が0件の時間帯も含めます。
+
+  ```sh
+  awk '$6 ~ /POST$/ && $7 ~ /^\/api\/indexer\/v1\/readFresh([?]|$)/ {n++; if ($9==503 || $9==504) bad++} END {if (n) print bad+0,n,(bad+0)/n; else print "no matching requests"}' readfresh-24h.access.log
+  ```

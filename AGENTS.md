@@ -604,5 +604,8 @@ Store changes to sparse nodes, index entries and the applied original cursor in
 one transaction. Preserve decoder/build and source revision isolation, numeric
 LT chronology and original response byte ordering. A restart reads the
 request-selected witnesses from the committed generation. Run
-`test:account-replay-store`, the reference differential and the affected native
-collector suites when changing this boundary.
+`npm run test:account-replay-store`, `npm run test:account-replay-differential`
+and the affected native collector suites when changing this boundary. The
+differential compares full responses with the digests recorded in this repository.
+この処理を変更した場合は、リプレイストアのテスト、応答全体をリポジトリ内のダイジェストと
+照合するテスト、および変更の影響を受けるネイティブ収集処理のテストを実行してください。

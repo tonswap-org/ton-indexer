@@ -387,7 +387,7 @@ export const ledgerSchemas = {
       totalFeesRaw: {
         type: ["string", "null"],
         description:
-          "Sum of native transaction fees across grouped owned accounts, also represented by transaction_fee movements. Never sum both. Outgoing message forwarding/IHR fees are separate fee movements.",
+          "Sum of native transaction fees across grouped owned accounts, also represented by transaction_fee movements. Never sum both. Outgoing message forwarding fees are separate fee movements. TVM12 extraFlagsRaw is message metadata with no cash value. 保有アカウントの取引手数料の合計です。同じ手数料は transaction_fee にも記録されるため、二重に加算しないでください。送信メッセージの転送手数料は別に計上します。TVM12 の extraFlagsRaw は金額を表しません。",
       },
       movements: {
         type: "array",
