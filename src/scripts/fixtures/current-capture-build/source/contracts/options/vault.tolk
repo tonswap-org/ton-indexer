@@ -4,6 +4,7 @@ import "@stdlib/gas-payments"
 import "vault_state"
 import "option_messages"
 import "option_limits"
+import "../shared/oracle/verdict"
 import "../shared/jetton/jetton_quotes"
 import "../shared/jetton/tep89_codec"
 import "../shared/jetton/tep74_codec"
@@ -115,6 +116,12 @@ fun vault_drop_pending(mutate t:VaultTotals,series:uint64){
         t.pendingBuys.set(series,(n-1) as uint16);
     }
 }
+// Factory refuses every buy from the cutoff on, so such a buy is refunded here instead of
+// holding the series' pending count, which gates the writer's backing withdrawal.
+fun vault_buy_closed(b:VaultBook,series:uint64):bool{
+    val w=b.writers.get(series);
+    return w.isFound&&blockchain.now()>=w.loadValue().expiry-OPTION_BUY_CUTOFF;
+}
 fun vault_liabilities(st:VaultStorage):coins{
     val t=st.book.load().totals.load();
     return t.writer+t.escrow+t.intent+t.fees+st.ledger().owedTotal(0)+st.jetton.load().recovery.pending(0);
@@ -182,7 +189,7 @@ fun on_credit_vault(sender:address,value:coins,body:slice){
     val peers=st.peers.load();
     val op=kind==1?OP_OV_FUND:OP_OV_BUY;
     if(!valid||!l.canPay(c.from)||vault_peer(st,c.from)||peers.factory==null||st.gate.withdrawalsOnly||b.intentCount>=OV_MAX_INTENTS
-    ||(kind==1&&b.writerCount+b.intentCount>=OV_MAX_WRITERS)||(kind==2&&b.escrowCount+b.intentCount>=OV_MAX_ESCROWS)
+    ||(kind==1&&b.writerCount+b.intentCount>=OV_MAX_WRITERS)||(kind==2&&(b.escrowCount+b.intentCount>=OV_MAX_ESCROWS||vault_buy_closed(b,series)))
     ||b.nextIntentId>=(1<<64)||value<vault_forward(l,op)||c.amount>JETTON_MAX_COINS-t.intent){
         val result=l.refundOrOwe(c,c.from,value,vault_refund(),4);
         assert(result!=0||protection==null) throw ERR_JETTON_RECOVERY;

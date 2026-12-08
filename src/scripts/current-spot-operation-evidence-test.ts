@@ -172,8 +172,10 @@ async function main() {
   const capturePath = process.argv[2], ordersPath = process.argv[3], outputPath = process.argv[4];
   assert(capturePath && isAbsolute(capturePath) && ordersPath && isAbsolute(ordersPath), 'Supply absolute direct capture JSON and retained G14 orders directory');
   const captureBytes = readFileSync(capturePath), capture = JSON.parse(captureBytes.toString());
+  // Artifacts are named relative to this repository's fixtures directory (the capture build's artifacts).
   for (const artifact of Object.values(capture.artifacts) as any[]) {
-    const bytes = readFileSync(artifact.file); assert.equal(hash(bytes), artifact.sha256); assert.equal(digest(Cell.fromBoc(bytes)[0]), artifact.codeHash);
+    const bytes = readFileSync(isAbsolute(artifact.file) ? artifact.file : join(__dirname, 'fixtures', artifact.file));
+    assert.equal(hash(bytes), artifact.sha256); assert.equal(digest(Cell.fromBoc(bytes)[0]), artifact.codeHash);
   }
   const exported: unknown[] = [], originalNow = Date.now; let canonicalLinks = 0, differentOriginalEncodings = 0;
   try {
@@ -182,7 +184,7 @@ async function main() {
         'Pending native capture extension: each case needs original currentAccounts [{address, shardAccountBoc}], including both masters and all four wallets. Never reconstruct missing envelopes.');
       const rows = c.transactions as OrderTransactionEvidence[]; rows.forEach(verifyOrderTransaction);
       const manifest = scopedSpotEvidenceManifest(c.pool.address, c.pool.dataBoc, c.tokens);
-      assert.notEqual(manifest.tokens[0].masterCodeHash, capture.artifacts.T3Hub.codeHash, 'test authority must not masquerade as production T3Hub');
+      assert.equal(manifest.tokens[0].masterCodeHash, capture.artifacts.T3Hub.codeHash, 'the swaps run against the release T3Hub');
       const a = spotEvidenceFixtureAdapter(manifest, c.currentAccounts, rows, c.now, c.getters); Date.now = () => c.now * 1000;
       const origin = rows.find(row => { const m = verifyOrderTransaction(row).tx.inMessage; return row.account === c.wallets.owner[c.side]
         && m?.info.type === 'internal' && m.info.src.toRawString() === c.owner && m.body.bits.length >= 32 && m.body.beginParse().preloadUint(32) === 0x0f8a7ea5; });
@@ -207,8 +209,12 @@ async function main() {
       const before = a.control.reads; await collectSpotOperationEvidence(manifest, a.source, a.store, parsed); assert(a.control.reads > before);
       a.control.uninitializedAccounts = new Set([c.wallets.owner[1 - c.side], c.wallets.pool[1 - c.side]]);
       const unusedAbsent = await collectSpotOperationEvidence(manifest, a.source, a.store, parsed);
-      assert.equal(unusedAbsent.coverage.complete, c.refund, 'Only a fully proved refund may omit unused receive accounts');
-      if (c.refund) assert(unusedAbsent.accounts.every(row => !a.control.uninitializedAccounts.has(row.address)));
+      // The collector proves a direct swap by its own transactions, found by lookups, and reads the current state only
+      // of wallets that exist at the head (18c9442): receive wallets absent there are left out of the accounts, refund or
+      // not, and the operation's transactions are unchanged. A browser settles a swap only with its output accounts.
+      assert.equal(unusedAbsent.coverage.complete, true, JSON.stringify(unusedAbsent.coverage));
+      assert(unusedAbsent.accounts.every(row => !a.control.uninitializedAccounts.has(row.address)), 'absent receive wallets are not current accounts');
+      assert.deepEqual(spotEvidenceTransactions(unusedAbsent).map(key), responseRows.map(key), 'the same operation transactions');
       a.control.uninitializedAccounts.clear();
       const tampered = readSpotOperationRequest({ ...request, valueNano: (BigInt(request.valueNano) + 1n).toString() }, manifest);
       const missingValue = await collectSpotOperationEvidence(manifest, a.source, a.store, tampered);
@@ -268,6 +274,9 @@ async function main() {
     const initialized = verifyOrderTransaction(responseRows[1]);
     assert(!initialized.before.account || initialized.before.account.storage.state.type === 'uninit');
     const init = initialized.tx.inMessage!.body.beginParse(); assert.equal(init.loadUint(32), 0x4f494e49); init.loadUintBig(64);
+    // OrderInit{queryId, key, terms} (spot_order_messages.tolk:104): key is the factory queue key (startAt<<32)|seq of an
+    // automated child, else 0 (spot_order_factory.tolk:104-108).
+    const queueKey = init.loadUintBig(64); assert(queueKey === 0n || queueKey >> 32n === BigInt(terms.startAt), `OrderInit key ${queueKey}`);
     assert(init.loadRef().equals(canonicalOrderTerms(termsCell, message.info.src, tx.tx.now))); init.endParse();
     assert.equal(terms.startAt, tx.tx.now, 'G14 covers equality, not a nonzero startAt clamp');
     const changed = orderTermsToCell({ ...terms, minOutTotal: terms.minOutTotal + 1n });
@@ -289,6 +298,7 @@ async function main() {
       const child = originalRows.map(row => ({ account: row.account, ...verifyOrderTransaction(row) })).find(t => t.account === clamp.delayed.order && t.succeeded && t.incoming
         && [...f.outgoing.values()].some(raw => canonicalPhysicalMessage(raw).equals(canonicalPhysicalMessage(t.incoming!)))); assert(child);
       const initialized = child.tx.inMessage!.body.beginParse(); assert.equal(initialized.loadUint(32), 0x4f494e49); initialized.loadUintBig(64);
+      const queueKey = initialized.loadUintBig(64); assert(queueKey === 0n || queueKey >> 32n === BigInt(parseOrderTerms(transformed).startAt), `OrderInit key ${queueKey}`);
       assert(initialized.loadRef().equals(transformed)); initialized.endParse();
       exported.push({ capturePath: process.argv[5], captureSha256: hash(clampBytes),
         scope: 'Shared canonicalOrderTerms matches original native factory/child delayed processing with a one-second clamp. This fixture uses placeholder pool/input addresses and does not qualify the full collector or a current pool.' });

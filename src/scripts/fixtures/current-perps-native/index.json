@@ -1,9 +1,9 @@
 {
   "schema": "tonswap-current-perps-fixtures-v1",
-  "manifestSha256": "6bb464a564e249395aa511787607592de529f260bd6e36c18a774eed2d273d7a",
-  "producerReceiptSha256": "f02152f26c5e8ad441d7af0dea5d8066122b9fa596a69da876bc1eb35956fc73",
-  "logSha256": "55434baf07ce9500f112a54a4817a0a3237d50064cdabec694856cb46556944c",
-  "sourceInventorySha256": "cb1308aaa2d156eb218289e58d91a8427ccbba8f38cebd8f7205fbeda0b45d2a",
+  "manifestSha256": "533799a0d5f09dfd757faabd056ad8ce044d5440cca0cbb8693acf5b7f794c0a",
+  "producerReceiptSha256": "f8e0178f7e3051c597416ed410843c36d673cf80ad57231ecaf1314a1e4bac72",
+  "logSha256": "194f4dd3aa5c2834af36fae30788a89b786e9896d0073562d9b030be02697239",
+  "sourceInventorySha256": "4c646fd3fb3948abc01bac88cd6f11128fed3d405fbac38b305ab130e7213fe0",
   "files": [
     {
       "originalFile": "addMargin-default.json",
@@ -128,132 +128,132 @@
     {
       "originalFile": "profit-plain-close-default.json",
       "originalBytes": 7456208,
-      "originalSha256": "a043ff865f7f2966f194d3113078105a15fa872902b2418f65cc72af763ded91"
+      "originalSha256": "bf8894e6f22560ab4761d20d1c8cc505350c08c01da6e4e4438103ff4f2e8683"
     },
     {
       "originalFile": "profit-plain-close-x6.json",
       "originalBytes": 7457116,
-      "originalSha256": "1cfac3907a3a4a7e034160671f6e562593a25b089bf1dde8c972fb40d848ce8d"
+      "originalSha256": "a2d48f4be8abe1311d9f26f80f2cbfef23366f43744b243628a80298a9765632"
     },
     {
       "originalFile": "profit-plain-open-default.json",
       "originalBytes": 5592263,
-      "originalSha256": "b6a6bac2e4f6791085f54a5003a4adbd940b957177c12e539a3b9a2e14dde859"
+      "originalSha256": "bdd58133afc3fffc6accf19a9e8913ec5895ac04bfd5bc41d7463964f2f39585"
     },
     {
       "originalFile": "profit-plain-open-x6.json",
       "originalBytes": 5592940,
-      "originalSha256": "7ef7f8cf08ff27a4d869e32c1612aa8b73d9de3d549ec9dce862abb1044231c4"
+      "originalSha256": "56436e3200c0d7b3667adc5ab5982fa83b5496369c61c67564a812357d0253ab"
     },
     {
       "originalFile": "profit-plain-paid-default.json",
       "originalBytes": 7614271,
-      "originalSha256": "d9ddbbf285e6aa2a9ca2e16aa5c89e1817b3a6886a5371ea864104f919cf53be"
+      "originalSha256": "28bf23bba8273af704882d457bebc2f88f1e777f5bc1748940ed5640809d4b1f"
     },
     {
       "originalFile": "profit-plain-paid-x6.json",
       "originalBytes": 7615184,
-      "originalSha256": "1db8f2e379ff2aee89d470d650a48c393a0ea336e728bba25965364669bb2540"
+      "originalSha256": "1d870daa9e2a266f8b23fd052bd8a153f7424d64ec98ce90e0b08174641a1dd2"
     },
     {
       "originalFile": "profit-riskOwed-close-default.json",
       "originalBytes": 8205803,
-      "originalSha256": "3457046259300ef71f53adf6dab93f2fb54a29cb2df4fae318464c8a6db72a31"
+      "originalSha256": "a96341ec0a2c2cf4d53fb499c869caa860634685c12ae41f7d23cdf2c7065cc2"
     },
     {
       "originalFile": "profit-riskOwed-close-x6.json",
       "originalBytes": 8207020,
-      "originalSha256": "e07e2293ae8e2ee39ba4a744839d4bb598f8d69099bff8639fcd81db17f8738b"
+      "originalSha256": "4039b4f6f288d9fbf0ae254dfe524e109da0fb40cede0cb498ddf3e16f136321"
     },
     {
       "originalFile": "profit-riskOwed-open-default.json",
       "originalBytes": 5592263,
-      "originalSha256": "b6a6bac2e4f6791085f54a5003a4adbd940b957177c12e539a3b9a2e14dde859"
+      "originalSha256": "bdd58133afc3fffc6accf19a9e8913ec5895ac04bfd5bc41d7463964f2f39585"
     },
     {
       "originalFile": "profit-riskOwed-open-x6.json",
       "originalBytes": 5592940,
-      "originalSha256": "7ef7f8cf08ff27a4d869e32c1612aa8b73d9de3d549ec9dce862abb1044231c4"
+      "originalSha256": "56436e3200c0d7b3667adc5ab5982fa83b5496369c61c67564a812357d0253ab"
     },
     {
       "originalFile": "profit-riskOwed-paid-default.json",
       "originalBytes": 8670871,
-      "originalSha256": "307f83c41561c926358bf0b7f29c565031075fae4436945f5091880ee5e1a7b4"
+      "originalSha256": "c2b96b394f676bc2694956bb46b3323d9e9f56468e89a7f93e427b00aa06e1cb"
     },
     {
       "originalFile": "profit-riskOwed-paid-x6.json",
       "originalBytes": 8672108,
-      "originalSha256": "bb1b29525d2d94b2bfc6ee47122be60f64337f441f8c31d134a1ce9a7db8b466"
+      "originalSha256": "9b06c7ca2ed5c78d858e763b8088bde8bf751c01b44cc4f6c0279e38b5be90f1"
     },
     {
       "originalFile": "profit-riskRetry-close-default.json",
       "originalBytes": 8197327,
-      "originalSha256": "88c09e00a23541cafdb758fcd056667d0d3c60235115a6ae100fc9c351c53343"
+      "originalSha256": "8afc1ced36f6854cd2d191acffd0c2508668668436aa613f284788eb6d6abd12"
     },
     {
       "originalFile": "profit-riskRetry-close-x6.json",
       "originalBytes": 8198548,
-      "originalSha256": "b0e57f26ab23789b4c4dde8b63470cdcb65db4a75fbc5b56fefe1b7400f82e04"
+      "originalSha256": "961bf5266e5f25b7a02b866f18fed4ef9e2818f2b10122dd17ce4ee1360d9bb9"
     },
     {
       "originalFile": "profit-riskRetry-marked-default.json",
       "originalBytes": 8471259,
-      "originalSha256": "5db258fef7ca6c11ce09567c5128b8bf2141b74dddeba272cae9fdcf6754c437"
+      "originalSha256": "25ba2c19a852bd5cde634c48d63e0d81fc46d01bed9e9597128eb50ce3c6b1a4"
     },
     {
       "originalFile": "profit-riskRetry-marked-x6.json",
       "originalBytes": 8472506,
-      "originalSha256": "3f802e23cc32a5b35780e6fccab6ad943e6204de4932522b3aa2b32c4c38f2bd"
+      "originalSha256": "daa8c274ddd2e8e2b7c41c3f7fe1a8ae2b5fb842ff8c1d55576a70aeb5bf88e9"
     },
     {
       "originalFile": "profit-riskRetry-open-default.json",
       "originalBytes": 5592263,
-      "originalSha256": "b6a6bac2e4f6791085f54a5003a4adbd940b957177c12e539a3b9a2e14dde859"
+      "originalSha256": "bdd58133afc3fffc6accf19a9e8913ec5895ac04bfd5bc41d7463964f2f39585"
     },
     {
       "originalFile": "profit-riskRetry-open-x6.json",
       "originalBytes": 5592940,
-      "originalSha256": "7ef7f8cf08ff27a4d869e32c1612aa8b73d9de3d549ec9dce862abb1044231c4"
+      "originalSha256": "56436e3200c0d7b3667adc5ab5982fa83b5496369c61c67564a812357d0253ab"
     },
     {
       "originalFile": "profit-riskRetry-paid-default.json",
       "originalBytes": 8765475,
-      "originalSha256": "21dc4432623abab982b341c9e244420583c7f14c376897be4b03f18814fdbad3"
+      "originalSha256": "4a62d6156170a240ec15daa09b9cea33c67a3b5a80394ac3601481f0aa300139"
     },
     {
       "originalFile": "profit-riskRetry-paid-x6.json",
       "originalBytes": 8766748,
-      "originalSha256": "ece3ae26ac25e5ee64dfba92eeed1db649f2cdd01e01aab61e3df6498d0e38f9"
+      "originalSha256": "49c8ba0ca0990122fea5b2bdf06c8972323c31573b176860017b3fc29234f875"
     },
     {
       "originalFile": "profit-settleRetry-close-default.json",
       "originalBytes": 8039959,
-      "originalSha256": "dc6c046bb9c3521dd278eafcd374bc28cf3d6262de7f4ee4de6c7c6423ad1956"
+      "originalSha256": "7884c3625f02562b7cee9793c82ed838a92259658a49a2540d318a0685630ef3"
     },
     {
       "originalFile": "profit-settleRetry-close-x6.json",
       "originalBytes": 8041163,
-      "originalSha256": "21c0884102235ae1d16fad4139720b95f7aee5fcaee11432b51339b4c3116fb1"
+      "originalSha256": "0eedbc9b1753230999840551a56d08e2a30b99e1c7d0abad230d81e5002de98a"
     },
     {
       "originalFile": "profit-settleRetry-open-default.json",
       "originalBytes": 5592263,
-      "originalSha256": "b6a6bac2e4f6791085f54a5003a4adbd940b957177c12e539a3b9a2e14dde859"
+      "originalSha256": "bdd58133afc3fffc6accf19a9e8913ec5895ac04bfd5bc41d7463964f2f39585"
     },
     {
       "originalFile": "profit-settleRetry-open-x6.json",
       "originalBytes": 5592940,
-      "originalSha256": "7ef7f8cf08ff27a4d869e32c1612aa8b73d9de3d549ec9dce862abb1044231c4"
+      "originalSha256": "56436e3200c0d7b3667adc5ab5982fa83b5496369c61c67564a812357d0253ab"
     },
     {
       "originalFile": "profit-settleRetry-paid-default.json",
       "originalBytes": 8831491,
-      "originalSha256": "025eec491ae38da47248bcb4c4b13fe7fcb45584544d0903156b834746c23d54"
+      "originalSha256": "4ec9392042b2ed35865ee28fb7f0ccb000e08c64102a131fa19b625d3bb29e07"
     },
     {
       "originalFile": "profit-settleRetry-paid-x6.json",
       "originalBytes": 8832743,
-      "originalSha256": "8b04dc4cdeee0956110a2f3124fc114e9b74e5f373345477165e08bf9a290fbd"
+      "originalSha256": "e58f2610335e2c3101e2153883a48c2fccfb680516b1f2311a1fe9feb0d6504f"
     },
     {
       "originalFile": "recovery-open-default.json",
@@ -337,5 +337,5 @@
     }
   ],
   "pooledFile": "originals.json.gz",
-  "pooledSha256": "251ba2ff6dcd8e91a2efe6f2945ca81fbcb9a1c671b8027271c8113796a3b91f"
+  "pooledSha256": "7febae83931ae316ea2295be9f4c3165dbedcdc771d18cf3520b452c05a03fab"
 }

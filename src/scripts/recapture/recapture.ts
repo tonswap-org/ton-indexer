@@ -4,16 +4,19 @@
  *   npm run recapture -- <tonswap_tolk checkout> <tonswap_web checkout> [<new run directory>]
  *
  * 1. Capture build: current-capture-build-producer.ts builds every target in the contracts checkout and retains the
- *    build; it replaces fixtures/current-capture-build, and the manifest digest is re-pinned in every loader.
+ *    build; it replaces fixtures/current-capture-build, and the manifest digest is re-pinned in every loader. With
+ *    RECAPTURE_BUILD_HASH set, the run stops before anything is recorded unless the build's buildHash equals it (a
+ *    different hash is a contract change nobody named).
  * 2. Producers: every web and contracts capture suite runs once against that build through producer-runner.py (or the
- *    contracts' own `npm run capture`, in two chains: the protocol producers; governance, `hub`, `t3Recovery` and
- *    `routeRefund`), with the indexer collectors the holder, pool, Launchpad wallet-claim, TWAP and T3 wallet-claim
- *    corpora need in between; a suite that fails runs again from a clean directory. contract-layouts-native-test.ts
- *    --refresh rewrites the storage cells the contracts' own code writes. The contracts checkout must contain the
- *    `t3Recovery` producer (tests/system/T3RecoveryCapture.spec.ts) and the `routeRefund` producer
- *    (tests/dex/RouteRefundCapture.spec.ts).
+ *    contracts' own `npm run capture`, in two chains: the protocol producers and `orders`; governance, `hub`, `t3Recovery`,
+ *    `t3SelfSend` and `routeRefund`), with the indexer collectors the holder, pool, Launchpad wallet-claim, TWAP, T3 wallet-claim,
+ *    owed wallet-claim and spot corpora need in between; a suite that fails runs again from a clean directory.
+ *    contract-layouts-native-test.ts --refresh rewrites the storage cells the contracts' own code writes. The contracts
+ *    checkout must contain the `t3Recovery` producer (tests/system/T3RecoveryCapture.spec.ts), the `t3SelfSend`
+ *    producer (tests/system/T3SelfSendCapture.spec.ts) and the `routeRefund` producer (tests/dex/RouteRefundCapture.spec.ts).
  * 3. Localnet manifest: the owed producer's in-process sandbox release (deployment-default/manifest.json) becomes
- *    fixtures/runtimeManifest.ts nativeLocalnetManifestText.
+ *    fixtures/runtimeManifest.ts nativeLocalnetManifestText as soon as that producer finishes, before any collector of
+ *    step 2 runs (the collectors build their manifests on it).
  * 4. Packers rewrite each committed corpus from its run and re-pin the loaders (digests, test and case counts); packWeb.ts
  *    then rewrites the web's own native fixtures (tests/fixtures) from the same run and re-pins the web loaders.
  * 5. The consuming tests run (indexer, platform and web); the summary is <run>/tests.txt and the exit code is non-zero if
@@ -27,7 +30,14 @@
  * RECAPTURE_CONTRACTS_MAX_LOAD (start
  * a contracts capture only below this one- and five-minute load average), RECAPTURE_RESUME=1 (continue an
  * interrupted run in its directory: producers, captures and collector exports that finished there are kept; the
- * commits and capture build must be unchanged), RECAPTURE_ONLY_TESTS=1 (skip 1-4 and only run the consuming tests).
+ * commits and capture build must be unchanged), RECAPTURE_ONLY_TESTS=1 (skip 1-4 and only run the consuming tests),
+ * RECAPTURE_RECOLLECT=1 (in a finished run directory: keep every producer's and contracts capture's recording as it is,
+ * make every indexer collector export and getter probe again with this indexer checkout, then 3-5; for a change in the
+ * indexer's collectors. The contracts commit and capture build must be the run's; the web checkout may have moved, and
+ * the packed fixtures keep naming the web commit the producers ran from. A collector export a producer read
+ * (holder-proof reads the holder collector's) stays as recorded; the export this checkout makes is written beside it as
+ * <name>.recollected.json and the log says whether it differs, in which case that family needs a new run),
+ * RECAPTURE_SKIP_TESTS=1 (stop after 4; run the suites yourself).
  * The web checkout must be a sibling of this indexer checkout (web suites import ../ton-indexer and ../tonswap_tolk).
  */
 import assert from 'node:assert/strict';
@@ -43,7 +53,8 @@ import { packOrderExpired } from './packOrderExpired';
 import { packOrderRecovery } from './packOrderRecovery';
 import { packPoolFactory } from './packPoolFactory';
 import { packGovernance, packProtocol, packRouteRefund } from './packProtocol';
-import { T3_RECOVERY_STAGES, TWAP_CLAIMS, TWAP_FAMILIES, packWeb, t3RecoveryStageLt } from './packWeb';
+import { T3_RECOVERY_STAGES, TWAP_CLAIMS, TWAP_FAMILIES, TWAP_INDEXER_FAMILIES, packWeb, t3RecoveryStageLt } from './packWeb';
+import { optionsWalletClaimInputs, spotPhysical } from './packWebNative';
 import { SCRIPTS, repin, repinArchiveLoader, repinCount, repinDigest, repinLiteral, repinTests } from './pins';
 import { sha256 } from './pool';
 
@@ -57,11 +68,15 @@ const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const root = resolve(runArg ?? join(INDEXER, '.local/recapture', stamp));
 const jobs = Number(process.env.RECAPTURE_JOBS ?? 3), wrap = (process.env.RECAPTURE_WRAP ?? '').split(' ').filter(Boolean);
 const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH}` };
-// Jest 30 and Vitest change their output when they detect a coding agent (Jest then omits the PASS line every capture
-// log keeps and the verifier requires); every step runs with the environment of a person's shell instead, and without
-// colour codes, so the retained logs read the same whoever ran the re-capture.
-for (const name of ['AI_AGENT', 'CLAUDECODE', 'CLAUDE_CODE', 'REPL_ID', 'GEMINI_CLI', 'CODEX_SANDBOX', 'CODEX_THREAD_ID', 'OPENCODE', 'AUGMENT_AGENT',
-  'GOOSE_PROVIDER', 'JUNIE_DATA', 'JUNIE_SHIM_PATH', 'COPILOT_AGENT', 'COPILOT_CLI', 'CURSOR_AGENT', 'FORCE_COLOR']) delete env[name];
+// Vitest changes its output when it detects a coding agent (its minimal reporter drops the summary the web producers'
+// logs keep and the loaders match); the web and indexer steps run with the environment of a person's shell instead, and
+// without colour codes, so the retained logs read the same whoever ran the re-capture. The contracts' own capture
+// (`npm run capture`) keeps its PASS lines in an agent shell and runs with the caller's environment as it is
+// (AGENT_ENV), so its receipts are produced the way a run from any shell produces them.
+const AGENT_NAMES = ['AI_AGENT', 'CLAUDECODE', 'CLAUDE_CODE', 'REPL_ID', 'GEMINI_CLI', 'CODEX_SANDBOX', 'CODEX_THREAD_ID', 'OPENCODE', 'AUGMENT_AGENT',
+  'GOOSE_PROVIDER', 'JUNIE_DATA', 'JUNIE_SHIM_PATH', 'COPILOT_AGENT', 'COPILOT_CLI', 'CURSOR_AGENT'];
+const AGENT_ENV = Object.fromEntries(AGENT_NAMES.flatMap(name => process.env[name] === undefined ? [] : [[name, process.env[name]!]]));
+for (const name of [...AGENT_NAMES, 'FORCE_COLOR']) delete env[name];
 env.NO_COLOR = '1';
 const say = (line: string) => { console.log(`[recapture ${new Date().toISOString().slice(11, 19)}] ${line}`); };
 
@@ -130,13 +145,18 @@ const SPECS: Record<string, Spec> = {
 /** The contracts' own capture producers (`npm run capture -- <producer> <dir>`), kept in current-protocol / current-governance. */
 const PROTOCOL = ['claims', 'remint', 'route', 'gasVault', 'owed'], GOVERNANCE = 'governance';
 /** The contracts' T3 capture producers, kept in current-t3: the release smoke's T3Hub boundaries (`hub`, also reduced
- * into the web's fresh-t3/captured-hub.json) and the T3 recovery flows. */
-const T3 = ['hub', 't3Recovery'];
+ * into the web's fresh-t3/captured-hub.json), the T3 recovery flows and the owner's sends to itself. */
+const T3 = ['hub', 't3Recovery', 't3SelfSend'];
 /** The contracts' coordinator-level route refund producer (SwapCoordinator refusing a route's second hop on deadline,
  * value and address), kept in current-route-refund. */
 const ROUTE_REFUND = 'routeRefund';
+/** The contracts' release user smoke order producer (a SpotOrderFactory creation and its child's initialization), read by
+ * the indexer spot collector's order-create case (the web's fresh-spot/collector.json). */
+const ORDERS = 'orders';
 
 const ATTEMPTS = Math.max(1, Number(process.env.RECAPTURE_ATTEMPTS ?? 2)), RESUME = process.env.RECAPTURE_RESUME === '1';
+const RECOLLECT = process.env.RECAPTURE_RECOLLECT === '1';
+assert(!(RESUME && RECOLLECT), 'RECAPTURE_RESUME and RECAPTURE_RECOLLECT exclude each other');
 /** RECAPTURE_TIMEOUT_SCALE: every capture suite's own time limits are multiplied by it, and each producer records it. */
 const TIMEOUT_SCALE = Number(process.env.RECAPTURE_TIMEOUT_SCALE ?? 1);
 assert(/^[1-9][0-9]*$/.test(String(process.env.RECAPTURE_TIMEOUT_SCALE ?? 1)) && TIMEOUT_SCALE <= 100, 'RECAPTURE_TIMEOUT_SCALE is an integer from 1 to 100');
@@ -150,8 +170,13 @@ function scaled(spec: Spec): Spec & { timeoutScale?: number } {
   return { ...spec, timeoutScale: TIMEOUT_SCALE, command: [...spec.command, '--testEnvironment', join(contracts, TIMEOUT_ENVIRONMENT)],
     seeds: [...(spec.seeds ?? []), `contracts:${TIMEOUT_ENVIRONMENT}`] };
 }
-/** With RECAPTURE_RESUME=1, a step whose receipt shows it finished in this run directory is kept. */
-const finished = (receipt: string) => RESUME && existsSync(receipt) && JSON.parse(readFileSync(receipt, 'utf8')).exitCode === 0;
+/** With RECAPTURE_RESUME=1, a step whose receipt shows it finished in this run directory is kept; with RECAPTURE_RECOLLECT=1
+ * every capture step must have finished. */
+const finished = (receipt: string, name: string) => {
+  const done = existsSync(receipt) && JSON.parse(readFileSync(receipt, 'utf8')).exitCode === 0;
+  assert(done || !RECOLLECT, `RECAPTURE_RECOLLECT keeps the run's captures, and ${name} has no finished receipt (${receipt})`);
+  return (RESUME || RECOLLECT) && done;
+};
 /**
  * A suite that fails (for example a per-test time limit hit under machine load) runs again from a clean directory, up to
  * RECAPTURE_ATTEMPTS times in all. The failed attempt's own logs are kept under logs/.
@@ -169,7 +194,12 @@ async function attempts(name: string, out: string, logs: string[], attempt: (log
 }
 async function producer(name: string) {
   const spec = SPECS[name], file = join(root, 'specs', `${name}.json`);
-  if (finished(join(runs(name), 'completion.json'))) return say(`kept producer ${name}`);
+  if (RECOLLECT) for (const [input, path] of Object.entries(spec.inputs ?? {})) {
+    // The suite ran over the collector export snapshotted in its run (producer-runner.py); a re-made export must be the same.
+    const ran = join(runs(name), 'source', 'inputs', input, basename(path));
+    assert.equal(sha256(readFileSync(path)), sha256(readFileSync(ran)), `producer ${name} read ${input} (${ran}); the collector now writes another export, so it needs a new run`);
+  }
+  if (finished(join(runs(name), 'completion.json'), `producer ${name}`)) return say(`kept producer ${name}`);
   rmSync(runs(name), { recursive: true, force: true });
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify({ web, contracts, indexer: INDEXER, out: runs(name), ...scaled(spec) }, null, 2) + '\n');
@@ -190,16 +220,27 @@ async function quietEnough(name: string) {
 async function contractsCapture(name: string) {
   mkdirSync(join(root, 'contracts'), { recursive: true });
   const out = join(root, 'contracts', name);
-  if (finished(join(out, 'producer-receipt.json'))) return say(`kept contracts capture ${name}`);
+  if (finished(join(out, 'producer-receipt.json'), `contracts capture ${name}`)) return say(`kept contracts capture ${name}`);
   rmSync(out, { recursive: true, force: true }); rmSync(`${out}.log`, { force: true });
   await attempts(`contracts-${name}`, out, [`${out}.log`], async log => {
     await quietEnough(`contracts capture ${name}`);
-    await must(`contracts capture ${name}`, ['npm', 'run', 'capture', '--', name, out, ...SCALE], contracts, log);
+    await must(`contracts capture ${name}`, ['npm', 'run', 'capture', '--', name, out, ...SCALE], contracts, log, AGENT_ENV);
   });
 }
+/** Collector exports a producer suite read (SPECS inputs). */
+const producerInputs = () => new Set(Object.values(SPECS).flatMap(spec => Object.values(spec.inputs ?? {})));
 /** An indexer collector export; with RECAPTURE_RESUME=1 an export already written in this run directory is kept. */
 async function collector(name: string, output: string, command: string[], extra: Record<string, string> = {}) {
   if (RESUME && existsSync(output)) return say(`kept ${name}`);
+  if (RECOLLECT && producerInputs().has(output)) {
+    // A kept producer ran over the recorded export, so that export stays; the one this checkout makes is written beside it.
+    const again = output.replace(/\.json$/, '.recollected.json');
+    rmSync(again, { force: true });
+    await must(name, command.map(arg => arg === output ? again : arg), INDEXER, join(root, 'logs', `${basename(again, '.json')}.log`), extra);
+    return say(sha256(readFileSync(again)) === sha256(readFileSync(output))
+      ? `${name}: the export made again is the recorded one`
+      : `${name}: a kept producer read the recorded export and this checkout makes another (${again}); the recorded one stays, so its family needs a new run`);
+  }
   rmSync(output, { force: true });
   await must(name, command, INDEXER, join(root, 'logs', `${basename(output, '.json')}.log`), extra);
 }
@@ -218,6 +259,28 @@ async function governanceProbe() {
   // The retained log is the probe's own line, without the wrapper's banner.
   const log = readFileSync(join(probe, 'native-getters.log'), 'utf8').split('\n').filter(line => line.startsWith('Native getter probe passed')).join('\n') + '\n';
   writeFileSync(join(probe, 'native-getters.log'), log);
+}
+
+/**
+ * The browser's degraded Swap, Get T3 and Earn reads (the web's e2e chain-degraded fixture): native getters over the latest
+ * Governance and T3Hub accounts of the contracts governance and hub captures and the direct-spot physical capture's pool,
+ * run inside the contracts checkout like the governance probe (chain-degraded-getters-probe.ts.txt).
+ */
+async function chainDegradedProbe() {
+  // Its own directory: the governance probe replaces <run>/probe whenever it runs.
+  const dir = join(root, 'chain-degraded'), output = join(dir, 'chain-degraded.json');
+  if (RESUME && existsSync(output)) return say('kept chain-degraded getter probe');
+  const source = readFileSync(join(__dirname, 'chain-degraded-getters-probe.ts.txt'));
+  const target = (producer: string, name: string) => JSON.parse(readFileSync(join(root, 'contracts', producer, 'build-binding.json'), 'utf8')).targets[name].codeHash;
+  const local = join(contracts, '.local/recapture-chain-degraded'), script = join(local, 'chain-degraded-getters.ts');
+  mkdirSync(dir, { recursive: true }); rmSync(output, { force: true }); mkdirSync(local, { recursive: true }); writeFileSync(script, source);
+  try {
+    await must('chain-degraded getter probe', ['npx', 'ts-node', '--transpile-only', script], contracts, join(dir, 'chain-degraded.log'), {
+      TONSWAP_CHAIN_DEGRADED_GOVERNANCE: join(root, 'contracts', GOVERNANCE, 'case-01.json'), TONSWAP_GOVERNANCE_CODE_HASH: target(GOVERNANCE, 'Governance'),
+      TONSWAP_CHAIN_DEGRADED_HUB: join(root, 'contracts', 'hub', 'case-01.json'), TONSWAP_T3HUB_CODE_HASH: target('hub', 'T3Hub'),
+      TONSWAP_CHAIN_DEGRADED_PHYSICAL: join(root, 'web', 'fresh-spot-physical.json'), TONSWAP_CHAIN_DEGRADED_OUTPUT: output });
+  } finally { rmSync(local, { recursive: true, force: true }); }
+  writeFileSync(join(dir, 'chain-degraded-getters.ts.txt'), source);
 }
 
 /** A small promise pool: `jobs` producers at a time, each started once its dependencies resolved. */
@@ -254,6 +317,9 @@ async function captureBuild() {
   rmSync(out, { recursive: true, force: true });
   await must('capture build', tsx('current-capture-build-producer.ts', contracts, out), INDEXER, join(root, 'logs', 'capture-build.log'));
   const before = sha256(readFileSync(join(fixture, 'manifest.json'))), after = sha256(readFileSync(join(out, 'manifest.json')));
+  const buildHash = JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8')).buildHash, expected = process.env.RECAPTURE_BUILD_HASH;
+  if (expected !== undefined) assert.equal(buildHash, expected, `the capture build's buildHash ${buildHash} is not RECAPTURE_BUILD_HASH; nothing was recorded`);
+  say(`capture build buildHash ${buildHash}${expected === undefined ? ' (RECAPTURE_BUILD_HASH unset: not asserted)' : ' = RECAPTURE_BUILD_HASH'}`);
   rmSync(fixture, { recursive: true }); cpSync(out, fixture, { recursive: true });
   const changed = before === after ? [] : repinLiteral(MANIFEST_LOADERS(), before, after);
   say(`capture build ${after} (was ${before}); manifest pin moved in ${changed.length} files`);
@@ -266,6 +332,9 @@ function localnetManifest() {
   const file = 'fixtures/runtimeManifest.ts';
   repin(file, /export const nativeLocalnetManifestText = ".*";\n/, () => `export const nativeLocalnetManifestText = ${JSON.stringify(bytes)};\n`);
   repin('release-manifest-test.ts', /assert\.equal\(native\.manifestHash, '[0-9a-f]{64}'\);/, `assert.equal(native.manifestHash, '${manifest.manifestHash}');`);
+  // The platform's startup configuration test names the exact producer bytes by digest.
+  repin('../../services/platform/test/dexPrices.test.ts', /(update\(nativeLocalnetManifestText\)\.digest\('hex'\)\)\.toBe\(')[0-9a-f]{64}('\))/,
+    (_all, head, tail) => `${head}${sha256(bytes)}${tail}`);
   say(`localnet manifest ${manifest.releaseId} (${manifest.schema}), manifestHash ${manifest.manifestHash}`);
 }
 
@@ -354,11 +423,11 @@ const CONSUMER_ARGS: Record<string, () => string[]> = {
   'current-options-operation-evidence-test.ts': () => [join(runs('options'), 'captures')],
   'current-perps-native-evidence-test.ts': () => [join(runs('perps'), 'captures')],
 };
-const PLATFORM = ['test/currentLedgerNative.test.ts', 'test/dexPrices.native.test.ts'];
+const PLATFORM = ['test/currentLedgerNative.test.ts', 'test/dexPrices.native.test.ts', 'test/dexPrices.test.ts'];
 /** Every web unit test that reads a web corpus this run rewrites. */
 const WEB = ['currentOrderExpiredRecovery', 'currentOrderHistory', 'currentT3BasketEvidence', 'currentT3BasketPreparation', 'currentT3BasketStore',
   'currentT3CaptureAuthorization', 'freshT3Contracts', 'jettonWalletState', 'launchpadWalletClaims', 'launchpadWalletRecoveryPlan', 'nativeTwapCollector',
-  'nativeTwapPhysicalEvidence', 'nativeTwapPhysicalReads', 'nativeTwapRecoveryClaimReads', 'nativeTwapRecoveryClaims', 'poolWalletClaims',
+  'owedClaimsNative', 'owedWalletRecoveryNative', 'evidenceReview2.clock', 'nativeTwapPhysicalEvidence', 'nativeTwapPhysicalReads', 'nativeTwapRecoveryClaimReads', 'nativeTwapRecoveryClaims', 'poolWalletClaims',
   'poolWalletRecoveryActions', 'poolWalletRecoveryPlan', 'releaseT3RedemptionAuthorization', 't3Redemption', 't3RedemptionSettlement', 't3RedemptionStore',
   'uiT3RedemptionOutcome'].map(name => `tests/${name}.test.ts`);
 
@@ -378,67 +447,110 @@ async function consumers() {
 }
 
 async function main() {
-  assert(!existsSync(root) || RESUME || process.env.RECAPTURE_ONLY_TESTS,
+  assert(!existsSync(root) || RESUME || RECOLLECT || process.env.RECAPTURE_ONLY_TESTS,
     `${root} already exists; every re-capture gets a new run directory (RECAPTURE_RESUME=1 continues an interrupted one)`);
+  assert(!RECOLLECT || existsSync(join(root, 'run.json')), `RECAPTURE_RECOLLECT works in an existing run directory; ${root} has no run.json`);
   mkdirSync(join(root, 'collectors'), { recursive: true });
-  say(`run ${root}; contracts ${contracts}; web ${web}; node ${process.version}`);
+  say(`run ${root}; contracts ${contracts}; web ${web}; node ${process.version}${RECOLLECT ? '; collectors made again over the kept captures' : ''}`);
   if (!process.env.RECAPTURE_ONLY_TESTS) {
     // The commits are read before any producer runs; a resumed run must use the same checkouts and capture build.
     const git = (dir: string) => execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-    const run = { contracts: git(contracts), web: git(web), manifestSha256: await captureBuild() }, runFile = join(root, 'run.json');
-    if (existsSync(runFile)) assert.deepEqual(JSON.parse(readFileSync(runFile, 'utf8')), run, 'a resumed run uses the same commits and capture build');
+    const runFile = join(root, 'run.json'), current = { contracts: git(contracts), web: git(web), manifestSha256: await captureBuild() };
+    // A re-collection keeps the web commit the producers ran from; only the collectors (this indexer checkout) are new.
+    const run = RECOLLECT ? { ...current, web: JSON.parse(readFileSync(runFile, 'utf8')).web } : current;
+    if (existsSync(runFile)) assert.deepEqual(JSON.parse(readFileSync(runFile, 'utf8')), run, `a ${RECOLLECT ? 're-collected' : 'resumed'} run uses the same commits and capture build`);
     else writeFileSync(runFile, JSON.stringify(run, null, 2) + '\n');
     const manifestSha256 = run.manifestSha256;
     await pool({
       // The contracts captures are long single-threaded Jest suites: two chains, each holding one slot for its captures
       // in turn, listed first so they take their slots before the web producers (slots go to tasks in this order).
-      'contracts-protocol': { work: async () => { for (const n of PROTOCOL) await contractsCapture(n); } },
+      'contracts-protocol': { work: async () => { for (const n of [...PROTOCOL, ORDERS]) await contractsCapture(n); } },
       'contracts-governance-t3': { work: async () => { for (const n of [GOVERNANCE, ...T3, ROUTE_REFUND]) await contractsCapture(n); } },
       ...Object.fromEntries(Object.keys(SPECS).filter(n => !['holder-proof'].includes(n)).map(n => [n, { work: () => producer(n) }])),
-      'pool-collector': { after: ['liquidity'], work: () => collector('pool operation collector', join(root, 'collectors/pool-collector.json'),
+      // Every indexer collector builds its manifests on the localnet manifest text (fixtures/runtimeManifest.ts
+      // runtimeManifestFixture), so the owed producer's sandbox release replaces that text before any collector runs.
+      'localnet-manifest': { after: ['owed'], work: async () => localnetManifest() },
+      'pool-collector': { after: ['localnet-manifest', 'liquidity'], work: () => collector('pool operation collector', join(root, 'collectors/pool-collector.json'),
         tsx('current-pool-operation-evidence-test.ts', join(runs('liquidity'), 'captures'), join(root, 'collectors/pool-collector.json'), '^(add|farm|remove|public-outside)-')) },
-      'holder-collector': { after: ['holder-capture'], work: () => collector('holder recovery collector', join(root, 'collectors/holder-collector.json'),
+      'holder-collector': { after: ['localnet-manifest', 'holder-capture'], work: () => collector('holder recovery collector', join(root, 'collectors/holder-collector.json'),
         tsx('current-launchpad-holder-native-test.ts', join(runs('holder-capture'), 'captures'), join(root, 'collectors/holder-collector.json'))) },
       'holder-proof': { after: ['holder-collector'], work: () => producer('holder-proof') },
       // T3 wallet-claim evidence over the t3Recovery capture, complete and before the refused burn's mark and cancel (the
       // web's fresh-t3/captured-wallet-claim.json).
-      't3-wallet-claims': { after: ['contracts-governance-t3'], work: async () => {
+      't3-wallet-claims': { after: ['localnet-manifest', 'contracts-governance-t3'], work: async () => {
         const capture = join(root, 'contracts', 't3Recovery'), c = (stage: string) => join(root, 'collectors', 't3', `${stage}.json`);
         mkdirSync(join(root, 'collectors', 't3'), { recursive: true });
         await collector('T3 wallet-claim collector', c('cancelled'), tsx('current-t3-operation-evidence-test.ts', capture, c('cancelled')));
         for (const [stage, op] of T3_RECOVERY_STAGES) if (op !== null)
           await collector(`T3 wallet-claim collector ${stage}`, c(stage), tsx('current-t3-operation-evidence-test.ts', capture, c(stage), t3RecoveryStageLt(capture, c('cancelled'), op)));
       } },
+      // The T3 collector over the t3Recovery capture's second case (x6 fees); with the complete case-01 export above it gives
+      // the web's fresh-t3/operation-evidence.json.gz.
+      't3-operations-case-02': { after: ['localnet-manifest', 'contracts-governance-t3'], work: async () => {
+        mkdirSync(join(root, 'collectors', 't3'), { recursive: true });
+        const output = join(root, 'collectors', 't3', 'case-02.json');
+        await collector('T3 collector case-02', output, tsx('current-t3-operation-evidence-test.ts', join(root, 'contracts', 't3Recovery'), output, '--case=case-02.json'));
+      } },
       // Settlement and wallet-claim evidence the indexer collects over each TWAP family (the web's collector fixtures).
-      'twap-collectors': { after: ['order-physical'], work: async () => {
+      'twap-collectors': { after: ['localnet-manifest', 'order-physical'], work: async () => {
         const captures = join(runs('order-physical'), 'captures'), c = (name: string) => join(root, 'collectors', 'twap', `${name}.json`), build = { TONSWAP_CONTRACT_BUILD_DIR: join(contracts, 'build') };
         mkdirSync(join(root, 'collectors', 'twap'), { recursive: true });
         // A failed-delivery family's settlement is collectable only once the frozen recipient is restored: its recovered cases.
         const selected = (family: string) => family.endsWith('recovery-native') ? [JSON.parse(readFileSync(join(captures, `${family}.json`), 'utf8')).cases
           .flatMap((x: { scenario: string }, i: number) => x.scenario.endsWith('-recovered') ? [i] : []).join(',')] : [];
-        for (const [family, out] of Object.entries(TWAP_FAMILIES))
+        for (const [family, out] of Object.entries({ ...TWAP_FAMILIES, ...TWAP_INDEXER_FAMILIES }))
           await collector(`TWAP settlement collector ${family}`, c(out), tsx('current-order-settlement-evidence-test.ts', join(captures, `${family}.json`), c(out), ...selected(family)), build);
         for (const [family, out] of Object.entries(TWAP_CLAIMS))
           await collector(`TWAP wallet-claim collector ${family}`, c(out), tsx('current-order-wallet-claim-evidence-test.ts', join(captures, `${family}.json`), c(out)), build);
       } },
       // The web's Launchpad wallet-claim corpus pools three indexer collector exports over the Launchpad captures.
-      'launchpad-collectors': { after: ['launchpad', 'launchpad-wallet'], work: async () => {
+      'launchpad-collectors': { after: ['localnet-manifest', 'launchpad', 'launchpad-wallet'], work: async () => {
         const complete = join(runs('launchpad'), 'complete'), requests = join(runs('launchpad'), 'captures'), c = (name: string) => join(root, 'collectors', name);
         await collector('launchpad wallet-claim collector', c('launchpad-wallet-claims.json'), tsx('current-launchpad-wallet-claim-evidence-test.ts', complete, requests, c('launchpad-wallet-claims.json')));
         await collector('launchpad operation collector', c('launchpad-operations.json'), tsx('current-launchpad-native-evidence-test.ts', complete, requests, c('launchpad-operations.json')));
         await collector('launchpad wallet recovery collector', c('launchpad-wallet-recovery.json'),
           tsx('current-launchpad-wallet-recovery-capture-test.ts', join(runs('launchpad-wallet'), 'captures'), c('launchpad-wallet-recovery.json')));
       } },
+      // Owed wallet-claim evidence over the owed producer's cases; its per-case responses are the web's current-owed/wallet-claims.
+      'owed-wallet-claims': { after: ['localnet-manifest', 'owed'], work: async () => {
+        const output = join(root, 'collectors', 'owed-wallet-claims.json');
+        if (!(RESUME && existsSync(output))) rmSync(join(root, 'collectors', 'owed-wallet-claims-responses'), { recursive: true, force: true });
+        await collector('owed wallet-claim collector', output, tsx('current-owed-wallet-claim-evidence-test.ts', join(runs('owed'), 'captures'), output));
+      } },
+      // The web's wallet-transfer corpus is the indexer wallet-transfer collector's export over the wallet producer's captures.
+      'wallet-transfer-collector': { after: ['localnet-manifest', 'wallet'], work: () => collector('wallet-transfer collector', join(root, 'collectors', 'wallet-transfer.json'),
+        tsx('current-wallet-transfer-evidence-test.ts', join(runs('wallet'), 'captures'), join(root, 'collectors', 'wallet-transfer.json'))) },
+      // The web's Options backend evidence: the operation collector over every Options capture, the wallet-claim collector
+      // over the retry flow's captures (it asserts per retry stage, so it reads only those).
+      'options-collectors': { after: ['localnet-manifest', 'options'], work: async () => {
+        await collector('options operation collector', join(root, 'collectors', 'options-operations.json'),
+          tsx('current-options-operation-evidence-test.ts', join(runs('options'), 'captures'), join(root, 'collectors', 'options-operations.json')));
+        const retry = optionsWalletClaimInputs(runs('options'), join(root, 'web', 'options-retry'));
+        await collector('options wallet-claim collector', join(root, 'collectors', 'options-wallet-claims.json'),
+          tsx('current-options-wallet-claim-evidence-test.ts', retry, join(root, 'collectors', 'options-wallet-claims.json')));
+      } },
       'governance-probe': { after: ['contracts-governance-t3'], work: governanceProbe },
+      // The direct-spot physical capture from the web spot producer's captures (the web's fresh-spot/physical.json), and the
+      // indexer spot collector over it and the contracts orders capture (the web's fresh-spot/collector.json).
+      'spot-collector': { after: ['localnet-manifest', 'spot', 'contracts-protocol'], work: async () => {
+        const physical = join(root, 'web', 'fresh-spot-physical.json'), output = join(root, 'collectors', 'spot-collector.json');
+        mkdirSync(join(root, 'web'), { recursive: true }); mkdirSync(join(root, 'collectors'), { recursive: true });
+        if (!(RESUME && existsSync(output))) writeFileSync(physical, JSON.stringify(spotPhysical(runs('spot'), FIXTURES), null, 2) + '\n');
+        await collector('spot collector', output, tsx('current-spot-operation-evidence-test.ts', physical, join(root, 'contracts', ORDERS), output));
+      } },
+      'chain-degraded-probe': { after: ['spot-collector', 'contracts-governance-t3'], work: chainDegradedProbe },
       // Storage cells the contracts' own code writes (contract-layouts-native.json.gz), from the checkout the capture build just built.
       'contract-layouts': { work: () => must('contract layouts', tsx('contract-layouts-native-test.ts', '--refresh'), INDEXER, join(root, 'logs', 'contract-layouts.log'), { TONSWAP_TOLK_DIR: contracts }) },
     });
-    localnetManifest();
     pack(manifestSha256, run.contracts, run.web);
+    // The classifier candidate's flows come from four corpora just packed (spot originals, pool operations, the default
+    // wallet transfer, the T3 basket) and the contracts checkout's wallet code (classifier-test.ts --refresh).
+    await must('classifier candidate', tsx('classifier-test.ts', '--refresh'), INDEXER, join(root, 'logs', 'classifier.log'), { TONSWAP_TOLK_DIR: contracts });
     const webPacked = packWeb({ web, webCommit: run.web, runs, root, fixtures: FIXTURES, manifest: JSON.parse(readFileSync(join(FIXTURES, 'current-capture-build/manifest.json'), 'utf8')) });
     writeFileSync(join(root, 'packed-web.json'), JSON.stringify(webPacked, null, 2) + '\n');
     say('packed every corpus; loaders re-pinned');
   }
+  if (process.env.RECAPTURE_SKIP_TESTS === '1') return say('consuming tests not run (RECAPTURE_SKIP_TESTS=1)');
   const failed = await consumers();
   say(failed.length ? `${failed.length} consuming test(s) failed:\n${failed.join('\n')}` : 'every consuming test passed');
   process.exitCode = failed.length ? 1 : 0;

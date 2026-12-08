@@ -257,6 +257,44 @@
       "unbuiltCode": [
         "d992502b94ea96e7b34e5d62ffb0c6fc73d78b3e61f11f0848fb3a1eb1afc912"
       ]
+    },
+    "case-07.json": {
+      "executed": [
+        "DlmmPool",
+        "JettonV21Minter",
+        "JettonV21Wallet",
+        "SwapCoordinator",
+        "T3Wallet"
+      ],
+      "embedded": [
+        "DlmmPool",
+        "JettonV21Minter",
+        "JettonV21Wallet",
+        "SwapCoordinator",
+        "T3Wallet"
+      ],
+      "unbuiltCode": [
+        "d992502b94ea96e7b34e5d62ffb0c6fc73d78b3e61f11f0848fb3a1eb1afc912"
+      ]
+    },
+    "case-08.json": {
+      "executed": [
+        "DlmmPool",
+        "JettonV21Minter",
+        "JettonV21Wallet",
+        "SwapCoordinator",
+        "T3Wallet"
+      ],
+      "embedded": [
+        "DlmmPool",
+        "JettonV21Minter",
+        "JettonV21Wallet",
+        "SwapCoordinator",
+        "T3Wallet"
+      ],
+      "unbuiltCode": [
+        "d992502b94ea96e7b34e5d62ffb0c6fc73d78b3e61f11f0848fb3a1eb1afc912"
+      ]
     }
   }
 }

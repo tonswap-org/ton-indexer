@@ -8,8 +8,8 @@ import { assertCurrentCaptureTargets, readCurrentCaptureManifest } from '../curr
 
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const root = join(__dirname, '../fixtures/current-t3-basket');
-const sourceHash = '5d02bcdb324bce07153a95ac68f34e0abbbc30256ef23b626802dfb99b75d588';
-const originalsHash = '137b0b9e2983a9d533e4a1f7b003cde993d67d67f53bbc136f250c484aa46b69';
+const sourceHash = '3be737dc9b880bd453bc66d5ca278d755b9942481338e2c8ce20480bdd8308af';
+const originalsHash = '31dc2ba7e8d923bbacd96a92668593cc090e711203aa951dd4cfbff5f9a39117';
 
 /** The full immutable producer source, original worker, compiler inputs,
  * artifacts, receipt, log and all eight captures remain in the two archives.
@@ -52,7 +52,7 @@ export function currentT3BasketFixture() {
     const nativeRoot = join(cache, 'source/contracts');
     const snapshot = readCurrentCaptureManifest({ nativeRoot, artifactRoot: join(nativeRoot, 'build'),
       manifestPath: join(nativeRoot, 'build/manifest.json'),
-      expectedManifestSha256: '6bb464a564e249395aa511787607592de529f260bd6e36c18a774eed2d273d7a' });
+      expectedManifestSha256: '533799a0d5f09dfd757faabd056ad8ce044d5440cca0cbb8693acf5b7f794c0a' });
     assert.equal(Object.keys(snapshot.manifest.targets).length, 59);
     targets = assertCurrentCaptureTargets(snapshot, Object.keys(snapshot.manifest.targets)); buildHash = snapshot.manifest.buildHash;
   } finally { rmSync(cache, { recursive: true, force: true }); }

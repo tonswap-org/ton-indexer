@@ -14,6 +14,10 @@ import "./child_types";
 import "../shared/platform_activity";
 import "../shared/utils/error_codes";
 
+// SCMT bounds: a new series locks at least its notional and at most ten times it.
+const OPTION_MIN_COLLATERAL_BPS = 10000;
+const OPTION_MAX_COLLATERAL_BPS = 100000;
+
 fun of_reserve(value: coins,keep: coins) {
     reserveGramsOnBalance(max(contract.getOriginalBalance()-value,0)+keep,RESERVE_MODE_EXACT_AMOUNT);
 }
@@ -275,7 +279,8 @@ fun onInternalMessage(in: InMessage) {
             && msg.pauseThresholdBps>msg.bumpActivateBps && msg.pauseThresholdBps<=10000 && msg.bumpPercentBps<=20000) throw ERR_OPTIONS_CONFIG;
         policy.bumpActivate=msg.bumpActivateBps;policy.bumpDeactivate=msg.bumpDeactivateBps;policy.pauseThreshold=msg.pauseThresholdBps;policy.bumpPercent=msg.bumpPercentBps;
         policy.bumpActive=of_bump(policy,of_utilisation(policy.lockedTotal,policy.fundedTotal));
-    }else if(op==OP_SET_COLLATERAL_MULTIPLIER){val msg=SetCollateralMultiplier.fromSlice(in.body);assert(msg.optionKind==1 || msg.optionKind==2) throw ERR_OPTIONS_CONFIG;
+    }else if(op==OP_SET_COLLATERAL_MULTIPLIER){val msg=SetCollateralMultiplier.fromSlice(in.body);assert((msg.optionKind==1 || msg.optionKind==2)
+            && msg.multiplierBps>=OPTION_MIN_COLLATERAL_BPS && msg.multiplierBps<=OPTION_MAX_COLLATERAL_BPS) throw ERR_OPTIONS_CONFIG;
         if(msg.optionKind==1){policy.shoutCollateral=msg.multiplierBps;}else{policy.outperfCollateral=msg.multiplierBps;}
     }else{throw ERR_OPTIONS_CONFIG;}
     st.policy=policy.toCell();st.save();of_change(in.senderAddress);

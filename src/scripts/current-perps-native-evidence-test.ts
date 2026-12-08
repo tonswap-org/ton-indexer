@@ -76,7 +76,16 @@ async function main() {
           assert(!incomplete.coverage.complete && incomplete.transactions.length === 0);
         }
         const recovery = await collectPerpsWalletClaimEvidence(manifest, a.source, a.store, parsed).catch(error => { console.error(file, a.control, a.refusedAccounts); throw error; }); assert(recovery.coverage.complete, JSON.stringify(recovery.coverage)); claims = recovery;
-        a.control.missingAccount = c.request.engine; assert(!(await collectPerpsOperationEvidence(manifest, a.source, a.store, parsed)).coverage.complete); a.control.missingAccount = '';
+        // Withholding an account the operation reaches makes its evidence incomplete. An addMargin whose T3 meets the
+        // engine's frozen T3 wallet (incoming-before-mark, incoming-marked) stops at that wallet and never reaches the
+        // engine, so there each account the evidence carries is withheld instead; every other operation reaches the engine.
+        const carried = [...new Set(operation.transactions.map(row => row.account))];
+        const stopped = /^incoming-(before-mark|marked)-/.test(file);
+        assert.equal(carried.includes(c.request.engine), !stopped, `${file}: ${stopped ? 'stops before' : 'reaches'} the engine`);
+        for (const account of stopped ? carried.filter(account => account !== c.request.owner) : [c.request.engine]) {
+          a.control.missingAccount = account; assert(!(await collectPerpsOperationEvidence(manifest, a.source, a.store, parsed)).coverage.complete, `${file}: ${account} withheld`);
+        }
+        a.control.missingAccount = '';
         const wrong = readPerpsOperationRequest({ ...c.request, dispatch: { ...c.request.dispatch, hash: '0'.repeat(64) } }, manifest);
         assert(!(await collectPerpsOperationEvidence(manifest, a.source, a.store, wrong)).coverage.complete);
         const abort = new AbortController(); abort.abort(); await assert.rejects(collectPerpsOperationEvidence(manifest, a.source, a.store, parsed, abort.signal));

@@ -215,8 +215,10 @@ type Expect = {
   hint?: { payToken: string; receiveToken: string; executionType: string; querySequence: number; queryNonce: number };
 };
 const OWNER = '0:43a8e6c4c9cf0a60eb8708a9b47af04da74849f5d7aba7c79221d85832321e31';
-const SPOT_POOL = '0:ba3da4e862ab87c4ba6c5a6f6bc4be09e2f5b3b81ac6ee65f833b4f459d4c815';
-const OUTSIDE_POOL = '0:c18cbbd4612be3f97971fc55d3e817734bdbfce4d09e1cd275b6a8b29e7bdfdc';
+/** The release build's pools (their addresses follow from the DlmmPool code): the producers' spot pool and the public
+ * outside-token pool (spot-originals request.pool; pool-operations public-outside-add-1-default). */
+const SPOT_POOL = '0:cda67a34c71e0fe48bdc9500d1c0bf3975aed447196bf6854385c792ac43983d';
+const OUTSIDE_POOL = '0:600e6b67a54bbeed50d3c2f59ceff8c2638abc880ac650905c8dfdfc184fff9a';
 const T3_HUB = '0:0eac7c84df7917dc63d57671f7a5c1cd0f9dcc752917a94087b1068b2687bf9b';
 const transfer = (wallet: Wallet, comment: boolean): Expect =>
   ({ kind: 'transfer', wallet, amount: '123456', forwardTonAmount: comment ? '1' : '0', forwardOp: comment ? TEXT_COMMENT : null, inline: !comment });

@@ -114,7 +114,13 @@ async function main() {
         const response = await collectLaunchpadOperationEvidence(a.manifest, a.source, a.store, parsed).catch(error => { console.error(requestFile, a.control, a.refusedAccounts); throw error; });
         assert(response.coverage.complete, `${requestFile}: ${JSON.stringify(response.coverage)}`); response.transactions.forEach(verifyOrderTransaction);
         assert(response.transactions.some(row => row.account === request.owner && verifyOrderTransaction(row).hash === request.dispatch.hash));
-        a.control.missingAccount = request.factory; assert(!(await collectLaunchpadOperationEvidence(a.manifest, a.source, a.store, parsed)).coverage.complete); a.control.missingAccount = '';
+        // Withholding any request account the evidence carries leaves it incomplete. A claim or an LP seed never reaches the
+        // factory (contracts/launchpad/sale_core.tolk:159-164), so the factory is withheld only where it took part; the target always does.
+        const carried = new Set(response.transactions.map(row => row.account));
+        assert(carried.has(request.target), `${requestFile}: the evidence reaches the target`);
+        for (const account of new Set([request.factory, request.target, request.sale].filter(account => account && carried.has(account)))) {
+          a.control.missingAccount = account; assert(!(await collectLaunchpadOperationEvidence(a.manifest, a.source, a.store, parsed)).coverage.complete, `${requestFile}: ${account} withheld`); a.control.missingAccount = '';
+        }
         const wrong = readLaunchpadOperationRequest({ ...request, dispatch: { ...request.dispatch, hash: '0'.repeat(64) } }, a.manifest);
         assert(!(await collectLaunchpadOperationEvidence(a.manifest, a.source, a.store, wrong)).coverage.complete);
         const abort = new AbortController(); abort.abort(); await assert.rejects(collectLaunchpadOperationEvidence(a.manifest, a.source, a.store, parsed, abort.signal));

@@ -25,7 +25,7 @@ describe('release-bound DEX configuration', () => {
   });
   it('loads the complete native schema through startup configuration with synthetic testnet services', () => {
     // Exact producer bytes remain localnet sandbox evidence, not a deployed r4 claim.
-    expect(createHash('sha256').update(nativeLocalnetManifestText).digest('hex')).toBe('37db9df82a35678319f1fb83f92184b6ea3236af4529341ae6a7ecc94520846f');
+    expect(createHash('sha256').update(nativeLocalnetManifestText).digest('hex')).toBe('493d62ab75f7fbda7e37f7893d1963e7dfc6f9d739dca483df9fdc94a2fe3af0');
     const original = JSON.parse(nativeLocalnetManifestText);
     expect(signDexManifest(original).manifestHash).toBe(original.manifestHash);
     const manifest = currentNativeDexManifest();
@@ -135,9 +135,9 @@ describe('release-bound DEX configuration', () => {
     expect((await unavailable.prices('testnet', [ASSET])).quotes[0]!.issues).toEqual(['dex_release_not_configured']);
     expect(fetcher).not.toHaveBeenCalled();
     expect(() => loadConfig({ ...environment, INDEXER_URL_TESTNET: 'https://other.example.test/v1' })).toThrow('must match');
-    // Serving mainnet first needs public mainnet values (shapes on reserved `.invalid` hosts), then the mainnet release.
-    const mainnetPublic = { APP_ORIGIN: 'https://app.mainnet.invalid', PLATFORM_URL: 'https://app.mainnet.invalid/api/platform',
-      TON_RPC_URL_MAINNET: 'https://rpc.mainnet.invalid/jsonRPC' };
+    // Serving mainnet first needs public mainnet values (`.example` names here; reserved names are refused), then the mainnet release.
+    const mainnetPublic = { APP_ORIGIN: 'https://app.mainnet.example', PLATFORM_URL: 'https://app.mainnet.example/api/platform',
+      TON_RPC_URL_MAINNET: 'https://rpc.mainnet.example/jsonRPC' };
     expect(() => loadConfig({ ...environment, NETWORKS: 'mainnet' })).toThrow('when NETWORKS includes mainnet');
     expect(() => loadConfig({ ...environment, ...mainnetPublic, NETWORKS: 'mainnet' })).toThrow('INDEXER_RELEASE_MANIFEST must name the mainnet release manifest');
     for (const NETWORKS of ['testnet', 'testnet,mainnet']) {

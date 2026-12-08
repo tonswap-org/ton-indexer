@@ -12,7 +12,7 @@ import { CurrentOwedArchiveTree } from '../runtime/launchpadOwedArchiveEvidence'
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 
 const bytes = readFileSync(join(__dirname, 'fixtures/current-launchpad-native/recovery-accounting-originals.json.gz'));
-assert.equal(createHash('sha256').update(bytes).digest('hex'), '259fdadcf4e04ada2008e3ac88631deb2053f9d08496d1f65a64d367d1e35574');
+assert.equal(createHash('sha256').update(bytes).digest('hex'), '3c4fdf6ee654e143d291f97577c6fa2e75b52e7edfc8574adb9a631a3df752f9');
 const fixture = JSON.parse(gunzipSync(bytes).toString());
 assert.equal(fixture.schema, 'tonswap-launchpad-recovery-accounting-originals-v1');
 const manifest = runtimeManifestFixture();

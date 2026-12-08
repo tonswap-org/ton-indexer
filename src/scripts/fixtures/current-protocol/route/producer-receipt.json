@@ -3,19 +3,19 @@
   "producer": "route",
   "suite": "tests/dex/FreshT3Route.spec.ts",
   "tests": 8,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/corpora/runs/four/contracts/route",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/wp5/run-1/contracts/route",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "0beadba1d19656fd0653b8eb382548034417d474e62df852b0e6ad9d7d3d08b4",
+  "logSha256": "a8dad98945b1e1f885644f1187220b9d9fda67b1362e60cd046b0b5183127225",
   "build": {
     "file": "build-binding.json",
-    "sha256": "e009091b66b910dba58fedb199faa96bddc1f5a1ab44f6b368260f2cef93a6c5",
-    "manifestSha256": "6bb464a564e249395aa511787607592de529f260bd6e36c18a774eed2d273d7a",
-    "buildHash": "945afc8f1d001c107980ffc7b5b363b2758a2601d529b5185f89f921bc0ccf26"
+    "sha256": "c13318750d2b1b97f35062471412f36f0f6bc412ad04dc4e6f2e17f9f0d2513f",
+    "manifestSha256": "533799a0d5f09dfd757faabd056ad8ce044d5440cca0cbb8693acf5b7f794c0a",
+    "buildHash": "eb71c9039c3e84a90736de905b28a53e161e2491f9af89f09a2fb699f2bea4cd"
   },
   "compiled": {
     "DlmmPool": {
@@ -34,7 +34,7 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "e009091b66b910dba58fedb199faa96bddc1f5a1ab44f6b368260f2cef93a6c5",
+    "build-binding.json": "c13318750d2b1b97f35062471412f36f0f6bc412ad04dc4e6f2e17f9f0d2513f",
     "case-01.json": "b14b15d5a1a5eda2bc3ab2b2b83bd22ca99f36ea71b6a46ee6852b1cc1781a31",
     "case-02.json": "21059825dc43e9e7352226f21bd1666e14d072b06708dd8abf3b81646858378d",
     "case-03.json": "0222131ab21005088bf7618d2b58ea970c6e0cd6e30474abed07fef7e5a836df",

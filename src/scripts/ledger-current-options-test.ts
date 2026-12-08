@@ -13,8 +13,8 @@ import { assertNoFailedOrSkippedTests } from './support/vitestLog';
 async function main() {
     const root = join(__dirname, 'fixtures/current-options-native'), build = join(__dirname, 'fixtures/current-capture-build');
     const indexBytes = readFileSync(join(root, 'index.json')), index = JSON.parse(indexBytes.toString());
-    assert.equal(sha(indexBytes), '04d6fb937ee9ecec37b61940a0d52afcde197185c4e7b045436aee96d6ca560c');
-    const snapshot = readCurrentCaptureManifest({ nativeRoot: join(build, 'source'), artifactRoot: join(build, 'artifacts'), manifestPath: join(build, 'manifest.json'), expectedManifestSha256: '6bb464a564e249395aa511787607592de529f260bd6e36c18a774eed2d273d7a' });
+    assert.equal(sha(indexBytes), '075cbd779947abb1ba05e8725ce42d04eefbd2f4ef4927ca181897329b46b234');
+    const snapshot = readCurrentCaptureManifest({ nativeRoot: join(build, 'source'), artifactRoot: join(build, 'artifacts'), manifestPath: join(build, 'manifest.json'), expectedManifestSha256: '533799a0d5f09dfd757faabd056ad8ce044d5440cca0cbb8693acf5b7f794c0a' });
     assertCurrentCaptureTargets(snapshot, Object.keys(snapshot.manifest.targets));
     assert.equal(index.schema, 'tonswap-current-options-fixtures-v1');
     assert.equal(index.manifestSha256, snapshot.sha256);
@@ -25,12 +25,17 @@ async function main() {
     assert.equal(receipt.exitCode, 0);
     assert.equal(receipt.completed, true);
     assert.equal(receipt.sourcePrePostEqual, true);
-    assert.equal(receipt.tests, 10);
-    assert.equal(receipt.captureCount, 24);
+    assert.equal(receipt.tests, 14);
+    assert.equal(receipt.captureCount, 28);
     assert.equal(receipt.manifestSha256, snapshot.sha256);
     assert.match(log.toString(), /^ Test Files\s+2 passed \(2\)$/m);
-    assert.match(log.toString(), /^\s+Tests\s+10 passed \(10\)$/m);
+    assert.match(log.toString(), /^\s+Tests\s+14 passed \(14\)$/m);
     assertNoFailedOrSkippedTests(log.toString());
+    // Required cases (a missing one fails): a purchase refused at the buy cutoff (contracts/options/vault.tolk:121,192,194)
+    // whose refund closes by returning the T3 (refund-closed), and one whose forward cannot pay for the return, so the
+    // vault leaves the refund owed to the buyer (refund-owed), each in both fee profiles.
+    const required = ['refund-closed-default.json', 'refund-closed-x6.json', 'refund-owed-default.json', 'refund-owed-x6.json'];
+    for (const name of required) assert.equal(index.files.filter((f: { originalFile: string }) => f.originalFile === name).length, 1, `required Options case ${name}`);
     const roles = { factoryHash: 'OptionFactory', vaultHash: 'OptionVault', managerHash: 'OptionSeriesManager', shoutHash: 'ShoutOption', outperfHash: 'OutperformanceOption', t3MasterHash: 'T3Hub', t3WalletHash: 'T3Wallet' };
     let checks = 0;
     const cases = new Map<string, any>();
@@ -139,7 +144,7 @@ async function main() {
         assert(!foreign.some(o => o.request.bodyHash === c.request.bodyHash));
         checks++;
     }
-    const closed = [...cases.keys()].filter(name => name.startsWith('refund-closed-'));
+    const closed = ['refund-closed-default.json', 'refund-closed-x6.json'];
     for (const sample of [paid, refund, retry, cases.get('owed-default.json')!, ...closed.map(name => cases.get(name)!)]) {
         const c = sample.capture, credit = sample.operation.economics.cash.find((x: any) => x.direction === 'in').creditTransaction;
         const missing = select(c, c.completeTransactions.filter((t: OrderTransactionEvidence) => verifyOrderTransaction(t).hash !== credit));
@@ -149,7 +154,7 @@ async function main() {
         assert(BigInt(missing.economics.pendingOutRaw) > 0n);
         checks++;
     }
-    const owedRefunds = [...cases.keys()].filter(name => name.startsWith('refund-owed-'));
+    const owedRefunds = ['refund-owed-default.json', 'refund-owed-x6.json'];
     for (const name of owedRefunds) {
         const sample = cases.get(name)!, c = sample.capture, kept = (sample.operation.proof as { transactionHash: string }).transactionHash;
         const missing = select(c, c.completeTransactions.filter((t: OrderTransactionEvidence) => verifyOrderTransaction(t).hash !== kept));

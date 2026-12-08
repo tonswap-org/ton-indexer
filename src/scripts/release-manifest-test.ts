@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { buildRuntimeManifestBundle, hashRegistry, hashReleaseManifest, parseCanonicalReleaseManifest, readCanonicalReleaseManifest } from '../config/releaseManifest';
 import { validateReleaseManifest } from '../config/runtimeManifest';
 import { deriveRuntimeManifestBindings } from '../config/runtimeManifestBindings';
-import { legacyRuntimeManifestFixture, nativeLocalnetManifestText, retainedNativeLocalnetManifestText, runtimeAddress, runtimeManifestFixture } from './fixtures/runtimeManifest';
+import { legacyRuntimeManifestFixture, nativeLocalnetManifestText, runtimeAddress, runtimeManifestFixture } from './fixtures/runtimeManifest';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'ton-indexer-release-manifest-')));
 const legacyFixture = legacyRuntimeManifestFixture;
@@ -51,9 +51,10 @@ try {
   assert.equal(nativeBindings.network, 'localnet');
   assert.equal(nativeBindings.currentSpotMarkets.length, native.runtime.spotMarkets.length);
   assert.equal(nativeBindings.t3Hub, native.runtime.contracts.T3Hub!.address);
-  assert.equal(native.manifestHash, 'dec771dd270ae7f2cabdd8c50eb3bc43692d4ea279abca97c7236c49cddc6fb9');
-  assert.equal(JSON.parse(retainedNativeLocalnetManifestText).manifestHash, 'd83b6ab905f17bb363ca88504358a3a3840e1fae9c301ecb4c7eeceb32f59b56');
-  assert.throws(() => parseCanonicalReleaseManifest(retainedNativeLocalnetManifestText, 'localnet'), /templates/);
+  assert.equal(native.manifestHash, '7aba57b8fc675c62b0c7ff6555b8971758686c4efd7ff77e5d0fbac819f64d65');
+  // A release without code templates is refused (the retired v1 localnet text lacked them; it is no longer kept).
+  const { templates: _templates, manifestHash: _nativeHash, ...untemplated } = JSON.parse(nativeLocalnetManifestText);
+  assert.throws(() => parseCanonicalReleaseManifest({ ...untemplated, manifestHash: hashReleaseManifest(untemplated) }, 'localnet'), /templates/);
   assert.equal(native.runtime.source.contracts, 'a'.repeat(40), 'native fixture remains sandbox evidence');
   assert.equal(native.runtime.orderKeeper, undefined); assert.equal(native.runtime.execution, 'transaction-driven');
   assert.equal(nativeBindings.jettonRoots[0].walletCodeHash, native.runtime.templates.T3Wallet);
@@ -74,10 +75,10 @@ try {
   const withSeries = readCanonicalReleaseManifest(writeManifest('two-series.json', { options: [fixture.options[0],
     { ...fixture.options[0], seriesId: '2', option: runtimeAddress(301) }, fixture.options[1]] }), 'testnet');
   assert.equal(withSeries.runtime.options.length, 3);
-  // A mainnet release names public https services (reserved `.invalid` shapes here) and no testnet faucet.
+  // A mainnet release names public https services (`.example` names here; reserved names are refused) and no testnet faucet.
   const { TestnetFaucet: _faucet, ...mainnetContracts } = fixture.contracts;
-  const mainnetShape = { services: { indexer: 'https://indexer.mainnet.invalid/api/indexer', tonRpc: 'https://rpc.mainnet.invalid/jsonRPC',
-    platform: 'https://indexer.mainnet.invalid/api/platform' }, contracts: mainnetContracts };
+  const mainnetShape = { services: { indexer: 'https://indexer.mainnet.example/api/indexer', tonRpc: 'https://rpc.mainnet.example/jsonRPC',
+    platform: 'https://indexer.mainnet.example/api/platform' }, contracts: mainnetContracts };
   for (const network of ['mainnet', 'localnet'] as const) {
     const current = writeManifest(network + '.json', { network: `ton:${network}`, globalId: network === 'mainnet' ? -239 : -3,
       releaseId: `${network}-unit-${fixture.source.build.slice(0, 12)}`, ...(network === 'mainnet' ? mainnetShape : {}) });

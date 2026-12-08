@@ -1,0 +1,79 @@
+import fs from 'node:fs';
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+import { Address, Cell, beginCell, loadShardAccount, type ShardAccount, type TupleItem } from '@ton/core';
+import { Blockchain } from '@ton/sandbox';
+import { createNativeTransactionExecutor } from '../../tests/helpers/nativeTransactionExecutor';
+// The browser's degraded Swap, Get T3 and Earn reads (web e2e/fixtures/chain-degraded-spot-earn-native.json): the latest
+// Governance and T3Hub accounts of the contracts governance and hub captures, the pool of the direct-spot physical capture's
+// first case, and the getters those screens call, answered by the pinned native getter VM over those exact account cells.
+const env = (name: string) => { const value = process.env[name]; if (!value) throw Error(`${name} is required`); return value; };
+const OWNER = Address.parse('0:' + '11'.repeat(32)), RESERVE_AMOUNT = 1000000n;
+type Row = { account: string; utime: number; after: { originalShardAccount: string } };
+const shard = (boc: string) => loadShardAccount(Cell.fromBase64(boc).beginParse());
+const active = (s: ShardAccount) => { const state = s.account?.storage.state; if (state?.type !== 'active' || !state.state.code || !state.state.data) throw Error('inactive account'); return state.state; };
+/** The account's last state in a contracts capture (the after-state of its last transaction there), with that time. */
+function latest(file: string, codeHash: string) {
+  const rows: Row[] = JSON.parse(fs.readFileSync(file, 'utf8')).transactions;
+  const own = rows.filter(row => { const state = shard(row.after.originalShardAccount).account?.storage.state;
+    return state?.type === 'active' && state.state.code?.hash().toString('hex') === codeHash; });
+  if (own.length === 0) throw Error(`${file}: no account runs ${codeHash}`);
+  const last = own.at(-1)!;
+  if (new Set(own.map(row => row.account)).size !== 1) throw Error(`${file}: more than one account runs ${codeHash}`);
+  return { address: last.account, shard: shard(last.after.originalShardAccount), utime: last.utime };
+}
+const answerAccount = (address: string, s: ShardAccount) => { const state = active(s);
+  return { address, state: 'active', balance: s.account!.storage.balance.coins.toString(), code: state.code!.toBoc().toString('base64'),
+    data: state.data!.toBoc().toString('base64'), lastTx: { lt: s.lastTransactionLt.toString(), hash: s.lastTransactionHash.toString(16).padStart(64, '0') } }; };
+const stackItem = (item: TupleItem): [string, string] => {
+  if (item.type === 'int') return ['num', item.value.toString()];
+  if (item.type === 'cell' || item.type === 'slice' || item.type === 'builder') return ['cell', item.cell.toBoc().toString('base64')];
+  throw Error(`Unexpected getter stack item ${item.type}`);
+};
+const arg = (item: TupleItem): [string, string] => stackItem(item);
+async function main() {
+  const governance = latest(env('TONSWAP_CHAIN_DEGRADED_GOVERNANCE'), env('TONSWAP_GOVERNANCE_CODE_HASH'));
+  const hub = latest(env('TONSWAP_CHAIN_DEGRADED_HUB'), env('TONSWAP_T3HUB_CODE_HASH'));
+  const physical = JSON.parse(fs.readFileSync(env('TONSWAP_CHAIN_DEGRADED_PHYSICAL'), 'utf8')), spot = physical.cases[0];
+  const poolAccount = spot.currentAccounts.find((entry: { address: string }) => entry.address === spot.pool.address);
+  if (!poolAccount) throw Error('The physical capture has no current pool account');
+  const pool = { address: spot.pool.address as string, shard: shard(poolAccount.shardAccountBoc), utime: spot.now as number };
+  const native = await createNativeTransactionExecutor({ nativeGetters: true });
+  try {
+    const bc = await Blockchain.create({ executor: native });
+    for (const account of [governance, hub, pool]) await bc.setShardAccount(Address.parse(account.address), account.shard);
+    const int = (value: bigint): TupleItem => ({ type: 'int', value });
+    // The mint quote the Get T3 screen asks for: a T3 mint intent (T3MN, reserve slot 0, the owner) of RESERVE_AMOUNT.
+    const intent = beginCell().storeUint(0x54334d4e, 32).storeUint(0, 4).storeAddress(OWNER).endCell();
+    const calls: [typeof governance, string, TupleItem[], number][] = [
+      [governance, 'get_min_values', [], governance.utime], [governance, 'get_params', [int(0n)], governance.utime],
+      [governance, 'get_stake', [], governance.utime], [governance, 'get_proposer_threshold', [int(0n)], governance.utime],
+      [governance, 'get_quorum_preview', [int(0n)], governance.utime], [governance, 'get_handoff_gate', [], governance.utime],
+      [governance, 'get_min_lock', [], governance.utime],
+      [hub, 'get_quote', [{ type: 'cell', cell: intent }, int(0n), int(RESERVE_AMOUNT), int(0n), int(0n)], governance.utime],
+      [pool, 'get_pool_info', [], pool.utime], [pool, 'get_fill_limit', [int(0n)], pool.utime],
+      [pool, 'get_quote', [int(0n), int(1000000000n)], pool.utime], [pool, 'get_bin', [int(0n)], pool.utime],
+    ];
+    const getters = [];
+    for (const [account, method, args, now] of calls) {
+      bc.now = now;
+      const result = await bc.runGetMethod(Address.parse(account.address), method, args);
+      if (result.exitCode !== 0) throw Error(`${method} on ${account.address} exited ${result.exitCode}`);
+      getters.push({ address: account.address, method, args: args.map(arg), answer: { exit_code: 0, stack: result.stack.map(stackItem) } });
+    }
+    if (native.transactions() !== 0) throw Error('Getter probe executed a transaction');
+    const runtime = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../tests/fixtures/native/transaction-worker-build.json'), 'utf8'));
+    fs.writeFileSync(env('TONSWAP_CHAIN_DEGRADED_OUTPUT'), JSON.stringify({
+      schema: 'tonswap-chain-degraded-native-read-v1',
+      qualification: 'Original native account cells replayed through the pinned native getter VM with sandbox default configuration. HTTP block labels and release service metadata are synthetic. This is read transport qualification, not a public-chain proof.',
+      native: { binary: runtime.binary, configSha256: createHash('sha256').update(bc.config.toBoc()).digest('hex') },
+      chainTime: governance.utime, poolTime: pool.utime, owner: OWNER.toRawString(),
+      accounts: [answerAccount(governance.address, governance.shard), answerAccount(hub.address, hub.shard), answerAccount(pool.address, pool.shard)],
+      getters,
+      pool: { market: spot.market, tokens: spot.tokens, address: pool.address, factory: spot.factory, feeSink: spot.feeSink, treasury: spot.treasury },
+      reserveAmount: RESERVE_AMOUNT.toString(),
+    }, null, 2) + '\n', { flag: 'wx' });
+    console.log(`Chain-degraded getter probe passed: ${getters.length} native getters over 3 original accounts, zero transactions`);
+  } finally { await native.close(); }
+}
+main().catch(e => { console.error(e); process.exitCode = 1; });

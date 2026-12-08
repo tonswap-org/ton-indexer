@@ -3,19 +3,19 @@
   "producer": "gasVault",
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/corpora/runs/four/contracts/gasVault",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/wp5/run-1/contracts/gasVault",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "901c107516b4d9cc197305e3732e62772a86cf2d10c6b7a45939d3882513d807",
+  "logSha256": "aa539d86cff8fc3857da7de65122ec06d9a1897f857b23bbacf01b2381520495",
   "build": {
     "file": "build-binding.json",
-    "sha256": "61b5dd69661374c9f2a1abbdf7e5b4937443c6b849414b4cea5d46ab76e6f09f",
-    "manifestSha256": "6bb464a564e249395aa511787607592de529f260bd6e36c18a774eed2d273d7a",
-    "buildHash": "945afc8f1d001c107980ffc7b5b363b2758a2601d529b5185f89f921bc0ccf26"
+    "sha256": "17dfe1578ddd53585876c33c9503799c22605838b24429c8975c3732e339e93c",
+    "manifestSha256": "533799a0d5f09dfd757faabd056ad8ce044d5440cca0cbb8693acf5b7f794c0a",
+    "buildHash": "eb71c9039c3e84a90736de905b28a53e161e2491f9af89f09a2fb699f2bea4cd"
   },
   "compiled": {
     "FeeRouter": {
@@ -34,9 +34,9 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "61b5dd69661374c9f2a1abbdf7e5b4937443c6b849414b4cea5d46ab76e6f09f",
-    "case-01.json": "432b44a5e2b62c827e150db5b0692f92c19f500919fac2d190de0bf925faff9e",
-    "case-02.json": "a41b03565fcb816b750d9658ab81585a7e0f12dfb742116305422ae49de954bb",
+    "build-binding.json": "17dfe1578ddd53585876c33c9503799c22605838b24429c8975c3732e339e93c",
+    "case-01.json": "3335a3489d3633d8cc5a3880d84f3cbefb708151b748f2c2b222b73aca70781f",
+    "case-02.json": "a2b4489d6e634d6ec4ebd91a3d209ef79c15c5860968aac0067980912329ee9c",
     "compiler/FeeRouter.boc": "1fbb1756c8de421f964b5f00ee2f0eedbb9c3391e010a70e74829917a5a77aef",
     "compiler/GasVault.boc": "ef28eb9d7ce2236af73380a5dc1910fc9e9bd910a7f7da2577ad8c571a661a07",
     "current-compiled/FeeRouter.json": "11f635b6ccd5bc6e20d208a42d8ad475d196b8310eed3f0ece36cd7089bfbd5d",

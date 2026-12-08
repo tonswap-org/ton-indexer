@@ -3,19 +3,19 @@
   "producer": "claims",
   "suite": "tests/system/ReleaseGovernance.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/corpora/runs/four/contracts/claims",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/wp5/run-1/contracts/claims",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "6c2b522c33633f0c6efed1def805f140d0f44377ac3eaafc8c841e72365c57c2",
+  "logSha256": "ce564c1e0d143e6239f0dff98808905e3612882fb035f0308f4ff1399de75ad5",
   "build": {
     "file": "build-binding.json",
-    "sha256": "09c8cbb374d5d4b448401811953bbd15d42af86edc4f9e810033c85f15e87cb2",
-    "manifestSha256": "6bb464a564e249395aa511787607592de529f260bd6e36c18a774eed2d273d7a",
-    "buildHash": "945afc8f1d001c107980ffc7b5b363b2758a2601d529b5185f89f921bc0ccf26"
+    "sha256": "a0ad25858f63c75aec18f50d38a1089d4e806b5099f47a3b27a3d40f2010c563",
+    "manifestSha256": "533799a0d5f09dfd757faabd056ad8ce044d5440cca0cbb8693acf5b7f794c0a",
+    "buildHash": "eb71c9039c3e84a90736de905b28a53e161e2491f9af89f09a2fb699f2bea4cd"
   },
   "compiled": {
     "EmissionsSplitter": {
@@ -41,9 +41,9 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "09c8cbb374d5d4b448401811953bbd15d42af86edc4f9e810033c85f15e87cb2",
-    "case-01.json": "9ccab99fa66981f776d3a37864dfc29217b631cff871a85900481d8e0d881df7",
-    "case-02.json": "26b0c3d6f6da70b50cdd321e515538b24688f9cfda7b4da459b786e33cd49780",
+    "build-binding.json": "a0ad25858f63c75aec18f50d38a1089d4e806b5099f47a3b27a3d40f2010c563",
+    "case-01.json": "27898611a5b8337deb2dd6ce80b8146d237307fe7e262c714901333e38b78a5e",
+    "case-02.json": "03f91596d93e91fd68bd75ae40263470530a84d7c74dbe4393794342cdafe516",
     "compiler/EmissionsSplitter.boc": "a36f41b8dec6148e5a5e752124365f22182f4474106385f18e3fc5bcdc83227d",
     "compiler/MerkleClaim.boc": "abc9ccd6b7e0834964aa2c71a997c4699facb0b4dacb851787f3b2b1e0935078",
     "compiler/Treasury.boc": "d782788f9be29746b070ae346668068196769d5d2cf9b6ed7785480cb1c090b3",

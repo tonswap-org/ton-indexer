@@ -28,8 +28,15 @@ async function main() {
         assert.equal(records.length, original.expectedClaimCount ?? c.expectedClaimCount ?? 0, requestFile);
         records.forEach(record => { const tx = verifyOrderTransaction(record.transferTransaction); assert.equal(tx.tx.lt.toString(), record.originLt); assert(tx.succeeded); });
         if (original.expectedRoles) assert.deepEqual(response.wallets.filter(w => w.claims.records.length).map(w => w.role).sort(), original.expectedRoles.sort());
-        a.control.missingAccount = request.factory;
-        assert(!(await collectLaunchpadWalletClaimEvidence(a.manifest, a.source, a.store, parsed)).coverage.complete); a.control.missingAccount = '';
+        // Withholding the history of any request account the operation's transactions touch leaves the evidence incomplete.
+        // A claim or LP seed never reaches the factory (contracts/launchpad/sale_core.tolk:159-164 pays the claimant and
+        // reports to the fee sink), so the factory is withheld only where the operation touched it; the target always is.
+        const touched = new Set((original.transactions as { account: string }[]).map(row => row.account));
+        assert(touched.has(request.target), `${requestFile}: the operation reaches its target`);
+        for (const account of new Set([request.factory, request.target, request.sale].filter(account => account && touched.has(account)))) {
+          a.control.missingAccount = account;
+          assert(!(await collectLaunchpadWalletClaimEvidence(a.manifest, a.source, a.store, parsed)).coverage.complete, `${requestFile}: ${account} withheld`); a.control.missingAccount = '';
+        }
         const wrong = readLaunchpadWalletClaimRequest({ ...request, dispatch: { ...request.dispatch, hash: '0'.repeat(64) } }, a.manifest);
         assert(!(await collectLaunchpadWalletClaimEvidence(a.manifest, a.source, a.store, wrong)).coverage.complete);
         const abort = new AbortController(); abort.abort(); await assert.rejects(collectLaunchpadWalletClaimEvidence(a.manifest, a.source, a.store, parsed, abort.signal));

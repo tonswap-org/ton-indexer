@@ -8,13 +8,14 @@ import { readCapture, writeSourceClosure } from './packProtocol';
 import { repin, repinCount } from './pins';
 
 const LOADER = 'support/currentT3Fixture.ts';
-/** The two contracts producers of current-t3, by fixture directory. */
-const PRODUCERS = { hub: 'hub', recovery: 't3Recovery' } as const;
+/** The contracts producers of current-t3, by fixture directory. */
+const PRODUCERS = { hub: 'hub', recovery: 't3Recovery', 'self-send': 't3SelfSend' } as const;
 
 /**
- * current-t3: the contracts' T3Hub producer (`hub`, tests/system/ReleaseUserSmoke.spec.ts, op-filtered hub boundaries) and
- * its T3 recovery producer (`t3Recovery`, tests/system/T3RecoveryCapture.spec.ts, every transaction of each test), each
- * kept unchanged with its log as producer.log; one source closure of both (inventory.json lists every retained byte);
+ * current-t3: the contracts' T3Hub producer (`hub`, tests/system/ReleaseUserSmoke.spec.ts, op-filtered hub boundaries),
+ * its T3 recovery producer (`t3Recovery`, tests/system/T3RecoveryCapture.spec.ts, every transaction of each test) and its
+ * T3 self-send producer (`t3SelfSend`, tests/system/T3SelfSendCapture.spec.ts, every transaction of each test), each
+ * kept unchanged with its log as producer.log; one source closure of all (inventory.json lists every retained byte);
  * stablecoin/ is the vendored stablecoin code the reserves of both run. The loader's digests and the recovery corpus's
  * transaction count in ledger-current-t3-test are re-pinned.
  */
@@ -60,7 +61,7 @@ export function packCurrentT3(runs: string, fixture: string, build: string, mani
   repin(LOADER, /assert\.equal\(sha\(inventoryBytes\), '[0-9a-f]{64}'\);/, `assert.equal(sha(inventoryBytes), '${sha256(inventory)}');`);
   repin(LOADER, /expectedManifestSha256: '[0-9a-f]{64}'/, `expectedManifestSha256: '${manifestSha256}'`);
   for (const [directory, m] of Object.entries(meta))
-    repin(LOADER, new RegExp(`(${directory}: \\{ producer: '${m.producer}', suite: ')[^']+(', tests: )\\d+(,\\s+receiptSha256: ')[0-9a-f]{64}(',\\s+bindingSha256: ')[0-9a-f]{64}(' \\})`),
+    repin(LOADER, new RegExp(`('?${directory}'?: \\{ producer: '${m.producer}', suite: ')[^']+(', tests: )\\d+(,\\s+receiptSha256: ')[0-9a-f]{64}(',\\s+bindingSha256: ')[0-9a-f]{64}(' \\})`),
       (_: string, a: string, b: string, c: string, d: string, e: string) => `${a}${m.suite}${b}${m.tests}${c}${m.receiptSha256}${d}${m.bindingSha256}${e}`);
   repinCount('ledger-current-t3-test.ts', 'assert.equal(nativeTransactions,', transactions);
   const size = (folder: string): number => readdirSync(folder).reduce((n, e) => { const p = join(folder, e); return n + (statSync(p).isDirectory() ? size(p) : statSync(p).size); }, 0);

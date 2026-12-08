@@ -12,6 +12,8 @@ import { projectOwnerLedger } from '../../../src/ledger/project';
 import { currentT3MintFixture } from '../../../src/scripts/support/currentT3Fixture';
 import { currentDlmmHistoryOriginals, currentDlmmRecoveryOriginals, currentDlmmFixtureBinding } from '../../../src/scripts/support/currentDlmmFixture';
 import { currentDlmmProjectionFixture } from '../../../src/scripts/support/currentDlmmProjectionFixture';
+import { currentDlmmLedgerInput, currentDlmmRouteBinding } from '../../../src/scripts/support/currentDlmmLedger';
+import { currentRouteFixture } from '../../../src/scripts/support/currentRouteFixture';
 import { currentPerpsCaptures } from '../../../src/scripts/support/currentPerpsCaptures';
 import { perpsCaptureBinding } from '../../../src/scripts/ledger-current-perps-test';
 import { currentPerpsProjectionFixture } from '../../../src/scripts/support/currentPerpsFixture';
@@ -36,9 +38,9 @@ function optionsCapture(name: string) {
   const root = resolve(__dirname, '../../../src/scripts/fixtures/current-options-native');
   const build = resolve(root, '../current-capture-build');
   const indexBytes = readFileSync(resolve(root, 'index.json')), index = JSON.parse(indexBytes.toString());
-  assert.equal(sha(indexBytes), '04d6fb937ee9ecec37b61940a0d52afcde197185c4e7b045436aee96d6ca560c');
+  assert.equal(sha(indexBytes), '075cbd779947abb1ba05e8725ce42d04eefbd2f4ef4927ca181897329b46b234');
   const snapshot = readCurrentCaptureManifest({ nativeRoot: resolve(build, 'source'), artifactRoot: resolve(build, 'artifacts'),
-    manifestPath: resolve(build, 'manifest.json'), expectedManifestSha256: '6bb464a564e249395aa511787607592de529f260bd6e36c18a774eed2d273d7a' });
+    manifestPath: resolve(build, 'manifest.json'), expectedManifestSha256: '533799a0d5f09dfd757faabd056ad8ce044d5440cca0cbb8693acf5b7f794c0a' });
   assertCurrentCaptureTargets(snapshot, Object.keys(snapshot.manifest.targets));
   assert.equal(index.manifestSha256, snapshot.sha256);
   const receiptBytes = readFileSync(resolve(root, 'producer-receipt.json')), receipt = JSON.parse(receiptBytes.toString());
@@ -47,7 +49,7 @@ function optionsCapture(name: string) {
   assert.equal(sha(log), index.logSha256);
   assert.equal(sha(readFileSync(resolve(root, 'source-inventory.json'))), index.sourceInventorySha256);
   assert.equal(receipt.exitCode, 0); assert.equal(receipt.completed, true); assert.equal(receipt.sourcePrePostEqual, true);
-  assert.equal(receipt.manifestSha256, snapshot.sha256); assert.match(log.toString(), /^\s+Tests\s+10 passed \(10\)$/m);
+  assert.equal(receipt.manifestSha256, snapshot.sha256); assert.match(log.toString(), /^\s+Tests\s+14 passed \(14\)$/m);
   const entry = index.files.find((f: any) => f.originalFile === name); assert(entry);
   const compressed = readFileSync(resolve(root, entry.file)); assert.equal(sha(compressed), entry.sha256);
   const bytes = brotliDecompressSync(compressed);
@@ -66,6 +68,8 @@ function optionsCapture(name: string) {
 
 describe('current native ledger platform consumption', () => {
   const samples: { name: string; original: any; event: LedgerEvent }[] = [];
+  /** Each route capture's own request body hash: its complete history is the producer world's, so it holds the owner's earlier routes too. */
+  const routeRequests = new Map<string, string>();
   beforeAll(async () => {
     // Native captures are in 2027; leave their original transaction times intact.
     vi.spyOn(Date, 'now').mockReturnValue(1_900_000_000_000);
@@ -86,6 +90,15 @@ describe('current native ledger platform consumption', () => {
     assert(withdrawal, 'The retained native pool histories include a plain withdrawal');
     await add('dlmm:withdrawal', currentDlmmProjectionFixture({ binding: currentDlmmFixtureBinding(withdrawal),
       request: withdrawal.request, transactions: withdrawal.completeTransactions }));
+    // The web's coordinator routes as the owner dispatched them: refunded by the second pool, and refunded by the
+    // SwapCoordinator itself before the second pool (the deadline passed while the first hop's T3 was on its way).
+    const routesWanted = new Set(['route-second-refund-default.json', 'route-coordinator-refund-default.json']);
+    for (const { file, capture } of currentRouteFixture().cases()) {
+      if (!routesWanted.delete(file)) continue;
+      routeRequests.set(file, capture.request.bodyHash);
+      await add(`route:${file}`, currentDlmmLedgerInput(currentDlmmRouteBinding(capture), capture.request.owner, capture.completeTransactions));
+    }
+    expect(routesWanted.size).toBe(0);
     const perpsWanted = new Set(['open-default.json', 'refund-default.json']);
     for (const { file, capture } of currentPerpsCaptures()) {
       if (!perpsWanted.delete(file)) continue;
@@ -160,9 +173,37 @@ describe('current native ledger platform consumption', () => {
     expect(ledgerNotification(exchanged)).toBeNull();
   });
 
+  it('names a route the SwapCoordinator refunded before the second pool apart from a second-pool refund', () => {
+    const routed = (file: string, stage: string) => {
+      // The route producer sends success, first-refund, second-refund and coordinator-refund in turn in one world
+      // (tonswap_web tests/wire/currentSpotRoute.native.test.ts), and a capture's complete history is that world's, so the
+      // owner's ledger holds one route event per earlier request: this capture's is the one for its own request.
+      const found = samples.filter(s => s.name === `route:${file}` && s.event.settlement?.currentDlmm?.route && s.event.settlement.status === 'confirmed'
+        && s.event.settlement.currentDlmm.requestBodyHash === routeRequests.get(file));
+      expect(found.length, file).toBe(1);
+      expect(found[0]!.event.settlement!.currentDlmm!.route!.stage, file).toBe(stage);
+      return found[0]!.event;
+    };
+    const event = routed('route-coordinator-refund-default.json', 'coordinator-refunded'), d = event.settlement!.currentDlmm!;
+    expect(d.outcome).toBe('refunded');
+    expect(d.route!.hops).toHaveLength(1);
+    expect(d.route!.coordinatorRefusal).toMatchObject({ reason: 4, plain: false, amountRaw: d.paidOutT3Raw });
+    expect(d.cash.filter(leg => leg.direction === 'in').map(leg => leg.root)).toEqual([d.t3Root]);
+    const notice = ledgerNotification(event);
+    expect(notice?.title).toBe('Route stopped before the second pool: T3 returned');
+    expect(notice?.body).toBe('The recorded token outputs were credited to your wallet.');
+    expect(notice!.evidence.settlement).toEqual(event.settlement);
+    expect(ledgerNotification(routed('route-second-refund-default.json', 'second-refunded'))?.title).toBe('Route stopped at the second pool: T3 returned');
+    // Without the coordinator's own transaction the refusal is unproven and nothing is announced.
+    const detached = structuredClone(event);
+    detached.settlement!.evidence = detached.settlement!.evidence.filter(ref => ref.account !== d.route!.coordinator);
+    expect(detached.settlement!.evidence.length).toBeLessThan(event.settlement!.evidence.length);
+    expect(ledgerNotification(detached)).toBeNull();
+  });
+
   it('reports a returned T3 for every SwapCoordinator refusal reason and refuses an inconsistent refusal', () => {
-    // No owner ledger with a coordinator refusal is recorded (the route-refund capture is not one): a confirmed
-    // record carrying T3 output gets the route a coordinator refusal projects. route_credit refunds the first hop's
+    // The recorded coordinator refund (the case above) is a DEADLINE refusal; for every reason a confirmed record
+    // carrying T3 output gets the route a coordinator refusal projects. route_credit refunds the first hop's
     // T3 with MALFORMED 1, DEADLINE 4, ADDRESS 5, VALUE 6 and PAYLOAD_SIZE 11.
     const original = samples.find(s => s.event.settlement?.currentDlmm && s.event.settlement.status === 'confirmed' &&
       s.event.settlement.currentDlmm.paidOutT3Raw !== '0' && ledgerNotification(s.event))?.event;
