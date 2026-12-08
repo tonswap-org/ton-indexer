@@ -11,11 +11,21 @@ import {
   readCanonicalReleaseManifest,
 } from '../config/releaseManifest';
 import {
+  isFreshReadinessTime,
   runProductionSmoke,
   productionSmokeBaseUrl,
   type ProductionSmokeOptions,
 } from './production-smoke';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
+
+export const checkReadinessClock = () => {
+  const now = Date.UTC(2026, 0, 1);
+  for (const [offset, accepted] of [[-60_001, false], [-60_000, true], [-5_001, true], [-5_000, true],
+    [0, true], [5_000, true], [5_001, false]] as const) {
+    assert.equal(isFreshReadinessTime(new Date(now + offset).toISOString(), now), accepted, `checkedAt offset ${offset} ms`);
+  }
+  for (const invalid of [null, now, 'invalid', '2026-01-01T00:00:00Z']) assert.equal(isFreshReadinessTime(invalid, now), false);
+};
 
 type Route = {
   status?: number;
@@ -413,6 +423,7 @@ const withSmokeEnvironment = async (
 };
 
 const main = async () => {
+  checkReadinessClock();
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'ton-production-smoke-')));
   await withSmokeEnvironment({}, async () => {
     assert.throws(() => productionSmokeBaseUrl(undefined), /requires the native manifest/);
@@ -847,7 +858,7 @@ const main = async () => {
   });
 };
 
-main().catch((error) => {
+if (require.main === module) main().catch((error) => {
   console.error(error);
   process.exit(1);
 });

@@ -431,6 +431,13 @@ function resolveStrictReleaseExpectation(
 
 const READINESS_KEYS = ['build', 'chainId', 'checkedAt', 'database', 'ecosystem', 'network', 'publicBaseUrl', 'release', 'schema', 'serviceId'];
 const READINESS_MAX_AGE_MS = 60_000;
+const READINESS_MAX_FUTURE_MS = 5_000;
+
+export function isFreshReadinessTime(value: unknown, now = Date.now()): boolean {
+  const checkedAt = typeof value === 'string' ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(checkedAt) && new Date(checkedAt).toISOString() === value
+    && checkedAt >= now - READINESS_MAX_AGE_MS && checkedAt <= now + READINESS_MAX_FUTURE_MS;
+}
 
 async function fetchReadiness(fetchJson: (path: string) => Promise<unknown>, releaseId: string): Promise<unknown> {
   try { return await fetchJson('/api/indexer/v1/ledger/readiness'); }
@@ -454,9 +461,7 @@ function assertLedgerReadiness(raw: unknown, expected: { network: string; servic
     && SHA256_RE.test(body.build.sha256) && SHA256_RE.test(body.build.sqlSha256), `${label} build must carry two SHA-256 digests`);
   assert.deepEqual(body.database, { schema: `tonswap_${expected.manifestHash.slice(0, 55)}`, manifestHash: expected.manifestHash },
     `${label} database must be the release schema`);
-  const checkedAt = typeof body.checkedAt === 'string' ? Date.parse(body.checkedAt) : Number.NaN;
-  assert.ok(Number.isFinite(checkedAt) && new Date(checkedAt).toISOString() === body.checkedAt
-    && Math.abs(Date.now() - checkedAt) <= READINESS_MAX_AGE_MS, `${label} checkedAt must be an observation from the last minute`);
+  assert.ok(isFreshReadinessTime(body.checkedAt), `${label} checkedAt must be an observation from the last minute`);
 }
 
 function assertExactReleaseContracts(
