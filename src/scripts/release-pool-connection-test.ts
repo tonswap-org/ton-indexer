@@ -76,6 +76,12 @@ async function native(url: string) {
   const reported = (state: string) => metrics.prometheus().includes('state="' + state + '"} 1');
   const pidQuery = 'SELECT pg_backend_pid() AS pid';
   const kill = async (pid: number) => assert((await admin.query('SELECT pg_terminate_backend($1) AS killed', [pid])).rows[0].killed);
+  const terminateDuring = async (pid: number, sql: string) => {
+    await until(async () => !!(await admin.query(
+      "SELECT 1 FROM pg_stat_activity WHERE pid=$1 AND state='active' AND query=$2 AND wait_event='PgSleep'", [pid, sql])).rowCount);
+    await kill(pid);
+  };
+  const wasTerminated = (error: unknown) => error instanceof Error && 'code' in error && error.code === '57P01';
   try {
     for (const mode of ['idle', 'between', 'statement'] as const) {
       const pid = (await pool.query(pidQuery)).rows[0].pid;
@@ -87,18 +93,25 @@ async function native(url: string) {
           assert.equal((await client.query(pidQuery)).rows[0].pid, pid);
           if (mode === 'between') { await kill(pid); await until(() => reported('checked_out')); return client.query('SELECT 1'); }
           const pending = client.query('SELECT pg_sleep(10)');
-          const rejected = assert.rejects(pending, (e: any) => e.code === '57P01');
-          try {
-            await until(async () => !!(await admin.query(
-              "SELECT 1 FROM pg_stat_activity WHERE pid=$1 AND state='active' AND query='SELECT pg_sleep(10)'", [pid])).rowCount);
-            await kill(pid);
-          } finally { await rejected; }
+          const rejected = assert.rejects(pending, wasTerminated);
+          try { await terminateDuring(pid, 'SELECT pg_sleep(10)'); } finally { await rejected; }
           return pending;
         });
-        await assert.rejects(work, (e: any) => e.code === '57P01');
+        await assert.rejects(work, wasTerminated);
       }
       assert.notEqual((await pool.query(pidQuery)).rows[0].pid, pid);
     }
+    const pid = (await pool.query(pidQuery)).rows[0].pid;
+    // Hold the opening wire command before it returns to ledgerTransaction. Every
+    // query and release still goes through the size-one production release pool.
+    const openingSql = 'BEGIN; SELECT pg_sleep(10)';
+    const opening = ledgerTransaction({ ...pool, async connect() {
+      const client = await pool.connect();
+      return { ...client, query: (sql, params) => client.query(sql === 'BEGIN' ? openingSql : sql, params) };
+    } }, async () => assert.fail('The callback ran after the opening BEGIN was terminated'));
+    const rejected = assert.rejects(opening, wasTerminated);
+    try { await terminateDuring(pid, openingSql); } finally { await rejected; }
+    assert.notEqual((await pool.query(pidQuery)).rows[0].pid, pid);
   } finally {
     try { await pool.end(); await admin.query('DROP SCHEMA "' + schema + '" CASCADE'); }
     finally { await admin.end(); }
