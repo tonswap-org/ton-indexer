@@ -3,7 +3,6 @@ import { decodeOriginalTransaction, assertOriginalTransactionPage } from './tran
 import {
   Address,
   Cell,
-  CellType,
   TupleItem,
   loadShardAccount,
   loadTransaction,
@@ -395,14 +394,20 @@ export class LiteClientDataSource implements ChainSource {
       return freshMasterchainBlock(block.id).seqno;
     });
   }
+  private async historicalHead(seqno: number): Promise<ChainHead> {
+    if (!Number.isSafeInteger(seqno) || seqno < 1 || seqno > 0xffffffff) throw new Error('Invalid archival block');
+    const header = await this.lookupMasterchainBlock(seqno);
+    const [block] = proofRoots(header.headerProof, 1);
+    return { ...freshMasterchainBlock(header.id), utime: blockHeaderTime(block, header.id) };
+  }
+  async getMasterchainHeadAtSeqno(seqno: number, options: { signal?: AbortSignal } = {}): Promise<ChainHead> {
+    return this.scope({ ...options, archive: true }, signal =>
+      this.ensure().withOptions({ signal, awaitSeqno: seqno }, () => this.historicalHead(seqno)));
+  }
   async getAccountStateAtSeqno(address: string, seqno: number, options: { signal?: AbortSignal } = {}): Promise<AccountStateResponse> {
-    return this.scope({ ...options, archive: true }, async signal => this.ensure().withOptions({ signal, awaitSeqno: seqno }, async () => {
-      if (!Number.isSafeInteger(seqno) || seqno < 1) throw new Error('Invalid archival block');
-      const header = await this.lookupMasterchainBlock(seqno);
-      const proof = Cell.fromBoc(header.headerProof);
-      if (proof.length !== 1 || proof[0].type !== CellType.MerkleProof) throw new Error('Invalid archival header proof');
-      const head = { ...freshMasterchainBlock(header.id), utime: blockHeaderTime(proof[0].refs[0], header.id) };
-      return this.ensure().withOptions({ signal, awaitSeqno: seqno }, () => this.readAccountStateAtBlock(address, header.id, head));
+    return this.scope({ ...options, archive: true }, signal => this.ensure().withOptions({ signal, awaitSeqno: seqno }, async () => {
+      const head = await this.historicalHead(seqno);
+      return this.readAccountStateAtBlock(address, liteBlock(head), head);
     }));
   }
   async getAccountStateAtTransaction(address: string, cursor: TransactionCursor, containingSeqno: number, options: { signal?: AbortSignal } = {}): Promise<AccountStateResponse> {
@@ -629,7 +634,7 @@ export class LiteClientDataSource implements ChainSource {
       return await this.scope(options, async signal => {
         const head = options.at ?? await this.head({ signal }), target = Address.parse(address);
         const encoded = serializeTuple(args).toBoc({ idx: false }).toString('base64');
-        return this.shared(`getter:${head.rootHashHex}:${target.toRawString()}:${method}:${encoded}`, signal, signal =>
+        return this.shared(`getter:${head.seqno}:${head.rootHashHex}:${head.fileHashHex}:${target.toRawString()}:${method}:${encoded}`, signal, signal =>
           this.ensure().withOptions({ signal, awaitSeqno: head.seqno }, () => this.runGetMethodAtBlock(target, method, args, liteBlock(head))));
       });
     } catch (error) {

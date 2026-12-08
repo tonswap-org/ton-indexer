@@ -1,5 +1,5 @@
 import { withReadDeadline } from './api/deadline';
-import { MAX_FUTURE_HEAD_SECONDS } from './data/freshHead';
+import { assertFreshHeadTime, MAX_FUTURE_HEAD_SECONDS } from './data/freshHead';
 import { hasEmptyAccountHistory } from './data/accountState';
 import { readOriginalTransactionEvidence, originalTransactionToToncenter } from './data/transactionEvidence';
 import { isRetiredPerpsGetter } from './data/currentGetters';
@@ -299,10 +299,33 @@ export class IndexerService {
     cache.set(key, { value, signature }, { ttl });
   }
 
-  async getAccountAnchor(address: string, options: ServiceReadOptions = {}) {
+  /** Select the block once, before reading any state. A historical read cannot change the process head. */
+  async withRpcBlock<T>(seqno: number | undefined, options: ServiceReadOptions,
+    read: (head: ChainHead, signal: AbortSignal) => Promise<T>) {
+    return withReadDeadline(options, 5_000, async signal => {
+      if (this.source.network !== this.network) throw new ChainReadError('upstream_unavailable');
+      const latest = await this.source.head({ signal, current: seqno === undefined });
+      if (seqno !== undefined && seqno > latest.seqno) throw new ChainReadError('upstream_unavailable');
+      const head = seqno === undefined || seqno === latest.seqno ? latest : await this.source.getMasterchainHeadAtSeqno(seqno, { signal });
+      if (head.workchain !== -1 || head.shard !== '-9223372036854775808' ||
+        !Number.isSafeInteger(head.seqno) || head.seqno < 1 || head.seqno > 0xffffffff ||
+        (seqno !== undefined && seqno !== head.seqno) || !Number.isSafeInteger(head.utime) || head.utime <= 0 ||
+        ![head.rootHashHex, head.fileHashHex].every(hash => /^[a-f0-9]{64}$/.test(hash) && !/^0+$/.test(hash)))
+        throw new ChainReadError('upstream_unavailable');
+      signal.throwIfAborted();
+      const result = await read(head, signal);
+      signal.throwIfAborted();
+      if (seqno === undefined) {
+        try { assertFreshHeadTime(head.utime); } catch (cause) { throw new ChainReadError('upstream_unavailable', { cause }); }
+      }
+      return { head, result };
+    });
+  }
+
+  async getAccountAnchor(address: string, options: ServiceReadOptions & { at?: ChainHead } = {}) {
     address = normalizeAddress(address);
     return withReadDeadline(options, 5_000, async signal => {
-      const head = await this.source.head({ signal });
+      const head = options.at ?? await this.source.head({ signal });
       const state = await this.source.getAccountState(address, { at: head, signal });
       signal.throwIfAborted();
       const anchor = state.anchor;
@@ -311,6 +334,10 @@ export class IndexerService {
         /^-?\d+$/.test(block.shard) && [block.rootHashHex, block.fileHashHex].every(hash => /^[a-f0-9]{64}$/i.test(hash) && !/^0+$/.test(hash));
       if (!anchor || !validBlock(head) || !validBlock(anchor.shardBlock) ||
         !Number.isSafeInteger(head.utime) || head.utime <= 0 || !Number.isSafeInteger(anchor.genUtime) || anchor.genUtime <= 0)
+        throw new ChainReadError('upstream_unavailable');
+      const sourceHead = state.sourceMasterchain;
+      if (options.at && (anchor.genUtime > head.utime || !sourceHead ||
+        (['workchain', 'shard', 'seqno', 'rootHashHex', 'fileHashHex', 'utime'] as const).some(key => sourceHead[key] !== head[key])))
         throw new ChainReadError('upstream_unavailable');
       return { state, head, anchor };
     });
@@ -363,7 +390,7 @@ export class IndexerService {
   async runGetMethod(
     address: string,
     method: string,
-    args: TupleItem[] = [], options: ServiceReadOptions = {}
+    args: TupleItem[] = [], options: ServiceReadOptions & { at?: ChainHead } = {}
   ): Promise<ToncenterRunResult> {
     if (isRetiredPerpsGetter(method)) throw new Error('Retired Perps getter is unsupported.');
     const result = await this.runGetMethodSource(normalizeAddress(address), method, args, options);
@@ -374,10 +401,10 @@ export class IndexerService {
     };
   }
 
-  private async runGetMethodSource(address: string, method: string, args: TupleItem[] = [], options: ServiceReadOptions = {}) {
+  private async runGetMethodSource(address: string, method: string, args: TupleItem[] = [], options: ServiceReadOptions & { at?: ChainHead } = {}) {
     const encoded = serializeTuple(args);
     const key = JSON.stringify(['getter', address, method, encoded.toBoc({idx: false, crc32: false}).toString('base64')]);
-    const result = await this.snapshotReader.read({ key, deadlineMs: 5_000, signal: options.signal,
+    const result = await this.snapshotReader.read({ key, at: options.at, deadlineMs: 5_000, signal: options.signal,
       load: ({head, signal}) => this.source.runGetMethod(address, method, parseTuple(encoded), {at: head, signal}) });
     return { exitCode: result.exitCode, stack: result.stack };
   }

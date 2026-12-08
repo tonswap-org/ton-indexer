@@ -915,8 +915,8 @@ export const registerRoutes = (
     id?: number | string | null,
     status = payload.ok ? 200 : payload.code ?? 500
   ) => {
-    reply.code(status);
-    if (!payload.ok) { reply.header('cache-control', 'no-store'); if ([429, 503, 504].includes(status)) reply.header('retry-after', status === 503 ? 2 : 1); }
+    reply.code(status).header('cache-control', 'no-store');
+    if (!payload.ok && [429, 503, 504].includes(status)) reply.header('retry-after', status === 503 ? 2 : 1);
     return reply.send({
       id: id ?? 1,
       jsonrpc: '2.0',
@@ -944,35 +944,37 @@ export const registerRoutes = (
 
     const signal = requestDeadline(request, ROUTE_DEADLINE_MS.rpc);
     try {
-      if (method === 'runGetMethod') {
-        const address = readString(params.address);
-        const getter = readString(params.method);
-        if (!address || !isValidAddress(address)) {
-          return sendToncenterCompat(reply, { ok: false, code: 400, error: 'invalid address' }, id);
-        }
-        if (!getter || !/^[a-zA-Z0-9_]{1,64}$/.test(getter) || isRetiredPerpsGetter(getter)) {
-          return sendToncenterCompat(reply, { ok: false, code: 400, error: 'invalid method' }, id);
-        }
-        const argsResult = parseStackArgs(params.stack);
-        if (!argsResult.ok) {
-          return sendToncenterCompat(reply, { ok: false, code: 400, error: argsResult.error ?? 'invalid stack' }, id);
-        }
-        const result = await service.runGetMethod(address, getter, argsResult.args ?? [], { signal });
-        return sendToncenterCompat(reply, { ok: true, result }, id);
-      }
-
-      if (method === 'getAddressBalance' || method === 'getAddressInformation') {
+      if (method === 'runGetMethod' || method === 'getAddressInformation' || method === 'getAddressBalance') {
         const address = readString(params.address);
         if (!address || !isValidAddress(address)) return sendToncenterCompat(reply, { ok: false, code: 400, error: 'invalid address' }, id);
-        const { state, head, anchor } = await service.getAccountAnchor(address, { signal });
-        if (method === 'getAddressBalance') return sendToncenterCompat(reply, { ok: true, result: state.balance }, id);
-        return sendToncenterCompat(reply, { ok: true, result: {
-          state: state.accountState, balance: state.balance, code: state.codeBoc ?? '', data: state.dataBoc ?? '', extra_currencies: [],
-          last_transaction_id: { '@type': 'internal.transactionId', lt: state.lastTxLt ?? '0',
-            hash: state.lastTxHash && /^[a-f0-9]{64}$/i.test(state.lastTxHash) ? Buffer.from(state.lastTxHash, 'hex').toString('base64') : state.lastTxHash ?? Buffer.alloc(32).toString('base64') }, block_id: blockId(head), sync_utime: anchor.genUtime
-        } }, id);
+        const seqno = params.seqno;
+        if (seqno !== undefined && (typeof seqno !== 'number' || !Number.isSafeInteger(seqno) || seqno < 1 || seqno > 0xffffffff))
+          return sendToncenterCompat(reply, { ok: false, code: 400, error: 'invalid seqno' }, id);
+        let read: (head: ChainHead, signal: AbortSignal) => Promise<object>;
+        if (method === 'runGetMethod') {
+          const getter = readString(params.method);
+          if (!getter || !/^[a-zA-Z0-9_]{1,64}$/.test(getter) || isRetiredPerpsGetter(getter))
+            return sendToncenterCompat(reply, { ok: false, code: 400, error: 'invalid method' }, id);
+          const stack = parseStackArgs(params.stack);
+          if (!stack.ok) return sendToncenterCompat(reply, { ok: false, code: 400, error: stack.error ?? 'invalid stack' }, id);
+          read = (at, signal) => service.runGetMethod(address, getter, stack.args ?? [], { at, signal });
+        } else {
+          read = async (at, signal) => {
+            const { state, anchor } = await service.getAccountAnchor(address, { at, signal });
+            if (method === 'getAddressBalance') return { balance: state.balance };
+            return { state: state.accountState, balance: state.balance, code: state.codeBoc ?? '', data: state.dataBoc ?? '', extra_currencies: [],
+              last_transaction_id: { '@type': 'internal.transactionId', lt: state.lastTxLt ?? '0',
+                hash: state.lastTxHash && /^[a-f0-9]{64}$/i.test(state.lastTxHash) ? Buffer.from(state.lastTxHash, 'hex').toString('base64') : state.lastTxHash ?? Buffer.alloc(32).toString('base64') },
+              shard_utime: anchor.genUtime };
+          };
+        }
+        const { head, result } = await service.withRpcBlock(seqno, { signal }, read);
+        return sendToncenterCompat(reply, { ok: true, result: { ...result, block_id: blockId(head), sync_utime: head.utime } }, id);
       }
 
+      if (params.seqno !== undefined) {
+        return sendToncenterCompat(reply, { ok: false, code: 400, error: 'seqno is unsupported for this method' }, id);
+      }
       if (method === 'getTransactions') {
         const address = readString(params.address);
         if (!address || !isValidAddress(address)) {

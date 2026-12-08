@@ -361,6 +361,18 @@ REST request errors use the flat body: `{ "error": "safe explanation", "code": "
 
 `/jsonRPC` and `/api/v2/jsonRPC` use the same configured chain source. Masterchain responses use real head hashes; account responses use the actual shard anchor and chain creation time. Missing anchors never become wall-clock timestamps or fabricated blocks. Only explicit unused accounts receive a zero transaction cursor. `sendBoc` and `sendBocReturnHash` send one validated BOC through that source when `INDEXER_ENABLE_WRITE_RPC=true`; other writes and external JSON-RPC forwarding are unavailable.
 
+On both RPC mounts, `runGetMethod`, `getAddressInformation` and `getAddressBalance`
+accept an optional JSON integer `params.seqno` from 1 through 4294967295. Every
+success returns `result.block_id` with the complete masterchain ID and
+`result.sync_utime` with its block time. Account information also returns
+`shard_utime` for the account's authenticated shard block. The balance result
+contains `balance` as an atomic string alongside the block ID and time.
+Omit the selector to start a current observation, then send the first result's
+seqno on every subsequent call and compare the complete IDs. A malformed selector
+or a selector on another RPC method returns 400. An unavailable block returns
+503 and a deadline returns 504. Run
+`npx tsx src/scripts/jsonrpc-block-observation-test.ts` for these cases.
+
 Wallet receipt readers use `GET /api/indexer/v1/accounts/{addr}/original-transactions?limit=32` under the manifest's indexer mount. The read accepts 1–50 original transactions and an optional inclusive `lt` and base64 `hash` pair. Without a cursor it reads the account's chain head. Each row contains the original transaction BOC in `data`, checked against the account and predecessor chain. Responses are release-bound and uncached.
 
 When a peer reports that it cannot serve an archive read, later historical reads prefer other ready peers for one minute. Current reads retain their usual peer order. Every request still uses its configured attempt limit and deadline.
