@@ -10,6 +10,7 @@ import type { LedgerSqlPool } from '../ledger/store';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 import { releasePoolConfig } from '../ledger/releasePool';
 import { droppingPool } from './support/droppedConnection';
+import { replayPoolCapacity } from './account-replay-pool-test';
 
 // These are synthetic persistence records only. Native transaction decoding is
 // independently checked by current-order-discovery-test against retained BOCs.
@@ -31,6 +32,7 @@ const snapshot = (seqno: number, complete = false, blockRootHash = seqno.toStrin
   return { ...content, snapshotId: orderHash(content) };
 };
 async function main() {
+  await replayPoolCapacity();
   const bounded = releasePoolConfig('postgres://localhost/orders?statement_timeout=0&options=-c%20search_path=public', release.manifestHash,
     { size: 3, statementTimeoutMs: 5_000 });
   assert.equal(bounded.max, 3);

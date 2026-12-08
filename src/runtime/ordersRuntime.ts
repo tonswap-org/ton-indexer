@@ -110,7 +110,9 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
         const catalog = options.catalog ?? runningLedgerBuild?.catalog;
         if (!catalog) throw Error('Canonical compiled order catalog is unavailable');
         runningLedgerBuild?.assertCurrent();
-        pool = await (options.poolFactory ?? createReleaseLedgerPool)(config.databaseUrl!, native.manifestHash, { size: 3, statementTimeoutMs: 5_000, metrics: deps.metrics, role: 'worker' });
+        // The factory cycle and both admitted evidence requests can each hold a replay
+        // transaction through decode. Leave capacity for a snapshot read during that work.
+        pool = await (options.poolFactory ?? createReleaseLedgerPool)(config.databaseUrl!, native.manifestHash, { size: 4, statementTimeoutMs: 5_000, metrics: deps.metrics, role: 'worker' });
         await new PostgresLedgerStore(pool).initialize();
         await assertLedgerDatabaseReady(pool, native.manifestHash, catalog);
         store = new PostgresOrderStore(pool, release);
