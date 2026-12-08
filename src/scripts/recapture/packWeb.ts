@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { Cell, loadTransaction } from '@ton/core';
@@ -235,10 +235,19 @@ export function packWebLaunchpadCaptures(o: WebPack) {
   }
   out.archive = { captures: captures.length, sha256: write(w('archive-native.json.gz'), { schema: 'tonswap-launchpad-native-archive-parser-v1',
     qualification: 'Native original transaction and account cells. Synthetic sandbox release/head only; no deployment or consensus authority.', captures }) };
-  const retry = w('create-retry-native.json.gz');
-  rmSync(retry, { force: true });
-  execFileSync('node', [join(o.web, 'tests/helpers/extractLaunchpadCreationNativeFixture.mjs'), join(o.runs('create-recovery'), 'captures'), retry], { cwd: o.web, stdio: 'inherit' });
-  out.createRetry = sha256(readFileSync(retry));
+  const retry = w('create-retry-native.json.gz'), temp = mkdtempSync(w('.create-retry-'));
+  try {
+    // The extractor validates all six original anchors and final account reads
+    // before writing a new file. Publish that exact file only on successful exit.
+    const candidate = join(temp, 'create-retry-native.json.gz');
+    execFileSync('node', [join(o.web, 'tests/helpers/extractLaunchpadCreationNativeFixture.mjs'), join(o.runs('create-recovery'), 'captures'), candidate], { cwd: o.web, stdio: 'inherit' });
+    const stat = lstatSync(candidate);
+    assert(stat.isFile() && stat.size > 0, 'Expected a completed creation retry fixture');
+    out.createRetry = sha256(readFileSync(candidate));
+    renameSync(candidate, retry);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
   return out;
 }
 
