@@ -437,7 +437,8 @@ const WEB = ['currentOrderExpiredRecovery', 'currentOrderHistory', 'currentT3Bas
   'currentT3CaptureAuthorization', 'freshT3Contracts', 'jettonWalletState', 'launchpadWalletClaims', 'launchpadWalletRecoveryPlan', 'nativeTwapCollector',
   'owedClaimsNative', 'owedWalletRecoveryNative', 'evidenceReview2.clock', 'nativeTwapPhysicalEvidence', 'nativeTwapPhysicalReads', 'nativeTwapRecoveryClaimReads', 'nativeTwapRecoveryClaims', 'poolWalletClaims',
   'poolWalletRecoveryActions', 'poolWalletRecoveryPlan', 'releaseT3RedemptionAuthorization', 't3Redemption', 't3RedemptionSettlement', 't3RedemptionStore',
-  'uiT3RedemptionOutcome'].map(name => `tests/${name}.test.ts`);
+  'uiT3RedemptionOutcome', 'launchpadArchiveNativeEvidence', 'launchpadCreationState', 'launchpadContractLayouts', 'launchpadHolderRecovery',
+  'launchpadHolderProofSession', 'launchpadHolderProofStore'].map(name => `tests/${name}.test.ts`);
 
 async function consumers() {
   const lines: string[] = [];
