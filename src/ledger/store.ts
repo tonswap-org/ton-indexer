@@ -49,11 +49,42 @@ export function isLedgerStorageError(error: unknown): boolean {
   return !!error && typeof error === 'object' && 'code' in error && /^[0-9A-DF-Z][0-9A-Z]{4}$/.test(String(error.code));
 }
 
+/** Runs `work` on one pooled connection and always gives the connection back. `cleanup` runs after `work` (the
+ * ROLLBACK of a failed transaction, an advisory unlock). When it fails, the session's state is unknown (a transaction
+ * left open, a lock still held), so the connection is destroyed instead of reused. The first failure is the one
+ * thrown: a lost connection's failing cleanup never replaces the error that ended the work. */
+async function onLedgerConnection<T>(pool: LedgerSqlPool, work: (client: LedgerSqlClient) => Promise<T>,
+  cleanup: (client: LedgerSqlClient, failed: boolean) => Promise<void | 'discard'>): Promise<T> {
+  const client = await pool.connect();
+  let outcome: { failed: false; value: T } | { failed: true; error: unknown };
+  try { outcome = { failed: false, value: await work(client) }; }
+  catch (error) { outcome = { failed: true, error }; }
+  let destroy = false;
+  try { destroy = await cleanup(client, outcome.failed) === 'discard'; }
+  catch (error) { destroy = true; if (!outcome.failed) outcome = { failed: true, error }; }
+  finally { client.release?.(destroy); }
+  if (outcome.failed) throw outcome.error;
+  return outcome.value;
+}
+
+/** One transaction on its own connection: COMMIT after `work`, ROLLBACK after any failure (of BEGIN, `work` or
+ * COMMIT), with `onLedgerConnection`'s guarantees. Every transaction of the ledger, order and replay stores runs here. */
+export function ledgerTransaction<T>(pool: LedgerSqlPool, work: (client: LedgerSqlClient) => Promise<T>): Promise<T> {
+  return onLedgerConnection(pool, async client => {
+    await client.query('BEGIN');
+    const value = await work(client);
+    await client.query('COMMIT');
+    return value;
+  }, async (client, failed) => { if (failed) await client.query('ROLLBACK'); });
+}
+
+const unlock = (client: LedgerSqlClient, key: string) => client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [key]);
+
 /** A session-level lock can outlive failed work. Drop the connection if its unlock is unconfirmed. */
 export async function releaseLedgerLock(client: LedgerSqlClient, key?: string): Promise<void> {
   let destroy = false;
   try {
-    if (key !== undefined) await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [key]);
+    if (key !== undefined) await unlock(client, key);
   } catch (error) {
     destroy = true;
     throw error;
@@ -157,23 +188,20 @@ export class PostgresLedgerStore {
 
   /** Brief admission transaction: contention waits, capacity alone returns false. */
   async admitWatch(network: Network, account: string, maximum: number) {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
+    return ledgerTransaction(this.pool, async client => {
       const schema = (await client.query('SELECT current_schema() AS schema')).rows[0]?.schema;
       if (typeof schema !== 'string' || !schema) throw new Error('ledger_schema_unavailable');
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`ledger:${schema}:${network}:watch-admission`]);
       const existing = (await client.query('SELECT 1 FROM ledger_watch_accounts WHERE network=$1 AND account=$2', [network, account])).rows.length > 0;
       if (!existing) {
         const count = Number((await client.query('SELECT count(*)::text AS count FROM ledger_watch_accounts WHERE network=$1', [network])).rows[0].count);
-        if (count >= maximum) { await client.query('COMMIT'); return false; }
+        if (count >= maximum) return false;
         await client.query('INSERT INTO ledger_accounts(network,account) VALUES($1,$2) ON CONFLICT DO NOTHING', [network, account]);
       }
       await client.query(`INSERT INTO ledger_watch_accounts(network,account,requested_at) VALUES($1,$2,clock_timestamp())
         ON CONFLICT(network,account) DO UPDATE SET requested_at=EXCLUDED.requested_at`, [network, account]);
-      await client.query('COMMIT'); return true;
-    } catch (error) { await client.query('ROLLBACK'); throw error; }
-    finally { client.release?.(); }
+      return true;
+    });
   }
 
   async activeWatches(network: Network) {
@@ -191,8 +219,7 @@ export class PostgresLedgerStore {
   }
 
   async initialize() {
-    const client = await this.pool.connect();
-    try {
+    await onLedgerConnection(this.pool, async client => {
       await client.query(
         "SELECT pg_advisory_lock(hashtextextended('tonswap:ledger:schema',0))",
       );
@@ -206,9 +233,7 @@ export class PostgresLedgerStore {
       await client.query("SELECT network,wallet,owner,master,code_hash,verified_seqno FROM ledger_wallet_identities LIMIT 0");
       await client.query("SELECT discovery_revision FROM ledger_runs LIMIT 0");
       await client.query("SELECT generation_order,backoff_seconds,retry_after FROM ledger_perps_ranges LIMIT 0");
-    } finally {
-      await releaseLedgerLock(client, 'tonswap:ledger:schema');
-    }
+    }, async client => { await unlock(client, 'tonswap:ledger:schema'); });
   }
 
   async withAccountLock(
@@ -216,9 +241,9 @@ export class PostgresLedgerStore {
     account: string,
     work: () => Promise<void>,
   ): Promise<boolean> {
-    const client = await this.pool.connect();
+    // Unlocked after `work` whenever the lock may be held, including when taking it failed.
     let key: string | undefined;
-    try {
+    return onLedgerConnection(this.pool, async client => {
       // Resolve on the lock's own connection: search_path is session state.
       const schema = (await client.query("SELECT current_schema() AS schema")).rows[0]?.schema;
       if (typeof schema !== "string" || !schema) throw new Error("ledger_schema_unavailable");
@@ -233,9 +258,10 @@ export class PostgresLedgerStore {
       if (!locked) { key = undefined; return false; }
       await work();
       return true;
-    } finally {
-      await releaseLedgerLock(client, key);
-    }
+    }, async (client, failed) => {
+      if (key !== undefined) await unlock(client, key);
+      else if (failed) return 'discard';
+    });
   }
 
   async account(network: Network, account: string) {
@@ -296,9 +322,7 @@ export class PostgresLedgerStore {
     head?: { lt: string; hash: string },
     observedAt = new Date().toISOString(),
   ) {
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
+    await ledgerTransaction(this.pool, async client => {
       await client.query(
         `INSERT INTO ledger_accounts(network, account, syncing,attempted_at) VALUES($1,$2,true,now())
         ON CONFLICT(network,account) DO UPDATE SET attempted_at=now(),syncing=true,error_code=NULL`,
@@ -319,13 +343,7 @@ export class PostgresLedgerStore {
         "UPDATE ledger_accounts SET latest_generation=$3 WHERE network=$1 AND account=$2",
         [network, account, generation],
       );
-      await client.query("COMMIT");
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release?.();
-    }
+    });
   }
 
   async append(
@@ -335,9 +353,7 @@ export class PostgresLedgerStore {
   ) {
     if (events.length !== raws.length)
       throw new Error("Ledger evidence count mismatch");
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
+    await ledgerTransaction(this.pool, async client => {
       const run = await this.assertWritable(client, generation);
       // A generation represents one physical account chain. Owner projections
       // may group related chains later; raw membership must never mix them.
@@ -389,13 +405,7 @@ export class PostgresLedgerStore {
           [generation, e.network, e.account, e.lt, e.hash],
         );
       }
-      await client.query("COMMIT");
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release?.();
-    }
+    });
   }
 
   async copyKnownTail(
@@ -462,9 +472,7 @@ export class PostgresLedgerStore {
     issues: string[],
     boundary?: { seqno: number; utime: number },
   ) {
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
+    await ledgerTransaction(this.pool, async client => {
       const run = await this.assertWritable(client, generation);
       assertProjection(projection, run.network, run.account);
       await client.query(
@@ -500,13 +508,7 @@ export class PostgresLedgerStore {
           boundary?.seqno ?? null, boundary?.utime ?? null,
         ],
       );
-      await client.query("COMMIT");
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release?.();
-    }
+    });
   }
 
   private async assertWritable(client: LedgerSqlClient, generation: string) {
@@ -528,9 +530,7 @@ export class PostgresLedgerStore {
     checkedAt: string | null = null,
     ownerCheck?: OwnerCheckRecord,
   ) {
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
+    await ledgerTransaction(this.pool, async client => {
       const run = await this.assertWritable(client, generation);
       if (run.network !== network || run.account !== account)
         throw new Error("Ledger publication owner or network mismatch");
@@ -557,13 +557,7 @@ export class PostgresLedgerStore {
           throw new Error('Ledger publication checkpoint generation mismatch');
         await this.saveOwnerCheck(network, account, ownerCheck, client);
       }
-      await client.query("COMMIT");
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release?.();
-    }
+    });
   }
 
   async failed(network: Network, account: string, code: string) {

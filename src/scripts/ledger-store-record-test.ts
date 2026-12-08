@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
-import { PostgresLedgerStore, type LedgerSqlPool, type OwnerCheckRecord } from '../ledger/store';
+import { isLedgerStorageError, PostgresLedgerStore, type LedgerSqlPool, type OwnerCheckRecord } from '../ledger/store';
+import { droppingPool } from './support/droppedConnection';
 import { PostgresMarketStore } from '../ledger/marketStore';
 import type { CurrentDlmmMarketProjection } from '../ledger/currentDlmmMarketTypes';
 
@@ -36,6 +37,40 @@ async function interruptedUnlocks() {
   }
 }
 
+/** A connection lost inside a ledger transaction or under an account lock (support/droppedConnection): the caller
+ * sees the failure that ended the work, never the lost connection's failing ROLLBACK or unlock, the connection is
+ * destroyed, and nothing of the transaction is committed. */
+async function droppedConnections(base: LedgerSqlPool) {
+  const { pool, control } = droppingPool(base), store = new PostgresLedgerStore(pool), account = `0:${'5'.repeat(64)}`;
+  for (const at of [/^BEGIN$/, /INSERT INTO ledger_runs/, /^COMMIT$/]) {
+    control.at = at;
+    const failure = await store.begin('testnet', account, randomUUID()).then(() => undefined, (error: unknown) => error);
+    assert(control.thrown, 'the connection was dropped at ' + at);
+    assert.equal(failure, control.thrown, 'the error that ended the transaction reaches the caller (dropped at ' + at + ')');
+    assert.equal(control.released.at(-1), true, 'a connection whose ROLLBACK failed is destroyed (dropped at ' + at + ')');
+    assert(isLedgerStorageError(failure));
+    control.thrown = undefined;
+    assert.equal(await store.account('testnet', account), null, 'nothing of the dropped transaction is committed (dropped at ' + at + ')');
+  }
+  const generation = randomUUID();
+  await store.begin('testnet', account, generation);
+  control.at = /FROM ledger_runs WHERE generation/;
+  await assert.rejects(store.append(generation, [], []), error => error === control.thrown);
+  assert.equal(control.released.at(-1), true, 'append discards the failed connection');
+  control.at = /SELECT current_schema/;
+  await assert.rejects(store.withAccountLock('testnet', account, async () => assert.fail()), error => error === control.thrown);
+  assert.equal(control.released.at(-1), true, 'a connection lost before the lock key was resolved must be discarded');
+  // The work under an account lock fails (here a chain read) and the lock's connection is lost meanwhile: the work's
+  // own error is reported, not the unlock's, so the failure is not mislabelled as the database's.
+  const sourceFailure = new Error('chain source offline');
+  const failure = await store.withAccountLock('testnet', account, async () => { control.at = /pg_advisory_unlock/; throw sourceFailure; })
+    .then(() => undefined, (error: unknown) => error);
+  assert(control.thrown, 'the lock connection was dropped');
+  assert.equal(failure, sourceFailure, 'the work\'s error reaches the caller, not the failed unlock');
+  assert.equal(control.released.at(-1), true, 'a connection whose advisory unlock failed is destroyed');
+  assert.equal(isLedgerStorageError(failure), false);
+}
+
 async function main() {
   await interruptedUnlocks();
   const db = new PGlite();
@@ -46,6 +81,7 @@ async function main() {
   const store = new PostgresLedgerStore(pool), owner = `0:${'1'.repeat(64)}`;
   try {
     await store.initialize();
+    await droppedConnections(pool);
     assert.equal(await store.ownerCheck('testnet', owner), null);
     const generation = randomUUID();
     await store.begin('testnet', owner, generation);
@@ -64,7 +100,7 @@ async function main() {
     assert.equal(await store.ownerCheck('mainnet', owner), null);
     assert.deepEqual((await db.query('SELECT to_jsonb(a) AS account,to_jsonb(r) AS run,to_jsonb(c) AS coverage FROM ledger_accounts a JOIN ledger_runs r ON r.generation=a.current_generation JOIN ledger_projection_coverage c USING(generation)')).rows, before,
       'owner rechecks never alter immutable publication or coverage');
-    console.log('owner check insert/update round trip, network isolation and publication immutability passed');
+    console.log('owner check insert/update round trip, network isolation, publication immutability and dropped connections passed');
   } finally { await db.close(); }
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });

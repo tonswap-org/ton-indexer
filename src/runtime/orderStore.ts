@@ -1,4 +1,4 @@
-import type { LedgerSqlPool } from '../ledger/store';
+import { ledgerTransaction, type LedgerSqlPool } from '../ledger/store';
 import { orderHash, orderJson, type OrderRelease } from '../orders/discovery';
 import { verifiedOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { pageOpenOrders, type OpenOrderSnapshot } from '../orders/openOrders';
@@ -94,9 +94,7 @@ export class PostgresOrderStore implements OrderStore {
   }
   async publish(snapshot: OpenOrderSnapshot, now = Date.now()): Promise<boolean> {
     this.validate(snapshot); pageOpenOrders(snapshot, this.release, { now, limit: 100 });
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
+    return ledgerTransaction(this.pool, async client => {
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`tonswap:orders:${this.release.manifestHash}`]);
       const previous = await client.query('SELECT s.snapshot FROM current_order_publication p JOIN current_order_snapshots s ON s.manifest_hash=p.manifest_hash AND s.snapshot_id=p.snapshot_id WHERE p.manifest_hash=$1', [this.release.manifestHash]);
       const current = previous.rows.length ? this.validate(previous.rows[0].snapshot) : null;
@@ -121,8 +119,7 @@ export class PostgresOrderStore implements OrderStore {
       await client.query(`DELETE FROM current_order_snapshots s WHERE s.manifest_hash=$1 AND s.unix_time<$2 AND NOT EXISTS
         (SELECT 1 FROM current_order_publication p WHERE p.manifest_hash=s.manifest_hash AND p.snapshot_id=s.snapshot_id)`,
         [this.release.manifestHash, Math.floor(now / 1000) - ORDER_SNAPSHOT_RETENTION_SECONDS]);
-      await client.query('COMMIT'); return advance;
-    } catch (error) { await client.query('ROLLBACK'); throw error; }
-    finally { client.release?.(); }
+      return advance;
+    });
   }
 }

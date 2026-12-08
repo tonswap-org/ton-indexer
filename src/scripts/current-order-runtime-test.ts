@@ -9,6 +9,7 @@ import { OrderPageError, readOrderPage } from '../runtime/ordersRuntime';
 import type { LedgerSqlPool } from '../ledger/store';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 import { releasePoolConfig } from '../ledger/releasePool';
+import { droppingPool } from './support/droppedConnection';
 
 // These are synthetic persistence records only. Native transaction decoding is
 // independently checked by current-order-discovery-test against retained BOCs.
@@ -89,7 +90,20 @@ async function main() {
     assert.equal((await store.current())!.snapshotId, latest.snapshotId);
     assert.equal(await store.publish(snapshot(111, true, undefined, later / 1000), later + 1000), true);
     assert.equal((await store.snapshot(latest.snapshotId))!.snapshotId, latest.snapshotId, 'a snapshot inside the cursor window is kept');
-    console.log('Durable order snapshots, restart persistence, stable bounded cursors, release isolation, monotonic publication and expiry passed.');
+    // A connection lost inside the publication transaction (support/droppedConnection): the caller sees the failure that
+    // ended it, not the failing ROLLBACK, the connection is destroyed and the publication is unchanged.
+    const dropping = droppingPool(pool), dropped = new PostgresOrderStore(dropping.pool, release), published = (await store.current())!.snapshotId;
+    for (const at of [/^BEGIN$/, /^INSERT INTO current_order_snapshots/, /^COMMIT$/]) {
+      dropping.control.at = at;
+      const failure = await dropped.publish(snapshot(120 + dropping.control.released.length, true, undefined, later / 1000), later + 1000)
+        .then(() => undefined, (error: unknown) => error);
+      assert(dropping.control.thrown, 'the connection was dropped at ' + at);
+      assert.equal(failure, dropping.control.thrown, 'the error that ended the publication reaches the caller (dropped at ' + at + ')');
+      assert.equal(dropping.control.released.at(-1), true, 'a connection whose ROLLBACK failed is destroyed (dropped at ' + at + ')');
+      dropping.control.thrown = undefined;
+      assert.equal((await store.current())!.snapshotId, published, 'the dropped publication changed nothing (dropped at ' + at + ')');
+    }
+    console.log('Durable order snapshots, restart persistence, stable bounded cursors, release isolation, monotonic publication, expiry and dropped connections passed.');
   } finally { await db.close(); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
