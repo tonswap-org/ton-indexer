@@ -317,19 +317,16 @@ export const classifyTransaction = (
     };
   } else if (kind === 'lp_deposit') {
     if (lpDepositViaTransfer.length > 0) {
-      const amountA = lpDepositViaTransfer[0].decoded.amount;
-      const amountB = lpDepositViaTransfer[1]?.decoded.amount;
-      const forward = decodeLiquidityAdd(lpDepositViaTransfer[0].decoded.forwardPayload);
-      actions.push({
-        kind: 'lp_deposit',
-        pool: lpDepositViaTransfer[0].decoded.destination,
-        amountA,
-        amountB,
-        binId: forward?.binId,
-        minLpOut: forward?.minLpOut,
-        owner: forward?.owner,
-      });
-      detail = { kind: 'lp', amountA, amountB };
+      // Each TEP-74 request names one destination and one contribution. Its
+      // position in the wallet batch establishes neither a pair nor its other side.
+      for (const { decoded } of lpDepositViaTransfer) {
+        const terms = decodeLiquidityAdd(decoded.forwardPayload);
+        actions.push({ kind: 'lp_deposit', pool: decoded.destination, amountA: decoded.amount,
+          binId: terms?.binId, minLpOut: terms?.minLpOut, owner: terms?.owner });
+      }
+      detail = lpDepositViaTransfer.length === 1
+        ? { kind: 'lp', amountA: lpDepositViaTransfer[0].decoded.amount, amountB: undefined }
+        : { kind: 'lp' };
     } else {
       // A pool receives one notification per token; a two-sided deposit spans two transactions.
       const amountA = lpDepositViaNotify[0].decoded.amount;
@@ -429,7 +426,9 @@ export function refreshStoredTransfer(tx: IndexedTx, opcodes: OpcodeSets): void 
 
   const newlyRecognizedProduct = current.kind !== tx.kind &&
     (current.kind === 'swap' || current.kind === 'lp_deposit' || current.kind === 'lp_withdraw');
-  if (!newlyRecognizedProduct) {
+  const separateDeposits = current.kind === 'lp_deposit' && tx.kind === 'lp_deposit' &&
+    current.actions.filter(action => action.kind === 'lp_deposit').length > 1;
+  if (!newlyRecognizedProduct && !separateDeposits) {
     if (tx.kind === 'transfer') {
       if (tx.ui.detail.kind !== 'transfer' || tx.actions.some(action =>
         action.kind !== 'transfer' || (action.asset.kind === 'jetton' &&
