@@ -6,6 +6,9 @@ import { assertFreshHeadTime } from '../data/freshHead';
 import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { canonicalPhysicalMessage, createPhysicalEvidenceReader, PhysicalLookupGap, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
 import { EVIDENCE_ANSWER_BYTES, EVIDENCE_TOO_LARGE_MESSAGE, evidenceAnswerBytes, evidenceRowBytes } from './evidenceSize';
+import { t3Attempt, t3SameRequest, T3_WALLET_DELIVERY } from '../ledger/currentT3Wire';
+
+const T3_WALLET_RETRY = 0x54335759;
 
 /** A canonical wallet can be discovered before any transfer deploys it. Only a
  * proven empty account at the requested head may be omitted as an optional seed. */
@@ -95,6 +98,9 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
     /** Product accounts whose own chain is returned whole between a bounce this operation sent them and the
      * latest returned row of that account (the web requires that owed-liability interval to be gap-free). */
     continuity?: readonly string[];
+    /** The release's T3 wallet code hash. When set, a T3 wallet's retry of a delivery that a causal row sent is
+     * followed like the original delivery (the rule is at the walk below). */
+    t3WalletCodeHash?: string;
     /** Set when the rows are returned: collection stops with evidence_too_large as soon as the selected rows alone
      * exceed this many JSON bytes, since reading on cannot make the answer fit. */
     answerBytes?: number;
@@ -190,13 +196,14 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
   };
   const origin = await consumer(input.target, sent[0], dispatch, 'original_request_unobserved', 'ambiguous_original_request');
   if (!origin) return finish();
-  const queue = [origin], followed = new Set<string>();
-  while (queue.length) {
+  const queue = [origin], followed = new Set<string>(), causal: PhysicalBoundary[] = [];
+  let stopped = false;
+  const walk = async () => { while (queue.length && !stopped) {
     signal?.throwIfAborted(); const row = queue.shift()!, id = key(row); if (followed.has(id)) continue;
-    followed.add(id); if (!add(row)) break;
-    input.onCausal?.(row);
+    followed.add(id); if (!add(row)) { stopped = true; break; }
+    causal.push(row); input.onCausal?.(row);
     for (const raw of tx(row).outgoing.values()) {
-      if (++edges > limits.edges) { gaps.push({ code: 'message_edge_limit', account: row.evidence.account }); queue.length = 0; break; }
+      if (++edges > limits.edges) { gaps.push({ code: 'message_edge_limit', account: row.evidence.account }); queue.length = 0; stopped = true; break; }
       if (edges % 16 === 0) { await new Promise<void>(resolve => setImmediate(resolve)); signal?.throwIfAborted(); }
       const message = loadMessage(raw.beginParse()); if (message.info.type !== 'internal') continue;
       if (input.activity && isPlatformActivityNotice(input.activity.manifest, message, row.evidence.account, input.activity.sources)) continue;
@@ -205,7 +212,50 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
       const found = await consumer(account, raw, row, 'related_transaction_unobserved', 'ambiguous_related_transaction', message.info.createdLt.toString());
       if (found) queue.push(found);
     }
-  }
+  } };
+  await walk();
+  // A T3 wallet keeps a failed delivery as a record that a later T3_WALLET_RETRY re-sends; the retry's consumers (the
+  // destination wallet's credit, its transfer_notification to a product account, what that transaction sends) are
+  // this operation's, as for the original delivery. A retry is taken only from rows already returned (an owner or
+  // recipient wallet read back to the dispatch, or a product sender below), only in an account running the release's
+  // T3 wallet code (whose retry handler re-sends a failed record's own attempt), only for the record of a delivery
+  // that a causal row of that account sent as its original attempt, and only when it re-sends the same request to the
+  // same recipient and destination (a retry the owner redirected is a recovery, not this delivery). Its consumers are
+  // then found exactly like the original's (each at the block that holds the message, never a walk of a shared
+  // account), within the same transaction, edge and answer limits.
+  const deliveries = new Map<PhysicalBoundary, { attempt: ReturnType<typeof t3Attempt>; to: string } | null>();
+  const delivery = (row: PhysicalBoundary) => {
+    if (deliveries.has(row)) return deliveries.get(row)!;
+    const sent: ({ attempt: ReturnType<typeof t3Attempt>; to: string } | null)[] = [];
+    for (const raw of tx(row).outgoing.values()) {
+      const message = loadMessage(raw.beginParse()); if (message.info.type !== 'internal' || message.body.isExotic) continue;
+      const body = message.body.beginParse(); if (body.remainingBits < 32 || body.preloadUint(32) !== T3_WALLET_DELIVERY) continue;
+      try { body.skip(32); const attempt = t3Attempt(body.loadRef()); body.endParse(); sent.push({ attempt, to: message.info.dest.toRawString() }); }
+      catch { sent.push(null); }
+    }
+    const result = sent.length === 1 ? sent[0] : null; deliveries.set(row, result); return result;
+  };
+  const retryOfCausal = (row: PhysicalBoundary) => {
+    const incoming = tx(row).incoming, state = tx(row).before.account?.storage.state;
+    if (!tx(row).succeeded || followed.has(key(row)) || !incoming || state?.type !== 'active'
+      || state.state.code?.hash().toString('hex') !== input.t3WalletCodeHash) return false;
+    const message = loadMessage(incoming.beginParse());
+    if (message.info.type !== 'internal' || message.info.bounced || message.body.isExotic || message.body.bits.length < 32
+      || message.body.beginParse().preloadUint(32) !== T3_WALLET_RETRY) return false;
+    const resent = delivery(row); if (!resent || resent.attempt.attempt === 0n) return false;
+    return causal.some(original => {
+      const first = original.evidence.account === row.evidence.account && tx(original).tx.lt === resent.attempt.originLt
+        && tx(original).tx.lt < tx(row).tx.lt ? delivery(original) : null;
+      return !!first && first.attempt.attempt === 0n && first.attempt.originLt === tx(original).tx.lt && first.to === resent.to
+        && first.attempt.recipient === resent.attempt.recipient && t3SameRequest(first.attempt, resent.attempt);
+    });
+  };
+  const followRetries = async (rows: Iterable<PhysicalBoundary>) => {
+    if (!input.t3WalletCodeHash) return [];
+    for (const row of rows) if (retryOfCausal(row)) queue.push(row);
+    const before = causal.length; if (queue.length) await walk(); return causal.slice(before);
+  };
+  await followRetries([...selected.values()]);
   const products = new Set(input.products ?? []);
   // Senders in product accounts of every returned row: a retried delivery, a claim payout and its
   // product-side origin. Each lookup reads that account only around the block of the row it credits.
@@ -219,6 +269,8 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
       const found = pinned(await reader.sender(account, rows[index])); if (!add(found)) break;
       for (const cell of tx(found).outgoing.values()) emitted.add(messageHash(cell));
       rows.push(found);
+      // A retry sent from a product wallet (a payout re-sent to a product account) continues the operation too.
+      for (const walked of await followRetries([found])) for (const cell of tx(walked).outgoing.values()) emitted.add(messageHash(cell));
     }
     catch (error) {
       if (signal?.aborted || error instanceof ProductEvidenceError) throw error;

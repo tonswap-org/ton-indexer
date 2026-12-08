@@ -5,7 +5,7 @@ import type { ChainSource, RawTransaction, AccountStateResponse, TransactionCurs
 import { transactionPageIsLinkedInclusiveSegment, transactionPageReachesHistoryStart } from '../data/dataSource';
 import type { OpcodeSets } from '../utils/opcodes';
 import { canonicalLedgerHash, ledgerAccountHead } from './normalize';
-import { PostgresLedgerStore, LedgerCursorError, validProjectionScope } from './store';
+import { PostgresLedgerStore, LedgerCursorError, validProjectionScope, isLedgerStorageError } from './store';
 import type { LedgerEvent, LedgerPage, LedgerQuery, LedgerRangeCoverage } from './types';
 import { projectOwnerLedger, type LedgerChain } from './project';
 import { readLedgerTransactionState } from './archive';
@@ -31,8 +31,7 @@ function checkBudget(budget: RangeBudget) {
 }
 const RECOVERY_INTERVAL_MS = 5_000, ACTIVE_LIFETIME_SECONDS = 15 * 60;
 export function ledgerFailureCode(error: unknown): string {
-  if (error && typeof error === 'object' && 'code' in error && /^[0-9A-Z]{5}$/.test(String(error.code)))
-    return 'ledger_storage_unavailable';
+  if (isLedgerStorageError(error)) return 'ledger_storage_unavailable';
   const message = error instanceof Error ? error.message : '';
   return /^perps_range_[a-z_]+$/.test(message) ? message : 'history_source_unavailable';
 }

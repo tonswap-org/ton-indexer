@@ -8,8 +8,10 @@ import { Codecs, Functions } from 'ton-lite-client/dist/schema';
 import { TLReadBuffer, TLWriteBuffer, type TLFunction } from 'ton-tl';
 import { ChainReadError } from './dataSource';
 
+/** `peer` asks only that configured peer (an index into the pool), with no hedge and no other peer: it collects one
+ * peer's own answer. */
 export type LiteQueryOptions = { timeout?: number; awaitSeqno?: number; signal?: AbortSignal; archive?: boolean;
-  validate?: (value: unknown, peer: number) => void };
+  validate?: (value: unknown, peer: number) => void; peer?: number };
 const context = new AsyncLocalStorage<LiteQueryOptions>();
 const cancelled = () => new ChainReadError('upstream_timeout');
 const hedgeCancelled = new Error('Redundant liteserver hedge cancelled');
@@ -208,9 +210,9 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
     return this.peers.map((peer, index) => ({ index, ready: !this.closed && this.engines[index].isReady() && !this.engines[index].isClosed(),
       open: peer.until > performance.now() || peer.probing, failures: peer.failures, latencyMs: peer.latencyMs }));
   }
-  private candidates(used: Set<number>, archive: boolean): number[] {
+  private candidates(used: Set<number>, archive: boolean, only?: number): number[] {
     const now = performance.now();
-    return this.peers.map((_, index) => index).filter(index => !used.has(index) && !this.engines[index].isClosed()
+    return this.peers.map((_, index) => index).filter(index => (only === undefined || index === only) && !used.has(index) && !this.engines[index].isClosed()
       && this.engines[index].isReady() && this.peers[index].until <= now && !this.peers[index].probing)
       .sort((a, b) => Number(archive && this.peers[a].archiveMissUntil > now) - Number(archive && this.peers[b].archiveMissUntil > now)
         || this.peers[a].failures - this.peers[b].failures
@@ -302,15 +304,15 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
     };
     try {
       while (!signal.aborted && attempts < maxAttempts && Math.floor(deadline - performance.now()) >= 1) {
-        let available = this.candidates(used, archive);
+        let available = this.candidates(used, archive, args.peer);
         if (!available.length && used.size) {
           used.clear(); for (const index of answered) used.add(index);
-          available = this.candidates(used, archive);
+          available = this.candidates(used, archive, args.peer);
         }
         if (!available.length) {
           if (answered.size) break;
           if (!attempts && performance.now() - started >= 250) break;
-          if (attempts && this.health().every(peer => !peer.ready || peer.open)) break;
+          if (attempts && (args.peer !== undefined || this.health().every(peer => !peer.ready || peer.open))) break;
           await abortable(new Promise<void>(resolve => {
             const wait = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, Math.min(25, Math.max(1, Math.floor(deadline - performance.now()))));
             const abort = () => { clearTimeout(wait); resolve(); };
@@ -331,7 +333,7 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
           ]);
           if (initial.kind === 'value') return initial.value;
           if (initial.kind === 'error') continue;
-          const second = this.candidates(used, archive)[0];
+          const second = this.candidates(used, archive, args.peer)[0];
           if (signal.aborted || second === undefined || this.hedges >= 8) return await primary;
           hedged = true; this.hedges++;
           try { return await Promise.any([primary, attempt(second)]); }

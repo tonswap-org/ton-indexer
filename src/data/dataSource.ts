@@ -239,6 +239,12 @@ export class ChainReadError extends Error {
     this.name = 'ChainReadError';
   }
 }
+/** The chain does not hold this exact transaction id. Only `getTransactions` with `definiteAbsence` throws it, after
+ * enough lite servers each located the account's block at that logical time and found no transaction with that hash
+ * (the rule is at `LiteClientDataSource.transactionCensus`). Final for this id; every other failure stays a ChainReadError. */
+export class TransactionNotHeldError extends Error {
+  constructor(readonly cursor: TransactionCursor) { super('The chain does not hold this transaction.'); this.name = 'TransactionNotHeldError'; }
+}
 export interface ChainSource {
   readonly network: Network;
   head(options?: { signal?: AbortSignal; current?: boolean }): Promise<ChainHead>;
@@ -252,7 +258,8 @@ export interface ChainSource {
   /** Search hint only. Account membership and exact transaction cursors are verified separately. */
   getMasterchainSeqnoAtTime?(utime: number, options?: { signal?: AbortSignal }): Promise<number>;
   getAccountStateAtTransaction(address: string, cursor: TransactionCursor, containingSeqno: number, options?: { signal?: AbortSignal }): Promise<AccountStateResponse>;
-  getTransactions(address: string, limit: number, lt: string, hash: string, options?: { signal?: AbortSignal }): Promise<RawTransaction[]>;
+  /** `definiteAbsence`: where the source can tell, a cursor transaction the chain does not hold is a TransactionNotHeldError. */
+  getTransactions(address: string, limit: number, lt: string, hash: string, options?: { signal?: AbortSignal; definiteAbsence?: boolean }): Promise<RawTransaction[]>;
   sendMessage(boc: Buffer, options?: { signal?: AbortSignal }): Promise<void>;
   health(): { peersConfigured: number; peersReady: number; head: ChainHead | null;
     peers: Array<{ index: number; ready: boolean; open: boolean; failures: number; latencyMs: number | null }> };

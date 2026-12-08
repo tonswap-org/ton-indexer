@@ -243,6 +243,15 @@ async function main() {
     assert(retried.atBoundary && retried.complete);
     assert.equal(retried.generation, retryRun);
     assert.equal((await store.account('testnet', retryAccount)).current_generation, retryRun, 'retry publishes the same run');
+    // A socket error from the chain source carries an errno name, and EPIPE has the shape of a SQLSTATE: it is still the
+    // source's failure, not the ledger database's.
+    const socketAccount = '0:' + '15'.padStart(64, '0');
+    await seed(socketAccount, 1);
+    const brokenSocket = createRefreshDependency({ ...deps, source: fakeChainSource({
+      getAccountState: async () => { throw Object.assign(new Error('write EPIPE'), { code: 'EPIPE', errno: -32, syscall: 'write' }); },
+    }) });
+    assert.equal((await brokenSocket(socketAccount, cycle)).errorCode, 'source_unavailable');
+    assert.equal((await store.account('testnet', socketAccount)).error_code, 'source_unavailable');
     console.log('chain refresh: exact boundary, deferred old head, 25 independent allowances, source failure, shared flights, foreign locks, schema key, open owner and monotonic heads passed');
   } finally { await db.close(); }
   if (process.env.INDEXER_TEST_DATABASE_URL) await nativeLocks(process.env.INDEXER_TEST_DATABASE_URL);
