@@ -62,21 +62,19 @@ async function main() {
       const parsed = readSpotOperationRequest(request, manifest), result = await collectSpotOperationEvidence(manifest, a.source, a.store, parsed);
       const resultRows = spotEvidenceTransactions(result);
       assert.equal(result.coverage.complete, true, `${selected.file}: ${JSON.stringify(result.coverage)}`);
-      if (manifest.schema === 'tonswap-release-v2') {
-        const binding = currentDlmmFixtureBinding(c);
-        const decode = (rows: OrderTransactionEvidence[]) => decodeCurrentDlmmOrders(p.wallet, binding, rows)
-          .find(op => op.economics.order?.address === p.order)?.economics;
-        const e = decode(resultRows);
-        assert.equal(e?.outcome, 'refunded');
-        assert.equal(e.order?.fundedInRaw,c.expected.funded);
-        assert.equal(e.order?.refundedInRaw,c.expected.refunded);
-        assert.equal(e.order?.consumedInRaw,'0');
-        assert.equal(e.order?.closeReason, c.recovery.winner==='original-init-wins' ? 3 : 2);
-        assert.equal(c.actions.filter((a:any)=>a.kind==='cancel').length,c.recovery.winner==='original-init-wins' ? 0 : 1);
-        const paid = e.cash.find(leg => leg.direction === 'in'); assert(paid);
-        const incomplete=decode(resultRows.filter(row=>verifyOrderTransaction(row).hash!==paid.creditTransaction));
-        assert.equal(incomplete?.outcome,'unresolved','A closed order is insufficient without its physical owner credit');
-      }
+      const binding = currentDlmmFixtureBinding(c);
+      const decode = (rows: OrderTransactionEvidence[]) => decodeCurrentDlmmOrders(p.wallet, binding, rows)
+        .find(op => op.economics.order?.address === p.order)?.economics;
+      const e = decode(resultRows);
+      assert.equal(e?.outcome, 'refunded');
+      assert.equal(e.order?.fundedInRaw,c.expected.funded);
+      assert.equal(e.order?.refundedInRaw,c.expected.refunded);
+      assert.equal(e.order?.consumedInRaw,'0');
+      assert.equal(e.order?.closeReason, c.recovery.winner==='original-init-wins' ? 3 : 2);
+      assert.equal(c.actions.filter((a:any)=>a.kind==='cancel').length,c.recovery.winner==='original-init-wins' ? 0 : 1);
+      const paid = e.cash.find(leg => leg.direction === 'in'); assert(paid);
+      const incomplete=decode(resultRows.filter(row=>verifyOrderTransaction(row).hash!==paid.creditTransaction));
+      assert.equal(incomplete?.outcome,'unresolved','A closed order is insufficient without its physical owner credit');
       const returned = new Set(resultRows.map(key));
       for (const creation of creations) assert(returned.has(`${p.factory}:${creation.lt}:${creation.hash}`), 'Every retained creation, including rejection/duplicate, is original evidence');
       const originalChild = rows.filter(r => r.account === p.order);

@@ -89,7 +89,7 @@ export function orderSettlementSpotOperationRequestFixture(funded = true, revers
 
 function main() {
   {
-    const manifest = { ...runtimeManifestFixture(), schema: 'tonswap-release-v2' as const };
+    const manifest = runtimeManifestFixture();
     const pool = manifest.spotMarkets[0].pool, router = manifest.contracts.FeeRouter!.address;
     const refund = Address.parse(runtimeAddress(561));
     const body = beginCell().storeUint(0x47564143, 32).storeAddress(refund).endCell();
@@ -99,7 +99,6 @@ function main() {
     const eligible = (candidate: Message) => isPlatformActivityNotice(manifest, candidate, pool, [pool]);
     assert.equal(eligible(message), true);
     assert.equal(isPlatformActivityNotice(manifest, message, router, [pool]), false);
-    assert.equal(isPlatformActivityNotice({ ...manifest, schema: 'tonswap-release-v1' }, message, pool, [pool]), false);
     assert.equal(eligible({ ...message, body: beginCell().storeSlice(body.beginParse()).storeBit(true).endCell() }), false);
     assert.equal(eligible({ ...message, info: { ...raw.info, src: Address.parse(pool), dest: refund } }), false);
   }
@@ -240,15 +239,13 @@ function main() {
       bad({ ...f.request, creations: [{ ...f.request.creations[0], ...encoded(body) }] }, f.manifest);
     if (!f.request.funding) continue;
     const automated = orderTermsToCell({ ...f.terms, executor: Address.parse(f.request.factory) });
-    const v2 = { ...f.manifest, schema: 'tonswap-release-v2' as const };
     const paid = (forward: bigint) => ({ ...f.request, ...encodedTerms(automated), funding: {
       ...f.request.funding!, ...encoded(transferCell({ op: 0x0f8a7ea5, queryId: 43n, amount: f.terms.amountIn,
         destination: Address.parse(f.request.order), response: Address.parse(f.request.owner), custom: null, forward, payload: Cell.EMPTY })),
     } });
-    assert('fundingBody' in readSpotOperationRequest(paid(1000n), v2));
-    bad(paid(1001n), v2);
-    bad(paid(1000n), { ...f.manifest, schema: 'tonswap-release-v1' as const });
-    bad({ ...paid(1000n), ...encodedTerms(f.termsCell) }, v2);
+    assert('fundingBody' in readSpotOperationRequest(paid(1000n), f.manifest));
+    bad(paid(1001n), f.manifest);
+    bad({ ...paid(1000n), ...encodedTerms(f.termsCell) }, f.manifest);
     for (const changes of [{ sourceWallet: 'bad' }, { valueNano: '0' }, { lt: '0' }, { lt: '01' }, { lt: (1n << 64n).toString() },
       { hash: 'A'.repeat(64) }, { hash: 'a'.repeat(63) }, { bodyHash: '0'.repeat(64) }, { extra: 1 }])
       bad({ ...f.request, funding: { ...f.request.funding, ...changes } }, f.manifest);

@@ -40,7 +40,7 @@ export async function assertPoolIdentity(manifest: RuntimeReleaseManifest, sourc
 // The activity notice carries native gas only. Its separate release proof covers
 // the dispatch. Account trade evidence still follows every asset debit and credit.
 export function isPlatformActivityNotice(manifest: RuntimeReleaseManifest, message: Message, sender: string, sources: readonly string[]) {
-  if (manifest.schema !== 'tonswap-release-v2' || !sources.includes(sender) || message.info.type !== 'internal'
+  if (!sources.includes(sender) || message.info.type !== 'internal'
     || message.info.src.toRawString() !== sender || message.info.dest.toRawString() !== manifest.contracts.FeeRouter?.address
     || message.info.bounced || message.info.bounce || message.info.value.coins <= 0n || message.info.value.other?.size
     || message.init || message.body.isExotic || message.body.bits.length !== 299 || message.body.refs.length) return false;

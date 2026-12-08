@@ -22,12 +22,10 @@ export function readLaunchFactory(data:Cell,manifest:RuntimeReleaseManifest){
   const s=slice(data),governance=addr(s);s.loadBit();const p=slice(s.loadRef()),master=addr(p),fee=addr(p),dlmm=addr(p),profile=slice(p.loadRef());p.endParse();
   profile.loadUint(32);profile.loadCoins();profile.loadRef();profile.endParse();const feeBps=s.loadUint(16);
   const codes=s.loadDict(Dictionary.Keys.Uint(8),{serialize(){throw fail();},parse(q:Slice){const code=q.loadRef();q.loadUint(32);q.loadUint(16);q.endParse();return code;}});
-  if (manifest.schema === 'tonswap-release-v2') {
-    const registry = slice(s.loadRef()), count = registry.loadUint(16), sequence = registry.loadUint(32);
-    const due = registry.loadMaybeRef(), bySale = registry.loadMaybeRef();
-    registry.endParse();
-    launchCheck(count <= 4096 && count <= sequence && Boolean(count) === Boolean(due) && Boolean(count) === Boolean(bySale));
-  }
+  const registry = slice(s.loadRef()), count = registry.loadUint(16), sequence = registry.loadUint(32);
+  const due = registry.loadMaybeRef(), bySale = registry.loadMaybeRef();
+  registry.endParse();
+  launchCheck(count <= 4096 && count <= sequence && Boolean(count) === Boolean(due) && Boolean(count) === Boolean(bySale));
   s.endParse();
   const pins=[manifest.templates.SaleFixed,manifest.templates.SaleBonding,manifest.templates.SaleAuction,manifest.templates.LpVault,manifest.templates.VestingVault];
   launchCheck(governance===manifest.contracts.Governance?.address&&master===manifest.contracts.T3Hub?.address&&fee===manifest.contracts.FeeRouter?.address&&dlmm===manifest.contracts.DlmmPoolFactory?.address
