@@ -222,14 +222,13 @@ describe('current native ledger platform consumption', () => {
       expect(ledgerNotification(parsed.data!)?.title, `reason ${reason}`).toBe('Route stopped before the second pool: T3 returned');
     }
     for (const reason of [0, 2, 3, 7, 8, 10, 12]) expect(refunded(reason).success, `reason ${reason}`).toBe(false);
-    for (const change of [
-      (route: any) => { route.coordinatorRefusal.amountRaw = String(BigInt(route.coordinatorRefusal.amountRaw) + 1n); },
-      (route: any) => { delete route.coordinatorRefusal; },
-      (route: any) => { route.stage = 'second-refunded'; },
-    ]) {
-      const parsed = refunded(11, change);
-      expect(parsed.success).toBe(true); expect(ledgerNotification(parsed.data!)).toBeNull();
-    }
+    expect(refunded(11, route => { delete route.coordinatorRefusal; }).success).toBe(false);
+    expect(refunded(11, route => { route.stage = 'second-refunded'; }).success).toBe(false);
+    const wrongAmount = refunded(11, route => {
+      route.coordinatorRefusal.amountRaw = String(BigInt(route.coordinatorRefusal.amountRaw) + 1n);
+    });
+    expect(wrongAmount.success).toBe(true);
+    expect(ledgerNotification(wrongAmount.data!)).toBeNull();
   });
 
   it('does not call accounting allocations or owed recovery additional income', () => {
