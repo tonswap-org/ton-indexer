@@ -82,7 +82,7 @@ function cursorSnapshot(cursor: string): string {
 }
 /** A page never refreshes rows underneath a cursor. Immutable snapshots remain
  * durable; current publication moves forward only after fresh collection. */
-export async function readOrderPage(store: OrderStore, release: OrderRelease, options: { cursor?: string; limit?: number; owner?: string }, now = Date.now()) {
+export async function readOrderPage(store: Pick<OrderStore, 'current' | 'snapshot'>, release: OrderRelease, options: { cursor?: string; limit?: number; owner?: string }, now = Date.now()) {
   const limit = options.limit ?? 50;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new OrderPageError(400, 'invalid_cursor');
   const snapshot = options.cursor === undefined ? await store.current() : await store.snapshot(cursorSnapshot(options.cursor));
@@ -98,7 +98,14 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
   const native = currentNativeRuntime(config.network, manifest);
   if (!native) throw Error('Current orders require the validated current release');
   const release = bindOrderRelease(native);
-  let pool: LedgerSqlPool | undefined, store: PostgresOrderStore | undefined;
+  const pools: LedgerSqlPool[] = [];
+  let store: PostgresOrderStore | undefined, pageStore: Pick<OrderStore, 'current' | 'snapshot'> | undefined;
+  const closePools = async () => {
+    store = undefined; pageStore = undefined;
+    const closed = await Promise.allSettled(pools.splice(0).map(pool => pool.end()));
+    const failure = closed.find(result => result.status === 'rejected');
+    if (failure) throw failure.reason;
+  };
   let stopped = false, started = false, failures = 0;
   let timer: NodeJS.Timeout | undefined, work: Promise<void> | undefined, controller: AbortController | undefined;
   let state: ReturnType<CurrentOrdersRuntime['status']> = config.databaseUrl ? 'connecting' : 'disabled';
@@ -110,14 +117,25 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
         const catalog = options.catalog ?? runningLedgerBuild?.catalog;
         if (!catalog) throw Error('Canonical compiled order catalog is unavailable');
         runningLedgerBuild?.assertCurrent();
-        pool = await (options.poolFactory ?? createReleaseLedgerPool)(config.databaseUrl!, native.manifestHash, { size: 3, statementTimeoutMs: 5_000, metrics: deps.metrics, role: 'worker' });
-        await new PostgresLedgerStore(pool).initialize();
-        await assertLedgerDatabaseReady(pool, native.manifestHash, catalog);
-        store = new PostgresOrderStore(pool, release);
+        const open = options.poolFactory ?? createReleaseLedgerPool;
+        const settings = { statementTimeoutMs: 5_000, metrics: deps.metrics };
+        const workers = await open(config.databaseUrl!, native.manifestHash, { ...settings, size: 3, role: 'worker' });
+        pools.push(workers);
+        await new PostgresLedgerStore(workers).initialize();
+        await assertLedgerDatabaseReady(workers, native.manifestHash, catalog);
+        if (stopped) return;
+        // Child replay views can queue on the same row. Only snapshot pages may
+        // check out this release's fourth orders connection.
+        const pages = await open(config.databaseUrl!, native.manifestHash, { ...settings, size: 1, role: 'read' });
+        pools.push(pages);
+        if (stopped) return;
+        pageStore = new PostgresOrderStore(pages, release);
+        store = new PostgresOrderStore(workers, release);
       }
       // Every cycle, also one that later fails or times out (a long seeding),
       // removes a bounded batch of replay state no request can select again.
       await store.replays.collectGarbage(ACCOUNT_REPLAY_VERSION).catch(error => logger.warn('replay garbage collection failed', { error: errorDiagnostic(error) }));
+      if (stopped) return;
       controller = new AbortController();
       const timeout = setTimeout(() => controller?.abort(new DOMException('Order collection deadline', 'TimeoutError')), 20_000); timeout.unref();
       try {
@@ -130,12 +148,12 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
     } catch (error) {
       if (stopped) return;
       state = 'unavailable'; logger.warn('current order evidence unavailable', { error: errorDiagnostic(error) });
-      if (!store && pool) { await pool.end().catch(() => {}); pool = undefined; }
+      if (!store) await closePools().catch(() => {});
       schedule(Math.min(30_000, 2_000 * 2 ** Math.min(failures++, 4)));
     }
   };
   const run = () => { timer = undefined; if (!stopped && !work) work = cycle().finally(() => { work = undefined; }); };
-  // All operation collectors share the release pool and the same live-work cap.
+  // All operation collectors share the worker pool and the same live-work cap.
   // Completed results are never reused for a later current-chain request.
   const evidence = async <T>(collect: (store: PostgresOrderStore, signal: AbortSignal) => Promise<T>,
     unavailable: () => Error, signal?: AbortSignal): Promise<T> => {
@@ -152,12 +170,12 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
     async stop() {
       stopped = true; clearTimeout(timer); controller?.abort();
       await Promise.allSettled([work, evidenceRequests.stop()]);
-      await pool?.end(); pool = undefined; store = undefined; state = 'unavailable';
+      state = 'unavailable'; await closePools();
     },
     async page(query) {
-      if (!store || stopped) throw new OrderPageError(503, 'upstream_unavailable');
+      if (!pageStore || stopped) throw new OrderPageError(503, 'upstream_unavailable');
       runningLedgerBuild?.assertCurrent();
-      return readOrderPage(store, release, query);
+      return readOrderPage(pageStore, release, query);
     },
     operationEvidence(request, signal) {
       return evidence((store, active) => collectT3OperationEvidence(native, source, store, request, active),

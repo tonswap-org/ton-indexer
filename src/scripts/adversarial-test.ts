@@ -1210,9 +1210,12 @@ const testClassifierIgnoresMalformedBodies = () => {
     },
     loadOpcodes()
   );
-  assert.equal(indexed.kind, 'lp_withdraw');
-  assert.equal(indexed.ui.kind, 'lp_withdraw');
-  assert.deepEqual(indexed.actions, [{ kind: 'lp_withdraw', pool: validAddress, lpBurned: undefined, binId: undefined }]);
+  // A pool operation is named only when its body decodes as that operation's wire. An opcode in a provider's
+  // summary over a body that is not the operation is not a withdrawal without amounts: nothing names it.
+  assert.equal(indexed.actions.some(action => action.kind === 'lp_withdraw'), false);
+  assert.notEqual(indexed.kind, 'lp_withdraw');
+  assert.notEqual(indexed.ui.kind, 'lp_withdraw');
+  assert.equal(indexed.kind, indexed.ui.kind);
   assert.equal(indexed.ui.txId, '777:malformed-body');
 };
 

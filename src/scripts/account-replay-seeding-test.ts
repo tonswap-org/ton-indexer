@@ -7,58 +7,50 @@
  * - An order factory whose lifetime children were pruned by earlier
  *   collections answers its first collection after a restart complete, with
  *   no `order_account_limit` and no child read, instead of starting over.
- *
- * `--reference <dir>` runs the same checks on a 01e900b source tree, where a
- * restart is a new in-memory index; there they fail. */
+ */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import type { ChainHead, ChainSource } from '../data/dataSource';
 import { orderHash, type OrderRelease } from '../orders/discovery';
+import { CurrentT3ReceiptReplay } from '../ledger/currentT3Receipts';
+import { collectCurrentOrders, ORDER_COLLECTION_LIMITS } from '../runtime/orderChain';
 import { verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
-import { ACCOUNT_REPLAY_LIMITS } from '../runtime/accountReplayIndex';
-import type { PhysicalEvidenceStore } from '../runtime/physicalEvidence';
+import { ACCOUNT_REPLAY_LIMITS, createAccountReplayIndex } from '../runtime/accountReplayIndex';
+import { boundaryState, createPhysicalEvidenceReader, type PhysicalEvidenceStore } from '../runtime/physicalEvidence';
 import { PostgresReplayStore } from '../runtime/pgReplayStore';
 import { hubHistory, memoryStore } from './account-replay-scale-bench';
 import { embeddedReplayDatabase, nativeReplayDatabase, replayNamespace, retainedInPostgres, type ReplayDatabase } from './support/replayStoreBackends';
 import { syntheticBlockChain } from './support/syntheticBlockChain';
 
-const flag = process.argv.indexOf('--reference'), referenceDir = flag >= 0 ? resolve(process.argv[flag + 1], 'src') : undefined;
-const mod = (name: string) => require(join(referenceDir ?? resolve(__dirname, '..'), name));
-const index = mod('runtime/accountReplayIndex'), physical = mod('runtime/physicalEvidence'), orders = mod('runtime/orderChain');
-const receipts = mod('ledger/currentT3Receipts');
-
 /** A durable replay namespace, opened as a new process would open it. */
-function durable(database: ReplayDatabase | undefined) {
+function durable(database: ReplayDatabase) {
   const namespace = replayNamespace();
   return {
-    /** A fresh index: over the same stored namespace, or (reference) a new in-memory one. */
-    index: () => database ? index.createAccountReplayIndex(new PostgresReplayStore(database.pool, namespace)) : index.createAccountReplayIndex(),
+    /** Reopen the same stored namespace. */
+    index: () => createAccountReplayIndex(new PostgresReplayStore(database.pool, namespace)),
     /** Physical evidence as served, retained in the namespace's release table (the cursor needs it). */
-    physical: (store: PhysicalEvidenceStore) => database ? retainedInPostgres(store, database.pool, namespace) : store,
+    physical: (store: PhysicalEvidenceStore) => retainedInPostgres(store, database.pool, namespace),
     /** A physical store whose replays come from a fresh index (a restarted process). */
-    restarted: (store: PhysicalEvidenceStore) => {
-      if (database) return retainedInPostgres(store, database.pool, namespace, ACCOUNT_REPLAY_LIMITS) as PhysicalEvidenceStore;
-      return { ...store } as PhysicalEvidenceStore;
-    },
+    restarted: (store: PhysicalEvidenceStore) => retainedInPostgres(store, database.pool, namespace, ACCOUNT_REPLAY_LIMITS),
   };
 }
 
-async function deadlineCutSeeding(database: ReplayDatabase | undefined) {
+async function deadlineCutSeeding(database: ReplayDatabase) {
   const rowsPerRequest = 40, count = Number(process.env.SEEDING_ROWS ?? 320);
   const { f, rows, utime } = hubHistory(count), { store: memory, list } = memoryStore(rows), latest = list.length - 1;
   const source = new Proxy({}, { get: () => () => { throw Error('Unexpected chain access'); } }) as unknown as ChainSource;
   const head: ChainHead = { workchain: -1, seqno: list[latest].seqno, utime, shard: '-9223372036854775808', rootHashHex: '0'.repeat(64), fileHashHex: '1'.repeat(64) };
-  const current = physical.boundaryState(f.hub, list[latest].evidence.afterShardAccountBoc, list[latest].seqno);
-  const make = () => new receipts.CurrentT3ReceiptReplay(f.binding);
+  const current = boundaryState(f.hub, list[latest].evidence.afterShardAccountBoc, list[latest].seqno);
+  const make = () => new CurrentT3ReceiptReplay(f.binding);
   for (const workers of [1, 2]) {
     const space = durable(database), reads = new Map<string, number>();
     let indexes = Array.from({ length: workers }, () => space.index()), requests = 0, answered = false;
     while (!answered) {
       assert(++requests <= 400, 'seeding makes progress');
-      // A restart between every two requests (reference: the kept index survives, which only helps it).
-      if (database && requests % 2 === 0) indexes = indexes.map(() => space.index());
+      // A restart between every two requests.
+      if (requests % 2 === 0) indexes = indexes.map(() => space.index());
       const results = await Promise.all(indexes.map(async replays => {
         const controller = new AbortController();
         let served = 0;
@@ -73,9 +65,9 @@ async function deadlineCutSeeding(database: ReplayDatabase | undefined) {
           evidenceAfter: async (...args) => count(await memory.evidenceAfter!(...args)),
           retain: async () => {},
         };
-        const reader = physical.createPhysicalEvidenceReader(source, space.physical(counted), head, { newTransactions: 0, signal: controller.signal });
+        const reader = createPhysicalEvidenceReader(source, space.physical(counted), head, { newTransactions: 0, signal: controller.signal });
         try {
-          const result = await replays.at('seeding/' + f.hub, f.hub, make, reader, current, (replay: any) => { replay.settle(current); }, controller.signal);
+          const result = await replays.at('seeding/' + f.hub, f.hub, make, reader, current, replay => { replay.settle(current); }, controller.signal);
           if (result.replay) return true;
           assert.deepEqual(result.gaps.map((g: { code: string }) => g.code), ['replay_ahead_of_head'], 'only a racing worker can be ahead');
           return false;
@@ -94,7 +86,7 @@ async function deadlineCutSeeding(database: ReplayDatabase | undefined) {
   }
 }
 
-async function restartedFactory(database: ReplayDatabase | undefined) {
+async function restartedFactory(database: ReplayDatabase) {
   const pooled = JSON.parse(gunzipSync(readFileSync(join(__dirname, 'fixtures/current-order-expired-native/originals.json.gz'))).toString());
   const expand = (v: any): any => Array.isArray(v) ? v.map(expand) : !v || typeof v !== 'object' ? v
     : Object.keys(v).length === 1 && Number.isInteger(v.originalString) ? pooled.strings[v.originalString] : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, expand(x)]));
@@ -103,14 +95,16 @@ async function restartedFactory(database: ReplayDatabase | undefined) {
     factoryCodeHash: manifest.contracts.SpotOrderFactory.codeHash, orderCodeHash: manifest.templates.SpotOrder };
   const rows = (c.completeTransactions as OrderTransactionEvidence[]).slice().sort((a, b) => verifyOrderTransaction(a).tx.lt < verifyOrderTransaction(b).tx.lt ? -1 : 1);
   const chain = syntheticBlockChain({ rows, account: async () => null, getter: async () => { throw Error('no getter is read'); } });
-  const limits = { ...orders.ORDER_COLLECTION_LIMITS, orders: 1 }, space = durable(database);
+  // The collector types its options as the literal default object. Override its
+  // runtime order bound here to force a second page with this small capture.
+  const limits = Object.assign({}, ORDER_COLLECTION_LIMITS, { orders: 1 }), space = durable(database);
   const collect = async (store: PhysicalEvidenceStore) => {
     const children: string[] = [];
     const source: ChainSource = { ...chain.source, getAccountState: async (address, read) => {
       if (address !== release.factory) children.push(address);
       return chain.source.getAccountState(address, read);
     } };
-    const snapshot = await orders.collectCurrentOrders(source, release, store, { now: () => chain.head.utime * 1000, limits });
+    const snapshot = await collectCurrentOrders(source, release, store, { now: () => chain.head.utime * 1000, limits });
     return { snapshot, children };
   };
   let store = space.restarted(chain.store);
@@ -130,8 +124,8 @@ async function restartedFactory(database: ReplayDatabase | undefined) {
 }
 
 async function main() {
-  const database = referenceDir ? undefined : process.env.ACCOUNT_REPLAY_STORE === 'native' ? await nativeReplayDatabase() : await embeddedReplayDatabase();
-  try { await restartedFactory(database); await deadlineCutSeeding(database); } finally { await database?.close(); }
-  console.log(`Seeding and restarts passed on ${referenceDir ? 'reference ' + referenceDir : database!.kind + ' PostgreSQL'}.`);
+  const database = process.env.ACCOUNT_REPLAY_STORE === 'native' ? await nativeReplayDatabase() : await embeddedReplayDatabase();
+  try { await restartedFactory(database); await deadlineCutSeeding(database); } finally { await database.close(); }
+  console.log(`Seeding and restarts passed on ${database.kind} PostgreSQL.`);
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

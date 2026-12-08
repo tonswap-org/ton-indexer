@@ -1,4 +1,4 @@
-import type { LedgerSqlClient, LedgerSqlPool } from './store';
+import { ledgerTransaction, type LedgerSqlClient, type LedgerSqlPool } from './store';
 import { releaseDatabaseSchema } from '../releaseState';
 
 export const RELEASE_IDENTITY_DDL = 'CREATE TABLE IF NOT EXISTS release_identity (singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton), manifest_hash text NOT NULL)';
@@ -92,10 +92,7 @@ export function assertCanonicalLedgerCatalog(actual: LedgerCatalog, expected: Le
 /** Check the configured durable namespace without bootstrapping or repairing it. */
 export async function assertLedgerDatabaseReady(pool: LedgerSqlPool, manifestHash: string, expected: LedgerCatalog) {
   const schema = releaseDatabaseSchema(manifestHash);
-  const client = await pool.connect();
-  let transaction = false;
-  try {
-    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'); transaction = true;
+  return ledgerTransaction(pool, async client => {
     await client.query("SET LOCAL statement_timeout='3000ms'");
     const namespace = await client.query("SELECT current_schema() AS schema,current_setting('search_path') AS path");
     if (namespace.rows.length !== 1 || namespace.rows[0].schema !== schema || namespace.rows[0].path !== schema)
@@ -108,9 +105,6 @@ export async function assertLedgerDatabaseReady(pool: LedgerSqlPool, manifestHas
     const access = await client.query(`SELECT bool_and(has_table_privilege(current_user,c.oid,'SELECT')) AS readable
       FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=$1 AND c.relkind='r'`, [schema]);
     if (access.rows[0]?.readable !== true) throw Error('Durable ledger tables are not readable');
-    await client.query('COMMIT'); transaction = false;
     return { schema, manifestHash };
-  } finally {
-    try { if (transaction) await client.query('ROLLBACK'); } finally { client.release?.(); }
-  }
+  }, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
 }

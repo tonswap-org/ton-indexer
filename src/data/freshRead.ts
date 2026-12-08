@@ -89,9 +89,8 @@ export function assertFreshReadBatch(batch: FreshReadBatch, calls: FreshReadCall
   }
 }
 
-/** Calls of one batch in flight at once. Each account or getter is one lite query, so a batch takes
- * ceil(calls / this) round trips after its head: the 13-call DEX price batch took four at 4. Lite
- * peers multiplex queries on one connection; a route batch holds at most 32 calls. */
+/** Workers per current batch. Wire attempts also share each peer connection's
+ * capacity with other batches on the same lane. */
 export const FRESH_READ_CONCURRENCY = 16;
 
 export async function executeFreshCalls(calls: FreshReadCall[], read: (call: FreshReadCall, signal: AbortSignal) => Promise<FreshReadResult>, signal?: AbortSignal): Promise<FreshReadResult[]> {

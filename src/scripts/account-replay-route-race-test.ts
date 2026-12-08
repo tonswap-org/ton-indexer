@@ -3,7 +3,8 @@
  * The test fails if that request never reaches the gate, or if the process
  * would end with the race still pending (Node exits 0 on an unsettled await). */
 import assert from 'node:assert/strict';
-import { resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import { atReplayTime, realTimeReplayPool, withReplayClock } from './account-replay-clock';
 import type { ChainSource } from '../data/dataSource';
 import { verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { boundaryState, type PhysicalEvidenceStore } from '../runtime/physicalEvidence';
@@ -24,6 +25,7 @@ process.on('exit', () => {
 });
 async function main() {
   const backend = await replayBackendFromEnv();
+  if (backend) backend.database.pool = realTimeReplayPool(backend.database.pool);
   try { await races(backend); } finally { await backend?.close(); }
   console.log('replay store', backend?.mode ?? 'memory');
   finished = true;
@@ -49,8 +51,7 @@ async function races(backend: Awaited<ReturnType<typeof replayBackendFromEnv>>) 
       runGetMethod: (account, method, args, options) => f.source.runGetMethod(account, method, args, { ...options, at: f.head }) };
   };
   const srcWallet = request.request.kind !== 'redeem' && request.request.sourceWallet;
-  // The current collector looks up the exact source-wallet transaction the request
-  // names (evidenceBoundary); 01e900b walked the wallet's chain (evidenceChain).
+  // Pause the source-wallet lookup while another worker advances the shared replay.
   const storeFor = (gate?: () => Promise<void>): PhysicalEvidenceStore => ({
     evidenceBoundary: async (a, lt, hash) => {
       if (a === srcWallet && gate) await gate();
@@ -63,13 +64,14 @@ async function races(backend: Awaited<ReturnType<typeof replayBackendFromEnv>>) 
       return (buckets.get(a) ?? []).filter(r => BigInt(r.lt) <= BigInt(lt)).reverse().slice(0,n);
     },
   });
-  const root = resolve(process.argv[2] ?? '.local/replay/base');
-  const old = require(resolve(root,'src/runtime/t3OperationEvidence')).collectT3OperationEvidence;
-  const collect = async (fn: typeof current, size: number, store: PhysicalEvidenceStore) =>
-    JSON.stringify(await fn(f.manifest, source(size), store, request));
-  Date.now = () => (f.unixTime + 12) * 1000;
+  const early = 'f2f1d132fa41aae629ef893e37f84693959dcc18a0df8e9e094ae0ad3da9410f';
+  const last = '295811c7283c7835595e52199ad6fca20cd9289bb923c1a02088a122aafb1d1c';
+  const behind = 'bfe755465cb85cd4c111b4fafa26d502bf87ffd3113c6eb508f672fbf19b45dd';
+  const collect = async (size: number, store: PhysicalEvidenceStore) => {
+    const result = await atReplayTime(f.unixTime + 12, () => current(f.manifest, source(size), store, request));
+    return createHash('sha256').update(JSON.stringify(result)).digest('hex');
+  };
   publish(from);
-  const base = storeFor(), early = await collect(old, from, base); assert(JSON.parse(early).coverage.complete);
   const db = backend ? backend.store() : new MemoryReplayStore();
   // Each worker has its own index (its own process); they share only the store.
   const worker = (physical: PhysicalEvidenceStore) => {
@@ -77,18 +79,16 @@ async function races(backend: Awaited<ReturnType<typeof replayBackendFromEnv>>) 
     shareAccountReplays(store, createAccountReplayIndex(db)); return store;
   };
   const a = worker(storeFor()), b = worker(storeFor());
-  const races = await Promise.all([collect(current, from, a), collect(current, from, b)]);
+  const races = await Promise.all([collect(from, a), collect(from, b)]);
   assert(races.every(result => result === early));
   const reached = latch(), resume = latch(), slow = worker(storeFor(async () => { reached.release(); await resume.promise; }));
-  const inFlight = collect(current, from, slow);
+  const inFlight = collect(from, slow);
   const first = await Promise.race([reached.promise.then(() => 'gate'), inFlight.then(() => 'answered', () => 'failed')]);
   assert.equal(first, 'gate', 'the earlier request is held at its source-wallet lookup');
-  publish(latest); const last = await collect(old, latest, base); assert(JSON.parse(last).coverage.complete);
-  try { assert.equal(await collect(current, latest, b), last); } finally { resume.release(); }
+  publish(latest);
+  try { assert.equal(await collect(latest, b), last); } finally { resume.release(); }
   assert.equal(await inFlight, early);
-  const behind = await collect(old, from, base); assert(JSON.parse(behind).coverage.gaps.some((g: { code: string }) => g.code === 'replay_ahead_of_head'));
-  assert.equal(await collect(current, from, a), behind);
-  console.log('Full mint JSON matched 01e900b on both cold workers, at the earlier and later heads, after appending during the earlier request, and on an already superseded head.');
+  assert.equal(await collect(from, a), behind);
+  console.log('Full mint JSON matched the recorded answers on both cold workers, at the earlier and later heads, after appending during the earlier request, and on an already superseded head.');
 }
-const now = Date.now;
-main().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => { Date.now = now; });
+withReplayClock(main).catch(error => { console.error(error); process.exitCode = 1; });
