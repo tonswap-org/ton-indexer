@@ -3,19 +3,19 @@
   "producer": "remint",
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/wp5/run-1/contracts/remint",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/run-b1/contracts/remint",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "5c1e10cf9d0f5875dcc3a88d6896da472ab7486bc9b93c4d38c5b4624507c1ee",
+  "logSha256": "c568f09073048ddbd113bdebca8a7f8dd44bd92534c98a43b2cf0c508d98e1a6",
   "build": {
     "file": "build-binding.json",
-    "sha256": "82cf5655a8bc88b5b196ee96a9259b67f1589fe240ac4ec8edb0faf9361b800b",
-    "manifestSha256": "533799a0d5f09dfd757faabd056ad8ce044d5440cca0cbb8693acf5b7f794c0a",
-    "buildHash": "eb71c9039c3e84a90736de905b28a53e161e2491f9af89f09a2fb699f2bea4cd"
+    "sha256": "ae37297f0570550f79c433a1ee16e6e0415e680f1f2df586c5afef16363ec446",
+    "manifestSha256": "2f3c3e09e9c1bded955df276499e838f5f3eb67ff3bd3eb5e3f4f748b2a2ec03",
+    "buildHash": "a3b2523316a433382ba9752e8cca64537224ef5103fba7f0ebc2a87876339e24"
   },
   "compiled": {
     "JettonV21Minter": {
@@ -48,9 +48,9 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "82cf5655a8bc88b5b196ee96a9259b67f1589fe240ac4ec8edb0faf9361b800b",
-    "case-01.json": "e06bfd33ef6a82ca708e0e0ab299c80c4beaedb7275d05636fd18d3e2441a783",
-    "case-02.json": "49ea62dcca653d602ecd4282c3160d2f933a3564f1d3557fdbeff307267f9d76",
+    "build-binding.json": "ae37297f0570550f79c433a1ee16e6e0415e680f1f2df586c5afef16363ec446",
+    "case-01.json": "442c1420c44f1e1e7e9d38f21e9ba39dd4731c6fad6c638bda73bf97a7bff602",
+    "case-02.json": "3fd07706b671e9a60592f4d019a9240d790e648cbd39e517c44d84007d5decc4",
     "compiler/JettonV21Minter.boc": "e6e9ca2348b06b4414b966592fd895f4fcd7bbfc0ca3290bf9ad3c0722292234",
     "compiler/JettonV21Wallet.boc": "332b673ea75b5d30f7b467299ea8c6b8814dc6f439f573184843ee3ed640152c",
     "compiler/Remint.boc": "8c8ba22aa05e9bee36b7465c90aee24721fab48c8efbbfa46965079df6ef6d40",

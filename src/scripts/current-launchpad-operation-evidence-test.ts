@@ -27,23 +27,31 @@ export function launchpadRequestFixture(kind:CurrentLaunchpadEvidenceRequest['ki
     else body=beginCell().storeUint(0x434c4d41,32).storeUint(9,64).storeUint(0,8).storeUint(0,64).storeAddress(Address.parse(owner)).storeCoins(100).storeRef(proof).endCell();
   }else if(transfer){const payload=kind==='contribute'?beginCell().storeUint(0x53434f4e,32).storeCoins(2).endCell():Cell.EMPTY;
     body=beginCell().storeUint(0x0f8a7ea5,32).storeUint(9,64).storeCoins(100).storeAddress(Address.parse(target)).storeAddress(Address.parse(owner)).storeMaybeRef(null).storeCoins(1).storeBit(true).storeRef(payload).endCell();
-  }else{const op={create:0x53464e57,claim:0x53434c4d,finalize:0x5346494e,cancel:0x5343414e,discover:0x44534357,'lp-seed':0x4c565344,'lp-release':0x4c56524c,'vest-claim':0x5656434c,'vest-return':0x56565254,owed:0x434c4d4a}[kind as 'create'];
+  }else{const op={create:0x53464e57,claim:0x53434c4d,finalize:0x5346494e,cancel:0x5343414e,discover:0x44534357,'lp-seed':0x4c565344,'lp-release':0x4c56524c,'vest-claim':0x5656434c,'vest-return':0x56565254,'vest-sync':0x56565359,owed:0x434c4d4a}[kind as 'create'];
     const b=beginCell().storeUint(op,32).storeUint(9,64);
+    if(kind==='vest-sync')b.storeCoins(100);
     if(kind==='create')b.storeUint(1,64).storeUint(0,8).storeRef(terms);if(kind==='lp-seed'||kind==='lp-release'){b.storeCoins(10).storeCoins(20);if(kind==='lp-release')b.storeBit(true);}if(kind==='owed')b.storeUint(0,8).storeAddress(Address.parse(owner));body=b.endCell();
   }
   const request:CurrentLaunchpadEvidenceRequest={network:'testnet',releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,kind,owner,factory:manifest.contracts.SaleFactory!.address,sale,target,creator:owner,nonce:'1',model:0,queryId:'9',
-    tokenRoot:transfer?token.root:['wallet-mark','wallet-retry','holder-claim','archive-claim'].includes(kind)?t3.root:null,amountRaw:transfer||['wallet-mark','wallet-retry','holder-claim','archive-claim'].includes(kind)?'100':kind==='owed'?'1':'0',minTokensRaw:kind==='contribute'?'2':null,sourceWallet:transfer||kind==='wallet-mark'||kind==='wallet-retry'?sourceWallet:null,
+    tokenRoot:transfer?token.root:['wallet-mark','wallet-retry','holder-claim','archive-claim'].includes(kind)?t3.root:null,amountRaw:transfer||['wallet-mark','wallet-retry','holder-claim','archive-claim'].includes(kind)?'100':kind==='owed'?'1':kind==='vest-sync'?'100':'0',minTokensRaw:kind==='contribute'?'2':null,sourceWallet:transfer||kind==='wallet-mark'||kind==='wallet-retry'?sourceWallet:null,
     assets:transfer?[{root:token.root,masterCodeHash:token.masterCodeHash,walletCodeHash:token.walletCodeHash,amountRaw:'100',recipient:target}]:['wallet-mark','wallet-retry','holder-claim','archive-claim'].includes(kind)?[{root:t3.root,masterCodeHash:t3.masterCodeHash,walletCodeHash:t3.walletCodeHash,amountRaw:'100',recipient:owner}]:[],bodyBoc:body.toBoc().toString('base64'),bodyHash:body.hash().toString('hex'),valueNano:'1000000000',createdAt:1800000000000,dispatch:{lt:'1000000',hash:'1'.repeat(64),valueNano:'999000000'}};
   return{manifest,request,body};
 }
 async function main(){
-  for(const kind of ['create','contribute','supply','vest-supply','claim','finalize','cancel','discover','lp-seed','lp-release','vest-claim','vest-return','owed','wallet-mark','wallet-retry','holder-claim','archive-claim'] as const){
+  for(const kind of ['create','contribute','supply','vest-supply','claim','finalize','cancel','discover','lp-seed','lp-release','vest-claim','vest-return','vest-sync','owed','wallet-mark','wallet-retry','holder-claim','archive-claim'] as const){
     const {manifest,request}=launchpadRequestFixture(kind);assert.equal(readLaunchpadOperationRequest(request,manifest).request.kind,kind);
     assert.equal(readLaunchpadWalletClaimRequest,readLaunchpadOperationRequest);
     assert.deepEqual(readLaunchpadWalletClaimRequest(request,manifest).request,readLaunchpadOperationRequest(request,manifest).request);
     for(const change of [{extra:1},{model:3},{nonce:'01'},{bodyHash:'0'.repeat(64)},{dispatch:{...request.dispatch,valueNano:'1000000001'}},{assets:[{root:request.owner}]}])assert.throws(()=>readLaunchpadOperationRequest({...request,...change},manifest),ProductEvidenceError);
     assert.throws(()=>readLaunchpadOperationRequest({...request,manifestHash:'f'.repeat(64)},manifest),(e:any)=>e.code==='release_mismatch');
   }
+  // VVSY (K03): only the creator asks its vault to count tokens, for a positive amount equal to the body's, with no asset
+  // (the target's role, a vesting vault, is read from the chain with the evidence).
+  {const {manifest,request,body}=launchpadRequestFixture('vest-sync'),other=runtimeAddress(905);
+    const resigned=(b:Cell,change:object={})=>({...request,...change,bodyBoc:b.toBoc().toString('base64'),bodyHash:b.hash().toString('hex')});
+    const zero=beginCell().storeUint(0x56565359,32).storeUint(9,64).storeCoins(0).endCell();
+    for(const bad of [resigned(body,{creator:other}),resigned(body,{amountRaw:'101'}),resigned(zero,{amountRaw:'0'})])
+      assert.throws(()=>readLaunchpadOperationRequest(bad,manifest),ProductEvidenceError);}
   const {manifest,request}=launchpadRequestFixture(),bundle=buildRuntimeManifestBundle(manifest),app=Fastify();let reads=0,unavailable=false;
   const response=(parsed:ReturnType<typeof readLaunchpadOperationRequest>,signal:AbortSignal|undefined)=>{
     assert(signal);reads++;if(unavailable)throw new ProductEvidenceError(503,'upstream_unavailable');
@@ -60,6 +68,6 @@ async function main(){
     assert.equal((await app.inject({method:'POST',url:url+'?extra=1',payload:request})).statusCode,400);assert.equal((await app.inject({method:'POST',url,payload:{...request,extra:1}})).statusCode,400);
     assert.equal((await app.inject({method:'POST',url,headers:{'x-tonswap-release':'f'.repeat(64)},payload:request})).statusCode,409);assert.equal((await app.inject({method:'POST',url,payload:{...request,bodyBoc:'a'.repeat(192*1024)}})).statusCode,413);
     unavailable=true;assert.equal((await app.inject({method:'POST',url,payload:request})).statusCode,503);assert.equal(reads-start,3);assert.equal((await app.inject('/api/indexer/v1/service-info')).json().endpoints[service],url);assert((buildOpenApi({network:'testnet'} as any) as any).paths[url]);
-  }}finally{await app.close();}console.log('All17 native Launchpad request shapes and both operation/wallet-claim release/cache/body/asset/API bounds passed.');
+  }}finally{await app.close();}console.log('All18 native Launchpad request shapes and both operation/wallet-claim release/cache/body/asset/API bounds passed.');
 }
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1;});

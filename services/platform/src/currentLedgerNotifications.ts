@@ -187,6 +187,7 @@ export function currentLedgerNotification(event: LedgerEvent, common: Common): N
       l.kind === 'contribute' ? 'Launchpad contribution confirmed' : 'Launchpad operation confirmed';
     body = 'The sale accounting change was verified. Allocations and retired claims are not token delivery.';
     if (legs.some(c => c.direction === 'in')) body += ' The recorded token payout was credited to your wallet.';
+    if (positive(l.owedCreditedRaw)) body += ' A payout your wallet refused was credited to your owed balance at the sale; claim it there.';
   }
   const timed = stageTime(common, refs);
   return { ...timed, category: 'activity', title, body,

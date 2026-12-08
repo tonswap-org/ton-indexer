@@ -1,23 +1,23 @@
 
- RUN  v5.0.5 /Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/wp5/tonswap_web
+ RUN  v5.0.5 /Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web
 
- ✓ tests/wire/currentLaunchpad.test.ts (8 tests) 57305ms
+ ✓ tests/wire/currentLaunchpad.test.ts (8 tests) 119368ms
    ✓ current Launchpad native web requests (8)
-     ✓ quotes token supply at a later authenticated block and refuses changed funding or conflicting heads 4201ms
-     ✓ prepares discovery at a later authenticated head and refuses a fork or older head 2920ms
-     ✓ creates, arms, contributes and claims kind 0 with live funding (default) 9321ms
-     ✓ creates, arms, contributes and claims kind 0 with live funding (x6) 9087ms
-     ✓ creates, arms, contributes and claims kind 1 with live funding (default) 8670ms
-     ✓ creates, arms, contributes and claims kind 1 with live funding (x6) 7226ms
-     ✓ creates, arms, contributes and claims kind 2 with live funding (default) 7650ms
-     ✓ creates, arms, contributes and claims kind 2 with live funding (x6) 8226ms
- ✓ tests/wire/launchpadRecovery.wire.test.ts (2 tests) 15969ms
+     ✓ quotes token supply at a later authenticated block and refuses changed funding or conflicting heads 7885ms
+     ✓ prepares discovery at a later authenticated head and refuses a fork or older head 6244ms
+     ✓ creates, arms, contributes and claims kind 0 with live funding (default) 17478ms
+     ✓ creates, arms, contributes and claims kind 0 with live funding (x6) 17904ms
+     ✓ creates, arms, contributes and claims kind 1 with live funding (default) 18697ms
+     ✓ creates, arms, contributes and claims kind 1 with live funding (x6) 16313ms
+     ✓ creates, arms, contributes and claims kind 2 with live funding (default) 18153ms
+     ✓ creates, arms, contributes and claims kind 2 with live funding (x6) 16692ms
+ ✓ tests/wire/launchpadRecovery.wire.test.ts (2 tests) 35129ms
    ✓ Launchpad retained financial recovery (2)
-     ✓ failed sale refunds the exact contribution and returns vesting inventory (default) 8313ms
-     ✓ failed sale refunds the exact contribution and returns vesting inventory (x6) 7654ms
+     ✓ failed sale refunds the exact contribution and returns vesting inventory (default) 18022ms
+     ✓ failed sale refunds the exact contribution and returns vesting inventory (x6) 17106ms
 
  Test Files  2 passed (2)
       Tests  10 passed (10)
-   Start at  07:36:06
-   Duration  75.13s (tests 98%, transform 1%, import 1%)
+   Start at  20:47:01
+   Duration  157.56s (tests 98%, transform 1%)
 

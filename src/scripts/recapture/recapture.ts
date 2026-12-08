@@ -9,9 +9,9 @@
  *    different hash is a contract change nobody named).
  * 2. Producers: every web and contracts capture suite runs once against that build through producer-runner.py (or the
  *    contracts' own `npm run capture`, in two chains: the protocol producers and `orders`; governance, `hub`, `t3Recovery`,
- *    `t3SelfSend` and `routeRefund`), with the indexer collectors the holder, pool, Launchpad wallet-claim, TWAP, T3 wallet-claim,
- *    owed wallet-claim and spot corpora need in between; a suite that fails runs again from a clean directory.
- *    contract-layouts-native-test.ts --refresh rewrites the storage cells the contracts' own code writes. The contracts
+ *    `t3SelfSend` and `routeRefund`), with the indexer collectors the holder, pool, Launchpad wallet-claim, Launchpad archive, TWAP,
+ *    T3 wallet-claim, owed wallet-claim and spot corpora need in between; a suite that fails runs again from a clean directory.
+ *    contract-layouts-native-test.ts --refresh (after packing, step 4) rewrites the storage cells the contracts' own code writes. The contracts
  *    checkout must contain the `t3Recovery` producer (tests/system/T3RecoveryCapture.spec.ts), the `t3SelfSend`
  *    producer (tests/system/T3SelfSendCapture.spec.ts) and the `routeRefund` producer (tests/dex/RouteRefundCapture.spec.ts).
  * 3. Localnet manifest: the owed producer's in-process sandbox release (deployment-default/manifest.json) becomes
@@ -130,6 +130,7 @@ const SPECS: Record<string, Spec> = {
     env: { TONSWAP_LAUNCHPAD_CAPTURE_DIR: 'captures', TONSWAP_LAUNCHPAD_COMPLETE_DIR: 'complete', TONSWAP_LAUNCHPAD_RECOVERY_COMPLETE_DIR: 'refund' },
     lockSchema: 'launchpad-ledger-source-lock-v1', receiptSchema: 'launchpad-ledger-native-run-v1', log: 'producer.log' },
   'launchpad-archive': { tests: ['tests/wire/launchpadArchive.native.test.ts'], env: { TONSWAP_LAUNCHPAD_ARCHIVE_CAPTURE_DIR: 'captures' }, lockSchema: 'launchpad-ledger-source-lock-v1', receiptSchema: 'launchpad-ledger-native-run-v1', log: 'producer.log' },
+  'create-recovery': { tests: ['tests/wire/launchpadCreateRecovery.native.test.ts'], env: { TONSWAP_LAUNCHPAD_CREATE_RECOVERY_CAPTURE_DIR: 'captures' }, lockSchema: 'launchpad-ledger-source-lock-v1', receiptSchema: 'launchpad-ledger-native-run-v1', log: 'producer.log' },
   'launchpad-wallet': { tests: ['tests/wire/launchpadWalletRecovery.wire.test.ts'], env: { TONSWAP_LAUNCHPAD_WALLET_CAPTURE_DIR: 'captures' }, lockSchema: 'launchpad-ledger-source-lock-v1', receiptSchema: 'launchpad-ledger-native-run-v1', log: 'producer.log' },
   'holder-capture': { tests: ['tests/wire/launchpadHolderCapture.wire.test.ts'], env: { TONSWAP_LAUNCHPAD_HOLDER_CAPTURE_DIR: 'captures' }, lockSchema: 'launchpad-ledger-source-lock-v1', receiptSchema: 'launchpad-ledger-native-run-v1', log: 'producer.log' },
   'holder-proof': { tests: ['tests/wire/launchpadHolderProof.native.test.ts'], env: { TONSWAP_HOLDER_PROOF_OUTPUT: 'captures' },
@@ -436,7 +437,8 @@ const WEB = ['currentOrderExpiredRecovery', 'currentOrderHistory', 'currentT3Bas
   'currentT3CaptureAuthorization', 'freshT3Contracts', 'jettonWalletState', 'launchpadWalletClaims', 'launchpadWalletRecoveryPlan', 'nativeTwapCollector',
   'owedClaimsNative', 'owedWalletRecoveryNative', 'evidenceReview2.clock', 'nativeTwapPhysicalEvidence', 'nativeTwapPhysicalReads', 'nativeTwapRecoveryClaimReads', 'nativeTwapRecoveryClaims', 'poolWalletClaims',
   'poolWalletRecoveryActions', 'poolWalletRecoveryPlan', 'releaseT3RedemptionAuthorization', 't3Redemption', 't3RedemptionSettlement', 't3RedemptionStore',
-  'uiT3RedemptionOutcome'].map(name => `tests/${name}.test.ts`);
+  'uiT3RedemptionOutcome', 'launchpadArchiveNativeEvidence', 'launchpadCreationState', 'launchpadContractLayouts', 'launchpadHolderRecovery',
+  'launchpadHolderProofSession', 'launchpadHolderProofStore'].map(name => `tests/${name}.test.ts`);
 
 async function consumers() {
   const lines: string[] = [];
@@ -487,6 +489,15 @@ async function main() {
       'holder-collector': { after: ['localnet-manifest', 'holder-capture'], work: () => collector('holder recovery collector', join(root, 'collectors/holder-collector.json'),
         tsx('current-launchpad-holder-native-test.ts', join(runs('holder-capture'), 'captures'), join(root, 'collectors/holder-collector.json'))) },
       'holder-proof': { after: ['holder-collector'], work: () => producer('holder-proof') },
+      // The same holder collector over the Launchpad producer's finalized sales, where no holder is owed anything (the
+      // web's fresh-launchpad/holder-empty-collector), and the owed-archive collector over the archive producer's three
+      // stages per configuration (the web's fresh-launchpad/archive-native).
+      'holder-empty-collector': { after: ['localnet-manifest', 'launchpad'], work: () => collector('holder empty collector', join(root, 'collectors/holder-empty-collector.json'),
+        tsx('current-launchpad-holder-native-test.ts', join(runs('launchpad'), 'complete'), join(root, 'collectors/holder-empty-collector.json'), join(runs('launchpad'), 'captures'))) },
+      'launchpad-archive-collector': { after: ['localnet-manifest', 'launchpad-archive'], work: async () => {
+        for (const config of ['default', 'x6']) await collector(`launchpad archive collector ${config}`, join(root, `collectors/launchpad-archive-${config}.json`),
+          tsx('current-launchpad-owed-overflow-capture-test.ts', join(runs('launchpad-archive'), 'captures', config), join(root, `collectors/launchpad-archive-${config}.json`)));
+      } },
       // T3 wallet-claim evidence over the t3Recovery capture, complete and before the refused burn's mark and cancel (the
       // web's fresh-t3/captured-wallet-claim.json).
       't3-wallet-claims': { after: ['localnet-manifest', 'contracts-governance-t3'], work: async () => {
@@ -551,10 +562,12 @@ async function main() {
         await collector('spot collector', output, tsx('current-spot-operation-evidence-test.ts', physical, join(root, 'contracts', ORDERS), output));
       } },
       'chain-degraded-probe': { after: ['spot-collector', 'contracts-governance-t3'], work: chainDegradedProbe },
-      // Storage cells the contracts' own code writes (contract-layouts-native.json.gz), from the checkout the capture build just built.
-      'contract-layouts': { work: () => must('contract layouts', tsx('contract-layouts-native-test.ts', '--refresh'), INDEXER, join(root, 'logs', 'contract-layouts.log'), { TONSWAP_TOLK_DIR: contracts }) },
     });
     pack(manifestSha256, run.contracts, producerCommit);
+    // Storage cells the contracts' own code writes (contract-layouts-native.json.gz), from the checkout the capture build
+    // just built. After packing: its check also decodes the packed current-launchpad-lp-v2 states
+    // (support/currentReleaseLayoutCases.ts), which must be this run's when a contract layout changed.
+    await must('contract layouts', tsx('contract-layouts-native-test.ts', '--refresh'), INDEXER, join(root, 'logs', 'contract-layouts.log'), { TONSWAP_TOLK_DIR: contracts });
     // The classifier candidate's flows come from four corpora just packed (spot originals, pool operations, the default
     // wallet transfer, the T3 basket) and the contracts checkout's wallet code (classifier-test.ts --refresh).
     await must('classifier candidate', tsx('classifier-test.ts', '--refresh'), INDEXER, join(root, 'logs', 'classifier.log'), { TONSWAP_TOLK_DIR: contracts });

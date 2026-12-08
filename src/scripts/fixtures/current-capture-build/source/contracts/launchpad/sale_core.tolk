@@ -5,6 +5,7 @@ import "../t3/receipt_tree"
 import "../t3/recovery_types"
 import "@gen/op/t3"
 import "sale_config_codec"
+import "pricing"
 import "recovery"
 import "@stdlib/gas-payments"
 import "../shared/platform_activity"
@@ -25,13 +26,32 @@ fun sale_armed(cfg: SaleConfig,b: SaleBook,ledger: JettonLedger): bool {
     val n=cfg.terms.load().caps.load().saleSupply;
     return sale_ready(ledger)&&(b.ready&(cfg.peers.load().vestingVault==null?1:3))==(cfg.peers.load().vestingVault==null?1:3)&&b.inventory>=n+n/2;
 }
-fun sale_open(cfg: SaleConfig,b: SaleBook,ledger: JettonLedger): bool {
-    val t=cfg.terms.load();val c=t.caps.load();return b.phase==1&&sale_armed(cfg,b,ledger)&&blockchain.now()>=t.startTime&&blockchain.now()<t.endTime&&b.raised<c.hardCap&&b.sold<c.saleSupply;
+fun sale_full(kind: int,terms: SaleTerms,c: SaleCaps,raised: coins,sold: coins): bool {
+    if(sold>=c.saleSupply||raised>=c.hardCap){return true;}
+    val room=c.hardCap-raised;
+    if(kind==1){
+        val p=BondingPricing.fromCell(terms.pricing);
+        return sale_bond_cost(p,sold+1)-sale_bond_cost(p,sold)>room;
+    }
+    // At any affordable price, the highest remaining one gives the smallest whole-payment fill.
+    val limit=room*LAUNCHPAD_PRICE_SCALE;
+    var at=blockchain.now();
+    if(kind==2){
+        val p=AuctionPricing.fromCell(terms.pricing);
+        val ticks=mulDivCeil(max(p.startPrice-limit,0),1,p.tickSize);
+        at=min(terms.endTime-1,max(at,terms.startTime+ticks*p.decayInterval));
+    }
+    val price=sale_price(kind,terms,at);
+    // One raw payment buys too many tokens exactly when floor(scale/price) exceeds the supply left.
+    return price>limit||(c.saleSupply-sold+1)*price<=LAUNCHPAD_PRICE_SCALE;
+}
+fun sale_open(kind: int,cfg: SaleConfig,b: SaleBook,ledger: JettonLedger): bool {
+    val t=cfg.terms.load();return b.phase==1&&sale_armed(cfg,b,ledger)&&blockchain.now()>=t.startTime&&blockchain.now()<t.endTime&&!sale_full(kind,t,t.caps.load(),b.raised,b.sold);
 }
 fun sale_refund(): JettonRefund {return{forwardGram:0,payload:null,payloadBits:0,payloadCells:0,plain:true,keep:0,spent:0,bounceGas:SALE_BOUNCE_GAS,tailGas:SALE_REFUND_TAIL_GAS,owedCap:JETTON_OWED_CAP};}
 fun sale_min_forward(ledger: JettonLedger,slot: uint8): coins {
     if(slot==1){return calculateGasFee(BASECHAIN,SALE_CREDIT_GAS)+activity_pool_cost();}
-    return calculateGasFee(BASECHAIN,SALE_CREDIT_GAS+SALE_REFUND_TAIL_GAS)+SALE_ENTRY_DEPOSIT
+    return calculateGasFee(BASECHAIN,SALE_PURCHASE_GAS+SALE_REFUND_TAIL_GAS)+SALE_ENTRY_DEPOSIT
         +ledger.legValue(slot,0,0,0,SALE_BOUNCE_GAS)+calculateForwardFee(BASECHAIN,1000,2)+activity_pool_cost()+sale_schedule_value()+sale_queue_fee();
 }
 fun sale_min_value(st: ChildStorage,op: int): coins {
@@ -55,12 +75,22 @@ fun sale_pay(mutate st:ChildStorage,slot:uint8,q:uint64,amount:coins,to:address,
     if(amount==0){return;}val l=st.ledger();st.dispatch(slot,amount);val fwd:coins=notify?jetton_notify_value():0;
     l.sendTransfer(slot,{queryId:q,amount,destination:to,excessTo:payer,forwardGram:fwd,forwardPayload:null},sourceAllowance+l.legValue(slot,fwd,0,0,SALE_BOUNCE_GAS),17);
 }
+// Last action of a purchase: the rest of the payment, carrying the remaining attached value, or that value alone.
+@inline_ref
+fun sale_return_rest(l:JettonLedger,c:JettonCredit,rest:coins){
+    if(rest==0){launchpad_return(c.from);return;}
+    l.sendTransfer(c.slot,{queryId:c.queryId,amount:rest,destination:c.from,excessTo:c.from,forwardGram:0,forwardPayload:null},0,SEND_MODE_CARRY_ALL_BALANCE);
+}
 fun sale_children(cfg:SaleConfig,success:bool){val p=cfg.peers.load();
     createMessage({bounce:BounceMode.Only256BitsOfBody,dest:p.lpVault,value:launchpad_control_value(),body:LpResult{success}}).send(17);
     if(p.vestingVault!=null){createMessage({bounce:BounceMode.Only256BitsOfBody,dest:p.vestingVault!,value:launchpad_control_value(),body:VestResult{success}}).send(17);}
 }
 fun on_credit_sale(sender:address,value:coins,body:slice){
-    var st=ChildStorage.load();var l=st.ledger();val credit=l.onNotification(sender,body);
+    var st=ChildStorage.load();var l=st.ledger();var credit=l.onNotification(sender,body);
+    if(credit==null&&st.config!=null){var named=SaleBook.fromCell(st.book);
+        // The named project wallet binds through its own first notification; the ledger authenticates it.
+        if(named.nominee!=null){var bound=l;bound.commitTake({idx:1,wallet:named.nominee!});credit=bound.onNotification(sender,body);
+            if(credit!=null){l=bound;named.nominee=null;st.book=named.toCell();st.setLedger(l);}}}
     if(credit==null){assert(!st.protected(0)) throw ERR_JETTON_RECOVERY;return;}
     if(credit.claimReceipt){return;}assert(st.config!=null) throw ERR_JETTON_RECOVERY;
     val c=credit!;val cfg=SaleConfig.fromCell(st.config!);val terms=cfg.terms.load();var b=SaleBook.fromCell(st.book);var reason=0;
@@ -70,26 +100,30 @@ fun on_credit_sale(sender:address,value:coins,body:slice){
         if(!l.canPay(c.from)){assert(!st.protected(c.slot)) throw ERR_JETTON_RECOVERY;return;}
         var payload=c.payload;var minTokens:coins?=null;
         if(c.payloadOk&&payload.remainingBitsCount()>=32&&payload.loadUint(32)==OP_SALE_CONTRIBUTE){minTokens=payload.tryLoadCoins();if(!payload.isEmpty()){minTokens=null;}}
-        if(!sale_open(cfg,b,l)){reason=16;}
+        val kind=st.identity.load().kind;
+        if(!sale_open(kind,cfg,b,l)){reason=16;}
         else if(minTokens==null){reason=1;}
         else if(value<sale_min_forward(l,0)){reason=2;}
         else{
             val caps=terms.caps.load();val old=b.entries.get(c.from);var entry=old.isFound?old.loadValue():SaleEntry{paid:0,tokens:0};
-            if(entry.paid+c.amount<caps.minContribution||entry.paid+c.amount>caps.maxContribution||b.raised+c.amount>caps.hardCap){reason=17;}
+            // Only the cost of the tokens credited at the credit instant is booked; the rest of the payment goes back.
+            // A funded entry already met the first-tender minimum. Both upper bounds apply to booked cost.
+            val (tokens,exact,price)=sale_quote(kind,terms,b.sold,c.amount,blockchain.now());
+            if((!old.isFound&&c.amount<caps.minContribution)||entry.paid+exact>caps.maxContribution||b.raised+exact>caps.hardCap){reason=17;}
             else if(!old.isFound&&b.openEntries>=SALE_MAX_ENTRIES){reason=19;}
+            else if(tokens<max(minTokens!,1)||b.sold+tokens>caps.saleSupply){reason=18;}
             else{
-                val (tokens,exact,price)=sale_quote(st.identity.load().kind,terms,b.sold,c.amount,blockchain.now());
-                if(tokens<max(minTokens!,1)||b.sold+tokens>caps.saleSupply||(st.identity.load().kind==1&&b.sold+tokens==caps.saleSupply&&exact!=c.amount)){reason=18;}
-                else{
-                    entry.paid+=c.amount;entry.tokens+=tokens;b.entries.set(c.from,entry);b.raised+=c.amount;b.sold+=tokens;
-                    if(!old.isFound){b.openEntries+=1;}st.handled(c.slot,c.amount);st.book=b.toCell();st.save();
-                    sale_log(c.queryId,1,c.from,c.amount,tokens);
-                    reserveGramsOnBalance(max(contract.getOriginalBalance()-value,0)+(old.isFound?0:SALE_ENTRY_DEPOSIT),RESERVE_MODE_AT_MOST);
-                    if(b.raised==caps.hardCap||b.sold==caps.saleSupply){
-                        sale_signal(st.identity.load().factory,c.queryId,false,c.from);
-                    }
-                    pool_send_activity(cfg.peers.load().feeSink,c.from);launchpad_return(c.from);return;
+                val rest=c.amount-exact;
+                entry.paid+=exact;entry.tokens+=tokens;b.entries.set(c.from,entry);b.raised+=exact;b.sold+=tokens;
+                if(!old.isFound){b.openEntries+=1;}st.handled(c.slot,c.amount);if(rest>0){st.dispatch(c.slot,rest);}st.book=b.toCell();st.save();
+                sale_log(c.queryId,1,c.from,exact,tokens);
+                reserveGramsOnBalance(max(contract.getOriginalBalance()-value,0)+(old.isFound?0:SALE_ENTRY_DEPOSIT),RESERVE_MODE_AT_MOST);
+                if(sale_full(kind,terms,caps,b.raised,b.sold)){
+                    sale_signal(st.identity.load().factory,c.queryId,false,c.from);
                 }
+                pool_send_activity(cfg.peers.load().feeSink,c.from);
+                // The refund leg the purchase already funds carries the rest; a bounce makes it owed to the buyer.
+                sale_return_rest(l,c,rest);return;
             }
         }
     }
@@ -101,6 +135,8 @@ fun on_credit_sale(sender:address,value:coins,body:slice){
 fun on_take_sale(sender:address,body:slice){var st=ChildStorage.load();if(st.config==null){return;}var l=st.ledger();val t=l.checkTake(sender,body);if(t==null){return;}
     val id=st.identity.load();val p=SaleConfig.fromCell(st.config!).peers.load();
     if(t.wallet==id.factory||t.wallet==id.creator||t.wallet==p.feeSink||t.wallet==p.lpVault||(p.vestingVault!=null&&t.wallet==p.vestingVault!)){return;}
+    // A creator-chosen master can name any address. Binding it at once could make a buyer's T3 unpayable.
+    if(t.idx==1){var b=SaleBook.fromCell(st.book);b.nominee=t.wallet;st.book=b.toCell();st.save();return;}
     l.commitTake(t);st.setLedger(l);st.save();
 }
 fun onBouncedMessage(in:InMessageBounced){var st=ChildStorage.load();var l=st.ledger();val b=l.onBounce(in.senderAddress,in.bouncedBody);
@@ -173,16 +209,16 @@ fun onInternalMessage(in:InMessage){
             }else{createMessage({bounce:BounceMode.NoBounce,dest:id.factory,value:0,body:SaleSchedule{tick:q,closed:true,payer}}).send(128|2);}
             return;
         }
-        val terms=cfg.terms.load();val caps=terms.caps.load();
+        val terms=cfg.terms.load();
         val need=sale_min_value(st,OP_SALE_FINALIZE)-activity_pool_cost()-sale_schedule_value()-2*sale_queue_fee();
-        if((blockchain.now()<terms.endTime&&b.raised!=caps.hardCap&&b.sold!=caps.saleSupply)
+        if((blockchain.now()<terms.endTime&&!sale_full(id.kind,terms,terms.caps.load(),b.raised,b.sold))
             ||cfg.settlementReserve<need||contract.getOriginalBalance()-in.valueCoins<cfg.settlementReserve+b.openEntries*SALE_ENTRY_DEPOSIT){
             launchpad_reserve(in.valueCoins);launchpad_return(payer);return;
         }
     }else if(op==OP_SALE_CANCEL){q=SaleCancel.fromSlice(in.body).queryId;assert(in.senderAddress==id.creator&&b.phase==1&&b.raised==0&&(!sale_armed(cfg,b,l)||blockchain.now()<cfg.terms.load().startTime)) throw ERR_SALE;cancel=true;}
     else if(op==OP_SALE_FINALIZE){q=SaleFinalize.fromSlice(in.body).queryId;
         if(b.phase>=2){launchpad_reserve(in.valueCoins);sale_children(cfg,b.phase==2);launchpad_return(in.senderAddress);return;}
-        val t=cfg.terms.load();val c=t.caps.load();assert(b.phase==1&&(blockchain.now()>=t.endTime||b.raised==c.hardCap||b.sold==c.saleSupply)) throw ERR_SALE;
+        val t=cfg.terms.load();assert(b.phase==1&&(blockchain.now()>=t.endTime||sale_full(id.kind,t,t.caps.load(),b.raised,b.sold))) throw ERR_SALE;
     }else{throw ERR_SALE;}
     val success=!cancel&&b.sold>0&&b.raised>=cfg.terms.load().caps.load().softCap;
     val reserve=cfg.settlementReserve;cfg.settlementReserve=0;st.config=cfg.toCell();
@@ -210,7 +246,7 @@ fun onInternalMessage(in:InMessage){
     }else{sale_signal(id.factory,q,true,activity_refund(payer,id.creator));}
     launchpad_return(economicPayer);
 }
-get fun get_sale(): (cell,cell,bool,bool) {val st=ChildStorage.load();if(st.config==null){return(beginCell().endCell(),st.book,false,false);}val cfg=SaleConfig.fromCell(st.config!);val b=SaleBook.fromCell(st.book);return(st.config!,st.book,sale_armed(cfg,b,st.ledger()),sale_open(cfg,b,st.ledger()));}
+get fun get_sale(): (cell,cell,bool,bool) {val st=ChildStorage.load();if(st.config==null){return(beginCell().endCell(),st.book,false,false);}val cfg=SaleConfig.fromCell(st.config!);val b=SaleBook.fromCell(st.book);return(st.config!,st.book,sale_armed(cfg,b,st.ledger()),sale_open(st.identity.load().kind,cfg,b,st.ledger()));}
 get fun get_settlement_reserve():coins{
     val cfg=ChildStorage.load().config;return cfg==null?0:SaleConfig.fromCell(cfg!).settlementReserve;
 }

@@ -40,7 +40,11 @@ async function main(){
   // The Sale's archive replay is kept with the store across requests; until it reaches the current state a request
   // answers incomplete with the replay's gap, and the next one resumes it.
   for(let attempt=0;attempt<200&&!response;attempt++){
-    const started=performance.now(),result=await gate.run(active=>collectLaunchpadOwedArchiveEvidence(manifest,a.source,a.store,request,active),()=>Error('Shared evidence gate unavailable'));
+    // A request past the shared deadline is refused (the client sees it unavailable) and the client asks again: the
+    // replay's committed steps stay with the store, so the next request resumes them. Recorded as a timed-out attempt.
+    const started=performance.now(),result=await gate.run(active=>collectLaunchpadOwedArchiveEvidence(manifest,a.source,a.store,request,active),()=>Error('Shared evidence gate unavailable'))
+      .catch(error=>{if(error instanceof DOMException&&error.name==='TimeoutError')return null;throw error;});
+    if(!result){attempts.push({attempt,elapsedMs:performance.now()-started,timedOut:true});console.log(stage,'request',JSON.stringify(attempts.at(-1)));continue;}
     const pending=result.coverage.gaps.filter(gap=>gap.code.startsWith('replay_'));
     attempts.push({attempt,elapsedMs:performance.now()-started,...pending.length?{gaps:pending.map(gap=>gap.code)}:{}});if(!pending.length)response=result;
     console.log(stage,'request',JSON.stringify(attempts.at(-1)));

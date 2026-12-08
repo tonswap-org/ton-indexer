@@ -47,7 +47,9 @@ export async function projectCurrentLaunchpad(input: ProjectionInput, nodes: Nod
       const node = byHash.get(direction === 'in' ? leg.creditTransaction : leg.debitTransaction);
       if (!node?.event) { cashProjected = false; continue; }
       const purpose: LedgerMovement['purpose'] = direction === 'out' && economics.kind === 'contribute' ? 'launchpad_participation'
-        : direction === 'in' && (economics.outcome === 'refunded' || economics.contributionRetiredRaw !== '0' && leg.root === binding.manifest.contracts.T3Hub!.address) ? 'launchpad_refund' : undefined;
+        // A contribution pays the owner back only T3 it did not book: a refused payment or the unused rest (K13).
+        : direction === 'in' && (economics.outcome === 'refunded' || economics.kind === 'contribute'
+          || economics.contributionRetiredRaw !== '0' && leg.root === binding.manifest.contracts.T3Hub!.address) ? 'launchpad_refund' : undefined;
       const ownerHash = direction === 'in' ? leg.creditTransaction : leg.debitTransaction;
       const hasHash = (m: LedgerMovement, hash: string) => m.evidence.transactions?.some(t => Buffer.from(canonicalLedgerHash(t.hash), 'base64').toString('hex') === hash) ?? false;
       const existing = node.event.movements.filter(m => m.asset.master === leg.root && m.direction === direction
