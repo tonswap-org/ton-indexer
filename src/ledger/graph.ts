@@ -43,37 +43,32 @@ const addr = (value?: string) => {
     return null;
   }
 };
-/** Positions 5 (`_registry`), 15 (`_optionCodeHashes`), 17 (`_launchpadCodeHashes`),
- * 18 (`_launchpadControllers`) and 19 (`_marketBindings`) are unused, always-empty
- * slots: the frozen src/scripts/support fixtures still call this constructor
- * positionally. Remove them once those fixtures are re-recorded. */
+export type LedgerGraphOptions = {
+  jettonRoots?: string[];
+  maxRelatedAccounts?: number;
+  optionFactory?: string;
+  optionVault?: string;
+  t3Hub?: string;
+  t3Root?: string;
+  perpsEngine?: string;
+  t3RedemptionBinding?: import('./bindings').LedgerT3RedemptionBinding;
+  currentOptionsBinding?: import('./currentOptionsProof').NativeOptionProofBinding;
+  currentPerpsBinding?: import('./currentPerpsProof').NativePerpsProofBinding;
+  currentDlmmBinding?: import('./currentDlmmPhysical').CurrentDlmmConfigBinding;
+  currentLaunchpadBinding?: import('./currentLaunchpadProof').CurrentLaunchpadBinding;
+};
+
 export class LedgerGraphBuilder {
   constructor(
     private network: Network,
     private source: ChainSource,
     private store: PostgresLedgerStore,
-    private roots: string[],
-    _registry: undefined,
     private identities: WalletIdentityStore,
     private refresh: RefreshDependency,
-    private maxAccounts = 256,
-    private optionFactory?: string,
-    private t3Hub?: string,
-    private t3Root?: string,
-    private perpsEngine?: string,
-    private perpsEngineCodeHash?: string,
-    private optionVault?: string,
-    _optionCodeHashes?: undefined,
-    private t3RedemptionBinding?: import("./bindings").LedgerT3RedemptionBinding,
-    _launchpadCodeHashes?: undefined,
-    _launchpadControllers: readonly never[] = [],
-    _marketBindings: readonly never[] = [],
-    private currentOptionsBinding?: import("./currentOptionsProof").NativeOptionProofBinding,
-    private currentPerpsBinding?: import("./currentPerpsProof").NativePerpsProofBinding,
-    private currentDlmmBinding?: import("./currentDlmmPhysical").CurrentDlmmConfigBinding,
-    private currentLaunchpadBinding?: import("./currentLaunchpadProof").CurrentLaunchpadBinding,
+    private options: LedgerGraphOptions = {},
   ) {}
   async build(owner: string, generation: string, cycle: OwnerCycle) {
+    const { jettonRoots = [], maxRelatedAccounts = 256 } = this.options;
     const chains = new Map<string, LedgerChain>(),
       wallets = new Map<string, LedgerAsset>(),
       t3Hubs = new Map<string, LedgerT3Hub>(),
@@ -100,7 +95,7 @@ export class LedgerGraphBuilder {
         if (role === "owned_jetton_wallet") chains.get(account)!.role = role;
         await loading.get(account); return;
       }
-      if (chains.size >= this.maxAccounts) { issues.add("related_account_limit_reached"); pendingAccounts.add(account); return; }
+      if (chains.size >= maxRelatedAccounts) { issues.add("related_account_limit_reached"); pendingAccounts.add(account); return; }
       const chain: LedgerChain = { account, generation: null, historyComplete: false, atBoundary: false, role, transactions: [] };
       chains.set(account, chain);
       const work = limited(async () => {
@@ -162,7 +157,7 @@ export class LedgerGraphBuilder {
     };
     const ownerWallet = (root: string) => discoverWallet(root, owner, 'owned_jetton_wallet', 'configured_wallet_discovery_unresolved');
     await load(owner, "owner", generation);
-    await Promise.all([...new Set([...this.roots, ...(this.t3Root ? [this.t3Root] : [])])].sort().map(ownerWallet));
+    await Promise.all([...new Set([...jettonRoots, ...(this.options.t3Root ? [this.options.t3Root] : [])])].sort().map(ownerWallet));
     for (const tx of chains.get(owner)!.transactions) {
       for (const msg of [tx.inMessage, ...tx.outMessages]) {
         if (!msg) continue;
@@ -189,7 +184,7 @@ export class LedgerGraphBuilder {
             for (const msg of [tx.inMessage, ...tx.outMessages]) {
               if (!msg) continue;
               const wire = tokenWire(msg), privateDelivery=t3Delivery(msg);
-              if ((!wire || wire.op !== INTERNAL) && !(privateDelivery&&this.t3RedemptionBinding&&wallets.get(chain.account)?.master===this.t3RedemptionBinding.hub))
+              if ((!wire || wire.op !== INTERNAL) && !(privateDelivery&&this.options.t3RedemptionBinding&&wallets.get(chain.account)?.master===this.options.t3RedemptionBinding.hub))
                 continue;
               const counterpart =
                 addr(msg.source) === chain.account
@@ -209,7 +204,7 @@ export class LedgerGraphBuilder {
       (chain.role === 'owner' || chain.role === 'owned_jetton_wallet') && chain.transactions.some(tx =>
         [tx.inMessage, ...tx.outMessages].some(message => addr(message?.source) === target || addr(message?.destination) === target ||
           tokenWire(message)?.owner === target))));
-    const t3Address=addr(this.t3Hub), t3Binding=this.t3RedemptionBinding;
+    const t3Address=addr(this.options.t3Hub), t3Binding=this.options.t3RedemptionBinding;
     if(t3Address){
       bindings[`t3:${t3Address}`]=false;
       try {
@@ -253,8 +248,8 @@ export class LedgerGraphBuilder {
       }
     };
     let currentPerpsBinding: import('./currentPerpsProof').NativePerpsProofBinding | undefined;
-    if (this.currentPerpsBinding && references(this.currentPerpsBinding.perps.engine.toRawString())) {
-      const b=this.currentPerpsBinding,p=b.perps,engine=p.engine.toRawString(),risk=p.riskVault.toRawString(),root=p.t3Root.toRawString(),key=`current-perps:${engine}`;
+    if (this.options.currentPerpsBinding && references(this.options.currentPerpsBinding.perps.engine.toRawString())) {
+      const b=this.options.currentPerpsBinding,p=b.perps,engine=p.engine.toRawString(),risk=p.riskVault.toRawString(),root=p.t3Root.toRawString(),key=`current-perps:${engine}`;
       bindings[key]=false;
       try {
         const active=async(address:string,pin:string)=>{const state=await source.getAccountState(address);if(!state.shardAccountBoc)throw Error('Original current Perps account unavailable');return activeOrderAccount(orderShard(state.shardAccountBoc,address).shard,pin);};
@@ -292,12 +287,12 @@ export class LedgerGraphBuilder {
         }
         currentPerpsBinding=b;bindings[key]=true;
       }catch{issues.add('perps_current_discovery_unavailable');}
-    } else if(this.perpsEngine&&references(addr(this.perpsEngine))) {
-      bindings[`current-perps:${this.perpsEngine}`]=false;issues.add('perps_current_release_binding_unconfigured');
+    } else if(this.options.perpsEngine&&references(addr(this.options.perpsEngine))) {
+      bindings[`current-perps:${this.options.perpsEngine}`]=false;issues.add('perps_current_release_binding_unconfigured');
     }
     let currentDlmmBinding: import('./currentDlmmPhysical').CurrentDlmmProofBinding|undefined;
-    if(this.currentDlmmBinding){
-      const configured=this.currentDlmmBinding,qualified:import('./currentDlmmPhysical').CurrentDlmmProofBinding['pools']=[];
+    if(this.options.currentDlmmBinding){
+      const configured=this.options.currentDlmmBinding,qualified:import('./currentDlmmPhysical').CurrentDlmmProofBinding['pools']=[];
       const orderCandidates=new Map<string,ReturnType<typeof currentDlmmOrderCandidate>>(),orderFactory=configured.release.contracts.SpotOrderFactory;
       const requests=(chains.get(owner)?.transactions??[]).flatMap(t=>t.outMessages).filter(m=>!m.bounced&&addr(m.destination)===orderFactory?.address&&opcode(m)===0x4f435254);
       const orderKey=orderFactory?`current-dlmm-orders:${orderFactory.address}`:null;
@@ -305,9 +300,10 @@ export class LedgerGraphBuilder {
         bindings[orderKey!]=false;
         try{
           const current=await source.getAccountState(orderFactory.address);if(!current.shardAccountBoc)throw Error('Original current order factory unavailable');
-          const state=activeOrderAccount(orderShard(current.shardAccountBoc,orderFactory.address).shard,orderFactory.codeHash),{code}=decodeOrderFactoryData(state.data);
+          const state=activeOrderAccount(orderShard(current.shardAccountBoc,orderFactory.address).shard,orderFactory.codeHash),{code,relay}=decodeOrderFactoryData(state.data);
+          if(relay.toRawString()!==configured.release.contracts.FeeRouter?.address)throw Error('Order factory relay differs from the release FeeRouter. 注文ファクトリーのリレーがリリース指定の FeeRouter と一致しません。');
           for(const message of requests){if(!message.body)continue;try{const candidate=currentDlmmOrderCandidate(Cell.fromBase64(message.body),owner,configured,code);orderCandidates.set(candidate.order,candidate);}catch{/* A rejected malformed request supplies no child authority. */}}
-          if(orderCandidates.size>this.maxAccounts)throw Error('Current order discovery bound');
+          if(orderCandidates.size>maxRelatedAccounts)throw Error('Current order discovery bound');
           if(orderCandidates.size){await load(orderFactory.address,'counterparty');for(const candidate of orderCandidates.values())await load(candidate.order,'counterparty');}
           else bindings[orderKey!]=true;
         }catch{issues.add('dlmm_current_order_discovery_unavailable');}
@@ -387,8 +383,8 @@ export class LedgerGraphBuilder {
       }
     }
     let currentOptionsBinding: import('./currentOptionsProof').NativeOptionProofBinding | undefined;
-    if (this.currentOptionsBinding) {
-      const b = this.currentOptionsBinding, o = b.options, key = `current-options:${o.factory.toRawString()}`;
+    if (this.options.currentOptionsBinding) {
+      const b = this.options.currentOptionsBinding, o = b.options, key = `current-options:${o.factory.toRawString()}`;
       bindings[key] = false;
       try {
         const active = async (address: string, pin: string) => {
@@ -400,7 +396,7 @@ export class LedgerGraphBuilder {
         const v = decodeOptionVault((await active(o.vault.toRawString(), o.vaultHash)).data);
         const manager = decodeOptionManager((await active(o.manager.toRawString(), o.managerHash)).data);
         if (!manager.governance.equals(o.governance) || !manager.factory.equals(o.factory)) throw Error('Current Options manager identity mismatch');
-        if (!f.governance.equals(o.governance) || !f.vault.equals(o.vault) || !f.manager?.equals(o.manager)
+        if (!f.governance.equals(o.governance) || !f.vault.equals(o.vault) || !f.manager?.equals(o.manager) || !f.activityRelay.equals(o.activityRelay)
           || f.shoutCode.hash().toString('hex') !== o.shoutHash || f.outperfCode.hash().toString('hex') !== o.outperfHash
           || !v.governance.equals(o.governance) || !v.factory?.equals(o.factory) || !v.feeSink.equals(o.feeSink)
           || !v.treasury.equals(o.treasury) || v.slots.size !== 1 || !v.slots.get(0)?.master.equals(o.t3Root)) throw Error('Current Options peer identity mismatch');
@@ -424,15 +420,15 @@ export class LedgerGraphBuilder {
         }
         for (const id of ids) {
           const series = f.series.get(id);
-          if (!series || ![1,2].includes(series.kind) || !optionChildAddress(o.factory,id,series.kind===1?f.shoutCode:f.outperfCode,f.activity).equals(series.child)) throw Error('Current Options child identity unavailable');
+          if (!series || ![1,2].includes(series.kind) || !optionChildAddress(o.factory,id,series.kind===1?f.shoutCode:f.outperfCode).equals(series.child)) throw Error('Current Options child identity unavailable');
           await load(series.child.toRawString(), 'counterparty');
         }
         currentOptionsBinding = b; bindings[key] = true;
       } catch { issues.add('option_current_discovery_unavailable'); }
     }
     let currentLaunchpadBinding:import('./currentLaunchpadProof').CurrentLaunchpadBinding|undefined;
-    if(this.currentLaunchpadBinding){
-      const b=this.currentLaunchpadBinding,m=b.manifest,factory=m.contracts.SaleFactory!,candidates=new Set<string>(),supplies=new Set<string>();
+    if(this.options.currentLaunchpadBinding){
+      const b=this.options.currentLaunchpadBinding,m=b.manifest,factory=m.contracts.SaleFactory!,candidates=new Set<string>(),supplies=new Set<string>();
       const launchOps=new Set<number>([...Object.values(LAUNCH_OP),0x434c4d41,0x4a52434d]);
       for(const chain of chains.values())if(chain.account===owner||wallets.get(chain.account)?.owner===owner)for(const tx of chain.transactions)for(const message of [tx.inMessage,...tx.outMessages]){
         if(!message||message.bounced)continue;
@@ -443,13 +439,13 @@ export class LedgerGraphBuilder {
         }catch{/* Only decoded current commands choose dependencies. */}
       }
       if(supplies.size)try{
-        const found=await discoverCurrentLaunchpadSupplies([...supplies],b,async account=>{const current=await source.getAccountState(account);if(!current.shardAccountBoc)throw Error('Current recipient identity unavailable');return orderShard(current.shardAccountBoc,account).shard;},this.maxAccounts);
+        const found=await discoverCurrentLaunchpadSupplies([...supplies],b,async account=>{const current=await source.getAccountState(account);if(!current.shardAccountBoc)throw Error('Current recipient identity unavailable');return orderShard(current.shardAccountBoc,account).shard;},maxRelatedAccounts);
         for(const account of found)candidates.add(account);
       }catch{issues.add('launchpad_current_discovery_unavailable');}
       if(candidates.size){const key=`current-launchpad:${factory.address}`;bindings[key]=false;
         try{
           const read=async(account:string)=>{await load(account,'counterparty');const current=await source.getAccountState(account);if(!current.shardAccountBoc)throw Error('Original current Launchpad account unavailable');return orderShard(current.shardAccountBoc,account).shard;};
-          const found=await discoverCurrentLaunchpad(owner,[...candidates],b,read,this.maxAccounts);
+          const found=await discoverCurrentLaunchpad(owner,[...candidates],b,read,maxRelatedAccounts);
           for(const account of found.accounts)await load(account,'counterparty');
           const tokens=new Map<string,{root:string;masterCodeHash:string;walletCodeHash:string;decimals:number;symbol?:string}>();
           for(const root of new Set(found.walletOwners.map(w=>w.root))){const known=m.tokens.find(t=>t.root===root);tokens.set(root,known??await readLaunchpadProjectToken(m,this.source,root,cycle.boundary,cycle.signal));}
@@ -464,7 +460,7 @@ export class LedgerGraphBuilder {
     }
     // Lifecycle observations may follow only owner-connected configured identities.
     // This discovery does not qualify their code, events or physical payments.
-    const protocolAddresses = new Set(this.currentDlmmBinding ? currentProtocolPins(this.currentDlmmBinding.release).keys() : []);
+    const protocolAddresses = new Set(this.options.currentDlmmBinding ? currentProtocolPins(this.options.currentDlmmBinding.release).keys() : []);
     const protocolInspected = new Set<string>();
     const protocolOwned = new Set([owner, ...[...wallets].filter(([, asset]) => asset.owner === owner || asset.controller === owner).map(([wallet]) => wallet),
       ...[...chains.values()].filter(chain => chain.role === 'controlled_contract').map(chain => chain.account)]);
@@ -496,10 +492,10 @@ export class LedgerGraphBuilder {
       currentPerpsBinding,
       currentDlmmBinding,
       currentLaunchpadBinding,
-      currentProtocolRelease: this.currentDlmmBinding?.release,
+      currentProtocolRelease: this.options.currentDlmmBinding?.release,
       optionControllers: [
-        addr(this.optionFactory),
-        addr(this.optionVault),
+        addr(this.options.optionFactory),
+        addr(this.options.optionVault),
       ].filter((s): s is string => Boolean(s)),
       t3Hubs,
       stateAt,

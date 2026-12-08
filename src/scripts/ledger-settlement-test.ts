@@ -474,8 +474,8 @@ async function testRouteDiscovery() {
     const input = ledgerInput(binding, r.owner, f.evidence);
     const identities = { resolve: async (a: string) => input.wallets.get(a) ?? null, known: async () => null,
       reader: createJettonWalletReader({ source: f.source, tokens: release.tokens.map((t: any) => ({ master: t.root, masterCodeHash: t.masterCodeHash, walletCodeHash: t.walletCodeHash })) }) } as unknown as WalletIdentityStore;
-    const build = () => new LedgerGraphBuilder('localnet', f.source, f.ledger.store as PostgresLedgerStore, [], undefined, identities, f.ledger.refreshDependency.bind(f.ledger), 256,
-      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, [], [], undefined, undefined, currentDlmmBindingFromManifest(release))
+    const build = () => new LedgerGraphBuilder('localnet', f.source, f.ledger.store as PostgresLedgerStore, identities, f.ledger.refreshDependency.bind(f.ledger),
+      { currentDlmmBinding: currentDlmmBindingFromManifest(release) })
       .build(r.owner, f.dependencies.find((d: any) => d.account === r.owner)!.generation, { boundary: f.adapter.head });
     const found = await build();
     assert.deepEqual(found.issues, [], c.file);

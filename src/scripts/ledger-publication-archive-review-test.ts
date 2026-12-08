@@ -21,8 +21,7 @@ async function main() {
     return { rows: [{ source_complete: true, head_lt: '10', head_hash: hash }] };
   } } } as unknown as PostgresLedgerStore;
   const identities = {} as WalletIdentityStore;
-  const build = (source = fakeChainSource()) => new LedgerGraphBuilder('testnet', source, store, [], undefined, identities,
-    async () => { throw Error('unexpected dependency'); }).build(owner, 'owner-generation', { boundary: fixtureHead(100) });
+  const build = (source = fakeChainSource()) => new LedgerGraphBuilder('testnet', source, store, identities, async () => { throw Error('unexpected dependency'); }).build(owner, 'owner-generation', { boundary: fixtureHead(100) });
   const first = await build();
   assert.deepEqual(await first.stateAt(account, '10', hash), snapshot);
   const previous: PublicationInputs = { accounts: [{ account: owner, headLt: '10', headHash: hash }], bindings: structuredClone(first.bindings) };

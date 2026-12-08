@@ -37,7 +37,16 @@ export function checkCurrentReleaseLayoutCases() {
   const optionsFactory = lastState(options.completeTransactions, options.request.factory);
   const child = lastState(options.completeTransactions, options.request.series);
   const series = decodeOptionFactory(optionsFactory).series.get(BigInt(options.request.seriesId));
-  assert(series?.kind === 1 && decodeOptionChild(child, series.kind).terms?.activityRelay);
+  assert(series?.kind === 1);
+  const terms = decodeOptionChild(child, series.kind).terms;
+  assert(terms?.activityRelay);
+  const childWithoutRelay = ref(child, 0, withoutTail(child.refs[0], 267));
+  const withdraw = packed('current-options-native/withdraw-default.json.br');
+  const outperf = lastState(withdraw.completeTransactions, withdraw.request.series);
+  const outperfTerms = decodeOptionChild(outperf, 2).terms;
+  assert(outperfTerms?.quotePool && outperfTerms.activityRelay === null);
+  const outperfWithRelay = beginCell().storeSlice(outperf.refs[0].beginParse()).storeAddress(terms.activityRelay).endCell();
+  assert.throws(() => decodeOptionChild(ref(outperf, 0, outperfWithRelay), 2));
   // This recording holds one series. Its dictionary edge ends with the series value and its position-map tag.
   assert.equal(decodeOptionFactory(optionsFactory).series.size, 1);
   const edge = optionsFactory.refs[2], bits = edge.bits;
@@ -64,7 +73,7 @@ export function checkCurrentReleaseLayoutCases() {
     ['series settlement fields', () => decodeOptionFactory(ref(optionsFactory, 2, oldSeries.endCell()))],
     ['factory due dictionary', () => decodeOptionFactory(ref(optionsFactory, 1, withoutTail(policy, 1, Number(duePresent))))],
     ['factory relay', () => decodeOptionFactory(ref(optionsFactory, 0, withoutTail(optionsFactory.refs[0], 267)))],
-    ['Shout relay', () => decodeOptionChild(ref(child, 0, withoutTail(child.refs[0], 267)), series.kind)],
+    ['Shout relay', () => decodeOptionChild(childWithoutRelay, series.kind)],
     ['child oracle failures', () => decodeOptionChild(ref(child, 1, withoutTail(child.refs[1], 8)), series.kind)],
     ['order queue key and misses', () => decodeOrderState(order(withoutTail(body, 68)))],
     ['order misses', () => decodeOrderState(order(withoutTail(body, 4)))],

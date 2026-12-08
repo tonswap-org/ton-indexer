@@ -49,8 +49,8 @@ async function main() {
         atBoundary: account !== wallets[0], errorCode: account === wallets[0] ? 'source_unavailable' : null };
     };
     const source = fakeChainSource();
-    const graph = await new LedgerGraphBuilder('testnet', source, store, roots, undefined, identities, refresh,
-      256, undefined, undefined, undefined, engine, 'a'.repeat(64)).build(owner, generations.get(owner)!, cycle);
+    const graph = await new LedgerGraphBuilder('testnet', source, store, identities, refresh,
+      { jettonRoots: roots, perpsEngine: engine }).build(owner, generations.get(owner)!, cycle);
     const retained = graph.chains.get(wallets[0])!;
     assert.deepEqual(retained.transactions, [raw]); assert.equal(retained.generation, generations.get(wallets[0]));
     assert.equal(retained.historyComplete, true); assert.equal(retained.atBoundary, false);
@@ -80,16 +80,16 @@ async function main() {
       assert.equal(account, current.hub);
       assert.deepEqual(options?.at, cycle.boundary); assert.equal(options?.signal, cycle.signal); reads++; throw Error('offline');
     } });
-    const failed = await new LedgerGraphBuilder('testnet', unavailable, ownerStore, [], undefined, identities, refresh,
-      256, undefined, hub, roots[0]).build(owner, relevant, cycle);
+    const failed = await new LedgerGraphBuilder('testnet', unavailable, ownerStore, identities, refresh,
+      { t3Hub: hub, t3Root: roots[0] }).build(owner, relevant, cycle);
     assert.equal(reads, 0, 'Missing release binding never invokes an obsolete discovery getter');
     assert.equal(failed.bindings[`t3:${hub}`], false);
     assert(failed.issues.includes('t3_hub_identity_or_reserve_unresolved'));
     // The network label only scopes this synthetic source/store harness; no
     // native execution or deployment qualification is asserted by this failure.
     const binding = { ...current.binding, network: 'testnet' as const };
-    const unreadable = await new LedgerGraphBuilder('testnet', unavailable, ownerStore, [], undefined, identities, refresh,
-      256, undefined, current.hub, current.hub, undefined, undefined, undefined, undefined, binding).build(owner, relevant, cycle);
+    const unreadable = await new LedgerGraphBuilder('testnet', unavailable, ownerStore, identities, refresh,
+      { t3Hub: current.hub, t3Root: current.hub, t3RedemptionBinding: binding }).build(owner, relevant, cycle);
     assert.equal(reads, 1, 'Current identity discovery reads the original account at the cycle boundary');
     assert.equal(unreadable.bindings[`t3:${current.hub}`], false);
     assert(unreadable.issues.includes('t3_hub_identity_or_reserve_unresolved'));

@@ -40,10 +40,9 @@ async function positiveGraph(capture: any, owner: string) {
     } } } as unknown as PostgresLedgerStore;
   const identities = { resolve: async (account: string) => input.wallets.get(account) ?? null,
     known: async () => null, reader: { wallet: async () => { throw Error('No configured fixture roots'); } } } as unknown as WalletIdentityStore;
-  const graph = new LedgerGraphBuilder('localnet', adapter.source, store, [], undefined, identities,
-    async account => { const state = await qualify(account); return { account, generation: account,
+  const graph = new LedgerGraphBuilder('localnet', adapter.source, store, identities, async account => { const state = await qualify(account); return { account, generation: account,
       head: { lt: state.lastTxLt!, hash: state.lastTxHash! }, complete: true, atBoundary: true, errorCode: null }; },
-    256, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, [], [], undefined, undefined, undefined, binding);
+    { currentLaunchpadBinding: binding });
   const now = Date.now; Date.now = () => adapter.head.utime * 1000;
   try {
     const result = await graph.build(owner, owner, { boundary: adapter.head });
@@ -121,9 +120,8 @@ async function main() {
       }, runGetMethod: async () => { throw Error('Explicit unavailable wallet getter'); } });
       const identities = { resolve: async (a: string) => input.wallets.get(a) ?? null,
         known: async () => null, reader: { wallet: async () => { throw Error('No configured roots'); } } } as unknown as WalletIdentityStore;
-      const graph = new LedgerGraphBuilder('localnet', source, store, [], undefined, identities,
-        async a => { loaded.push(a); return { account: a, generation: a, head: null, complete: true, atBoundary: true, errorCode: null }; },
-        256, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, [], [], undefined, undefined, undefined, binding);
+      const graph = new LedgerGraphBuilder('localnet', source, store, identities, async a => { loaded.push(a); return { account: a, generation: a, head: null, complete: true, atBoundary: true, errorCode: null }; },
+        { currentLaunchpadBinding: binding });
       const result = await graph.build(supply.origin.account, supply.origin.account, { boundary: head });
       assert(loaded.includes(supply.transfer.owner), 'supply-only graph loads independently canonical child');
       assert.equal(result.currentLaunchpadBinding, undefined, 'missing getter retains configured-but-unqualified exclusion');
