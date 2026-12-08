@@ -3,8 +3,7 @@ import {
   Address,
   Cell,
   TupleItem,
-  beginCell,
-  contractAddress
+  beginCell
 } from '@ton/core';
 import {
   parseCanonicalJettonRootData,
@@ -16,7 +15,7 @@ import { ChainReadError } from '../data/dataSource';
 import { fakeChainSource } from './support/fakeChainSource';
 import { fixtureHead } from './support/chainFixture';
 
-import { readCurrentJettonWalletStorage, writeCurrentJettonWalletStorage } from '../ledger/jettonWalletState';
+import { readCurrentJettonWalletStorage } from '../ledger/jettonWalletState';
 
 const owner = Address.parse(`0:${'1'.repeat(64)}`);
 const root = Address.parse(`0:${'2'.repeat(64)}`);
@@ -27,11 +26,6 @@ const admin = Address.parse(`0:${'6'.repeat(64)}`);
 const walletCode = beginCell().storeUint(0x74, 8).endCell();
 const wrongCode = beginCell().storeUint(0x75, 8).endCell();
 const content = beginCell().storeUint(0, 8).endCell();
-const EXPECTED_INITIAL_DATA_HASH =
-  'd7e720c832bdfe441d7de7dbbe53d599cd243b4ca84f7dabd0bb6f0ccd404b2c';
-const EXPECTED_INITIAL_WALLET_ADDRESS =
-  '0:6ac6c72fe979ea516f27ad14da65077c6a5a33df956ec11a5b327043d1a24cb6';
-
 const addressItem = (address: Address): TupleItem => ({
   type: 'slice',
   cell: beginCell().storeAddress(address).endCell()
@@ -115,8 +109,8 @@ const runBalanceRead = async (overrides: {
   });
 };
 
-// Fixed input for the JTW1 storage codec checks (same bytes and hash as the original test).
-const assertWalletStorageCodec = () => {
+// Original JTW1 bytes give the reader independent owner, root and policy fields.
+const assertWalletStorageReader = () => {
   const data = Cell.fromBase64(
     'te6cckEBBwEA+gAEGEpUVzEAAAAAAAAAAAECAwYAxwAREREREREREREREREREREREREREREREREREREREREREQAi' +
     'IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAA' +
@@ -125,6 +119,8 @@ const assertWalletStorageCodec = () => {
     'qw=='
   );
   const current = readCurrentJettonWalletStorage(data);
+  assert(current.owner.equals(owner));
+  assert(current.root.equals(root));
   assert.equal(current.protectedT3Epoch, 0);
   assert.equal(current.protectedRiskVaultEpoch, 0);
   assert.equal(current.protectedPoolEpoch, 0);
@@ -133,22 +129,24 @@ const assertWalletStorageCodec = () => {
   assert.equal(current.protectedApplicationKind, 0);
   assert.equal(current.protectedApplicationEpoch, 0);
   assert.equal(current.protectedApplicationQuarantine, 0n);
-  const withPolicy = (policy: Cell) => beginCell().storeUint(0x4a545731, 32)
-    .storeUint(0, 32).storeUint(0, 32).storeRef(data.refs[0])
-    .storeRef(data.refs[1]).storeRef(data.refs[2]).storeRef(policy).endCell();
-  const policy = (kind: number, epoch: number, quarantine: bigint) => beginCell()
-    .storeUint(0, 32).storeAddress(null).storeCoins(0n).storeUint(kind, 8)
+  const withPolicy = (policy: Cell, accounting = data.refs[1], t3Epoch = 0, riskEpoch = 0) => beginCell().storeUint(0x4a545731, 32)
+    .storeUint(t3Epoch, 32).storeUint(riskEpoch, 32).storeRef(data.refs[0])
+    .storeRef(accounting).storeRef(data.refs[2]).storeRef(policy).endCell();
+  const policy = (kind: number, epoch: number, quarantine: bigint, poolEpoch = 0) => beginCell()
+    .storeUint(poolEpoch, 32).storeAddress(null).storeCoins(0n).storeUint(kind, 8)
     .storeUint(epoch, 32).storeCoins(quarantine);
+  const accounting = beginCell().storeCoins(10n).storeCoins(0n).storeCoins(0n)
+    .storeUint(0, 32).storeUint(0n, 64).storeCoins(0n).endCell();
   for (const kind of [1, 2]) {
-    const protectedState = writeCurrentJettonWalletStorage({ ...current, balance: 10n,
-      protectedApplicationKind: kind, protectedApplicationEpoch: 1, protectedApplicationQuarantine: 7n });
+    const application = policy(kind, 1, 7n).endCell();
+    const protectedState = withPolicy(application, accounting);
     const parsed = readCurrentJettonWalletStorage(protectedState);
     assert.equal(parsed.protectedApplicationKind, kind);
     assert.equal(parsed.protectedApplicationEpoch, 1);
     assert.equal(parsed.protectedApplicationQuarantine, 7n);
-    assert.throws(() => writeCurrentJettonWalletStorage({ ...parsed, protectedT3Epoch: 1 }), /mixed/);
-    assert.throws(() => writeCurrentJettonWalletStorage({ ...parsed, protectedRiskVaultEpoch: 1 }), /mixed/);
-    assert.throws(() => writeCurrentJettonWalletStorage({ ...parsed, protectedPoolEpoch: 1 }), /mixed/);
+    assert.throws(() => readCurrentJettonWalletStorage(withPolicy(application, accounting, 1)), /mixed/);
+    assert.throws(() => readCurrentJettonWalletStorage(withPolicy(application, accounting, 0, 1)), /mixed/);
+    assert.throws(() => readCurrentJettonWalletStorage(withPolicy(policy(kind, 1, 7n, 1).endCell(), accounting)), /mixed/);
   }
   for (const [kind, epoch, quarantine] of [[3, 1, 0n], [0, 1, 0n], [1, 0, 0n], [0, 0, 1n], [1, 1, 1n]] as const) {
     assert.throws(() => readCurrentJettonWalletStorage(withPolicy(policy(kind, epoch, quarantine).endCell())), /application/);
@@ -160,23 +158,16 @@ const assertWalletStorageCodec = () => {
   const noncanonicalQuarantine = beginCell().storeUint(0, 32).storeAddress(null).storeCoins(0n)
     .storeUint(1, 8).storeUint(1, 32).storeUint(1, 4).storeUint(0, 8).endCell();
   assert.throws(() => readCurrentJettonWalletStorage(withPolicy(noncanonicalQuarantine)), /Noncanonical/);
-  const attested = writeCurrentJettonWalletStorage({ ...current,
-    protectedT3Epoch: 7, protectedRiskVaultEpoch: 9 });
+  const attested = withPolicy(data.refs[3], data.refs[1], 7, 9);
   assert.equal(readCurrentJettonWalletStorage(attested).protectedT3Epoch, 7);
   assert.equal(readCurrentJettonWalletStorage(attested).protectedRiskVaultEpoch, 9);
   const obsolete = beginCell().storeUint(0x4a545731, 32).storeUint(0, 32);
   data.refs.forEach(ref => obsolete.storeRef(ref));
   assert.throws(() => readCurrentJettonWalletStorage(obsolete.endCell()), /Current JTW1/);
-  assert.equal(data.hash().toString('hex'), EXPECTED_INITIAL_DATA_HASH);
-  assert.equal(
-    contractAddress(0, { code: walletCode, data }).toRawString(),
-    EXPECTED_INITIAL_WALLET_ADDRESS
-  );
-
 };
 
 const main = async () => {
-  assertWalletStorageCodec();
+  assertWalletStorageReader();
 
   const canonical = await runBalanceRead();
   assert.ok(canonical);

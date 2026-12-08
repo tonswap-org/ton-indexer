@@ -26,8 +26,6 @@ export type TxAction =
       sender?: string;
       queryId?: string;
       executionType?: SwapExecutionType;
-      twapSlice?: number;
-      twapTotal?: number;
       querySequence?: number;
       queryNonce?: number;
     }
@@ -95,8 +93,6 @@ export type UiDetail =
       minimumReceiveAmount?: string;
       queryId?: string;
       executionType?: SwapExecutionType;
-      twapSlice?: number;
-      twapTotal?: number;
       querySequence?: number;
       queryNonce?: number;
     }

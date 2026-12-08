@@ -1,16 +1,16 @@
-import { Address, beginCell, Cell } from "@ton/core";
+import { Address, Cell } from "@ton/core";
 
 export const CURRENT_JETTON_WALLET_STORAGE_MAGIC = 0x4a545731; // JTW1
 
 export type CurrentJettonWalletStorage = {
-  protectedT3Epoch?: number;
-  protectedRiskVaultEpoch?: number;
-  protectedPoolEpoch?: number;
-  protectedPoolRouter?: Address | null;
-  protectedPoolQuarantine?: bigint;
-  protectedApplicationKind?: number;
-  protectedApplicationEpoch?: number;
-  protectedApplicationQuarantine?: bigint;
+  protectedT3Epoch: number;
+  protectedRiskVaultEpoch: number;
+  protectedPoolEpoch: number;
+  protectedPoolRouter: Address | null;
+  protectedPoolQuarantine: bigint;
+  protectedApplicationKind: number;
+  protectedApplicationEpoch: number;
+  protectedApplicationQuarantine: bigint;
   owner: Address;
   root: Address;
   feeDelegate: Address | null;
@@ -32,9 +32,6 @@ const end = (slice: ReturnType<Cell["beginParse"]>, label: string) => {
 
 const addressFromFixedParts = (workchain: number, hash: bigint) =>
   new Address(workchain, Buffer.from(hash.toString(16).padStart(64, "0"), "hex"));
-
-const storeFixedAddress = (builder: ReturnType<typeof beginCell>, address: Address) =>
-  builder.storeInt(address.workChain, 8).storeBuffer(address.hash);
 
 const loadCanonicalCoins = (slice: ReturnType<Cell["beginParse"]>, label: string) => {
   const byteLength = slice.loadUint(4);
@@ -100,44 +97,4 @@ export function readCurrentJettonWalletStorage(data: Cell): CurrentJettonWalletS
     protectedPoolQuarantine, protectedApplicationKind, protectedApplicationEpoch, protectedApplicationQuarantine,
     owner, root, feeDelegate, balance, lockedFees, borrowedFees, lastBounceOpcode,
     lastBounceQueryId, lastBounceAmount, burnJournal, mintJournal, mintReceipts, referralNotifications };
-}
-
-export function writeCurrentJettonWalletStorage(storage: CurrentJettonWalletStorage): Cell {
-  const protectedT3Epoch = storage.protectedT3Epoch ?? 0;
-  const protectedRiskVaultEpoch = storage.protectedRiskVaultEpoch ?? 0;
-  const protectedPoolEpoch = storage.protectedPoolEpoch ?? 0;
-  const protectedPoolRouter = storage.protectedPoolRouter ?? null;
-  const protectedPoolQuarantine = storage.protectedPoolQuarantine ?? 0n;
-  const protectedApplicationKind = storage.protectedApplicationKind ?? 0;
-  const protectedApplicationEpoch = storage.protectedApplicationEpoch ?? 0;
-  const protectedApplicationQuarantine = storage.protectedApplicationQuarantine ?? 0n;
-  requireApplicationPolicy(protectedApplicationKind, protectedApplicationEpoch, protectedApplicationQuarantine,
-    storage.balance, protectedT3Epoch, protectedRiskVaultEpoch, protectedPoolEpoch);
-  if (!Number.isInteger(protectedT3Epoch) || protectedT3Epoch < 0 || protectedT3Epoch > 0xffffffff) {
-    throw Error("JTW1 protected T3 epoch must fit uint32");
-  }
-  if (!Number.isInteger(protectedRiskVaultEpoch) || protectedRiskVaultEpoch < 0 || protectedRiskVaultEpoch > 0xffffffff) {
-    throw Error("JTW1 protected RiskVault epoch must fit uint32");
-  }
-  if (!Number.isInteger(protectedPoolEpoch) || protectedPoolEpoch < 0 || protectedPoolEpoch > 0xffffffff ||
-      (protectedPoolEpoch === 0 && (protectedPoolRouter !== null || protectedPoolQuarantine !== 0n)) ||
-      protectedPoolQuarantine < 0n || protectedPoolQuarantine > storage.balance) {
-    throw Error('JTW1 protected Pool policy or quarantine is invalid');
-  }
-  const identity = storeFixedAddress(storeFixedAddress(beginCell(), storage.owner), storage.root)
-    .storeBit(storage.feeDelegate !== null);
-  if (storage.feeDelegate) storeFixedAddress(identity, storage.feeDelegate);
-  else identity.storeInt(0, 8).storeUint(0, 256);
-  return beginCell().storeUint(CURRENT_JETTON_WALLET_STORAGE_MAGIC, 32).storeUint(protectedT3Epoch, 32)
-    .storeUint(protectedRiskVaultEpoch, 32)
-    .storeRef(identity.endCell())
-    .storeRef(beginCell().storeCoins(storage.balance).storeCoins(storage.lockedFees)
-      .storeCoins(storage.borrowedFees).storeUint(storage.lastBounceOpcode, 32)
-      .storeUint(storage.lastBounceQueryId, 64).storeCoins(storage.lastBounceAmount).endCell())
-    .storeRef(beginCell().storeRef(storage.burnJournal).storeRef(storage.mintJournal)
-      .storeMaybeRef(storage.mintReceipts).storeMaybeRef(storage.referralNotifications).endCell())
-    .storeRef(beginCell().storeUint(protectedPoolEpoch, 32).storeAddress(protectedPoolRouter)
-      .storeCoins(protectedPoolQuarantine).storeUint(protectedApplicationKind, 8)
-      .storeUint(protectedApplicationEpoch, 32).storeCoins(protectedApplicationQuarantine).endCell())
-    .endCell();
 }
