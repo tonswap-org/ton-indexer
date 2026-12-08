@@ -4,14 +4,14 @@
   "suite": "tests/system/ReleaseGovernance.spec.ts",
   "tolkVersion": "1.5.0",
   "sandboxVersion": "0.45.0",
-  "manifestSha256": "533799a0d5f09dfd757faabd056ad8ce044d5440cca0cbb8693acf5b7f794c0a",
-  "buildHash": "eb71c9039c3e84a90736de905b28a53e161e2491f9af89f09a2fb699f2bea4cd",
+  "manifestSha256": "2f3c3e09e9c1bded955df276499e838f5f3eb67ff3bd3eb5e3f4f748b2a2ec03",
+  "buildHash": "a3b2523316a433382ba9752e8cca64537224ef5103fba7f0ebc2a87876339e24",
   "targets": {
     "Governance": {
       "source": "contracts/governance/governance.tolk",
-      "codeHash": "b94d2476ab19fffce8a63e838fa7ce8753f75fa7614c5c5dd986b163dc1fe85c",
+      "codeHash": "de996ae255add4e75fbae2d9e8b783f0a267a4c2ce75047da544b1207f48a99f",
       "artifact": "build/Governance.boc",
-      "artifactSha256": "7b19c1689cc2694276c5010cf1c4c7576f761ba9dfff173bbc180494b40172b3",
+      "artifactSha256": "1752b6d7ecbc741105475dbeaaf627c01a5ac54dc3ecd2d9354690a79beefd02",
       "inputs": {
         "contracts/generated/op/automation.tolk": "950ba922363905158558f6a8759800e55e5beab0becd7bc0366b64f54dacdc4d",
         "contracts/generated/op/dlmm.tolk": "71916c529f3b300b3936acaa6227dfdc54690cb73a236f5c6232b28052a58709",
@@ -26,7 +26,7 @@
         "contracts/governance/governance_policy.tolk": "9f170ff37b29cb5b32d5988a0df1e7f944e2451a1b190a0bfca8ffda0044b608",
         "contracts/governance/governance_proposals.tolk": "7090af6dcbbc8751722b57addaac553bb909d894cc8851fdd58066397f0a4da2",
         "contracts/governance/governance_types.tolk": "2dec0aea05a0eb31be0cbabbf6caee73fee7d4a3b066e487fe1b8face08724dd",
-        "contracts/governance/governance.tolk": "689b990439557b8a97e62d49b7757e6fc7d1054afe16e1befa1aa1fda946f4be",
+        "contracts/governance/governance.tolk": "4ca858a946eae8ad7a3a20aee6e89be01d47c4bebe2c813cadbc51d309d131ea",
         "contracts/shared/governance/policy_types.tolk": "83ec6198840b96eb533727466fc11019fbca703eb2eb3d537a8c08056f0d6d84",
         "contracts/shared/jetton/jetton_quotes.tolk": "c1ba468a6644795ae21d6ead7676a0bd74f6914eda9c703bf046aac794e0be0e",
         "contracts/shared/jetton/jetton_slots.tolk": "16c5f13ace824eabf295f8afca1c78baaba018ab12c7074853dc096072161ab4",
@@ -39,7 +39,7 @@
         "contracts/shared/utils/error_codes.tolk": "02ee5172283568fca3fc65ddb586734742ac8f0914df6fc66c320613d5dff19c",
         "contracts/shared/utils/rich_bounce.tolk": "9a335a6e60b06384a7b39d716472438d5846e06affcdf5f07bb74159ae07cfd8"
       },
-      "inputsSha256": "7d40434251bcf39f5b6573424d6659922d0f6f0aaefa078a76ee08e41b7ed0c0"
+      "inputsSha256": "269695b6caf5071cf1f9ee69d5426b578d0f2085de956e095d179c24162b2761"
     }
   },
   "captures": {

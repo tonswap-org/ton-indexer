@@ -285,8 +285,9 @@ fun governance_advance(mutate st: GovernanceStorage, sender: address, value: coi
             while (i < checked.size()) {
                 val action = checked.get(i);
                 if (action.target != contract.getAddress()) {
+                    // The target receives exactly the voted value on every path; the caller's attachment pays the forward fee.
                     createMessage({ bounce: BounceMode.Only256BitsOfBody, dest: action.target, value: action.value, body: action.body })
-                        .send(SEND_MODE_BOUNCE_ON_ACTION_FAIL | (direct ? 0 : SEND_MODE_PAY_FEES_SEPARATELY));
+                        .send(SEND_MODE_PAY_FEES_SEPARATELY | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
                 }
                 i += 1;
             }
