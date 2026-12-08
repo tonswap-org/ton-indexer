@@ -72,7 +72,8 @@ export const currentOptionsSchema = z.object({
 const tokenAmounts = z.record(address, uint).refine(values => Object.keys(values).length <= 32);
 export const currentLaunchpadSchema = z.object({
   ...common, kind: z.enum(['vest-supply', 'contribute', 'supply', 'claim', 'finalize', 'cancel', 'owed',
-    'lp-seed', 'lp-release', 'vest-claim', 'vest-return', 'vest-sync', 'archive-claim', 'holder-claim']), outcome,
+    'lp-seed', 'lp-release', 'vest-claim', 'vest-return', 'vest-sync', 'archive-claim', 'holder-claim']),
+  outcome: z.enum(['unresolved', 'accepted', 'delivered', 'refunded', 'superseded', 'bounced']),
   factory: address, child: address, creator: address.nullable(), nonce: uint.nullable(),
   model: z.number().int().min(0).max(2).nullable(), role: z.number().int().min(0).max(2).nullable(),
   projectRoot: address.nullable(), contributionRaw: uint, allocationAcquiredRaw: uint,

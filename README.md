@@ -1641,6 +1641,11 @@ amount and separately proved T3 cash to classify refunds. Holder and archived
 owed recovery require their exact original command, witness and physical payout;
 archive accounting does not fabricate complete ordinary ledger history.
 
+A vesting count binds the creator's exact message to the vault's slot-zero probe
+and sequence. A successful notification books the allowance less intervening
+credits. The ledger distinguishes a delivered zero count, a bounced probe and a
+superseded probe. None creates a wallet cash movement.
+
 Run `npm run test:ledger:launchpad` for the current native business, discovery,
 holder, recovery and archive suites. The portable v2 corpus retains 44 unchanged
 native capture files, all 180 source files and the passing producer receipt.

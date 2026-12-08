@@ -169,6 +169,7 @@ export function currentLedgerNotification(event: LedgerEvent, common: Common): N
       ' The recorded T3 payout was credited to your wallet.';
   } else {
     const l = s.currentLaunchpad!;
+    if (l.outcome === 'superseded' || l.outcome === 'bounced') return null;
     if (s.protocol !== 'launchpad' || s.operation !== 'launchpad_operation' || s.factory !== l.factory ||
       !refs.some(ref => ref.account === l.child) || !refs.some(ref => ref.account === l.factory) ||
       Object.values(l.pendingOut).some(n => n !== '0')) return null;
