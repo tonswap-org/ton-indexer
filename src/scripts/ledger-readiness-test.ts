@@ -20,9 +20,9 @@ const runtime = runtimeManifestFixture({ services: { indexer: 'https://test.tons
 const metadata: RegistryMetadata = { runtime, releaseId: runtime.releaseId, manifestHash: runtime.manifestHash, registryHash: '' };
 const schema = releaseDatabaseSchema(runtime.manifestHash);
 const route = '/api/indexer/v1/ledger/readiness';
-// The form of a mainnet release (global id -239). The hosts are reserved `.invalid` names: a shape, never a value.
-const mainnetServices = { indexer: 'https://indexer.mainnet.invalid/api/indexer', tonRpc: 'https://rpc.mainnet.invalid/jsonRPC',
-  platform: 'https://indexer.mainnet.invalid/api/platform' };
+// The form of a mainnet release (global id -239). The hosts use the documentation .example domain: a shape, never a value.
+const mainnetServices = { indexer: 'https://indexer.mainnet.example/api/indexer', tonRpc: 'https://rpc.mainnet.example/jsonRPC',
+  platform: 'https://indexer.mainnet.example/api/platform' };
 const mainnetRuntime = runtimeManifestFixture({ network: 'ton:mainnet', globalId: -239, releaseId: `mainnet-unit-${'b'.repeat(12)}`,
   services: mainnetServices });
 const mainnetMetadata: RegistryMetadata = { runtime: mainnetRuntime, releaseId: mainnetRuntime.releaseId,
@@ -31,26 +31,29 @@ const mainnetSchema = releaseDatabaseSchema(mainnetRuntime.manifestHash);
 const metadataOf = (manifest: typeof runtime): RegistryMetadata =>
   ({ runtime: manifest, releaseId: manifest.releaseId, manifestHash: manifest.manifestHash, registryHash: '' });
 
-/** The contracts release tool's own readiness check (`deploy/ledgerAdmission.ts`), when its checkout is beside this one. */
-async function contractsReadinessValidator() {
-  const contracts = process.env.TONSWAP_TOLK_DIR ? resolve(process.env.TONSWAP_TOLK_DIR) : resolve(root, '../tonswap_tolk');
+/** The contracts release tool's own readiness check from the selected checkout. */
+export async function contractsReadinessValidator(
+  contracts = resolve(process.env.TONSWAP_TOLK_DIR ?? join(root, '../tonswap_tolk')),
+  suite = process.env.INDEXER_READINESS_SUITE ?? 'contracts',
+) {
+  if (suite === 'indexer') return undefined;
+  if (suite !== 'contracts') throw Error('INDEXER_READINESS_SUITE must be contracts or indexer. INDEXER_READINESS_SUITE には contracts または indexer を指定してください。');
   const file = join(contracts, 'deploy/ledgerAdmission.ts');
-  if (!existsSync(file)) {
-    if (process.env.TONSWAP_TOLK_DIR) throw Error(`TONSWAP_TOLK_DIR names no contracts checkout with deploy/ledgerAdmission.ts: ${contracts}`);
-    console.log(`Contracts readiness cross-check not run: no contracts checkout at ${contracts} (set TONSWAP_TOLK_DIR).`);
-    return null;
-  }
+  if (!existsSync(file)) throw Error(`Contracts readiness verification requires deploy/ledgerAdmission.ts at ${contracts} (set TONSWAP_TOLK_DIR).`);
   const module = await import(file) as { validateReadiness(value: unknown, manifest: unknown, build: unknown, now?: number): unknown };
+  assert.equal(typeof module.validateReadiness, 'function', 'The contracts checkout must export validateReadiness.');
   return module.validateReadiness;
 }
 
 async function main() {
+  const validateReadiness = await contractsReadinessValidator();
   // This is an explicitly disposable, newly owned unit-test fixture. No release
   // candidates, running service, credentials or operational journals are copied.
   const fixture = mkdtempSync(join(tmpdir(), 'ton-indexer-readiness-unit-'));
   const db = new PGlite();
   const mainnetDb = new PGlite();
   try {
+    await assert.rejects(contractsReadinessValidator(join(fixture, 'absent'), 'contracts'), /deploy\/ledgerAdmission\.ts/);
     cpSync(join(root, 'dist'), join(fixture, 'dist'), { recursive: true });
     mkdirSync(join(fixture, 'sql'));
     writeFileSync(join(fixture, 'sql/ledger.sql'), sql);
@@ -88,6 +91,7 @@ async function main() {
     assert.equal(ok.statusCode, 200);
     assert.equal(ok.headers['cache-control'], 'no-store');
     const body = ok.json();
+    const testnetReceivedAt = Date.now();
     assert.deepEqual({ ...body, checkedAt: undefined }, {
       schema: 'tonswap-native-ledger-readiness-v1', ecosystem: 'ton', network: 'testnet', chainId: 'ton:testnet',
       serviceId: 'test.tonswap.org/api/indexer', publicBaseUrl: runtime.services.indexer,
@@ -120,9 +124,10 @@ async function main() {
     assert.equal(mainnetOk.statusCode, 200, mainnetOk.body);
     assert.equal(mainnetOk.headers['cache-control'], 'no-store');
     const mainnetBody = mainnetOk.json();
+    const mainnetReceivedAt = Date.now();
     assert.deepEqual({ ...mainnetBody, checkedAt: undefined }, {
       schema: 'tonswap-native-ledger-readiness-v1', ecosystem: 'ton', network: 'mainnet', chainId: 'ton:mainnet',
-      serviceId: 'indexer.mainnet.invalid/api/indexer', publicBaseUrl: mainnetServices.indexer,
+      serviceId: 'indexer.mainnet.example/api/indexer', publicBaseUrl: mainnetServices.indexer,
       release: { releaseId: mainnetRuntime.releaseId, manifestHash: mainnetRuntime.manifestHash },
       build: { sha256: build.identity.sha256, sqlSha256: build.identity.sqlSha256 },
       database: { schema: mainnetSchema, manifestHash: mainnetRuntime.manifestHash }, checkedAt: undefined,
@@ -139,17 +144,15 @@ async function main() {
     await unavailable({ network: 'mainnet', metadata: mainnetMetadata, pool });
     await unavailable({ network: 'testnet', metadata, pool: mainnetPool });
 
-    // The contracts' activate-ledger/publish check accepts exactly these answers and refuses each identity mismatch.
-    const validateReadiness = await contractsReadinessValidator();
     if (validateReadiness) {
+      // The contracts' activate-ledger/publish check accepts exactly these answers and refuses each identity mismatch.
       const identity = { sha256: build.identity.sha256, sqlSha256: build.identity.sqlSha256 };
-      const accepts = (answer: unknown, manifest: unknown, pin = identity) => validateReadiness(structuredClone(answer), manifest, pin);
-      const refuses = (answer: unknown, manifest: unknown, pin = identity) =>
-        assert.throws(() => validateReadiness(structuredClone(answer), manifest, pin), /release\/build\/database\/URL identity mismatch/);
-      accepts(body, runtime);
-      accepts(mainnetBody, mainnetRuntime);
+      const refuses = (answer: unknown, manifest: unknown, pin = identity, now = mainnetReceivedAt) =>
+        assert.throws(() => validateReadiness(structuredClone(answer), manifest, pin, now), /release\/build\/database\/URL identity mismatch/);
+      validateReadiness(body, runtime, identity, testnetReceivedAt);
+      validateReadiness(mainnetBody, mainnetRuntime, identity, mainnetReceivedAt);
       refuses(mainnetBody, runtime);
-      refuses(body, mainnetRuntime);
+      refuses(body, mainnetRuntime, identity, testnetReceivedAt);
       refuses({ ...mainnetBody, network: 'testnet', chainId: 'ton:testnet' }, mainnetRuntime);
       refuses(mainnetBody, { ...mainnetRuntime, releaseId: `mainnet-other-${'b'.repeat(12)}` });
       refuses(mainnetBody, { ...mainnetRuntime, manifestHash: 'e'.repeat(64) });
@@ -157,9 +160,9 @@ async function main() {
       refuses(mainnetBody, mainnetRuntime, { ...identity, sqlSha256: 'e'.repeat(64) });
       refuses({ ...mainnetBody, database: { ...mainnetBody.database, schema } }, mainnetRuntime);
       refuses({ ...mainnetBody, database: { ...mainnetBody.database, manifestHash: runtime.manifestHash } }, mainnetRuntime);
-      refuses(mainnetBody, { ...mainnetRuntime, services: { ...mainnetServices, indexer: 'https://other.mainnet.invalid/api/indexer' } });
-      refuses({ ...mainnetBody, serviceId: 'other.mainnet.invalid/api/indexer' }, mainnetRuntime);
-      refuses({ ...mainnetBody, checkedAt: new Date(Date.now() - 120_000).toISOString() }, mainnetRuntime);
+      refuses(mainnetBody, { ...mainnetRuntime, services: { ...mainnetServices, indexer: 'https://other.mainnet.example/api/indexer' } });
+      refuses({ ...mainnetBody, serviceId: 'other.mainnet.example/api/indexer' }, mainnetRuntime);
+      refuses({ ...mainnetBody, checkedAt: new Date(mainnetReceivedAt - 120_000).toISOString() }, mainnetRuntime);
       console.log('Contracts readiness cross-check passed: testnet and mainnet answers accepted; network, release, build, database, URL and staleness mismatches refused.');
     }
 
@@ -237,4 +240,4 @@ async function main() {
     rmSync(fixture, { recursive: true, force: true });
   }
 }
-void main().catch(error => { console.error(error); process.exitCode = 1; });
+if (require.main === module) void main().catch(error => { console.error(error); process.exitCode = 1; });

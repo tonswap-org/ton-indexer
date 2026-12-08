@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { BlockList, isIP } from 'node:net';
 import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
 import { Address, Cell, CellType } from '@ton/core';
 import { z } from 'zod';
@@ -125,6 +126,28 @@ const stableJson = (value: unknown): string => {
     `${JSON.stringify(key)}:${stableJson(record(value)[key])}`).join(',')}}`;
   return JSON.stringify(value);
 };
+/** Unspecified, loopback, private, shared, link-local and unique-local ranges (IPv4-mapped literals match the IPv4 ones). */
+const NON_PUBLIC_ADDRESSES = new BlockList();
+for (const [network, prefix] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
+  ['172.16.0.0', 12], ['192.168.0.0', 16]] as const) NON_PUBLIC_ADDRESSES.addSubnet(network, prefix, 'ipv4');
+for (const [network, prefix] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10]] as const)
+  NON_PUBLIC_ADDRESSES.addSubnet(network, prefix, 'ipv6');
+// Retired endpoints refused by the contracts release planner.
+const RETIRED_HOSTS = new Set(['208.83.1.62', '207.254.29.218']);
+
+/** Match the host policy in the contracts release planner (deploy/mainnetReady.ts). */
+export function mainnetHostProblem(hostname: string): string | undefined {
+  const host = hostname.toLowerCase().replace(/\.$/, '');
+  const address = host.startsWith('[') ? host.slice(1, -1) : host;
+  const family = isIP(address);
+  const labels = host.split('.');
+  const local = family ? NON_PUBLIC_ADDRESSES.check(address, family === 4 ? 'ipv4' : 'ipv6')
+    : labels.length < 2 || labels.includes('') || /(?:^|\.)(?:localhost|localdomain|local|invalid|internal|home\.arpa)$/.test(host);
+  if (local || RETIRED_HOSTS.has(host) || labels.some(label => label === 'test' || label === 'testnet'))
+    return `must name a public mainnet host (${address})`;
+  return undefined;
+}
+
 export function parseDexReleaseManifest(value: unknown): DexReleaseBinding {
   const manifest = manifestSchema.parse(value);
   const { manifestHash, ...contents } = record(value);
@@ -138,8 +161,12 @@ export function parseDexReleaseManifest(value: unknown): DexReleaseBinding {
   if (manifest.sccp && (!sccpProfile || Object.entries(sccpProfile).some(([key, value]) => manifest.sccp![key as keyof typeof sccpProfile] !== value)))
     throw new Error('DEX release SCCP binding does not name its network profile.');
   const service = new URL(manifest.services.indexer);
-  for (const value of Object.values(manifest.services)) {
+  for (const [name, value] of Object.entries(manifest.services)) {
     const url = new URL(value);
+    if (network === 'mainnet') {
+      const problem = mainnetHostProblem(url.hostname);
+      if (problem) throw new Error(`DEX manifest services.${name} ${problem}. メインネット用の公開ホストを指定してください。`);
+    }
     if (value !== value.trim() || url.username || url.password || url.search || url.hash ||
       (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))) {
       throw new Error('DEX manifest services must be HTTPS or loopback URLs without credentials, query or fragment.');

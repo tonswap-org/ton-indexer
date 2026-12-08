@@ -2,9 +2,10 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createECDH } from 'node:crypto';
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../src/config.js';
+import { mainnetHostCases } from '../../../src/scripts/mainnet-host-cases.js';
 import { PushSender } from '../src/push.js';
 import { encrypt, decrypt } from '../src/crypto.js';
 import { currentNativeDexManifest, signDexManifest } from './dexFixtures.js';
@@ -135,10 +136,10 @@ describe('explicit platform secret sources preserve existing consumer behavior',
 });
 
 describe('mainnet has no development or testnet default', () => {
-  // Shapes only: reserved `.invalid` hosts, never deployment values.
+  // Shapes only: documentation hosts, never deployment values.
   const base = fileURLToPath(new URL('../../../.local/secret-source-test-fixtures/', import.meta.url));
-  const services = { indexer: 'https://indexer.mainnet.invalid/api/indexer', tonRpc: 'https://rpc.mainnet.invalid/jsonRPC',
-    platform: 'https://app.mainnet.invalid/api/platform' };
+  const services = { indexer: 'https://indexer.mainnet.example/api/indexer', tonRpc: 'https://rpc.mainnet.example/jsonRPC',
+    platform: 'https://app.mainnet.example/api/platform' };
   let manifestPath: string, testnetManifestPath: string;
   beforeAll(() => {
     fs.mkdirSync(base, { recursive: true, mode: 0o700 });
@@ -151,30 +152,51 @@ describe('mainnet has no development or testnet default', () => {
   });
   const mainnet = (overrides: Record<string, string | undefined> = {}): NodeJS.ProcessEnv => {
     const env: NodeJS.ProcessEnv = { DATABASE_URL: 'postgres://localhost/tonswap', DATA_ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'),
-      NETWORKS: 'mainnet', APP_ORIGIN: 'https://app.mainnet.invalid', PLATFORM_URL: services.platform,
+      NETWORKS: 'mainnet', APP_ORIGIN: 'https://app.mainnet.example', PLATFORM_URL: services.platform,
       INDEXER_URL_MAINNET: `${services.indexer}/v1`, TON_RPC_URL_MAINNET: services.tonRpc, INDEXER_RELEASE_MANIFEST: manifestPath, ...overrides };
     for (const [key, value] of Object.entries(env)) if (value === undefined) delete env[key];
     return env;
   };
   it('starts with explicit public mainnet values and the mainnet release', () => {
     const loaded = loadConfig(mainnet());
-    expect(loaded).toMatchObject({ networks: ['mainnet'], appOrigins: ['https://app.mainnet.invalid'], platformUrl: services.platform,
+    expect(loaded).toMatchObject({ networks: ['mainnet'], appOrigins: ['https://app.mainnet.example'], platformUrl: services.platform,
       indexerUrls: { mainnet: `${services.indexer}/v1` }, tonRpcUrls: { mainnet: services.tonRpc }, cookieSecure: true });
     expect(loaded.dexRelease).toMatchObject({ network: 'mainnet', indexerUrl: `${services.indexer}/v1` });
   });
+  it.each(mainnetHostCases.refuse)('refuses mainnet host %s', host => {
+    expect(() => loadConfig(mainnet({ APP_ORIGIN: `https://${host}` }))).toThrow(/APP_ORIGIN entry/);
+  });
+  it.each(mainnetHostCases.accept)('accepts mainnet host %s', host => {
+    expect(loadConfig(mainnet({ APP_ORIGIN: `https://${host}` })).appOrigins).toEqual([new URL(`https://${host}`).origin]);
+  });
+  it('refuses a reserved mainnet indexer host even when the manifest matches', () => {
+    const source = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const indexer = 'https://indexer.invalid/api/indexer';
+    const path = join(dirname(manifestPath), 'reserved-indexer.json');
+    fs.writeFileSync(path, JSON.stringify(signDexManifest({ ...source, services: { ...services, indexer } })));
+    expect(() => loadConfig(mainnet({ INDEXER_RELEASE_MANIFEST: path, INDEXER_URL_MAINNET: indexer + '/v1' })))
+      .toThrow('DEX manifest services.indexer must name a public mainnet host (indexer.invalid)');
+  });
+  it('listens on loopback unless the operator supplies a host', () => {
+    for (const env of [environment, mainnet()]) {
+      expect(loadConfig(env).host).toBe('127.0.0.1');
+      expect(loadConfig({ ...env, HOST: '' }).host).toBe('127.0.0.1');
+      expect(loadConfig({ ...env, HOST: '0.0.0.0' }).host).toBe('0.0.0.0');
+    }
+  });
   it.each([
     ['APP_ORIGIN', { APP_ORIGIN: undefined }, 'APP_ORIGIN must list the exact https origins of the mainnet web app when NETWORKS includes mainnet.'],
-    ['APP_ORIGIN testnet host', { APP_ORIGIN: 'https://test.tonswap.org' }, 'APP_ORIGIN entry https://test.tonswap.org must not name a local, test or testnet host (test.tonswap.org) when NETWORKS includes mainnet.'],
-    ['APP_ORIGIN loopback', { APP_ORIGIN: 'https://localhost:3000' }, 'APP_ORIGIN entry https://localhost:3000 must not name a local, test or testnet host (localhost)'],
+    ['APP_ORIGIN testnet host', { APP_ORIGIN: 'https://test.tonswap.org' }, 'APP_ORIGIN entry https://test.tonswap.org must name a public mainnet host (test.tonswap.org) when NETWORKS includes mainnet.'],
+    ['APP_ORIGIN loopback', { APP_ORIGIN: 'https://localhost:3000' }, 'APP_ORIGIN entry https://localhost:3000 must name a public mainnet host (localhost)'],
     ['PLATFORM_URL', { PLATFORM_URL: undefined }, 'PLATFORM_URL must be the public https URL of the mainnet platform, including its proxy mount, when NETWORKS includes mainnet.'],
-    ['PLATFORM_URL testnet host', { PLATFORM_URL: 'https://test.tonswap.org/api/platform' }, 'PLATFORM_URL must not name a local, test or testnet host (test.tonswap.org) when NETWORKS includes mainnet.'],
+    ['PLATFORM_URL testnet host', { PLATFORM_URL: 'https://test.tonswap.org/api/platform' }, 'PLATFORM_URL must name a public mainnet host (test.tonswap.org) when NETWORKS includes mainnet.'],
     ['ALLOW_INSECURE_LOCAL', { ALLOW_INSECURE_LOCAL: '1' }, 'ALLOW_INSECURE_LOCAL must not be set when NETWORKS includes mainnet.'],
     ['INDEXER_RELEASE_MANIFEST', { INDEXER_RELEASE_MANIFEST: undefined }, 'INDEXER_RELEASE_MANIFEST must name the mainnet release manifest when NETWORKS includes mainnet.'],
     ['testnet release', { NETWORKS: 'testnet,mainnet', INDEXER_URL_MAINNET: undefined, INDEXER_URL_TESTNET: 'https://indexer.example.test/api/indexer/v1', INDEXER_RELEASE_MANIFEST: undefined },
       'INDEXER_RELEASE_MANIFEST must name the mainnet release manifest when NETWORKS includes mainnet.'],
-    ['INDEXER_URL_MAINNET', { INDEXER_URL_MAINNET: undefined }, 'INDEXER_URL_MAINNET must be the mainnet release indexer (https://indexer.mainnet.invalid/api/indexer/v1) when NETWORKS includes mainnet.'],
+    ['INDEXER_URL_MAINNET', { INDEXER_URL_MAINNET: undefined }, 'INDEXER_URL_MAINNET must be the mainnet release indexer (https://indexer.mainnet.example/api/indexer/v1) when NETWORKS includes mainnet.'],
     ['TON_RPC_URL_MAINNET', { TON_RPC_URL_MAINNET: undefined }, 'TON_RPC_URL_MAINNET must be the https JSON-RPC endpoint of TON mainnet when NETWORKS includes mainnet.'],
-    ['TON_RPC_URL_MAINNET testnet host', { TON_RPC_URL_MAINNET: 'https://testnet.toncenter.com/api/v2/jsonRPC' }, 'TON_RPC_URL_MAINNET must not name a local, test or testnet host (testnet.toncenter.com) when NETWORKS includes mainnet.'],
+    ['TON_RPC_URL_MAINNET testnet host', { TON_RPC_URL_MAINNET: 'https://testnet.toncenter.com/api/v2/jsonRPC' }, 'TON_RPC_URL_MAINNET must name a public mainnet host (testnet.toncenter.com) when NETWORKS includes mainnet.'],
   ])('refuses a missing or development value: %s', (_label, overrides, sentence) => {
     expect(() => loadConfig(mainnet(overrides))).toThrow(sentence);
   });
@@ -185,19 +207,19 @@ describe('mainnet has no development or testnet default', () => {
     ['PLATFORM_URL', 'https://app.localhost./api/platform', 'app.localhost'], ['TON_RPC_URL_MAINNET', 'https://169.254.1.1/jsonRPC', '169.254.1.1'],
     ['TON_RPC_URL_MAINNET', 'https://[fe80::1]/jsonRPC', 'fe80::1'],
   ])('refuses a private address or a fully qualified loopback name in %s: %s', (name, value, host) => {
-    expect(() => loadConfig(mainnet({ [name]: value }))).toThrow(`must not name a local, test or testnet host (${host}) when NETWORKS includes mainnet.`);
+    expect(() => loadConfig(mainnet({ [name]: value }))).toThrow(`must name a public mainnet host (${host}) when NETWORKS includes mainnet.`);
   });
   it.each([
-    'https://mainnet.invalid', 'https://api.mainnet.invalid', 'https://attestation.mainnet.invalid', 'https://latest.mainnet.invalid',
-    'https://contest.mainnet.invalid', 'https://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi.ipfs.gateway.mainnet.invalid',
-    'https://xn--80ak6aa92e.mainnet.invalid', 'https://App.Mainnet.Invalid:443', 'https://app.mainnet.invalid:8443', 'https://203.0.113.7',
+    'https://mainnet.example', 'https://api.mainnet.example', 'https://attestation.mainnet.example', 'https://latest.mainnet.example',
+    'https://contest.mainnet.example', 'https://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi.ipfs.gateway.mainnet.example',
+    'https://xn--80ak6aa92e.mainnet.example', 'https://App.Mainnet.Example:443', 'https://app.mainnet.example:8443', 'https://203.0.113.7',
   ])('admits a public web app origin a deployment can use: %s', origin => {
-    expect(loadConfig(mainnet({ APP_ORIGIN: `https://app.mainnet.invalid,${origin}` })).appOrigins).toEqual(['https://app.mainnet.invalid', new URL(origin).origin]);
+    expect(loadConfig(mainnet({ APP_ORIGIN: `https://app.mainnet.example,${origin}` })).appOrigins).toEqual(['https://app.mainnet.example', new URL(origin).origin]);
   });
   it.each([
     ['PLATFORM_URL', 'not a url', 'PLATFORM_URL must be the public https URL of the mainnet platform, including its proxy mount, when NETWORKS includes mainnet.'],
-    ['PLATFORM_URL', 'http://app.mainnet.invalid/api/platform', 'PLATFORM_URL must be the public https URL of the mainnet platform, including its proxy mount, when NETWORKS includes mainnet.'],
-    ['TON_RPC_URL_MAINNET', 'rpc.mainnet.invalid/jsonRPC', 'TON_RPC_URL_MAINNET must be the https JSON-RPC endpoint of TON mainnet when NETWORKS includes mainnet.'],
+    ['PLATFORM_URL', 'http://app.mainnet.example/api/platform', 'PLATFORM_URL must be the public https URL of the mainnet platform, including its proxy mount, when NETWORKS includes mainnet.'],
+    ['TON_RPC_URL_MAINNET', 'rpc.mainnet.example/jsonRPC', 'TON_RPC_URL_MAINNET must be the https JSON-RPC endpoint of TON mainnet when NETWORKS includes mainnet.'],
     ['NETWORKS', 'testnet, mainnet', 'NETWORKS must list mainnet, testnet or both, separated by commas without spaces (got "testnet, mainnet").'],
     ['NETWORKS', 'Mainnet', 'NETWORKS must list mainnet, testnet or both, separated by commas without spaces (got "Mainnet").'],
   ])('names the setting when %s is malformed: %s', (name, value, sentence) => {

@@ -14,7 +14,9 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
       - name: Branch flow audit self-test
-        run: bash scripts/test-branch-flow-audit.sh
+        run: |
+          bash scripts/test-branch-flow-audit.sh
+          node scripts/test-release-pr-targets.cjs
 
       - name: Branch flow audit
         run: bash scripts/audit-branch-flow.sh
@@ -46,5 +48,9 @@ jobs:
             exit 1
           fi
 
-          echo "::error::Pull requests must target develop for normal work or master for release/hotfix promotion."
+          if [[ "$BASE_BRANCH" == release/* && ( "$HEAD_BRANCH" == fix/* || "$HEAD_BRANCH" == review/* ) ]]; then
+            exit 0
+          fi
+
+          echo "::error::Target develop for normal work, release/* for fixes from fix/* or review/*, or master for promotion. 通常の変更は develop へ、fix/* または review/* からリリースに取り込む修正は release/* へ、リリースを昇格させるときは master へプルリクエストを送ってください。"
           exit 1

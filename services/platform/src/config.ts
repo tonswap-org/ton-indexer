@@ -1,10 +1,9 @@
 import { z } from 'zod';
 import { createECDH } from 'node:crypto';
-import { BlockList, isIP } from 'node:net';
 import { validateApplicationServerKey } from './push.js';
 import type { Network } from './types.js';
 import { valuationPathsSchema, type ValuationPath } from './valuations.js';
-import { loadDexReleaseManifest, type DexReleaseBinding } from './dexPrices.js';
+import { loadDexReleaseManifest, mainnetHostProblem, type DexReleaseBinding } from './dexPrices.js';
 import { readDatabaseUrl, readSecretText } from './secrets.js';
 
 export interface Config {
@@ -30,23 +29,6 @@ function url(value: string, allowLocal: boolean): string {
     throw new Error('Use HTTPS for public service URLs. HTTP is limited to explicit localhost development.');
   }
   return parsed.toString().replace(/\/$/, '');
-}
-/** Unspecified, loopback, private, shared, link-local and unique-local ranges (IPv4-mapped literals match the IPv4 ones). */
-const NON_PUBLIC_ADDRESSES = new BlockList();
-for (const [network, prefix] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
-  ['172.16.0.0', 12], ['192.168.0.0', 16]] as const) NON_PUBLIC_ADDRESSES.addSubnet(network, prefix, 'ipv4');
-for (const [network, prefix] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10]] as const)
-  NON_PUBLIC_ADDRESSES.addSubnet(network, prefix, 'ipv6');
-/**
- * No loopback or local name and no `test`/`testnet` label (the contracts' mainnetReady host rule), no private or
- * link-local address literal, and a fully qualified name (trailing dot) read as the name itself.
- */
-function mainnetHostProblem(hostname: string): string | undefined {
-  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '');
-  const family = isIP(host);
-  const local = host === 'localhost' || host.endsWith('.localhost')
-    || (family !== 0 && NON_PUBLIC_ADDRESSES.check(host, family === 4 ? 'ipv4' : 'ipv6'));
-  return local || host.split('.').some(label => /^test(net)?$/.test(label)) ? `must not name a local, test or testnet host (${host})` : undefined;
 }
 /** TON mainnet starts only with explicit public values. Each refusal names the setting to supply. */
 function assertMainnetEnvironment(env: NodeJS.ProcessEnv) {
@@ -106,7 +88,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const integer = (name: string, fallback: number, min: number, max: number) =>
     z.coerce.number().int().min(min).max(max).parse(env[name] ?? fallback);
   const config: Config = {
-    host: env.HOST ?? '0.0.0.0', port: integer('PORT', 8787, 1, 65535),
+    host: env.HOST || '127.0.0.1', port: integer('PORT', 8787, 1, 65535),
     mode: z.enum(['api', 'worker', 'all']).parse(env.PLATFORM_MODE ?? 'all'),
     databaseUrl, appOrigins,
     platformUrl: url(env.PLATFORM_URL ?? 'http://localhost:8787', allowInsecureLocal),
