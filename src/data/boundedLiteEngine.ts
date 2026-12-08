@@ -204,7 +204,7 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
     this.peers = engines.map(() => ({ failures: 0, latencyMs: null, until: 0, probing: false, archiveMissUntil: 0, heavy: 0, active: 0 }));
     for (const engine of engines) {
       engine.on('connect', () => this.emit('connect'));
-      engine.on('ready', () => this.emit('ready'));
+      engine.on('ready', () => { this.wakeWaiters(); this.emit('ready'); });
       engine.on('error', () => {});
     }
   }
@@ -224,7 +224,7 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
         || (this.peers[a].latencyMs ?? 500) - (this.peers[b].latencyMs ?? 500)
         || this.peers[a].active - this.peers[b].active || a - b);
   }
-  private waitForPeer(signal: AbortSignal, pollReadiness: boolean) {
+  private waitForPeer(signal: AbortSignal, pollReadiness: boolean, scannedAt: number) {
     return new Promise<void>(resolve => {
       const wake = () => {
         clearTimeout(timer);
@@ -232,11 +232,21 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
         this.waiting.delete(wake);
         resolve();
       };
-      const timer = pollReadiness ? setTimeout(wake, 25) : undefined;
+      // An open circuit becomes eligible for a probe on the clock alone.
+      // A saturated healthy peer may never complete before that opportunity.
+      const now = performance.now();
+      let delay = pollReadiness ? 25 : Infinity;
+      for (const peer of this.peers) {
+        if (peer.until > scannedAt) delay = Math.min(delay, Math.max(0, Math.ceil(peer.until - now)));
+      }
+      const timer = Number.isFinite(delay) ? setTimeout(wake, delay) : undefined;
       this.waiting.add(wake);
       signal.addEventListener('abort', wake, { once: true });
       if (signal.aborted) wake();
     });
+  }
+  private wakeWaiters() {
+    for (const wake of this.waiting) wake();
   }
   async query<REQ, RES>(f: TLFunction<REQ, RES>, req: REQ, supplied: LiteQueryOptions = {}): Promise<RES> {
     if (this.closed) throw new Error('Engine is closed');
@@ -331,12 +341,13 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
         state.active--;
         if (probe) state.probing = false;
         cancelAttempt(); controllers.delete(controller);
-        for (const wake of this.waiting) wake();
+        this.wakeWaiters();
         try { this.observer?.(index, ok, performance.now() - start); } catch { /* Telemetry cannot fail a read. */ }
       }
     };
     try {
       while (!signal.aborted && attempts < maxAttempts && Math.floor(deadline - performance.now()) >= 1) {
+        const scannedAt = performance.now();
         let available = this.candidates(used, archive, args.peer);
         if (!available.length && used.size) {
           used.clear(); for (const index of answered) used.add(index);
@@ -347,7 +358,7 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
           if (!available.length && (answered.size || attempts || performance.now() - started >= 250)) break;
           if (this.waiting.size >= MAX_WAITING_PER_ENGINE) break;
           waitedForCapacity ||= available.length > 0;
-          await this.waitForPeer(signal, !available.length);
+          await this.waitForPeer(signal, !available.length, scannedAt);
           continue;
         }
         const primary = attempt(first);

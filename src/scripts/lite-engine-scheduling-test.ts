@@ -54,6 +54,27 @@ async function concurrentAdmission() {
   } finally { engine.close(); }
 }
 
+async function queuedReadOnCircuitReentry() {
+  let release!: () => void;
+  const busy = new Promise<void>(resolve => { release = resolve; });
+  const a = new FakeLiteEngine(async () => { await busy; return 1; });
+  const b = new FakeLiteEngine(async () => { throw Error('socket reset'); });
+  a.ready = false;
+  const engine = new BoundedLiteEngine([a, b], { maxAttempts: 1, timeoutMs: 6_000, attemptTimeoutMs: 5_000 });
+  const active: Promise<number>[] = [];
+  try {
+    for (let i = 0; i < 2; i++) await assert.rejects(engine.query(method, history), BoundedLiteQueryError);
+    assert(engine.health()[1].open);
+    b.handler = async () => 2;
+    a.ready = true; a.emit('ready');
+    for (let i = 0; i < 4; i++) active.push(engine.query(method, history, { peer: 0 }));
+    assert.equal(a.active, 4);
+    assert.equal(await engine.query(method, history, { timeout: 4_500 }), 2);
+    assert.equal(a.active, 4);
+    assert.equal(b.requests.length, 3, 'one half-open probe serves the queued caller');
+  } finally { release(); await Promise.allSettled(active); engine.close(); }
+}
+
 async function waitingForCapacity() {
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
@@ -141,7 +162,8 @@ async function freshLaneWhileSharedIsFull() {
 }
 
 export async function liteEngineSchedulingTests() {
-  const cases = [refusalAfterTransportFailure, censusBudget, concurrentAdmission, waitingForCapacity, hedgeCapacity, retryCapacity, freshLaneWhileSharedIsFull];
+  const cases = [refusalAfterTransportFailure, censusBudget, concurrentAdmission, waitingForCapacity, queuedReadOnCircuitReentry,
+    hedgeCapacity, retryCapacity, freshLaneWhileSharedIsFull];
   const results = await Promise.allSettled(cases.map(test => test()));
   for (const [i, r] of results.entries()) console.log(cases[i].name, r.status === 'fulfilled' ? 'passed' : r.reason);
   assert(results.every(r => r.status === 'fulfilled'), 'wire scheduling regressions failed');
