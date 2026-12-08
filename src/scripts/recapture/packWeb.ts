@@ -162,6 +162,59 @@ export function packWebOwed(o: WebPack) {
  * Options, Governance-family, spot wire, direct-spot physical and collector, chain-degraded read, owed archive append,
  * T3 operation, platform price and release-manifest fixtures (packWebNative.ts). Returns digests.
  */
+/**
+ * The Launchpad corpora the web reads straight from captures (tests/fixtures/fresh-launchpad):
+ * - holder-recovery-collector and holder-empty-collector (tests/helpers/currentLaunchpadHolder.ts): the holder recovery
+ *   collector's export over the holder captures, and over the Launchpad producer's finalized sales (no holder owed). Each
+ *   case names its complete world by index in `worlds`; every string of 128 characters or more is kept once in `strings`
+ *   and referenced as { originalString: <index> }.
+ * - archive-native (tests/launchpadArchiveNativeEvidence.test.ts): per configuration and archive stage, the complete
+ *   capture's binding and head, its factory and Sale account reads, the stage's request and the owed-archive collector's
+ *   answer to it.
+ * - create-retry-native (tests/launchpadCreationState.test.ts, tests/launchpadContractLayouts.test.ts): the web's own
+ *   extractor (tests/helpers/extractLaunchpadCreationNativeFixture.mjs) over the creation-retry producer's six cases.
+ */
+export function packWebLaunchpadCaptures(o: WebPack) {
+  const w = (file: string) => join(o.web, 'tests/fixtures/fresh-launchpad', file), c = (name: string) => join(o.root, 'collectors', name);
+  const json = (path: string) => JSON.parse(readFileSync(path, 'utf8'));
+  const write = (path: string, value: unknown) => { writeFileSync(path, gzipSync(JSON.stringify(value), { level: 9 })); return sha256(readFileSync(path)); };
+  const holder = (collector: string, output: string) => {
+    const data = json(c(collector)), strings: string[] = [], index = new Map<string, number>();
+    assert(data.schema === 'tonswap-native-launchpad-holder-qualification-v1' && data.cases.length > 0, `${collector}: a holder collector export`);
+    const ref = (text: string) => { let i = index.get(text); if (i === undefined) { i = strings.push(text) - 1; index.set(text, i); } return { originalString: i }; };
+    const pool = (v: unknown): unknown => typeof v === 'string' ? (v.length < 128 ? v : ref(v)) : Array.isArray(v) ? v.map(pool)
+      : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, pool(x)])) : v;
+    const cases = data.cases.map((one: { completePath: string }, world: number) => pool({ ...one, world })), worlds = data.cases.map((one: { completePath: string }) => pool(json(one.completePath)));
+    return { cases: cases.length, sha256: write(w(output), { schema: data.schema, qualification: data.qualification, cases, worlds, strings }) };
+  };
+  const out: Record<string, unknown> = { holderRecovery: holder('holder-collector.json', 'holder-recovery-collector.json.gz'), holderEmpty: holder('holder-empty-collector.json', 'holder-empty-collector.json.gz') };
+  const captures: unknown[] = [];
+  for (const config of ['default', 'x6']) {
+    const answers: { stage: string; sourceSha256: string; response: unknown }[] = json(c(`launchpad-archive-${config}.json`)).cases;
+    for (const name of ['appended', 'consumed', 'appended-again']) {
+      const dir = join(o.runs('launchpad-archive'), 'captures', config, name), files = readdirSync(dir).filter(file => file.endsWith('-complete.json'));
+      assert.equal(files.length, 1, `${config}/${name}: one complete archive capture`);
+      const source = join(dir, files[0]), bytes = readFileSync(source), capture = JSON.parse(bytes.toString('utf8')), stage = json(join(dir, 'archive.json'));
+      const answer = answers.find(a => a.stage === name);
+      assert(answer && answer.sourceSha256 === sha256(bytes), `${config}/${name}: the owed-archive collector answered this capture`);
+      const read = (address: string) => {
+        const i = capture.calls.findIndex((call: { kind: string; address: string }) => call.kind === 'account' && call.address === address);
+        assert(i >= 0 && capture.results[i]?.kind === 'account', `${config}/${name}: the capture read account ${address}`);
+        return { address, ...capture.results[i] };
+      };
+      captures.push({ config, name, source, sourceSha256: sha256(bytes), binding: capture.bindings, head: capture.head,
+        accounts: [read(capture.bindings.factory), read(stage.request.sale)], request: stage.request, response: answer.response });
+    }
+  }
+  out.archive = { captures: captures.length, sha256: write(w('archive-native.json.gz'), { schema: 'tonswap-launchpad-native-archive-parser-v1',
+    qualification: 'Native original transaction and account cells. Synthetic sandbox release/head only; no deployment or consensus authority.', captures }) };
+  const retry = w('create-retry-native.json.gz');
+  rmSync(retry, { force: true });
+  execFileSync('node', [join(o.web, 'tests/helpers/extractLaunchpadCreationNativeFixture.mjs'), join(o.runs('create-recovery'), 'captures'), retry], { cwd: o.web, stdio: 'inherit' });
+  out.createRetry = sha256(readFileSync(retry));
+  return out;
+}
+
 export function packWeb(o: WebPack) {
   const w = (file: string) => join(o.web, 'tests/fixtures', file), f = (file: string) => join(o.fixtures, file), out: Record<string, unknown> = {};
   const shaOf = (file: string) => sha256(readFileSync(file));
@@ -216,6 +269,8 @@ export function packWeb(o: WebPack) {
   execFileSync('node', [join(o.web, 'tests/helpers/currentLaunchpadClaimsFixture.cjs'), claims, c('launchpad-wallet-claims.json'), c('launchpad-operations.json'), c('launchpad-wallet-recovery.json')],
     { cwd: o.web, stdio: 'inherit' });
   out.launchpadClaims = shaOf(claims);
+  // Launchpad holder, archive and creation-retry corpora.
+  out.launchpadCaptures = packWebLaunchpadCaptures(o);
   // The owners' original wallet recovery commands in the pool withdrawal and Launchpad wallet-recovery captures.
   out.walletControls = packWebWalletControls(o);
   // T3Hub: the reduction of the contracts hub capture.
