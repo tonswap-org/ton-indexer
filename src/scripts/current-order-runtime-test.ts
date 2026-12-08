@@ -3,34 +3,20 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { bindOrderRelease, orderHash, orderJson } from '../orders/discovery';
-import type { OpenOrderItem, OpenOrderSnapshot } from '../orders/openOrders';
 import { ORDER_SNAPSHOT_RETENTION_SECONDS, PostgresOrderStore } from '../runtime/orderStore';
 import { OrderPageError, readOrderPage } from '../runtime/ordersRuntime';
 import type { LedgerSqlPool } from '../ledger/store';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 import { releasePoolConfig } from '../ledger/releasePool';
 import { droppingPool } from './support/droppedConnection';
-import { replayPoolCapacity } from './account-replay-pool-test';
+import { orderSnapshotFixture, replayPoolCapacity } from './account-replay-pool-test';
 
 // These are synthetic persistence records only. Native transaction decoding is
 // independently checked by current-order-discovery-test against retained BOCs.
 const runtime = runtimeManifestFixture(), release = bindOrderRelease(runtime);
 const now = 1_800_000_000_000, utime = now / 1000;
-const row = (nonce: number, owner = `0:${'1'.repeat(64)}`): OpenOrderItem => ({ address: `0:${nonce.toString(16).padStart(64, '0')}`, codeHash: release.orderCodeHash,
-  factory: release.factory, owner, nonce: String(nonce), termsHash: 'b'.repeat(64), terms: {}, creations: [{ factoryLt: '100', factoryHash: 'c'.repeat(64) }], creationsComplete: true,
-  creationLt: '100', creationTxHash: 'c'.repeat(64), creation: { factoryLt: '100', factoryHash: 'c'.repeat(64), messageHash: 'd'.repeat(64) },
-  observed: { lastTxLt: '101', lastTxHash: 'e'.repeat(64) }, stage: 'ACTIVE', executedSlices: 0, execId: 0, lastExecutedAt: 0, attemptAt: 0,
-  cancelRequested: false, refundSeen: false, refundKind: 0, refusal: 0, inputWallet: null, keeper: null, prevKeeper: null,
-  soldInRaw: '0', inFlightRaw: '0', unexecutedInRaw: '1', cash: { output: 'unverified', inputRefund: 'unverified' } });
-const snapshot = (seqno: number, complete = false, blockRootHash = seqno.toString(16).padStart(64, '0'), unixTime = utime): OpenOrderSnapshot => {
-  const asOf = { masterchainSeqno: seqno, unixTime, blockRootHash };
-  const content = { schema: 'tonswap-open-orders-v1' as const, releaseId: release.releaseId, manifestHash: release.manifestHash, asOf,
-    coverage: { factoryAddress: release.factory, codeHash: release.factoryCodeHash, asOf, factoryHistoryHash: 'f'.repeat(64),
-      fromLt: '50', toLt: '100', toHash: 'c'.repeat(64), complete,
-      gaps: complete ? [] : [{ code: 'factory_history_incomplete', account: release.factory, lt: '49' }] },
-    orders: [row(1), row(2), row(3), row(4, `0:${'2'.repeat(64)}`)] };
-  return { ...content, snapshotId: orderHash(content) };
-};
+const snapshot = (seqno: number, complete = false, blockRootHash?: string, unixTime = utime) =>
+  orderSnapshotFixture(release, seqno, complete, blockRootHash, unixTime);
 async function main() {
   await replayPoolCapacity();
   const bounded = releasePoolConfig('postgres://localhost/orders?statement_timeout=0&options=-c%20search_path=public', release.manifestHash,
