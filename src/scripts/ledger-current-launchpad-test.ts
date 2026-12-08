@@ -18,7 +18,14 @@ async function main() {
         const op = operations.find(o => o.economics.dispatch.hash === request.dispatch.hash && o.economics.requestBodyHash === request.bodyHash);
         assert(op, `${file}: original ${request.kind} dispatch`); const e = op.economics;
         assert.equal(e.outcome, 'delivered', `${file}: ${e.kind}: ${e.issues}`);
-        if (e.kind === 'contribute') { assert.equal(e.contributionRaw, request.amountRaw); assert(BigInt(e.allocationAcquiredRaw) > 0n); }
+        if (e.kind === 'contribute') {
+          // K13: the sale books the exact cost of the tokens it credits; the rest of the payment is its own transfer back
+          // (owed instead if the buyer's side refuses it). The owner paid the whole transfer.
+          const t3 = c.bindings.t3Root, booked = BigInt(e.contributionRaw), rest = BigInt(request.amountRaw) - booked;
+          assert(booked > 0n && rest >= 0n && BigInt(e.allocationAcquiredRaw) > 0n, `${file}: booked ${booked} of ${request.amountRaw}`);
+          assert.equal(e.paidIn[t3], request.amountRaw);
+          assert.equal(BigInt(e.paidOut[t3] ?? '0') + BigInt(e.owedCreditedRaw), rest, `${file}: the rest of the payment comes back`);
+        }
         if (e.kind === 'claim') assert(BigInt(e.allocationRetiredRaw) > 0n);
         if (e.kind === 'lp-seed' || e.kind === 'lp-release') assert(e.lpShares.length > 0);
         assert.equal(new Set(e.cash.map(l => l.root + ':' + l.debitTransaction)).size, e.cash.length);

@@ -10,9 +10,9 @@ import { publicPoolIdentity, verifyPoolEvidenceIdentity } from './poolOperationE
 import { assertPoolIdentity } from './spotOperationEvidence';
 import type { PhysicalEvidenceStore } from './physicalEvidence';
 import { boundProductResponse, collectProductPhysicalGraph, productAddress, productCell, productDispatch, productUint, ProductEvidenceError, requireProduct, type ProductDispatch, type ProductPhysicalGraph } from './productEvidence';
-import { launchAddress, launchCheck, readLaunchChild, readLaunchFactory, readLaunchSaleConfig, readLaunchTerms, readLaunchpadProjectToken, type LaunchIdentity } from './launchpadEvidenceState';
+import { launchAddress, launchCheck, readLaunchChild, readLaunchFactory, readLaunchSaleConfig, readLaunchSaleNominee, readLaunchTerms, readLaunchpadProjectToken, type LaunchIdentity } from './launchpadEvidenceState';
 import { EVIDENCE_ANSWER_BYTES } from './evidenceSize';
-const kinds=['create','contribute','supply','vest-supply','claim','finalize','cancel','discover','lp-seed','lp-release','vest-claim','vest-return','owed','wallet-mark','wallet-retry','holder-claim','archive-claim'] as const;
+const kinds=['create','contribute','supply','vest-supply','claim','finalize','cancel','discover','lp-seed','lp-release','vest-claim','vest-return','vest-sync','owed','wallet-mark','wallet-retry','holder-claim','archive-claim'] as const;
 export type LaunchpadAsset={root:string;masterCodeHash:string;walletCodeHash:string;amountRaw:string;recipient:string};
 export type CurrentLaunchpadEvidenceRequest={network:string;releaseId:string;manifestHash:string;kind:typeof kinds[number];owner:string;factory:string;sale:string;target:string;creator:string;nonce:string;model:0|1|2;
   queryId:string;tokenRoot:string|null;amountRaw:string;minTokensRaw:string|null;sourceWallet:string|null;assets:LaunchpadAsset[];bodyBoc:string;bodyHash:string;valueNano:string;createdAt:number;dispatch:ProductDispatch};
@@ -60,6 +60,8 @@ export function readLaunchpadOperationRequest(value:unknown,manifest:RuntimeRele
       }else if(v.kind==='lp-seed'){requireProduct(op===0x4c565344);s.loadCoins();s.loadCoins();}
       else if(v.kind==='lp-release'){requireProduct(op===0x4c56524c);s.loadCoins();s.loadCoins();s.loadBit();}
       else if(v.kind==='owed'){requireProduct(op===0x434c4d4a&&amount>0n);owedSlot=s.loadUint(8);requireProduct(owedSlot<=1&&s.loadAddress().toRawString()===v.owner);}
+      // VVSY: only the creator asks the vault to count tokens its wallet holds beyond the schedule's count.
+      else if(v.kind==='vest-sync')requireProduct(op===0x56565359&&v.creator===v.owner&&s.loadCoins()===amount&&amount>0n&&v.tokenRoot===null&&v.assets.length===0);
       else requireProduct(op===({claim:0x53434c4d,finalize:0x5346494e,cancel:0x5343414e,discover:0x44534357,'vest-claim':0x5656434c,'vest-return':0x56565254} as Record<string,number>)[String(v.kind)]);
       s.endParse();
     }
@@ -81,7 +83,7 @@ export async function readLaunchpadEvidenceContext(manifest:RuntimeReleaseManife
   else if(p.kind==='archive-claim')requireProduct(targetRole===0);
   else if(['contribute','supply','claim','finalize','cancel'].includes(p.kind))requireProduct(targetRole===0);
   else if(['lp-seed','lp-release'].includes(p.kind))requireProduct(targetRole===1);
-  else if(['vest-supply','vest-claim','vest-return'].includes(p.kind))requireProduct(targetRole===2);
+  else if(['vest-supply','vest-claim','vest-return','vest-sync'].includes(p.kind))requireProduct(targetRole===2);
   else requireProduct(targetRole!==undefined);
   const pins=new Map([[p.factory,manifest.contracts.SaleFactory!.codeHash],...children.map(c=>[c.address,c.hash] as [string,string])]),products=[p.factory],ownerAccounts:string[]=[];
   let terms=parsed.terms;const loaded=new Map<number,ReturnType<typeof readLaunchChild>>();
@@ -106,6 +108,10 @@ export async function readLaunchpadEvidenceContext(manifest:RuntimeReleaseManife
   for(const [role,child] of loaded)for(const slot of child.slots.values())if(slot.wallet){const actual=await wallets.identity(slot.master,children[role].address,{at:head,signal});launchCheck(actual.wallet===slot.wallet);}
   if(parsed.owedSlot!==null){const slot=loaded.get(targetRole!)?.slots.get(parsed.owedSlot);launchCheck(slot&&p.assets.some(a=>a.root===slot.master&&a.recipient===p.owner));}
   for(const [,child] of loaded)for(const slot of child.slots.values())if(slot.wallet)products.push(slot.wallet);
+  // The sale's project wallet binds through its own first notification; until then the master's nominee carries the
+  // supply, and only the sale's canonical project wallet is followed.
+  const sale=loaded.get(0),nominee=sale?.config?readLaunchSaleNominee(sale.book):null;
+  if(nominee){const canonical=await wallets.identity(project.root,children[0].address,{at:head,signal});if(canonical.wallet===nominee)products.push(nominee);}
   return{head,request:p,factory,children,targetRole,pins,products,ownerAccounts,terms,loaded,t3,project,wallets};
 }
 export async function collectLaunchpadOperationEvidence(manifest:RuntimeReleaseManifest,source:ChainSource,store:PhysicalEvidenceStore,parsed:ReturnType<typeof readLaunchpadOperationRequest>,signal?:AbortSignal):Promise<CurrentLaunchpadOperationEvidence>{
@@ -120,7 +126,7 @@ export async function collectLaunchpadOperationEvidence(manifest:RuntimeReleaseM
     const config=lp.config.beginParse(),peers=config.loadRef().beginParse();
     launchCheck(peers.loadAddress().toRawString()===p.sale&&peers.loadAddress().toRawString()===context.terms.lpRecipient&&peers.loadAddress().toRawString()===manifest.contracts.DlmmPoolFactory!.address);peers.endParse();
     launchCheck(config.loadInt(32)===decodeLaunchTerms(context.terms.cell).seedBin);const poolId=config.loadRef();
-    if(manifest.schema==='tonswap-release-v2')decodeLpAutomation(config.loadRef());config.endParse();
+    decodeLpAutomation(config.loadRef());config.endParse();
     const book=lp.book.beginParse(),pool=book.loadMaybeAddress();book.loadUint(32);book.loadUint(32);book.loadCoins();book.loadCoins();book.endParse();
     if(pool){
       launchCheck(pool.workChain===0);const address=pool.toRawString(),state=await source.getAccountState(address,{at:head,signal});launchCheck(state.shardAccountBoc);

@@ -28,7 +28,10 @@ import { readGovernanceStorage } from '../utils/governanceStorage';
 import { readCurrentT3Hub } from '../ledger/currentT3State';
 import { currentT3BoundaryConfig } from '../ledger/currentT3Proof';
 import { CurrentOwedArchiveTree } from '../runtime/launchpadOwedArchiveEvidence';
-import { readLaunchChild, readLaunchSaleConfig } from '../runtime/launchpadEvidenceState';
+import { readLaunchChild, readLaunchSaleConfig, readLaunchSaleNominee } from '../runtime/launchpadEvidenceState';
+import { decodeLaunchChild, decodeLaunchSale, decodeLaunchVesting, launchInitialData, type NativeLaunchRole, type NativeSaleKind } from '../ledger/currentLaunchpadState';
+import { currentLaunchpadQuote, decodeLaunchOwedCredited, decodeLaunchSaleEvent, isLaunchPurchaseReturn, verifyLaunchOwedCredit } from '../ledger/currentLaunchpad';
+import { tokenTransfer } from '../ledger/currentLaunchpadProof';
 import { checkCurrentReleaseLayoutCases } from './support/currentReleaseLayoutCases';
 import { orderCreationKey, readOrderFactory } from '../orders/factoryQueue';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
@@ -37,6 +40,7 @@ type Policy = { factory: string; shoutHash: string; shoutDepth: number; outperfH
 type RingCase = { name: string; boc: string; count: number; curValue: number; curHealthy: boolean; splitOldest: boolean;
   slots: [number, { cumV: string; cumH: string; priorRun: number; mask: number; lanes: string }][]; pending: string[]; marks: string[]; policy: Policy | null };
 type Relay = 'none' | 'feeRouter' | 'other';
+type Purchase = { name: string; payment: string; queryId: string; now: number; buyer: string; before: string; after: string; event: string; rest: string | null };
 type Fixture = {
   schema: 'tonswap-contract-layouts-native-v1'; contractsCommit: string;
   rings: RingCase[];
@@ -48,6 +52,13 @@ type Fixture = {
   t3Hub: { relay: string; deployed: string; preBinding: string; bound: string; afterBinding: string };
   perpsOpen: { owner: string; data: string };
   saleChild: string;
+  launchpad: {
+    initial: { factory: string; creator: string; nonce: string; kind: number; role: number; data: string }[];
+    saleNominated: string; saleBound: string; nominee: string;
+    vesting: { funded: string; synced: string; deposited: string; syncedDeposited: string };
+    purchases: Purchase[];
+    owedReturn: { purchase: Purchase; after: string; log: string; holder: string; amount: string };
+  };
   orderFactories: { name: string; boc: string; relay: string | null; seq: number; rows: { dueAt: number; seq: number; order: string }[] }[];
   swaps: { name: string; boc: string; buyback: boolean; minOut: string; deadline: number; recipient: string; refundTo: string; notifyOrigin: boolean;
     fwdGram: string; refundFwdGram: string; fwdPayload: string | null }[];
@@ -203,6 +214,74 @@ async function produce(): Promise<Fixture> {
   const { launchpadFixture } = need('./tests/fixtures/launchpad'), lf = await launchpadFixture({});
   const sale = (await lf.chain.getContract(lf.sale.address)).accountState; assert(sale?.type === 'active');
   const saleChild = boc(sale.state.data);
+  // Launchpad books and logs as the batch contracts write them: the SaleBook nominee (K02), the VestBook 256-bit
+  // counters and sweep state (K03), and purchases booking their exact cost with the rest returned or owed (K13).
+  const { childInitialData } = need('./wrappers/utils/launchpadInit'), { ManualRouter } = need('./tests/helpers/manualRouter');
+  const { fixedPricingToCell, bondingPricingToCell, auctionPricingToCell } = need('./wrappers/utils/launchpadSaleConfigCodec');
+  const { jettonTransferBody } = need('./wrappers/Jetton'), { internal } = need('@ton/sandbox');
+  const dataOf = async (w: any, at: any) => { const s = (await w.chain.getContract(at)).accountState; assert(s?.type === 'active'); return boc(s.state.data); };
+  const opOf = (m: any) => !m.body.isExotic && m.body.bits.length >= 32 ? m.body.beginParse().preloadUint(32) : null;
+  const vf = await launchpadFixture({ vesting: true }), children = await vf.factory.getChildAddresses(vf.owner.address, vf.nonce, vf.kind);
+  const launchInitial = [0, 1, 2].map(role => {
+    const data = childInitialData({ factory: vf.factory.address, creator: vf.owner.address, nonce: vf.nonce, kind: vf.kind, role });
+    assert(core.contractAddress(0, { code: vf.codes[role === 0 ? vf.kind : role + 2], data }).equals([children.sale, children.lp, children.vesting][role]), `role ${role}: the factory's initial data`);
+    return { factory: vf.factory.address.toRawString(), creator: vf.owner.address.toRawString(), nonce: String(vf.nonce), kind: vf.kind, role, data: boc(data) };
+  });
+  await vf.sale.sendDiscoverWallets(vf.owner.getSender(), await vf.sale.getMinDiscover());
+  const saleNominated = await dataOf(vf, vf.sale.address);
+  await vf.transfer(1, vf.sale.address, vf.terms.caps.saleSupply + vf.terms.caps.saleSupply / 2n, await vf.sale.getMinForward(0, 1));
+  const saleBound = await dataOf(vf, vf.sale.address), vestAmount = vf.terms.vesting.amount, silent = core.toNano('2');
+  await vf.transfer(1, vf.vesting.address, vestAmount, await vf.vesting.getMinForward());
+  await (await vf.wallet(1, vf.owner.address)).sendTransfer(vf.owner.getSender(), core.toNano('1'), { amount: silent, destination: vf.vesting.address, responseDestination: vf.owner.address, forwardTonAmount: 0n });
+  const vestingFunded = await dataOf(vf, vf.vesting.address);
+  await vf.owner.send({ to: vf.vesting.address, value: await vf.vesting.getMinValue(OP.VEST_SYNC), body: core.beginCell().storeUint(OP.VEST_SYNC, 32).storeUint(7, 64).storeCoins(silent).endCell() });
+  const vesting = { funded: vestingFunded, synced: await dataOf(vf, vf.vesting.address), deposited: String(vestAmount), syncedDeposited: String(vestAmount + silent) };
+  // Coarse sales (10 raw tokens at about 100 T3 each) so that payments leave a rest.
+  const T3 = 10n ** 9n, SCALE = 10n ** 18n, UNIT = 100n * T3;
+  // A sale's minimum must buy a token at its highest price: the Dutch sale starting at 200 T3 needs 200 T3.
+  const coarse = async (kind: number, pricing: any, minContribution = 100n * T3) => {
+    const f = await launchpadFixture({ kind, terms: { caps: { softCap: 200n * T3, hardCap: 1000n * T3, minContribution, maxContribution: 1000n * T3, saleSupply: 10n }, pricing } });
+    await f.arm(); assert((await f.sale.getState()).armed); return f;
+  };
+  const purchased = (name: string, f: any, payment: bigint, queryId: bigint, now: number, before: string, txs: any[], after: string) => {
+    const credit = txs.filter((t: any) => t.inMessage?.info.type === 'internal' && t.inMessage.info.dest.equals(f.sale.address) && opOf(t.inMessage) === OP.TEP74_TRANSFER_NOTIFICATION);
+    assert.equal(credit.length, 1, name);
+    const outs = credit[0].outMessages.values(), event = outs.filter((m: any) => m.info.type === 'external-out' && opOf(m) === OP.SALE_EVENT);
+    const rest = outs.filter((m: any) => m.info.type === 'internal' && opOf(m) === OP.TEP74_TRANSFER);
+    assert(event.length === 1 && rest.length <= 1, name);
+    return { name, payment: String(payment), queryId: String(queryId), now, buyer: f.other.address.toRawString(), before, after, event: boc(event[0].body), rest: rest[0] ? boc(rest[0].body) : null };
+  };
+  const purchase = async (name: string, f: any, payment: bigint, queryId: bigint, now: number) => {
+    f.chain.now = now; const before = await dataOf(f, f.sale.address), r = await f.contribute(payment, f.other, 1n, queryId);
+    return purchased(name, f, payment, queryId, now, before, r.transactions, await dataOf(f, f.sale.address));
+  };
+  const fixed = await coarse(0, fixedPricingToCell({ price: UNIT * SCALE }));
+  const curve = await coarse(1, bondingPricingToCell({ curveKind: 1, basePrice: UNIT * SCALE, slopeNumerator: UNIT * SCALE / 10n, slopeDenominator: 1n }));
+  const dutch = await coarse(2, auctionPricingToCell({ startPrice: 2n * UNIT * SCALE, reservePrice: UNIT * SCALE, decayInterval: 30, tickSize: UNIT * SCALE / 10n }), 200n * T3);
+  const purchases = [await purchase('fixed, 150 T3 for one 100 T3 token', fixed, 150n * T3, 11n, fixed.terms.startTime),
+    await purchase('curve, 250 T3 buys two tokens for 220 T3', curve, 250n * T3, 12n, curve.terms.startTime),
+    await purchase('Dutch, 250 T3 at 190 T3 a token', dutch, 250n * T3, 13n, dutch.terms.startTime + 45),
+    await purchase('fixed, an exact payment returns nothing', fixed, 200n * T3, 14n, fixed.terms.startTime + 1)];
+  // A rest the sale's wallet bounces: the sale credits it to the buyer's owed balance and logs OWED_CREDITED (reason 3).
+  const router = new ManualRouter(fixed.chain), buyerWallet = await fixed.wallet(0, fixed.other.address), saleWallet = await fixed.wallet(0, fixed.sale.address);
+  const bounceAt = fixed.terms.startTime + 2, bounceQuery = 15n; fixed.chain.now = bounceAt;
+  const bounceBefore = await dataOf(fixed, fixed.sale.address), forward = await fixed.sale.getMinForward(OP.SALE_CONTRIBUTE, 0);
+  router.enqueue(internal({ from: fixed.other.address, to: buyerWallet.address, value: forward + core.toNano('2'),
+    body: jettonTransferBody({ queryId: bounceQuery, amount: 150n * T3, destination: fixed.sale.address, responseDestination: fixed.other.address, forwardTonAmount: forward, forwardPayload: core.beginCell().storeUint(OP.SALE_CONTRIBUTE, 32).storeCoins(1n).endCell() }) }));
+  const back = (m: any) => m.info.type === 'internal' && !m.info.bounced && m.info.src.equals(fixed.sale.address) && m.info.dest.equals(saleWallet.address) && opOf(m) === OP.TEP74_TRANSFER;
+  await router.drain(back); assert.equal(router.pending.filter(back).length, 1);
+  const credited = purchased('fixed, a rest the sale wallet bounces', fixed, 150n * T3, bounceQuery, bounceAt, bounceBefore, router.transactions, await dataOf(fixed, fixed.sale.address));
+  const held = await fixed.chain.getContract(saleWallet.address), saved = held.account;
+  held.account = { ...saved, account: { ...saved.account, storageStats: { ...saved.account.storageStats, duePayment: core.toNano('0.11') }, storage: { ...saved.account.storage, balance: { coins: 0n } } } };
+  await fixed.chain.sendMessage(internal({ from: fixed.admin.address, to: saleWallet.address, value: 0n, body: core.Cell.EMPTY }));
+  assert.equal(held.accountState?.type, 'frozen');
+  await router.drain();
+  const bounced = router.transactions.filter((t: any) => t.inMessage?.info.type === 'internal' && t.inMessage.info.bounced && t.inMessage.info.dest.equals(fixed.sale.address));
+  assert.equal(bounced.length, 1);
+  const owedLog = bounced[0].outMessages.values().filter((m: any) => m.info.type === 'external-out' && opOf(m) === OP.OWED_CREDITED);
+  assert.equal(owedLog.length, 1);
+  const owedReturn = { purchase: credited, after: await dataOf(fixed, fixed.sale.address), log: boc(owedLog[0].body), holder: fixed.sale.address.toRawString(), amount: String(50n * T3) };
+  const launchpad = { initial: launchInitial, saleNominated, saleBound, nominee: (await vf.wallet(1, vf.sale.address)).address.toRawString(), vesting, purchases, owedReturn };
   // SpotOrderFactory StateInit data and later due queues, written by the wrapper's storage serializer.
   const { spotOrderFactoryConfigToCell } = need('./wrappers/SpotOrderFactory'), orderCode = built('SpotOrder');
   const orderRows = [{ dueAt: 1_800_000_600, seq: 1, order: addr(81) }, { dueAt: 1_800_000_300, seq: 2, order: addr(82) }, { dueAt: 1_800_000_900, seq: 3, order: addr(83) }];
@@ -213,7 +292,7 @@ async function produce(): Promise<Fixture> {
     orderFactory('queued', at('FeeRouter'), orderRows.slice(0, 2)), orderFactory('inserted', at('FeeRouter'), orderRows),
     orderFactory('drained', at('FeeRouter'), [], 3)];
   return { schema: 'tonswap-contract-layouts-native-v1', contractsCommit: commit, rings, pools, factories, perps,
-    owed: { holder: holder.address.toRawString(), slot: 0, appends }, holders, t3Hub, orderFactories, perpsOpen, saleChild, swaps };
+    owed: { holder: holder.address.toRawString(), slot: 0, appends }, holders, t3Hub, orderFactories, perpsOpen, saleChild, launchpad, swaps };
 }
 
 const policyText = (p: { factory: string; shoutHash: bigint; shoutDepth: number; outperfHash: bigint; outperfDepth: number } | null) =>
@@ -423,6 +502,63 @@ function check(f: Fixture) {
   const withoutReserve = beginCell().storeBits(saleConfig.bits.substring(0, 16)); saleConfig.refs.forEach(r => withoutReserve.storeRef(r));
   const saleConfigWithoutReserve = withoutReserve.endCell();
   rejects(() => readLaunchSaleConfig(saleConfigWithoutReserve), 'sale config without its settlement reserve'); checks++;
+
+  // Launchpad children of the first contract batch. Initial data is the factory's, per role (it fixes every child address).
+  const L = f.launchpad, child = (b64: string) => decodeLaunchChild(cell(b64));
+  const withBook = (data: Cell, book: Cell) => new Cell({ bits: data.bits, refs: [...data.refs.slice(0, -1), book] });
+  assert.deepEqual(L.initial.map(i => i.role), [0, 1, 2]);
+  for (const i of L.initial) {
+    const id = { factory: Address.parse(i.factory), creator: Address.parse(i.creator), nonce: BigInt(i.nonce), kind: i.kind as NativeSaleKind, role: i.role as NativeLaunchRole };
+    assert(launchInitialData(id).equals(cell(i.data)), `launch child ${i.role}: initial data`); checks++;
+  }
+  // K02: the master's TEP-89 answer names a nominee; the nominee's own first notification binds it as slot 1 and clears it.
+  const nominated = decodeLaunchSale(child(L.saleNominated)), boundSale = decodeLaunchSale(child(L.saleBound));
+  assert.deepEqual({ nominee: nominated.nominee?.toRawString() ?? null, wallet: nominated.slots.get(1)?.wallet?.toRawString() ?? null }, { nominee: L.nominee, wallet: null });
+  assert.deepEqual({ nominee: boundSale.nominee, wallet: boundSale.slots.get(1)?.wallet?.toRawString() ?? null }, { nominee: null, wallet: L.nominee });
+  assert.deepEqual([readLaunchSaleNominee(child(L.saleNominated).book), readLaunchSaleNominee(child(L.saleBound).book)], [L.nominee, null]); checks++;
+  const boundBook = child(L.saleBound).book, bookBits = boundBook.bits.substring(0, boundBook.bits.length - 2);
+  assert(!boundBook.bits.at(boundBook.bits.length - 2) && !boundBook.bits.at(boundBook.bits.length - 1), 'the bound book ends with an empty nominee (addr_none)');
+  const nomineeBeside = beginCell().storeBits(bookBits).storeAddress(Address.parse(L.nominee)); boundBook.refs.forEach(r => nomineeBeside.storeRef(r));
+  rejects(() => decodeLaunchSale(decodeLaunchChild(withBook(cell(L.saleBound), nomineeBeside.endCell()))), 'a nominee beside a bound project wallet');
+  const noNominee = beginCell().storeBits(bookBits); boundBook.refs.forEach(r => noNominee.storeRef(r));
+  rejects(() => decodeLaunchSale(decodeLaunchChild(withBook(cell(L.saleBound), noNominee.endCell()))), 'a sale book without its nominee field');
+  rejects(() => readLaunchSaleNominee(noNominee.endCell()), 'a sale book without its nominee field'); checks++;
+  // K03: 256-bit cumulative counters; the sweep state appears with the creator's first VVSY, which counts the silent transfer.
+  const funded = decodeLaunchVesting(child(L.vesting.funded)), synced = decodeLaunchVesting(child(L.vesting.synced));
+  assert.deepEqual({ deposited: funded.deposited, sweeps: funded.sweeps }, { deposited: BigInt(L.vesting.deposited), sweeps: null });
+  assert(synced.deposited === BigInt(L.vesting.syncedDeposited) && synced.claimed === 0n && synced.returned === 0n && synced.sweeps, 'the synced vesting book'); checks++;
+  const coinsBook = beginCell().storeCoins(funded.deposited).storeCoins(0).storeCoins(0).storeUint(funded.start, 32).storeBit(funded.failed).endCell();
+  rejects(() => decodeLaunchVesting(decodeLaunchChild(withBook(cell(L.vesting.funded), coinsBook))), 'a vesting book with coins counters');
+  const overClaimed = beginCell().storeUint(1, 256).storeUint(2, 256).storeUint(0, 256).storeUint(0, 32).storeBit(false).storeMaybeRef(null).endCell();
+  rejects(() => decodeLaunchVesting(decodeLaunchChild(withBook(cell(L.vesting.funded), overClaimed))), 'claimed beyond deposited'); checks++;
+  // K13: a purchase books the exact cost of its tokens (SEVT kind 1: a = cost, b = tokens) and returns the rest in its own transfer.
+  assert.deepEqual(L.purchases.map(p => p.rest !== null), [true, true, true, false]);
+  for (const p of [...L.purchases, L.owedReturn.purchase]) {
+    const a = decodeLaunchSale(child(p.before)), z = decodeLaunchSale(child(p.after)), payment = BigInt(p.payment), q = currentLaunchpadQuote(a, payment, p.now);
+    const buyer = Address.parse(p.buyer), old = a.entries.get(buyer), next = z.entries.get(buyer);
+    assert(q.tokens > 0n && q.exact > 0n && q.exact <= payment, p.name);
+    assert.deepEqual(decodeLaunchSaleEvent(cell(p.event)), { queryId: BigInt(p.queryId), kind: 1, owner: p.buyer, a: q.exact, b: q.tokens }, p.name);
+    assert.deepEqual({ raised: z.raised - a.raised, sold: z.sold - a.sold, paid: (next?.paid ?? 0n) - (old?.paid ?? 0n), tokens: (next?.tokens ?? 0n) - (old?.tokens ?? 0n) },
+      { raised: q.exact, sold: q.tokens, paid: q.exact, tokens: q.tokens }, p.name);
+    if (q.exact === payment) assert.equal(p.rest, null, p.name);
+    else {
+      assert(p.rest, p.name); const request = tokenTransfer(cell(p.rest));
+      assert(isLaunchPurchaseReturn(request, BigInt(p.queryId), payment - q.exact, p.buyer), p.name);
+      assert(!isLaunchPurchaseReturn(request, BigInt(p.queryId), payment - q.exact - 1n, p.buyer) && !isLaunchPurchaseReturn(request, BigInt(p.queryId) + 1n, payment - q.exact, p.buyer), p.name);
+    }
+    checks++;
+  }
+  rejects(() => decodeLaunchSaleEvent(beginCell().storeSlice(cell(L.purchases[0].event).beginParse()).storeBit(false).endCell()), 'a sale event with trailing bits');
+  assert.deepEqual(L.purchases.map(p => [BigInt(p.payment) / 10n ** 9n, decodeLaunchSaleEvent(cell(p.event)).a / 10n ** 9n, decodeLaunchSaleEvent(cell(p.event)).b]),
+    [[150n, 100n, 1n], [250n, 220n, 2n], [250n, 190n, 1n], [200n, 200n, 2n]], 'the coarse cases'); checks++;
+  // A rest the sale's wallet refuses bounces to the sale, which credits it to the buyer's owed balance (reason 3).
+  const o = L.owedReturn, owedAmount = BigInt(o.amount), atCredit = child(o.purchase.after), afterBounce = child(o.after);
+  assert.deepEqual(decodeLaunchOwedCredited(cell(o.log)), { slot: 0, owner: o.purchase.buyer, amount: owedAmount, reason: 3 });
+  assert.equal(tokenTransfer(cell(o.purchase.rest!)).amount, owedAmount);
+  verifyLaunchOwedCredit(atCredit, afterBounce, o.holder, 0, o.purchase.buyer, owedAmount); checks++;
+  rejects(() => verifyLaunchOwedCredit(atCredit, afterBounce, o.holder, 0, o.purchase.buyer, owedAmount + 1n), 'an owed credit of another amount');
+  rejects(() => verifyLaunchOwedCredit(atCredit, afterBounce, o.holder, 1, o.purchase.buyer, owedAmount), 'an owed credit on another slot');
+  rejects(() => verifyLaunchOwedCredit(atCredit, afterBounce, o.holder, 0, L.nominee, owedAmount), 'an owed credit to another owner'); checks++;
 
   // The fixture also includes an unbound factory the wrapper can construct outside the release.
   for (const o of f.orderFactories) {

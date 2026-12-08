@@ -13,7 +13,7 @@ function validateJettonWalletProfile(p: {walletGas:number;walletGram:bigint;budg
  if(!validJettonWalletProfile(p.walletGas,p.walletGram.toString(),p.budget))throw Error('Invalid current Launchpad wallet profile');
 }
 export const LAUNCH_OP = { CREATE:0x53464e57, CREATED:0x53464556, CONTRIBUTE:0x53434f4e, FINALIZE:0x5346494e, CLAIM:0x53434c4d, CANCEL:0x5343414e,
-  DISCOVER:0x44534357, OWED:0x434c4d4a, LP_SEED:0x4c565344, LP_RELEASE:0x4c56524c, VEST_CLAIM:0x5656434c, VEST_RETURN:0x56565254, EVENT:0x53455654 } as const;
+  DISCOVER:0x44534357, OWED:0x434c4d4a, LP_SEED:0x4c565344, LP_RELEASE:0x4c56524c, VEST_CLAIM:0x5656434c, VEST_RETURN:0x56565254, VEST_SYNC:0x56565359, EVENT:0x53455654 } as const;
 export type NativeSaleKind = 0 | 1 | 2;
 export type NativeLaunchRole = 0 | 1 | 2;
 export type NativeSaleIdentity = { factory:Address; creator:Address; nonce:bigint; kind:NativeSaleKind; role:NativeLaunchRole };
@@ -62,8 +62,9 @@ export function decodeLaunchTerms(c:Cell):NativeSaleTerms {
 export const launchCreateBody = (q:bigint,nonce:bigint,k:NativeSaleKind,terms:NativeSaleTerms) => query(LAUNCH_OP.CREATE,q).storeUint(nonce,64).storeUint(k,8).storeRef(launchTermsCell(terms)).endCell();
 export function launchInitialData(id:NativeSaleIdentity):Cell {
   const identity=beginCell().storeAddress(id.factory).storeAddress(id.creator).storeUint(id.nonce,64).storeUint(id.kind,8).storeUint(id.role,8).endCell();
-  const book=id.role===0?beginCell().storeUint(0,16).storeCoins(0).storeCoins(0).storeCoins(0).storeCoins(0).storeCoins(0).storeUint(0,16).storeDict(null).endCell()
-    :id.role===1?beginCell().storeAddress(null).storeUint(0,64).storeCoins(0).storeCoins(0).endCell():beginCell().storeCoins(0).storeCoins(0).storeCoins(0).storeUint(0,32).storeBit(false).endCell();
+  // sale_empty_book (no nominee), the empty LpBook and vest_empty_book (256-bit counters, no sweep state).
+  const book=id.role===0?beginCell().storeUint(0,16).storeCoins(0).storeCoins(0).storeCoins(0).storeCoins(0).storeCoins(0).storeUint(0,16).storeDict(null).storeAddress(null).endCell()
+    :id.role===1?beginCell().storeAddress(null).storeUint(0,64).storeCoins(0).storeCoins(0).endCell():beginCell().storeUint(0,256).storeUint(0,256).storeUint(0,256).storeUint(0,32).storeBit(false).storeMaybeRef(null).endCell();
   return beginCell().storeRef(identity).storeMaybeRef(null).storeRef(beginCell().storeDict(null).storeDict(null).storeDict(null).endCell()).storeRef(book).endCell();
 }
 export const launchChildAddress = (id:NativeSaleIdentity,code:Cell) => contractAddress(0,{code,data:launchInitialData(id)});
@@ -91,8 +92,10 @@ export const launchEntryCodec=codec(s=>end(s,{paid:s.loadCoins(),tokens:s.loadCo
 export function decodeLaunchSale(child:ReturnType<typeof decodeLaunchChild>) {
   if(child.identity.role!==0||!child.config)fail('Unconfigured sale');
   const s=ordinary(child.config!),feeBps=s.loadUint(16),p=ordinary(s.loadRef()),peers=end(p,{feeSink:addr(p),lpVault:addr(p),vestingVault:optionalAddr(p)}),termsCell=s.loadRef(),settlementReserve=s.loadCoins();s.endParse();
-  const terms=decodeLaunchTerms(termsCell),b=ordinary(child.book),book=end(b,{ready:b.loadUint(8),phase:b.loadUint(8),inventory:b.loadCoins(),raised:b.loadCoins(),sold:b.loadCoins(),t3Due:b.loadCoins(),tokDue:b.loadCoins(),openEntries:b.loadUint(16),entries:b.loadDict(Dictionary.Keys.Address(),launchEntryCodec)});
+  const terms=decodeLaunchTerms(termsCell),b=ordinary(child.book),book=end(b,{ready:b.loadUint(8),phase:b.loadUint(8),inventory:b.loadCoins(),raised:b.loadCoins(),sold:b.loadCoins(),t3Due:b.loadCoins(),tokDue:b.loadCoins(),openEntries:b.loadUint(16),entries:b.loadDict(Dictionary.Keys.Address(),launchEntryCodec),nominee:optionalAddr(b)});
   if(book.phase<1||book.phase>4||book.openEntries!==book.entries.size||book.openEntries>16384||feeBps>500)fail('Invalid sale book');
+  // The master's TEP-89 answer names a nominee; only that address's own first notification binds it as slot 1.
+  if(book.nominee&&child.slots.get(1)?.wallet)fail('Sale names a nominee beside a bound project wallet');
   const armed=!!child.slots.get(0)?.wallet&&!!child.slots.get(1)?.wallet&&book.inventory>=terms.caps.saleSupply+terms.caps.saleSupply/2n&&(book.ready&1)!==0&&(!terms.vesting||(book.ready&2)!==0);
   return{...child,feeBps,...peers,terms,termsCell,settlementReserve,pricing:decodeLaunchPricing(child.identity.kind,terms.pricing),...book,armed};
 }
@@ -111,5 +114,8 @@ export function decodeLaunchLp(child:ReturnType<typeof decodeLaunchChild>) {
 export function decodeLaunchVesting(child:ReturnType<typeof decodeLaunchChild>) {
   if(child.identity.role!==2||!child.config)fail('Unconfigured vesting vault');
   const s=ordinary(child.config!),sale=addr(s),v=ordinary(s.loadRef());s.endParse();const terms=end(v,{beneficiary:addr(v),amount:v.loadCoins(),cliff:v.loadUint(32),duration:v.loadUint(32),period:v.loadUint(32)});
-  const b=ordinary(child.book);return{...child,sale,terms,...end(b,{deposited:b.loadCoins(),claimed:b.loadCoins(),returned:b.loadCoins(),start:b.loadUint(32),failed:b.loadBit()})};
+  const b=ordinary(child.book),book=end(b,{deposited:b.loadUintBig(256),claimed:b.loadUintBig(256),returned:b.loadUintBig(256),start:b.loadUint(32),failed:b.loadBit(),sweeps:b.loadMaybeRef()});
+  // Counted outstanding tokens are deposited - claimed - returned; the sweep state exists only after the creator's first VVSY.
+  if(book.claimed+book.returned>book.deposited||book.sweeps?.isExotic)fail('Invalid vesting book');
+  return{...child,sale,terms,...book};
 }
