@@ -48,3 +48,37 @@ test('snapshot import classifies swap and liquidity notifications from their sto
     assert.deepEqual(restored.ui, { ...fresh.ui, status: 'pending', reason: 'stored status' });
   }
 });
+
+test('snapshot import refuses incomplete summaries before they can reach a history page', () => {
+  const stored = notification(swap, 1n);
+  const store = new MemoryStore(loadConfig());
+  const snapshot = (tx: typeof stored) => ({ version: 1 as const, createdAt: 1,
+    entries: [{ address: tx.address, txs: [tx], stats: { txCount: 1, totalPagesMin: 1, historyComplete: false, lastRequestAt: 1 } }] });
+  store.importSnapshot(snapshot(stored));
+  for (const invalid of [
+    { ...stored, ui: { ...stored.ui, detail: null } },
+    { ...stored, actions: [null] },
+    { ...stored, actions: [{ kind: 'transfer' }] },
+    { ...stored, outMessages: [null] },
+  ]) {
+    assert.throws(() => store.importSnapshot(snapshot(invalid as unknown as typeof stored)), /Invalid transaction/);
+    assert.deepEqual(store.get(stored.address)!.txs[0], stored);
+  }
+});
+
+test('a newly recognized product operation supersedes an enriched transfer or a stale product kind', () => {
+  const fresh = notification(swap, 3n);
+  for (const kind of ['transfer', 'lp_deposit'] as const) {
+    const stale = structuredClone(fresh);
+    stale.kind = kind;
+    stale.actions = kind === 'transfer'
+      ? [{ kind, asset: { kind: 'jetton', master: owner.toRawString(), decimals: 6 }, amount: '7' }]
+      : [{ kind, amountA: '7' }];
+    stale.ui = { ...stale.ui, kind, actions: stale.actions,
+      detail: kind === 'transfer' ? { kind, amount: '7' } : { kind: 'lp', amountA: '7' } };
+    const store = new MemoryStore(loadConfig());
+    store.importSnapshot({ version: 1, createdAt: 1, entries: [{ address: stale.address, txs: [stale],
+      stats: { txCount: 1, totalPagesMin: 1, historyComplete: false, lastRequestAt: 1 } }] });
+    assert.deepEqual(store.get(stale.address)!.txs[0], fresh);
+  }
+});

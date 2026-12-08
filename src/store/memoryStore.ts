@@ -479,10 +479,13 @@ export class MemoryStore {
           typeof rawTx.utime !== 'number' ||
           !Number.isFinite(rawTx.utime) ||
           typeof rawTx.success !== 'boolean' ||
-          !Array.isArray(rawTx.outMessages) ||
+          (rawTx.inMessage !== undefined && !isRecord(rawTx.inMessage)) ||
+          !Array.isArray(rawTx.outMessages) || !rawTx.outMessages.every(isRecord) ||
           typeof rawTx.kind !== 'string' ||
           !Array.isArray(rawTx.actions) ||
-          !isRecord(rawTx.ui)
+          !rawTx.actions.every(action => isRecord(action) && typeof action.kind === 'string' &&
+            (action.kind !== 'transfer' || (isRecord(action.asset) && (action.asset.kind === 'ton' || action.asset.kind === 'jetton')))) ||
+          !isRecord(rawTx.ui) || !isRecord(rawTx.ui.detail) || typeof rawTx.ui.detail.kind !== 'string'
         ) {
           throw new Error(`Invalid transaction ${txIndex} in snapshot entry ${address}.`);
         }

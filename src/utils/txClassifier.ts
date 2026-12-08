@@ -421,20 +421,24 @@ export const classifyTransaction = (
   };
 };
 
-/** Reclassify generic cached summaries from their original messages. Keep separately enriched asset identities. */
+/** Rebuild generic summaries from retained messages, preserving enriched transfers when they remain transfers. */
 export function refreshStoredTransfer(tx: IndexedTx, opcodes: OpcodeSets): void {
   if (!tx.inMessage && !tx.outMessages.length) return;
-  if (tx.kind === 'transfer') {
-    if (tx.ui.detail.kind !== 'transfer' || tx.actions.some(action =>
-      action.kind !== 'transfer' || (action.asset.kind === 'jetton' &&
-        (action.asset.master !== 'unknown' || action.asset.wallet !== undefined ||
-         action.asset.symbol !== undefined || action.asset.decimals !== undefined)))) return;
-  } else if (tx.kind === 'contract_call') {
-    if (tx.ui.detail.kind !== 'contract_call' || tx.actions.some(action => action.kind !== 'contract_call')) return;
-  } else if (tx.kind !== 'unknown') return;
-
   const current = classifyTransaction(tx.address, tx, opcodes);
   if (current.kind === 'unknown') return;
+
+  const newlyRecognizedProduct = current.kind !== tx.kind &&
+    (current.kind === 'swap' || current.kind === 'lp_deposit' || current.kind === 'lp_withdraw');
+  if (!newlyRecognizedProduct) {
+    if (tx.kind === 'transfer') {
+      if (tx.ui.detail.kind !== 'transfer' || tx.actions.some(action =>
+        action.kind !== 'transfer' || (action.asset.kind === 'jetton' &&
+          (action.asset.master !== 'unknown' || action.asset.wallet !== undefined ||
+           action.asset.symbol !== undefined || action.asset.decimals !== undefined)))) return;
+    } else if (tx.kind === 'contract_call') {
+      if (tx.ui.detail.kind !== 'contract_call' || tx.actions.some(action => action.kind !== 'contract_call')) return;
+    } else if (tx.kind !== 'unknown') return;
+  }
   tx.kind = current.kind;
   tx.actions = current.actions;
   tx.ui = { ...tx.ui, kind: current.kind, actions: current.actions, txType: current.ui.txType, detail: current.ui.detail };
