@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import Fastify from 'fastify';
@@ -228,10 +229,12 @@ function proxyTemplate() {
 }
 
 /** The started process prints the refusal as one sentence on stderr and exits 1: no stack trace for the operator. */
-function startRefusalIsOneSentence() {
+function startRefusalIsOneSentence(testnetManifest: string) {
   const entry = join(root, 'src/index.ts');
   for (const [env, sentence] of [
     [{ TON_NETWORK: 'mainnet' }, 'INDEXER_MODE must be set to production when TON_NETWORK=mainnet.'],
+    [{ ...mainnetEnv, INDEXER_RELEASE_MANIFEST: testnetManifest }, `Failed to read release manifest at ${testnetManifest}: Release manifest network mismatch: TON_NETWORK=mainnet but the manifest names ton:testnet`],
+    [mainnetEnv, 'INDEXER_RELEASE_MANIFEST is required'],
     [{ ...mainnetEnv, INDEXER_EDGE_KEY: undefined }, 'INDEXER_EDGE_KEY (or INDEXER_EDGE_KEY_FILE) must be set when TON_NETWORK=mainnet and the indexer listens on loopback behind the proxy; without it every visitor shares one rate-limit bucket.'],
   ] as const) {
     const childEnv: Record<string, string> = { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' };
@@ -248,7 +251,12 @@ async function main() {
     for (const host of hosts) assert.equal(mainnetHostProblem(new URL(`https://${host}`).hostname) === undefined, result === 'accept', host);
   }
   configRefusals();
-  startRefusalIsOneSentence();
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), 'indexer-refused-'));
+  try {
+    const manifest = join(directory, 'testnet.json');
+    writeFileSync(manifest, JSON.stringify(runtimeManifestFixture()));
+    startRefusalIsOneSentence(manifest);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
   manifestRefusals();
   await faucetRoutesAbsentOnMainnet();
   proxyTemplate();

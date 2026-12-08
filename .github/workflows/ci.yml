@@ -62,6 +62,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y nginx
           node --import tsx src/scripts/proxy-config-prerequisite-test.ts
+      - name: Validate the rendered proxies with nginx
+        run: node --import tsx src/scripts/proxy-config-test.ts
       - name: Run the indexer suite including contracts readiness and nginx
         run: npm test
       - run: npm run build
