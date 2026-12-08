@@ -23,11 +23,19 @@ const routeHop = z.object({
   pool: address, side: z.union([z.literal(0), z.literal(1)]), poolTransactionHash: hash, status: z.enum(['executed', 'refunded', 'owed']),
   reason: z.number().int().min(0).max(255), amountInRaw: uint, amountOutRaw: uint, grossFeeT3Raw: uint, protocolFeeT3Raw: uint,
 }).strict();
-const route = z.object({
+const routeFields = {
   coordinator: address, pool2: address, outputRoot: address, minIntermediateRaw: uint, minOutRaw: uint,
-  stage: z.enum(['pending', 'delivered', 'first-refunded', 'second-refunded', 'coordinator-refunded']), hops: z.array(routeHop).max(2),
-  coordinatorRefusal: z.object({ reason: z.union([z.literal(1), z.literal(4), z.literal(5), z.literal(6), z.literal(11)]), plain: z.boolean(), amountRaw: uint, coordinatorTransactionHash: hash }).strict().optional(),
+  hops: z.array(routeHop).max(2),
+};
+const coordinatorRefusal = z.object({
+  reason: z.union([z.literal(1), z.literal(4), z.literal(5), z.literal(6), z.literal(11)]),
+  plain: z.boolean(), amountRaw: uint, coordinatorTransactionHash: hash,
 }).strict();
+const route = z.discriminatedUnion('stage', [
+  z.object({ ...routeFields, stage: z.literal('coordinator-refunded'), coordinatorRefusal }).strict(),
+  z.object({ ...routeFields, stage: z.enum(['pending', 'delivered', 'first-refunded', 'second-refunded']),
+    coordinatorRefusal: z.never().optional() }).strict(),
+]);
 export const currentDlmmSchema = z.object({
   ...common, kind: z.enum(['add', 'farm-create', 'farm-action', 'remove', 'owed', 'swap', 'order']), outcome,
   pool: address, t3Root: address, side: z.union([z.literal(0), z.literal(1)]), paidInRaw: uint,
