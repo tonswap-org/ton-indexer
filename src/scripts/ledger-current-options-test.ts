@@ -99,7 +99,10 @@ async function main() {
             assert.equal(e.cash.length, 1);
         }
         if (name === 'payout') {
-            assert.equal(e.paidOutRaw, '100000000');
+            // The child's own child_intrinsic over its pool's medium price at expiry: the producer moves the
+            // OraclePoolStub base pool to bin -95310 (spacing 1 ppm, price 1.09999975 T3 per X against a strike of 1),
+            // so 1 T3 of notional pays 0.09999975 T3.
+            assert.equal(e.paidOutRaw, '99999750');
             assert.equal(e.rightRetiredRaw, '1000000000');
         }
         if (name === 'zero-payout') {
