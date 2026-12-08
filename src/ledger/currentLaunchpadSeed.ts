@@ -18,7 +18,7 @@ export function checkLpIdentity(a:Lp,z:Lp){
 /** Manual requests may move just the two outstanding IDs or return the fixed creator's reserve at unlock. */
 export function verifyManualLpAutomation(a:Lp,z:Lp,kind:string,query:bigint,executed:Tx){
   checkLpIdentity(a,z);
-  const b=a.automation,n=z.automation;need(b&&n&&b.planned===n.planned&&b.nextSide===n.nextSide&&b.sequence===n.sequence);
+  const b=a.automation,n=z.automation;need(b.planned===n.planned&&b.nextSide===n.nextSide&&b.sequence===n.sequence);
   if(kind==='lp-release'){
     need(b.fund>0n&&n.fund===0n&&n.closed&&sameLeg(b.t3,n.t3)&&sameLeg(b.project,n.project));
     need(executed.tx.outMessages.values().some(m=>m.info.type==='internal'&&raw(m.info.dest)===raw(a.identity.creator)
@@ -47,7 +47,7 @@ export function readSeedPreview(body:Cell,tag:number){
 
 export function autoSeedBoundary(a:Lp,z:Lp,r:ReturnType<typeof readSeedPreview>){
   checkLpIdentity(a,z);
-  const b=a.automation,n=z.automation;need(b&&n&&b.planned&&n.planned&&!b.closed&&!n.closed&&n.fund<b.fund
+  const b=a.automation,n=z.automation;need(b.planned&&n.planned&&!b.closed&&!n.closed&&n.fund<b.fund
     &&n.nextSide===b.nextSide&&b.sequence===n.sequence&&r.id===((1n<<63n)|b.sequence)&&a.seedBin===r.bin&&r.allowed);
   const [current,issued,other,nextOther]=r.side===0?[b.t3,n.t3,b.project,n.project]:[b.project,n.project,b.t3,n.t3];
   need(current.remaining===r.amount&&current.sent===0n&&issued.remaining===r.amount&&issued.sent===r.amount&&issued.id===r.id&&sameLeg(other,nextOther));
@@ -87,7 +87,7 @@ export function verifySeedConfirmation(poolTx:Tx,lpAccount:string,query:bigint,s
   const row=s.loadRef().beginParse();s.endParse();need(row.loadInt(32)===bin&&row.loadUintBig(256)===shares&&row.loadMaybeRef()===null);row.endParse();
   const accepted=txs.filter(t=>t.succeeded&&t.account===lpAccount&&receives(poolTx,msg,t));if(accepted.length!==1)return null;
   const before=decodeLaunchLp(launchpadChild(accepted[0],b)),after=decodeLaunchLp(launchpadChild(accepted[0],b,true));
-  checkLpIdentity(before,after);const a=before.automation,z=after.automation;need(a&&z);
+  checkLpIdentity(before,after);const a=before.automation,z=after.automation;
   const from=side===0?a.t3:a.project,to=side===0?z.t3:z.project;
   need(from.id===query&&from.sent===amount&&from.remaining===amount&&to.id===query&&to.sent===0n&&to.remaining===0n);
   return accepted[0].hash;

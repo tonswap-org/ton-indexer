@@ -25,7 +25,7 @@ export function readCurrentDlmmOrderCreations(owner:string,b:CurrentDlmmProofBin
  for(const origin of txs.filter(t=>t.account===owner&&t.succeeded))for(const out of origin.tx.outMessages.values()){
   const found=maybe(()=>{need(out.info.type==='internal'&&raw(out.info.dest)===pin.address&&!out.info.bounced,'factory request');const q=out.body.beginParse();need(q.loadUint(32)===0x4f435254,'OCRT');const query=q.loadUintBig(64),nonce=q.loadUintBig(64),reviewed=q.loadRef();q.endParse();const original=parseOrderTerms(reviewed);
    const factory=one(txs.filter(t=>t.account===pin.address&&t.succeeded&&verifySpotMessageLink(origin,t)));need(factory,'original factory');validateOrderTerms(original,Address.parse(owner),factory.tx.now);
-   const a=currentT3ActiveState(factory.before,pin.codeHash),z=currentT3ActiveState(factory.after,pin.codeHash);need(a.splitDepth===null&&z.splitDepth===null,'factory layout');const {code}=decodeOrderFactoryData(a.data);need(!code.isExotic&&code.hash().toString('hex')===b.release.templates.SpotOrder,'order template');
+   const a=currentT3ActiveState(factory.before,pin.codeHash),z=currentT3ActiveState(factory.after,pin.codeHash);need(a.splitDepth===null&&z.splitDepth===null,'factory layout');const {code,relay}=decodeOrderFactoryData(a.data);need(raw(relay)===b.release.contracts.FeeRouter?.address,'factory relay');need(!code.isExotic&&code.hash().toString('hex')===b.release.templates.SpotOrder,'order template');
    const initial=orderInitialData(Address.parse(pin.address),Address.parse(owner),nonce),order=contractAddress(0,{code,data:initial}).toRawString(),termsCell=orderTermsToCell({...original,startAt:Math.max(original.startAt,factory.tx.now)}),terms=parseOrderTerms(termsCell),pool=raw(terms.pool)!;
    const p=b.pools.find(p=>p.pool===pool),pay=p?.[terms.sellIndex===0?'t3':'x'];need(p&&pay&&pay.root===raw(terms.inputMaster)&&raw(terms.recipient)===owner,'installed terms');
    const child=one(txs.filter(t=>t.account===order&&t.succeeded&&verifySpotMessageLink(factory,t)));need(child,'original child');const m=input(child,pin.address),init=m.init;need(init?.code?.equals(code)&&init.data?.equals(initial)&&init.splitDepth==null&&init.special==null&&!init.libraries?.size,'canonical StateInit');const auto=raw(terms.executor)===pin.address,key=orderCreationKey(a.data,z.data,auto,terms.startAt,Address.parse(order));readOrderInit(m.body.beginParse(),query,key,termsCell);need(child.tx.prevTransactionLt===0n&&(!child.before.account||child.before.account.storage.state.type==='uninit'),'child genesis');
@@ -62,7 +62,7 @@ export function decodeCurrentDlmmOrders(owner:string,b:CurrentDlmmProofBinding,e
     need(close.info.type==='internal','internal close command');
     const factory=b.release.contracts.SpotOrderFactory!.address;
     if(op===0x4f504f4b){
-     need(b.release.schema==='tonswap-release-v2'&&last.closeReason===3&&raw(c.terms.executor)===factory
+     need(last.closeReason===3&&raw(c.terms.executor)===factory
       &&raw(close.info.src)===factory&&closed.tx.now>=c.terms.expiresAt,'automated expiry authority');
      const key=q.loadUintBig(64);q.loadCoins();q.loadAddress();
      const before=orderState(closed,c,b,false);
@@ -90,7 +90,7 @@ export function decodeCurrentDlmmOrders(owner:string,b:CurrentDlmmProofBinding,e
    // separate order contract initializes. Both original authorities are proved
    // independently; only each causal message edge requires increasing LT.
    const funding=one(txs.flatMap(t=>{const r=maybe(()=>{need(t.account===pb.wallets.pay.address&&t.succeeded,'funding source');const message=input(t,owner),r=decodeSpotTokenTransfer(message.body);
-     const paidNotice=b.release.schema==='tonswap-release-v2'&&raw(c.terms.executor)===b.release.contracts.SpotOrderFactory?.address
+     const paidNotice=raw(c.terms.executor)===b.release.contracts.SpotOrderFactory?.address
        &&message.info.type==='internal'&&r.forwardValue<=message.info.value.coins;
      need(r.owner===c.order&&r.amount===c.terms.amountIn&&r.response===owner&&!r.custom&&(r.forwardValue===0n||paidNotice)&&empty(r.payload),'whole funding');const dispatch=one(txs.filter(a=>a.account===owner&&a.succeeded&&verifySpotMessageLink(a,t)));need(dispatch,'original funding owner dispatch');return{source:t,r,dispatch};});return r?[r]:[];}));need(funding,'funding');const funded=deliver(funding.source,funding.r,pb.wallets.pay,orderWallet);need(funded,'physical funding credit');account(funded,funding.r.amount);cash(funding.source,funded,pb.wallets.pay,orderWallet);e.evidenceHashes.push(funding.dispatch.hash);e.order!.fundedInRaw=String(funding.r.amount);
    let consumed=0n,received=0n,refunded=0n,filled=0,gross=0n,protocol=0n;

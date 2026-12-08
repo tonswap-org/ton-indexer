@@ -9,13 +9,12 @@ function requireQueue(ok: unknown): asserts ok {
 
 export function readOrderFactory(data: Cell) {
   requireQueue(!data.isExotic);
-  // OrderFactoryStorage: order code, salt, the due queue (count, seq, rows), then the StateInit relay when the
-  // release binds one (an empty tail otherwise).
+  // The deployer includes the activity relay in the initial factory storage.
   const s = data.beginParse(), code = s.loadRef(), salt = s.loadUintBig(64);
   const queueCount = s.loadUint(16), sequence = s.loadUint(32), root = s.loadMaybeRef();
-  const relay = s.remainingBits ? s.loadAddress() : null;
+  const relay = s.loadAddress();
   s.endParse();
-  requireQueue((!relay || relay.workChain === 0) && !code.isExotic && queueCount <= ORDER_QUEUE_CAPACITY && queueCount <= sequence
+  requireQueue(relay.workChain === 0 && !code.isExotic && queueCount <= ORDER_QUEUE_CAPACITY && queueCount <= sequence
     && (queueCount === 0) === (root === null) && !root?.isExotic);
   return { code, salt, queueCount, sequence, root, relay };
 }
@@ -78,7 +77,7 @@ export function orderCreationKey(before: Cell, after: Cell, automated: boolean, 
     return 0n;
   }
   const b = readOrderFactory(after);
-  requireQueue(b.code.equals(a.code) && b.salt === a.salt && b.relay?.toRawString() === a.relay?.toRawString() && b.queueCount === a.queueCount + 1
+  requireQueue(b.code.equals(a.code) && b.salt === a.salt && b.relay.equals(a.relay) && b.queueCount === a.queueCount + 1
     && b.sequence === a.sequence + 1 && b.root && order.workChain === 0 && Number.isSafeInteger(startAt)
     && startAt >= 0 && startAt <= 0xffff_ffff);
   const key = (BigInt(startAt) << 32n) | BigInt(b.sequence);

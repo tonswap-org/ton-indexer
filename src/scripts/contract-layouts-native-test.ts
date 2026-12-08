@@ -29,6 +29,7 @@ import { readCurrentT3Hub } from '../ledger/currentT3State';
 import { currentT3BoundaryConfig } from '../ledger/currentT3Proof';
 import { CurrentOwedArchiveTree } from '../runtime/launchpadOwedArchiveEvidence';
 import { readLaunchChild, readLaunchSaleConfig } from '../runtime/launchpadEvidenceState';
+import { checkCurrentReleaseLayoutCases } from './support/currentReleaseLayoutCases';
 import { orderCreationKey, readOrderFactory } from '../orders/factoryQueue';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 
@@ -344,24 +345,24 @@ function check(f: Fixture) {
     checks += 3;
   }
 
-  const manifest = runtimeManifestFixture();
+  const holderManifest = runtimeManifestFixture();
   assert.deepEqual(f.holders.map(h => `${h.role}:${h.relay}`), ['Governance', 'RiskVault'].flatMap(r => ['none', 'feeRouter', 'other'].map(x => `${r}:${x}`)));
   for (const h of f.holders) {
-    const data = cell(h.boc), read = () => readCurrentOwedState(data, h.role, manifest, manifest.contracts[h.role]!.address);
-    const master = (h.role === 'Governance' ? manifest.contracts.TSMinter : manifest.contracts.T3Hub)!.address;
+    const data = cell(h.boc), read = () => readCurrentOwedState(data, h.role, holderManifest, holderManifest.contracts[h.role]!.address);
+    const master = (h.role === 'Governance' ? holderManifest.contracts.TSMinter : holderManifest.contracts.T3Hub)!.address;
     if (h.relay === 'feeRouter') assert.equal(read().slots.get(0)?.master, master);
     else rejects(read, `${h.role} ${h.relay}`);
     checks++;
     if (h.role === 'Governance') {
       const relay = readGovernanceStorage(data).activityRelay?.toRawString() ?? null;
-      assert.equal(relay, { none: null, feeRouter: manifest.contracts.FeeRouter!.address, other: `0:${'47'.repeat(32)}` }[h.relay], `Governance storage reader: ${h.relay}`); checks++;
+      assert.equal(relay, { none: null, feeRouter: holderManifest.contracts.FeeRouter!.address, other: `0:${'47'.repeat(32)}` }[h.relay], `Governance storage reader: ${h.relay}`); checks++;
     }
     if (h.relay === 'feeRouter') {
       // Nothing may follow the relay.
       const extended = h.role === 'RiskVault' ? beginCell().storeSlice(data.beginParse()).storeBit(false).endCell() : (() => {
         const b = beginCell().storeBits(data.beginParse().loadBits(data.bits.length));
         data.refs.forEach((r, i) => b.storeRef(i === 0 ? beginCell().storeSlice(r.beginParse()).storeBit(false).endCell() : r)); return b.endCell(); })();
-      rejects(() => readCurrentOwedState(extended, h.role, manifest, manifest.contracts[h.role]!.address), `${h.role}: a bit after the relay`); checks++;
+      rejects(() => readCurrentOwedState(extended, h.role, holderManifest, holderManifest.contracts[h.role]!.address), `${h.role}: a bit after the relay`); checks++;
     }
   }
 
@@ -423,10 +424,14 @@ function check(f: Fixture) {
   const saleConfigWithoutReserve = withoutReserve.endCell();
   rejects(() => readLaunchSaleConfig(saleConfigWithoutReserve), 'sale config without its settlement reserve'); checks++;
 
-  // SpotOrderFactory storage always holds the due queue (count, seq, rows), then the optional StateInit relay.
+  // The fixture also includes an unbound factory the wrapper can construct outside the release.
   for (const o of f.orderFactories) {
+    if (o.relay === null) {
+      rejects(() => readOrderFactory(cell(o.boc)), 'release factory without its relay'); checks++;
+      continue;
+    }
     const s = readOrderFactory(cell(o.boc));
-    assert.deepEqual({ count: s.queueCount, seq: s.sequence, rows: s.root !== null, relay: s.relay?.toRawString() ?? null },
+    assert.deepEqual({ count: s.queueCount, seq: s.sequence, rows: s.root !== null, relay: s.relay.toRawString() },
       { count: o.rows.length, seq: o.seq, rows: o.rows.length > 0, relay: o.relay }, `order factory ${o.name}`); checks++;
   }
   const orderFactoryCell = (name: string) => cell(f.orderFactories.find(o => o.name === name)!.boc);
@@ -462,6 +467,7 @@ function check(f: Fixture) {
   assert.equal(currentMarketSwap(beginCell().storeUint(0x42425357, 32).storeUint(0x42425357, 32).storeSlice(inner).endCell()), null, 'a BBSW inside a BBSW');
   assert.equal(currentMarketSwap(beginCell().storeUint(0x42425358, 32).storeSlice(inner).endCell()), null, 'another tag');
   checks += 3;
+  checkCurrentReleaseLayoutCases();
   return checks;
 }
 

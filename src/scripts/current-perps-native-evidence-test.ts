@@ -13,7 +13,7 @@ import { originalProductCaptureAdapter } from './current-launchpad-native-eviden
 export function perpsNativeManifest(c: any) {
   const raw = (value: any): string => { if (typeof value === 'string') { assert(/^0:[0-9a-f]{64}$/.test(value)); return value; }
     assert(value?.workChain === 0 && value.hash?.type === 'Buffer' && value.hash.data?.length === 32); return '0:' + Buffer.from(value.hash.data).toString('hex'); };
-  // A capture whose vaults bind no activity relay is a v1 release (the v2 fixture requires the FeeRouter relay tail).
+  // The capture must have recorded the same RiskVault relay that the release deployer binds.
   const b = c.binding, p = c.request, base = runtimeManifestFixture();
   const role = (key: keyof typeof base.contracts, address: any, hash?: string) => ({ ...base.contracts[key]!, address: raw(address), ...(hash ? { codeHash: hash } : {}) });
   assert(b.activityRelay && raw(b.activityRelay) === raw(b.feeSink), 'release RiskVault relay');

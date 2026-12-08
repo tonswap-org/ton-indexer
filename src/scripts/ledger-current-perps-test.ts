@@ -2,9 +2,11 @@ import { currentPerpsCaptures } from './support/currentPerpsCaptures';
 import assert from 'node:assert/strict';
 import { currentPerpsProjectionFixture,currentPerpsGraphFixture } from './support/currentPerpsFixture';
 import { projectOwnerLedger } from '../ledger/project';
-import { verifyOrderTransaction } from '../orders/evidence';
-import { Address, beginCell } from '@ton/core';
-import type { NativePerpsProofBinding } from '../ledger/currentPerpsProof';
+import { orderShard, verifyOrderTransaction } from '../orders/evidence';
+import { readCurrentPerpsRiskVault } from '../runtime/perpsEvidenceState';
+import { perpsNativeManifest } from './current-perps-native-evidence-test';
+import { Address, beginCell, Cell } from '@ton/core';
+import { decodeNativePerpsRiskState, type NativePerpsProofBinding } from '../ledger/currentPerpsProof';
 import { decodeCurrentPerpsOperations } from '../ledger/currentPerps';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 export function perpsCaptureBinding(c: any): NativePerpsProofBinding {
@@ -19,6 +21,17 @@ async function main(){
  const projectedCases=new Set(['open','close','funding','refund','refusal','addMargin','increase','removeMargin','owed-before-claim','owed-paid','retry-paid','profit-riskOwed-paid','profit-riskRetry-paid','profit-settleRetry-close']);
  for(const {file,capture:c} of currentPerpsCaptures(dir)){
   const b=perpsCaptureBinding(c),name=file.replace(/-(default|x6)\.json$/,'');
+  if (file === 'profit-plain-open-default.json') {
+    const current = c.currentAccounts.find((entry: { address: string }) => entry.address === c.request.riskVault);
+    const state = orderShard(current.shardAccountBoc, current.address).shard.account?.storage.state;
+    assert(state?.type === 'active' && state.state.data);
+    const data = state.state.data, manifest = perpsNativeManifest(c);
+    assert(readCurrentPerpsRiskVault(data, manifest, true));
+    assert(decodeNativePerpsRiskState(data, b));
+    const missingRelay = new Cell({ bits: data.bits.substring(0, data.bits.length - 267), refs: data.refs });
+    assert.throws(() => readCurrentPerpsRiskVault(missingRelay, manifest, true));
+    assert.throws(() => decodeNativePerpsRiskState(missingRelay, b));
+  }
   const select=(rows=c.transactions,binding=b)=>decodeCurrentPerpsOperations(c.request.owner,binding,rows).find(o=>o.request.dispatch.hash===c.request.dispatch.hash&&o.request.bodyHash===c.request.bodyHash);
   const op=select();assert(op,file);const e=op.economics;
   const expected=name.startsWith('incoming-')&&!['incoming-open','incoming-refunded'].includes(name)?'unresolved':name==='refusal'?'rejected':['refund','incoming-refunded'].includes(name)?'refunded':/before-claim|before-mark|marked/.test(name)||['profit-riskOwed-close','profit-riskRetry-close','profit-settleRetry-close'].includes(name)?'accepted':'confirmed';
