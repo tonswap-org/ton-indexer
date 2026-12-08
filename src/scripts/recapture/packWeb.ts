@@ -90,7 +90,8 @@ export const TWAP_FAMILIES = { physical: 'collector', permissionless: 'permissio
 export const TWAP_INDEXER_FAMILIES = { 'pool-claim': 'pool-claim-collector' } as const;
 export const TWAP_CLAIMS = { 'recovery-native': 'recovery-claims-collector', 'firstleg-recovery-native': 'firstleg-recovery-claims-collector' } as const;
 
-type WebPack = { web: string; webCommit: string; runs: (name: string) => string; root: string; fixtures: string; manifest: { buildHash: string; targets: Record<string, { codeHash: string }> } };
+/** `producerCommit` names the web commit a producer ran from (run.json). */
+type WebPack = { web: string; producerCommit: (name: string) => string; runs: (name: string) => string; root: string; fixtures: string; manifest: { buildHash: string; targets: Record<string, { codeHash: string }> } };
 
 /** The owed producer's 14 operation cases (tests/wire/currentOwedRecovery.native.test.ts), as the web loader counts them. */
 export const OWED_CASE = /^(?:(?:direct|archive)-(?:delivered|refused)|protected-(?:failed|marked|delivered))-(?:default|x6)\.json$/;
@@ -145,7 +146,7 @@ export function packWebOwed(o: WebPack) {
   const indexer = (file: string) => sha256(readFileSync(join(o.fixtures, 'current-owed', file)));
   const provenance = { schema: 'tonswap-current-owed-web-provenance-v1',
     scope: 'Unchanged selected native proof inputs and exact-head observations; full original/source closure qualified by the indexer ordinary currentOwedFixture gate. Synthetic sandbox consensus/transport only.',
-    nativeSha256: sha256(native), originalsSha256: indexer('originals.json.gz'), sourceArchiveSha256: indexer('source-closure.json.gz'), producerCommit: o.webCommit,
+    nativeSha256: sha256(native), originalsSha256: indexer('originals.json.gz'), sourceArchiveSha256: indexer('source-closure.json.gz'), producerCommit: o.producerCommit('owed'),
     completion, cases: selected.map(({ file, originalSha256 }) => ({ file, originalSha256 })), walletClaimsSha256: sha256(claims),
     walletClaimsScope: 'Exact current collector responses from all four original protected failed/marked cases. Full corresponding native source/transactions retained in the indexer currentOwedFixture.' };
   writeFileSync(join(dir, 'provenance.json'), JSON.stringify(provenance, null, 2) + '\n');
@@ -173,7 +174,7 @@ export function packWeb(o: WebPack) {
   rmSync(delayed, { recursive: true, force: true });
   copy(f('current-order-delayed-init/originals.json.gz'), join(delayed, 'originals.json.gz'));
   const delayedRun = JSON.parse(readFileSync(join(o.runs('order-delayed-init'), 'completion.json'), 'utf8'));
-  writeFileSync(join(delayed, 'provenance.json'), JSON.stringify({ schema: 'tonswap-order-delayed-init-fixture-provenance-v1', producerCommit: o.webCommit,
+  writeFileSync(join(delayed, 'provenance.json'), JSON.stringify({ schema: 'tonswap-order-delayed-init-fixture-provenance-v1', producerCommit: o.producerCommit('order-delayed-init'),
     originalsSha256: shaOf(join(delayed, 'originals.json.gz')), runnerReceiptSha256: shaOf(join(o.runs('order-delayed-init'), 'completion.json')),
     sourceLockSha256: delayedRun.sourceLockSha256,
     scope: 'Original native sandbox transactions, states and getter answers of tests/wire/currentOrderDelayedInit.native.test.ts; synthetic localnet manifest and consensus labels. The indexer fixture current-order-delayed-init retains the source and artifact closure; no public-network claim.' }, null, 2) + '\n');

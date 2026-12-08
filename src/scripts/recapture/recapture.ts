@@ -37,6 +37,10 @@
  * the packed fixtures keep naming the web commit the producers ran from. A collector export a producer read
  * (holder-proof reads the holder collector's) stays as recorded; the export this checkout makes is written beside it as
  * <name>.recollected.json and the log says whether it differs, in which case that family needs a new run),
+ * RECAPTURE_RERECORD=<producer>[,<producer>...] (a re-collection in which the named web producers record again from the
+ * web checkout as it is now: for a change in those producers. run.json keeps the commit the other producers ran from and
+ * names the commit of each re-recorded one under `rerecorded`; the packed fixtures name, per producer, the commit it
+ * ran from. A re-recorded producer that reads a collector export reads the one this checkout makes),
  * RECAPTURE_SKIP_TESTS=1 (stop after 4; run the suites yourself).
  * The web checkout must be a sibling of this indexer checkout (web suites import ../ton-indexer and ../tonswap_tolk).
  */
@@ -155,8 +159,10 @@ const ROUTE_REFUND = 'routeRefund';
 const ORDERS = 'orders';
 
 const ATTEMPTS = Math.max(1, Number(process.env.RECAPTURE_ATTEMPTS ?? 2)), RESUME = process.env.RECAPTURE_RESUME === '1';
-const RECOLLECT = process.env.RECAPTURE_RECOLLECT === '1';
-assert(!(RESUME && RECOLLECT), 'RECAPTURE_RESUME and RECAPTURE_RECOLLECT exclude each other');
+const RERECORD = new Set((process.env.RECAPTURE_RERECORD ?? '').split(',').filter(Boolean));
+for (const name of RERECORD) assert(name in SPECS && SPECS[name].repo !== 'contracts', `RECAPTURE_RERECORD names web producers (${Object.keys(SPECS).filter(n => SPECS[n].repo !== 'contracts').join(', ')}), not ${name}`);
+const RECOLLECT = process.env.RECAPTURE_RECOLLECT === '1' || RERECORD.size > 0;
+assert(!(RESUME && RECOLLECT), 'RECAPTURE_RESUME excludes RECAPTURE_RECOLLECT and RECAPTURE_RERECORD');
 /** RECAPTURE_TIMEOUT_SCALE: every capture suite's own time limits are multiplied by it, and each producer records it. */
 const TIMEOUT_SCALE = Number(process.env.RECAPTURE_TIMEOUT_SCALE ?? 1);
 assert(/^[1-9][0-9]*$/.test(String(process.env.RECAPTURE_TIMEOUT_SCALE ?? 1)) && TIMEOUT_SCALE <= 100, 'RECAPTURE_TIMEOUT_SCALE is an integer from 1 to 100');
@@ -194,12 +200,12 @@ async function attempts(name: string, out: string, logs: string[], attempt: (log
 }
 async function producer(name: string) {
   const spec = SPECS[name], file = join(root, 'specs', `${name}.json`);
-  if (RECOLLECT) for (const [input, path] of Object.entries(spec.inputs ?? {})) {
+  if (RECOLLECT && !RERECORD.has(name)) for (const [input, path] of Object.entries(spec.inputs ?? {})) {
     // The suite ran over the collector export snapshotted in its run (producer-runner.py); a re-made export must be the same.
     const ran = join(runs(name), 'source', 'inputs', input, basename(path));
     assert.equal(sha256(readFileSync(path)), sha256(readFileSync(ran)), `producer ${name} read ${input} (${ran}); the collector now writes another export, so it needs a new run`);
   }
-  if (finished(join(runs(name), 'completion.json'), `producer ${name}`)) return say(`kept producer ${name}`);
+  if (!RERECORD.has(name) && finished(join(runs(name), 'completion.json'), `producer ${name}`)) return say(`kept producer ${name}`);
   rmSync(runs(name), { recursive: true, force: true });
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify({ web, contracts, indexer: INDEXER, out: runs(name), ...scaled(spec) }, null, 2) + '\n');
@@ -227,8 +233,8 @@ async function contractsCapture(name: string) {
     await must(`contracts capture ${name}`, ['npm', 'run', 'capture', '--', name, out, ...SCALE], contracts, log, AGENT_ENV);
   });
 }
-/** Collector exports a producer suite read (SPECS inputs). */
-const producerInputs = () => new Set(Object.values(SPECS).flatMap(spec => Object.values(spec.inputs ?? {})));
+/** Collector exports a kept producer suite read (SPECS inputs); a re-recorded producer reads the export made now. */
+const producerInputs = () => new Set(Object.entries(SPECS).filter(([name]) => !RERECORD.has(name)).flatMap(([, spec]) => Object.values(spec.inputs ?? {})));
 /** An indexer collector export; with RECAPTURE_RESUME=1 an export already written in this run directory is kept. */
 async function collector(name: string, output: string, command: string[], extra: Record<string, string> = {}) {
   if (RESUME && existsSync(output)) return say(`kept ${name}`);
@@ -338,7 +344,8 @@ function localnetManifest() {
   say(`localnet manifest ${manifest.releaseId} (${manifest.schema}), manifestHash ${manifest.manifestHash}`);
 }
 
-function pack(manifestSha256: string, contractsCommit: string, webCommit: string) {
+/** `producerCommit` names the web commit a producer ran from (run.json). */
+function pack(manifestSha256: string, contractsCommit: string, producerCommit: (name: string) => string) {
   const f = (name: string) => join(FIXTURES, name), shaOf = (file: string) => sha256(readFileSync(file));
   const results: Record<string, unknown> = {};
   // DLMM
@@ -360,8 +367,8 @@ function pack(manifestSha256: string, contractsCommit: string, webCommit: string
       ...(readFileSync(join(SCRIPTS, loader), 'utf8').match(/receipt\.outputs\.length, \d+\)/) ? { outputs: readRunOutputs(runs(name)) } : {}) });
     results[name] = p;
   }
-  results['order-expired'] = packOrderExpired(runs('order-expired'), f('current-order-expired-native'), webCommit);
-  results['order-recovery'] = packOrderRecovery(runs('order-recovery'), f('current-order-recovery-native'), manifestSha256, webCommit);
+  results['order-expired'] = packOrderExpired(runs('order-expired'), f('current-order-expired-native'), producerCommit('order-expired'));
+  results['order-recovery'] = packOrderRecovery(runs('order-recovery'), f('current-order-recovery-native'), manifestSha256, producerCommit('order-recovery'));
   // Launchpad
   const launchpadIndex = shaOf(join(f('current-launchpad-native'), 'index.json'));
   const targets = Object.keys(JSON.parse(readFileSync(join(f('current-capture-build'), 'manifest.json'), 'utf8')).targets).sort();
@@ -455,12 +462,17 @@ async function main() {
   if (!process.env.RECAPTURE_ONLY_TESTS) {
     // The commits are read before any producer runs; a resumed run must use the same checkouts and capture build.
     const git = (dir: string) => execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-    const runFile = join(root, 'run.json'), current = { contracts: git(contracts), web: git(web), manifestSha256: await captureBuild() };
+    type Run = { contracts: string; web: string; manifestSha256: string; rerecorded?: Record<string, string> };
+    const runFile = join(root, 'run.json'), current: Run = { contracts: git(contracts), web: git(web), manifestSha256: await captureBuild() };
     // A re-collection keeps the web commit the producers ran from; only the collectors (this indexer checkout) are new.
-    const run = RECOLLECT ? { ...current, web: JSON.parse(readFileSync(runFile, 'utf8')).web } : current;
-    if (existsSync(runFile)) assert.deepEqual(JSON.parse(readFileSync(runFile, 'utf8')), run, `a ${RECOLLECT ? 're-collected' : 'resumed'} run uses the same commits and capture build`);
-    else writeFileSync(runFile, JSON.stringify(run, null, 2) + '\n');
-    const manifestSha256 = run.manifestSha256;
+    // A re-recorded producer runs from the web checkout as it is now, which run.json names beside the others' commit.
+    const recorded: Run | null = existsSync(runFile) ? JSON.parse(readFileSync(runFile, 'utf8')) : null;
+    const rerecorded = { ...recorded?.rerecorded, ...Object.fromEntries([...RERECORD].map(name => [name, current.web])) };
+    const run: Run = RECOLLECT ? { ...current, web: recorded!.web, ...(Object.keys(rerecorded).length ? { rerecorded } : {}) } : current;
+    if (recorded) assert.deepEqual({ ...recorded, rerecorded: run.rerecorded }, { ...run, rerecorded: run.rerecorded },
+      `a ${RECOLLECT ? 're-collected' : 'resumed'} run uses the same commits and capture build`);
+    writeFileSync(runFile, JSON.stringify(run, null, 2) + '\n');
+    const manifestSha256 = run.manifestSha256, producerCommit = (name: string) => run.rerecorded?.[name] ?? run.web;
     await pool({
       // The contracts captures are long single-threaded Jest suites: two chains, each holding one slot for its captures
       // in turn, listed first so they take their slots before the web producers (slots go to tasks in this order).
@@ -542,11 +554,11 @@ async function main() {
       // Storage cells the contracts' own code writes (contract-layouts-native.json.gz), from the checkout the capture build just built.
       'contract-layouts': { work: () => must('contract layouts', tsx('contract-layouts-native-test.ts', '--refresh'), INDEXER, join(root, 'logs', 'contract-layouts.log'), { TONSWAP_TOLK_DIR: contracts }) },
     });
-    pack(manifestSha256, run.contracts, run.web);
+    pack(manifestSha256, run.contracts, producerCommit);
     // The classifier candidate's flows come from four corpora just packed (spot originals, pool operations, the default
     // wallet transfer, the T3 basket) and the contracts checkout's wallet code (classifier-test.ts --refresh).
     await must('classifier candidate', tsx('classifier-test.ts', '--refresh'), INDEXER, join(root, 'logs', 'classifier.log'), { TONSWAP_TOLK_DIR: contracts });
-    const webPacked = packWeb({ web, webCommit: run.web, runs, root, fixtures: FIXTURES, manifest: JSON.parse(readFileSync(join(FIXTURES, 'current-capture-build/manifest.json'), 'utf8')) });
+    const webPacked = packWeb({ web, producerCommit, runs, root, fixtures: FIXTURES, manifest: JSON.parse(readFileSync(join(FIXTURES, 'current-capture-build/manifest.json'), 'utf8')) });
     writeFileSync(join(root, 'packed-web.json'), JSON.stringify(webPacked, null, 2) + '\n');
     say('packed every corpus; loaders re-pinned');
   }

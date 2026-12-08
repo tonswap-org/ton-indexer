@@ -13,7 +13,7 @@ import { assertNoFailedOrSkippedTests } from './support/vitestLog';
 async function main() {
     const root = join(__dirname, 'fixtures/current-options-native'), build = join(__dirname, 'fixtures/current-capture-build');
     const indexBytes = readFileSync(join(root, 'index.json')), index = JSON.parse(indexBytes.toString());
-    assert.equal(sha(indexBytes), '075cbd779947abb1ba05e8725ce42d04eefbd2f4ef4927ca181897329b46b234');
+    assert.equal(sha(indexBytes), 'a52414190fe2aea63669b0cb2319b6720ce5d3293ba2fde75d490493cd0f5471');
     const snapshot = readCurrentCaptureManifest({ nativeRoot: join(build, 'source'), artifactRoot: join(build, 'artifacts'), manifestPath: join(build, 'manifest.json'), expectedManifestSha256: '533799a0d5f09dfd757faabd056ad8ce044d5440cca0cbb8693acf5b7f794c0a' });
     assertCurrentCaptureTargets(snapshot, Object.keys(snapshot.manifest.targets));
     assert.equal(index.schema, 'tonswap-current-options-fixtures-v1');
@@ -99,7 +99,10 @@ async function main() {
             assert.equal(e.cash.length, 1);
         }
         if (name === 'payout') {
-            assert.equal(e.paidOutRaw, '100000000');
+            // The child's own child_intrinsic over its pool's medium price at expiry: the producer moves the
+            // OraclePoolStub base pool to bin -95310 (spacing 1 ppm, price 1.09999975 T3 per X against a strike of 1),
+            // so 1 T3 of notional pays 0.09999975 T3.
+            assert.equal(e.paidOutRaw, '99999750');
             assert.equal(e.rightRetiredRaw, '1000000000');
         }
         if (name === 'zero-payout') {
