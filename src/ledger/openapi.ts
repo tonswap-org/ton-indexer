@@ -103,7 +103,7 @@ const currentLaunchpadEconomics = strict(
     "creatorProceedsAllocatedRaw", "recoveredAccountingRaw", "owedRetiredRaw", "recoveryBeneficiary", "owedCreditedRaw", "owedCredits", "lpShares", "paidIn", "paidOut", "pendingOut", "cash", "issues"],
   { ...productCommon,
     kind: { type: "string", enum: ["vest-supply", "contribute", "supply", "claim", "finalize", "cancel", "owed", "lp-seed", "lp-release", "vest-claim", "vest-return", "vest-sync", "archive-claim", "holder-claim"] },
-    outcome: { type: "string", enum: ["unresolved", "accepted", "delivered", "refunded", "superseded", "bounced"] },
+    outcome: { type: "string", enum: ["unresolved", "accepted", "delivered", "refunded", "owed", "superseded", "bounced"] },
     factory: productAddress, child: productAddress, creator: nullableAddress, nonce: nullableRaw,
     model: { type: ["integer", "null"], minimum: 0, maximum: 2 }, role: { type: ["integer", "null"], minimum: 0, maximum: 2 },
     projectRoot: nullableAddress, contributionRaw: rawAmount, allocationAcquiredRaw: rawAmount, allocationRetiredRaw: rawAmount,

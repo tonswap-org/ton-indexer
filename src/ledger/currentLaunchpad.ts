@@ -13,7 +13,7 @@ import { verifyVestingCount } from './currentLaunchpadVesting';
 
 export const CURRENT_LAUNCHPAD_USER_OPS = new Set<number>([...Object.values(LAUNCH_OP), 0x434c4d41, 0x4a52434d]);
 export type CurrentLaunchpadEconomics = {
-  kind: string; outcome: 'unresolved' | 'accepted' | 'delivered' | 'refunded' | 'superseded' | 'bounced'; owner: string; factory: string; child: string;
+  kind: string; outcome: 'unresolved' | 'accepted' | 'delivered' | 'refunded' | 'owed' | 'superseded' | 'bounced'; owner: string; factory: string; child: string;
   creator: string | null; nonce: string | null; model: number | null; role: number | null; queryId: string; requestBodyHash: string;
   dispatch: { lt: string; hash: string }; projectRoot: string | null;
   contributionRaw: string; allocationAcquiredRaw: string; allocationRetiredRaw: string; contributionRetiredRaw: string;
@@ -311,7 +311,9 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
         && maybe(() => { owedCredited(executed, binding, 0, owner, refundAmount!, null); return true; })) recordCredit(executed, binding.manifest.contracts.T3Hub!.address, owner, refundAmount);
       const refund = refundAmount !== null;
       if (refund) need(e.cash.some(c => c.to === owner && c.root === binding.manifest.contracts.T3Hub!.address && BigInt(c.amountRaw) === refundAmount) || e.owedCredits.some(c => c.beneficiary === owner && c.root === binding.manifest.contracts.T3Hub!.address && BigInt(c.amountRaw) === refundAmount) || !payoutComplete);
-      e.outcome = payoutComplete && !e.issues.includes('launchpad_lp_share_boundary_required') ? (refund ? 'refunded' : 'delivered') : 'accepted';
+      if (!payoutComplete || e.issues.includes('launchpad_lp_share_boundary_required')) e.outcome = 'accepted';
+      else if (e.owedCredits.length) e.outcome = 'owed';
+      else e.outcome = refund ? 'refunded' : 'delivered';
     } catch { e.outcome = 'unresolved'; e.issues.push('launchpad_current_evidence_incomplete'); }
   }
   for(const executed of txs){
