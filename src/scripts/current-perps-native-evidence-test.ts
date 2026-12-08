@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { Cell } from '@ton/core';
 import { boundaryState } from '../runtime/physicalEvidence';
-import { activeOrderAccount, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
+import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
+import { decodeNativePerpsRiskState, type NativePerpsProofBinding } from '../ledger/currentPerpsProof';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 import { readCurrentPerpsEngine, readCurrentPerpsRiskVault } from '../runtime/perpsEvidenceState';
 import { collectPerpsExecutionEvidence, collectPerpsOperationEvidence, readPerpsOperationRequest } from '../runtime/perpsOperationEvidence';
@@ -26,6 +28,18 @@ export function perpsNativeManifest(c: any) {
     perpsMarkets: b.markets.map(([marketId, address]: [number, any]) => ({ ...base.perpsMarkets.find(m => m.marketId === marketId)!, marketId, pool: raw(address) })),
     // The engine's launch pools are the release spot pools.
     spotMarkets: b.launchPools.map((pool: any, i: number) => ({ ...base.spotMarkets[i]!, pool: raw(pool) })) };
+}
+export function checkNativeRiskRelay(c: any, binding: NativePerpsProofBinding) {
+  const current = c.currentAccounts.find((entry: { address: string }) => entry.address === c.request.riskVault);
+  assert(current);
+  const state = orderShard(current.shardAccountBoc, current.address).shard.account?.storage.state;
+  assert(state?.type === 'active' && state.state.data);
+  const data = state.state.data, manifest = perpsNativeManifest(c);
+  assert(readCurrentPerpsRiskVault(data, manifest, true));
+  assert(decodeNativePerpsRiskState(data, binding));
+  const missingRelay = new Cell({ bits: data.bits.substring(0, data.bits.length - 267), refs: data.refs });
+  assert.throws(() => readCurrentPerpsRiskVault(missingRelay, manifest, true));
+  assert.throws(() => decodeNativePerpsRiskState(missingRelay, binding));
 }
 /** Normalize only recorded transport shapes. Current ShardAccounts and getters
  * remain original producer observations; prior preparation heads are not reused. */
