@@ -175,7 +175,7 @@ describe('mainnet has no development or testnet default', () => {
     const path = join(dirname(manifestPath), 'reserved-indexer.json');
     fs.writeFileSync(path, JSON.stringify(signDexManifest({ ...source, services: { ...services, indexer } })));
     expect(() => loadConfig(mainnet({ INDEXER_RELEASE_MANIFEST: path, INDEXER_URL_MAINNET: indexer + '/v1' })))
-      .toThrow('INDEXER_URL_MAINNET must name a public mainnet host (indexer.invalid)');
+      .toThrow('DEX manifest services.indexer must name a public mainnet host (indexer.invalid)');
   });
   it('listens on loopback unless the operator supplies a host', () => {
     for (const env of [environment, mainnet()]) {

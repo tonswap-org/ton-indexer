@@ -1,10 +1,9 @@
 import { z } from 'zod';
 import { createECDH } from 'node:crypto';
-import { BlockList, isIP } from 'node:net';
 import { validateApplicationServerKey } from './push.js';
 import type { Network } from './types.js';
 import { valuationPathsSchema, type ValuationPath } from './valuations.js';
-import { loadDexReleaseManifest, type DexReleaseBinding } from './dexPrices.js';
+import { loadDexReleaseManifest, mainnetHostProblem, type DexReleaseBinding } from './dexPrices.js';
 import { readDatabaseUrl, readSecretText } from './secrets.js';
 
 export interface Config {
@@ -30,27 +29,6 @@ function url(value: string, allowLocal: boolean): string {
     throw new Error('Use HTTPS for public service URLs. HTTP is limited to explicit localhost development.');
   }
   return parsed.toString().replace(/\/$/, '');
-}
-/** Unspecified, loopback, private, shared, link-local and unique-local ranges (IPv4-mapped literals match the IPv4 ones). */
-const NON_PUBLIC_ADDRESSES = new BlockList();
-for (const [network, prefix] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
-  ['172.16.0.0', 12], ['192.168.0.0', 16]] as const) NON_PUBLIC_ADDRESSES.addSubnet(network, prefix, 'ipv4');
-for (const [network, prefix] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10]] as const)
-  NON_PUBLIC_ADDRESSES.addSubnet(network, prefix, 'ipv6');
-// Retired endpoints refused by the contracts release planner.
-const RETIRED_HOSTS = new Set(['208.83.1.62', '207.254.29.218']);
-
-/** Match the host policy in the contracts release planner (deploy/mainnetReady.ts). */
-function mainnetHostProblem(hostname: string): string | undefined {
-  const host = hostname.toLowerCase().replace(/\.$/, '');
-  const address = host.startsWith('[') ? host.slice(1, -1) : host;
-  const family = isIP(address);
-  const labels = host.split('.');
-  const local = family ? NON_PUBLIC_ADDRESSES.check(address, family === 4 ? 'ipv4' : 'ipv6')
-    : labels.length < 2 || labels.includes('') || /(?:^|\.)(?:localhost|localdomain|local|invalid|internal|home\.arpa)$/.test(host);
-  if (local || RETIRED_HOSTS.has(host) || labels.some(label => label === 'test' || label === 'testnet'))
-    return `must name a public mainnet host (${address})`;
-  return undefined;
 }
 /** TON mainnet starts only with explicit public values. Each refusal names the setting to supply. */
 function assertMainnetEnvironment(env: NodeJS.ProcessEnv) {
@@ -141,10 +119,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       throw new Error('INDEXER_RELEASE_MANIFEST must name the mainnet release manifest when NETWORKS includes mainnet.');
     if (servesMainnet && config.indexerUrls.mainnet !== release.indexerUrl)
       throw new Error(`INDEXER_URL_MAINNET must be the mainnet release indexer (${release.indexerUrl}) when NETWORKS includes mainnet.`);
-    if (servesMainnet) {
-      const problem = mainnetHostProblem(new URL(release.indexerUrl).hostname);
-      if (problem) throw new Error(`INDEXER_URL_MAINNET ${problem} when NETWORKS includes mainnet.`);
-    }
     if (!networks.includes(release.network) || suppliedIndexers.some(({ network, endpoint }) =>
       network !== release.network || endpoint !== release.indexerUrl)) {
       throw new Error('INDEXER_RELEASE_MANIFEST must match the configured network and INDEXER_URL release endpoint.');
