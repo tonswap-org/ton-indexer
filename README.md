@@ -1360,6 +1360,13 @@ services/platform run verify` to check the complete API and worker suite.
 The platform API listens on `127.0.0.1` by default. Set `HOST` to listen on another address.
 プラットフォーム API は既定で `127.0.0.1` で待ち受けます。別のアドレスで待ち受けるには `HOST` を設定してください。
 
+The native platform test runs PostgreSQL with the C locale. Under load, set
+`TONSWAP_CAPTURE_TIMEOUT_SCALE` to an integer from 1 to 100 to multiply the
+default Vitest setup timeout.
+プラットフォームのネイティブテストでは、PostgreSQL を C ロケールで実行します。
+高負荷時は `TONSWAP_CAPTURE_TIMEOUT_SCALE` に 1～100 の整数を指定すると、
+Vitest の既定のセットアップ制限時間がその倍数になります。
+
 Platform Governance notifications use the same manifest's Governance address/code
 pins and matching configured indexer endpoint. The sole consumer format is
 `tonswap-governance-snapshot-v1`, with exact release/head/data commitments and
