@@ -3,13 +3,13 @@ import { loadConfig } from './config';
 import { createLogger, errorDiagnostic } from './utils/logger';
 import { createIndexerShutdown } from './shutdown';
 import { parseCanonicalReleaseManifest } from './config/releaseManifest';
-import { loadRuntimeManifest } from './config/manifestSource';
+import { loadRuntimeManifest, ManifestTransportError } from './config/manifestSource';
 import { createManifestSupervisor } from './manifestSupervisor';
 import { launchManifestWorker } from './manifestWorker';
 import { startWorker } from './runtime/worker';
 
 const logger = createLogger(process.env.LOG_LEVEL ?? 'info');
-const startupFailure = (error: unknown) => { logger.error('startup failed', { error: errorDiagnostic(error) }); process.exit(1); };
+const startupFailure = (error: unknown): never => { logger.error('startup failed', { error: errorDiagnostic(error) }); return process.exit(1); };
 /** A refused setting reaches the operator as the one sentence that names it, not as a stack trace. */
 const configurationRefused = (error: unknown): never => {
   const reason = (error instanceof Error ? error.message : String(error)).replace(/[\r\n\u2028\u2029]+/g, ' ');
@@ -50,7 +50,10 @@ if (process.argv.includes('--manifest-worker')) {
         const loading = loadRuntimeManifest(source, config.network);
         if (!initialRead) return loading;
         initialRead = false;
-        return loading.catch(configurationRefused);
+        return loading.catch(error => {
+          if (error instanceof ManifestTransportError) return startupFailure(error);
+          return configurationRefused(error);
+        });
       },
       launch: manifest => launchManifestWorker(__filename, manifest),
       onError: error => logger.error('manifest reload failed', { error: errorDiagnostic(error) }),

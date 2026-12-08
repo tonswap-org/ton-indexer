@@ -14,6 +14,7 @@ import { registerRoutes } from '../api/routes';
 import { buildOpenApi } from '../api/openapi';
 import type { IndexerService } from '../indexerService';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
+import './startup-manifest-transport-test';
 
 // Mainnet (global id -239) has no default for a value that differs between networks. Every value below is a shape:
 // documentation hosts and documentation addresses, never a deployment value.
