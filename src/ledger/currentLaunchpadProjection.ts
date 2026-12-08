@@ -82,7 +82,7 @@ export async function projectCurrentLaunchpad(input: ProjectionInput, nodes: Nod
         evidence: { kind: 'jetton_internal_transfer', ...(sent.length === 1 ? { messageIndex: sent[0] } : {}), requestBodyHash: economics.requestBodyHash, transactions: [debit, byHash.get(leg.creditTransaction)].filter((n): n is Node => !!n).map(ref) } });
     }
     const pending = Object.values(economics.pendingOut).some(amount => amount !== '0');
-    const complete = covered && cashProjected && ['delivered', 'refunded'].includes(economics.outcome) && !pending;
+    const complete = covered && cashProjected && ['delivered', 'refunded', 'owed', 'superseded', 'bounced'].includes(economics.outcome) && !pending;
     result.push({ anchor, kind: 'launchpad_operation', queryId: economics.queryId, confirmed: complete, evidence: refs,
       settlement: { status: complete ? 'confirmed' : 'incomplete', protocol: 'launchpad', operation: 'launchpad_operation',
         factory: economics.factory, queryId: economics.queryId, evidence: refs, currentLaunchpad: economics },

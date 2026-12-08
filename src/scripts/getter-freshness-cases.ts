@@ -19,7 +19,7 @@ const make = (runGetMethod: FixtureGetter, enabled = true, ttl = 100_000) => {
   const config = { ...loadConfig(), network: 'localnet' as const, responseCacheEnabled: enabled, stateCacheTtlMs: ttl };
   const source: FixtureChainSource = fixtureChainSource({
     network: 'localnet', runGetMethod,
-    async head() { return { seqno: 1 }; },
+    async head() { return { seqno: 1, utime: Math.floor(Date.now() / 1000) }; },
     async getAccountState() { return { balance: '0' }; },
     async getTransactions() { return []; },
     async walletBalance() { return null; },
