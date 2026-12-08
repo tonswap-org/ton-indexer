@@ -6,7 +6,7 @@ import { decodeLaunchSale, decodeLaunchLp, decodeLaunchVesting, launchChildAddre
 import { verifyLaunchpadArchiveClaim, verifyLaunchpadHolderClaim } from './currentLaunchpadRecovery';
 import { verifyManualLpAutomation, LP_SEED_REPLY, readSeedPreview } from './currentLaunchpadSeed';
 import { verifyCurrentLaunchpadLiquidity } from './currentLaunchpadLiquidity';
-import { currentLaunchpadBindingFromManifest, descendants, launchpadChild, launchpadFactory, linked, receives, maybe, need, physicalTransfer, raw, tokenTransfer, verifyLaunchpadTransaction,
+import { currentLaunchpadBindingFromManifest, descendants, launchpadChild, launchpadFactory, linked, receives, maybe, need, originalLaunchpadBounce, physicalTransfer, raw, tokenTransfer, verifyLaunchpadTransaction,
   type CurrentLaunchpadBinding, type CurrentLaunchpadTransaction as Tx, type LaunchpadCash, type LaunchpadToken } from './currentLaunchpadProof';
 
 import { verifyVestingCount } from './currentLaunchpadVesting';
@@ -19,7 +19,8 @@ export type CurrentLaunchpadEconomics = {
   contributionRaw: string; allocationAcquiredRaw: string; allocationRetiredRaw: string; contributionRetiredRaw: string;
   inventorySuppliedRaw: string; feeAllocatedRaw: string; lpFundingAllocatedRaw: string; creatorProceedsAllocatedRaw: string;
   recoveredAccountingRaw: string; owedRetiredRaw: string; recoveryBeneficiary: string | null;
-  /** Payouts to the owner that did not reach the owner's wallet and were credited to the owner's owed balance at the child instead. */
+  owedCredits: { holder: string; root: string; beneficiary: string; amountRaw: string; creditTransaction: string }[];
+  /** T3 purchase tender credited back to this buyer as an owed claim, including unused change. */
   owedCreditedRaw: string;
   lpShares: { owner: string; pool: string; binId: number; beforeRaw: string; afterRaw: string; deltaRaw: string }[];
   lpSeed?: { beneficiary:string; unlockAt:number; side:number; amountRaw:string; reserveBeforeRaw:string; reserveAfterDispatchRaw:string };
@@ -120,7 +121,7 @@ function initial(owner: Tx, child: string, state: Child | null, kind: string, qu
     creator: state ? raw(state.identity.creator)! : null, nonce: state ? String(state.identity.nonce) : null, model: state?.identity.kind ?? null, role: state?.identity.role ?? null, queryId: String(queryId),
     requestBodyHash: bodyHash, dispatch: { lt: String(owner.tx.lt), hash: owner.hash }, projectRoot: null,
     contributionRaw: '0', allocationAcquiredRaw: '0', allocationRetiredRaw: '0', contributionRetiredRaw: '0', inventorySuppliedRaw: '0', feeAllocatedRaw: '0', lpFundingAllocatedRaw: '0', creatorProceedsAllocatedRaw: '0',
-    recoveredAccountingRaw: '0', owedRetiredRaw: '0', recoveryBeneficiary: null, owedCreditedRaw: '0', lpShares: [],
+    recoveredAccountingRaw: '0', owedRetiredRaw: '0', recoveryBeneficiary: null, owedCredits: [], owedCreditedRaw: '0', lpShares: [],
     aggregateOwed: false, paidIn: {}, paidOut: {}, pendingOut: {}, cash: [], evidenceHashes: [], issues: [] };
 }
 
@@ -278,7 +279,12 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
       }
       // Every original emitted transfer remains pending until its independently
       // authenticated source debit and destination credit are both present.
-      let returned = false, owedCredit = 0n;
+      let returned = false;
+      const recordCredit = (tx: Tx, root: string, beneficiary: string, amount: bigint) => {
+        e.owedCredits.push({ holder: tx.account, root, beneficiary, amountRaw: String(amount), creditTransaction: tx.hash });
+        if (kind === 'contribute' && root === binding.manifest.contracts.T3Hub!.address && beneficiary === owner)
+          e.owedCreditedRaw = String(BigInt(e.owedCreditedRaw) + amount);
+      };
       for (const outgoing of executed.tx.outMessages.values()) {
         if (outgoing.info.type !== 'internal') continue;
         const request = maybe(() => tokenTransfer(outgoing.body)); if (!request) continue;
@@ -291,10 +297,10 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
         const root = raw(slot.master)!, source = one(txs.filter(t => t.account === wallet && receives(executed, outgoing, t))), cash = source ? physicalTransfer(source, tokens.get(root)!, executed.account, binding, txs) : null;
         if (cash) { addCash(cash); continue; }
         // A transfer the child's wallet refuses bounces to the child, which credits it to the recipient's owed balance.
-        const bounce = source ? one(txs.filter(t => t.account === executed.account && t.succeeded && t.tx.inMessage?.info.type === 'internal' && t.tx.inMessage.info.bounced && linked(source, t))) : null;
+        const bounce = source ? one(txs.filter(t => t.account === executed.account && linked(source, t) && maybe(() => originalLaunchpadBounce(t, outgoing)) === true)) : null;
         if (bounce && maybe(() => { owedCredited(bounce, binding, slotIndex, request.owner, request.amount, 3); return true; })) {
           if (!e.evidenceHashes.includes(bounce.hash)) e.evidenceHashes.push(bounce.hash);
-          if (request.owner === owner) owedCredit += request.amount;
+          recordCredit(bounce, root, request.owner, request.amount);
           continue;
         }
         payoutComplete = false; sum(e.pendingOut, root, request.amount);
@@ -302,10 +308,9 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
       if (returnAmount !== null) need(returned === (returnAmount > 0n));
       // A refused purchase the sale cannot refund at once is owed to the buyer in the same transaction.
       if (refundAmount !== null && kind === 'contribute' && !executed.tx.outMessages.values().some(m => m.info.type === 'internal' && maybe(() => tokenTransfer(m.body)) !== null)
-        && maybe(() => { owedCredited(executed, binding, 0, owner, refundAmount!, null); return true; })) owedCredit += refundAmount;
-      e.owedCreditedRaw = String(owedCredit);
+        && maybe(() => { owedCredited(executed, binding, 0, owner, refundAmount!, null); return true; })) recordCredit(executed, binding.manifest.contracts.T3Hub!.address, owner, refundAmount);
       const refund = refundAmount !== null;
-      if (refund) need(e.cash.some(c => c.to === owner && c.root === binding.manifest.contracts.T3Hub!.address && BigInt(c.amountRaw) === refundAmount) || owedCredit === refundAmount || !payoutComplete);
+      if (refund) need(e.cash.some(c => c.to === owner && c.root === binding.manifest.contracts.T3Hub!.address && BigInt(c.amountRaw) === refundAmount) || e.owedCredits.some(c => c.beneficiary === owner && c.root === binding.manifest.contracts.T3Hub!.address && BigInt(c.amountRaw) === refundAmount) || !payoutComplete);
       e.outcome = payoutComplete && !e.issues.includes('launchpad_lp_share_boundary_required') ? (refund ? 'refunded' : 'delivered') : 'accepted';
     } catch { e.outcome = 'unresolved'; e.issues.push('launchpad_current_evidence_incomplete'); }
   }

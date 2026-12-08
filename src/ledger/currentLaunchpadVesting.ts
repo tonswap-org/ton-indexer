@@ -1,6 +1,6 @@
-import { Cell, type Message } from '@ton/core';
+import { Cell } from '@ton/core';
 import { decodeLaunchVesting, LAUNCH_OP } from './currentLaunchpadState';
-import { either, launchpadChild, linked, maybe, need, physicalTransfer, raw, receives, tokenTransfer,
+import { either, launchpadChild, linked, maybe, need, originalLaunchpadBounce, physicalTransfer, raw, receives, tokenTransfer,
   type CurrentLaunchpadBinding, type CurrentLaunchpadTransaction as Tx, type LaunchpadToken } from './currentLaunchpadProof';
 
 function intake(tx: Tx, binding: CurrentLaunchpadBinding) {
@@ -20,20 +20,6 @@ function intake(tx: Tx, binding: CurrentLaunchpadBinding) {
   need(request.queryId === attempt.seq && request.amount === attempt.amount && request.owner === tx.account
     && request.response === owner && !request.custom && request.forward > 0n && request.payload.equals(Cell.EMPTY));
   return { before, attempt, probe, wallet };
-}
-
-/** Match the original transfer body and send identity carried by a rich wallet bounce. */
-export function originalLaunchpadBounce(tx: Tx, command: Message) {
-  const m = tx.tx.inMessage;
-  if (!tx.succeeded || command.info.type !== 'internal' || m?.info.type !== 'internal' || !m.info.bounced
-    || !m.info.src.equals(command.info.dest) || !m.info.dest.equals(command.info.src) || m.body.isExotic) return false;
-  const s = m.body.beginParse();
-  if (s.loadUint(32) !== 0xfffffffe || !s.loadRef().equals(command.body)) return false;
-  const info = s.loadRef().beginParse();
-  info.loadCoins(); if (info.loadBit()) info.loadRef();
-  const lt = info.loadUintBig(64), time = info.loadUint(32); info.endParse();
-  s.loadUint(8); s.loadInt(32); if (s.loadBit()) { s.loadUint(32); s.loadUint(32); } s.endParse();
-  return lt === command.info.createdLt && time === command.info.createdAt;
 }
 
 export function verifyVestingCount(first: Tx, binding: CurrentLaunchpadBinding, token: LaunchpadToken, txs: Tx[]) {
