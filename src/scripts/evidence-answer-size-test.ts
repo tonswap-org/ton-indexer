@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { Address, beginCell, Cell, Dictionary, storeMessage, storeShardAccount, storeTransaction, type Account, type Message } from '@ton/core';
 import { collectProductPhysicalGraph, boundProductResponse, ProductEvidenceError, PRODUCT_EVIDENCE_LIMITS } from '../runtime/productEvidence';
+import { collectProductExecutionGraph } from '../runtime/productExecutionEvidence';
 import { evidenceAnswerBytes, EVIDENCE_ANSWER_BYTES } from '../runtime/evidenceSize';
 import { orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
-import type { PhysicalBoundary } from '../runtime/physicalEvidence';
+import { PhysicalLookupGap, type PhysicalBoundary } from '../runtime/physicalEvidence';
 import Fastify from 'fastify';
 import { registerRoutes } from '../api/routes';
 import { buildRuntimeManifestBundle } from '../config/releaseManifest';
@@ -107,6 +108,35 @@ async function main() {
     await assert.rejects(collectProductPhysicalGraph({} as never, {} as never, { utime: Math.floor(Date.now() / 1000) } as never,
       { ...input, answerBytes: EVIDENCE_ANSWER_BYTES }), refusal);
     assert.equal(consumers, 1, 'the target consumer is read; the next account is not');
+  });
+  const executionAnswer = async (provesExecution: (evidence: OrderTransactionEvidence[]) => boolean, boundaries = reader) => {
+    const graph = await collectProductExecutionGraph({} as never, {} as never, { utime: Math.floor(Date.now() / 1000) } as never,
+      { ...input, reader: boundaries as never, provesExecution });
+    return boundProductResponse({ ...envelope, schema: 'tonswap-perps-execution-evidence-v1', ...graph });
+  };
+  await check('missing execution evidence returns its coverage gap after the selected rows exceed 8 MiB', async () => {
+    const answer = await executionAnswer(() => assert.fail('an incomplete graph cannot prove execution'), {
+      ...reader, consumer: async account => {
+        if (account === u.toRawString()) throw new PhysicalLookupGap('related_transaction_unobserved', account);
+        return reader.consumer(account);
+      },
+    });
+    assert.deepEqual(answer.coverage, { complete: false, gaps: [{ code: 'related_transaction_unobserved', account: u.toRawString(), lt: '201' }] });
+    assert.deepEqual(answer.transactions, []);
+  });
+  await check('a complete oversized graph without a positive execution verdict returns no rows', async () => {
+    const answer = await executionAnswer(evidence => {
+      assert.equal(evidence.length, 3);
+      return false;
+    });
+    assert.deepEqual(answer.coverage, { complete: false, gaps: [{ code: 'positive_execution_unproven', account: t.toRawString() }] });
+    assert.deepEqual(answer.transactions, []);
+  });
+  await check('an oversized positive execution answer retains the typed size refusal', async () => {
+    await assert.rejects(executionAnswer(evidence => {
+      assert.equal(evidence.length, 3);
+      return true;
+    }), refusal);
   });
   await check('the API answers the refusal as 422 evidence_too_large, without a retry hint', async () => {
     const fixture = optionsRequestFixture(), bundle = buildRuntimeManifestBundle(fixture.manifest); let calls = 0;
