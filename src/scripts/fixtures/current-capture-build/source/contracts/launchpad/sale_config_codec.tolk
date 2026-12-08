@@ -15,8 +15,9 @@ import "../shared/platform_activity"
 const SALE_MAX_ENTRIES = 16384
 const SALE_ENTRY_DEPOSIT = 20000000
 const SALE_BOUNCE_GAS = 250000
-// Includes every owner-address prefix fork at full contributor capacity.
 const SALE_CREDIT_GAS = 250000
+// The T3 contribution quote covers the 250000-gas execution ceiling with 20% headroom.
+const SALE_PURCHASE_GAS = 300000
 const SALE_REFUND_TAIL_GAS = 350000
 const SALE_FIN_GAS = 160000
 const SALE_CLAIM_GAS = 250000
@@ -38,7 +39,8 @@ struct T3Profile { walletGas: uint32; walletGram: coins; budget: Cell<JettonWall
 struct SalePeers { feeSink: address; lpVault: address; vestingVault: address? }
 struct SaleConfig { feeBps: uint16; peers: Cell<SalePeers>; terms: Cell<SaleTerms>; settlementReserve: coins }
 struct SaleEntry { paid: coins; tokens: coins }
-struct SaleBook { ready: uint8; phase: uint8; inventory: coins; raised: coins; sold: coins; t3Due: coins; tokDue: coins; openEntries: uint16; entries: map<address, SaleEntry> }
+// nominee: the project wallet the master last named; it binds only through its own first notification.
+struct SaleBook { ready: uint8; phase: uint8; inventory: coins; raised: coins; sold: coins; t3Due: coins; tokDue: coins; openEntries: uint16; entries: map<address, SaleEntry>; nominee: address? }
 struct (0x53494e49) SaleInit { feeBps: uint16; t3Master: address; profile: Cell<T3Profile>; peers: Cell<SalePeers>; terms: Cell<SaleTerms>; settlementReserve: coins; prepaidRent: coins }
 struct (0x43524459) ChildReady { role: uint8 }
 struct (0x53434f4e) SaleContribute { minTokens: coins }
@@ -145,7 +147,7 @@ fun launchpad_init_value(duration: int): coins { return launchpad_rent(duration)
     +jetton_min_discover(1)+2*launchpad_control_value(); }
 fun launchpad_initial(identity: SaleIdentity, book: cell): cell { return ChildStorage{identity:identity.toCell(),config:null,
     jetton:JettonManagedLedger{ledger:JettonLedger{slots:createEmptyMap(),owed:createEmptyMap()},recovery:JettonRecoveries{slots:createEmptyMap()}}.toCell(),book}.toCell(); }
-fun sale_empty_book(): cell { return SaleBook{ready:0,phase:0,inventory:0,raised:0,sold:0,t3Due:0,tokDue:0,openEntries:0,entries:createEmptyMap()}.toCell(); }
+fun sale_empty_book(): cell { return SaleBook{ready:0,phase:0,inventory:0,raised:0,sold:0,t3Due:0,tokDue:0,openEntries:0,entries:createEmptyMap(),nominee:null}.toCell(); }
 fun sale_bond_cost(p: BondingPricing, sold: int): int {
     return mul_div_round_up(sold,2*p.slopeDenominator*p.basePrice+p.slopeNumerator*sold,2*p.slopeDenominator*LAUNCHPAD_PRICE_SCALE);
 }
@@ -184,9 +186,11 @@ fun sale_terms_valid(kind: int, terms: SaleTerms): bool {
 }
 
 struct VestConfig { sale: address; terms: Cell<SaleVesting> }
-struct VestBook { deposited: coins; claimed: coins; returned: coins; start: uint32; failed: bool }
+// 256-bit cumulative counters: tokens recycled through a schedule can never overflow them.
+// sweeps: the vault's JettonSweeps probe state (vesting_vault.tolk), null before the first VVSY.
+struct VestBook { deposited: uint256; claimed: uint256; returned: uint256; start: uint32; failed: bool; sweeps: cell? }
 struct (0x5656494e) VestInit { sale: address; projectMaster: address; terms: Cell<SaleVesting>; prepaidRent: coins }
-fun vest_empty_book():cell{return VestBook{deposited:0,claimed:0,returned:0,start:0,failed:false}.toCell();}
+fun vest_empty_book():cell{return VestBook{deposited:0,claimed:0,returned:0,start:0,failed:false,sweeps:null}.toCell();}
 struct LpPeers { sale: address; lpRecipient: address; dlmmFactory: address }
 struct LpAutoLeg { remaining:coins; id:uint64; sent:coins }
 struct LpAuto { fund:coins; planned:bool; closed:bool; nextSide:uint8; seq:uint64; t3:Cell<LpAutoLeg>; x:Cell<LpAutoLeg> }
