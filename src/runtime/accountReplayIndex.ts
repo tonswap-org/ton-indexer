@@ -81,7 +81,7 @@ export function createAccountReplayIndex(store: ReplayStore = new MemoryReplaySt
             if (cursor?.lt === at.lt && cursor.hash !== at.hash) throw Error('account_history_fork');
             if (cursor && BigInt(cursor.lt) > BigInt(at.lt)) return { answer: gap('replay_ahead_of_head', account) };
             if (same(cursor, at)) {
-              if (cursor!.seqno > current.seqno) throw Error('account_boundary_mismatch');
+              if (cursor!.seqno > current.seqno) return { answer: gap('replay_ahead_of_head', account) };
               const meta = await tx.get(['checkpoint', 'shard']);
               if (meta.get('shard')?.toString() !== at.shard || !meta.has('checkpoint')) throw Error('account_boundary_mismatch');
               const page = new ReplayPage(tx), replay = make();
@@ -91,7 +91,9 @@ export function createAccountReplayIndex(store: ReplayStore = new MemoryReplaySt
               signal?.throwIfAborted();
               return { answer: { replay: (value ?? true) as T extends void ? true : T } };
             }
-            const progress = (await tx.get(['walk'])).get('walk');
+            const entries = await tx.get(cursor ? ['walk'] : ['walk', 'reseed']);
+            if (entries.get('reseed')?.toString() === 'blocked') return { answer: gap('replay_reseed_blocked', account) };
+            const progress = entries.get('walk');
             const walk = progress && readReplayJson<Walk>(progress);
             // Finish an older authenticated work target before extending to a newer one.
             // Otherwise a busy account can change tip on every poll and starve bootstrap.
@@ -173,9 +175,17 @@ export function createAccountReplayIndex(store: ReplayStore = new MemoryReplaySt
       } catch (error) {
         signal?.throwIfAborted();
         if (error instanceof Error && ['account_history_fork', 'account_boundary_mismatch', 'replay_cursor_mismatch', 'replay_segment_missing'].includes(error.message)) {
-          await run(async tx => {
-            if (tx.generation === resetGeneration && resetPoint !== undefined && same(tx.cursor, resetPoint) && tx.sourceRevision === initialRevision) await tx.reset();
+          const reason = await run(async tx => {
+            if (tx.generation !== resetGeneration || resetPoint === undefined || !same(tx.cursor, resetPoint) || tx.sourceRevision !== initialRevision)
+              return 'replay_history_unavailable';
+            // Allow one repair from originals per source revision and decoder. A second
+            // inconsistency retires this generation and fences its continuations too.
+            const alreadyRetried = (await tx.get(['reseed'])).has('reseed');
+            await tx.reset();
+            await tx.write(new Map([['reseed', Buffer.from(alreadyRetried ? 'blocked' : 'retry')]]));
+            return alreadyRetried ? 'replay_reseed_blocked' : 'replay_reseed_pending';
           });
+          return gap(reason, account);
         }
         return gap('replay_history_unavailable', account);
       }

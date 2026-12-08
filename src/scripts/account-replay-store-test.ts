@@ -9,6 +9,7 @@ import { Pool } from 'pg';
 import type { LedgerSqlPool } from '../ledger/store';
 import { embeddedReplayPool } from './support/embeddedReplayPool';
 import { droppingPool } from './support/droppedConnection';
+import { persistentBoundaryMismatch } from './account-replay-boundary-test';
 import { t3OperationFixture } from './current-t3-operation-evidence-test';
 import { bindOrderRelease } from '../orders/discovery';
 import { verifiedOrderTransaction } from '../orders/evidence';
@@ -315,6 +316,7 @@ async function main() {
   await operations(mem); const old = await generation(mem); mem.invalidate(account);
   assert.deepEqual(await state(mem), [null, undefined]); assert.notEqual(await generation(mem), old);
   await embeddedTests();
+  await persistentBoundaryMismatch();
   console.log('Memory and embedded PostgreSQL passed replay atomicity, dropped connections, forked-writer SIGKILL/disk reopen, cursor/source binding, version isolation, re-ingestion invalidation and ordered byte reads.');
   const url = process.env.INDEXER_TEST_DATABASE_URL;
   if (!url) { console.log('Native PostgreSQL independent connections skipped (INDEXER_TEST_DATABASE_URL absent).'); return; }

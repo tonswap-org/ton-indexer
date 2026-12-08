@@ -28,15 +28,23 @@ export interface LedgerSqlPool extends LedgerSqlClient {
 /** Instrument only the current owner cycle; concurrent cycles remain separate. */
 export const ledgerCycleIo = new AsyncLocalStorage<{ sourceMs: number; databaseMs: number }>();
 const timedPools = new WeakMap<LedgerSqlPool, LedgerSqlPool>();
+// Keep pg's original error and fields, including uncoded pool timeouts.
+const databaseFailures = new WeakSet<object>();
+function markDatabaseFailure(error: unknown): never {
+  if (error !== null && typeof error === 'object') databaseFailures.add(error);
+  throw error;
+}
 function timedPool(pool: LedgerSqlPool): LedgerSqlPool {
   const existing = timedPools.get(pool); if (existing) return existing;
   const query = (client: LedgerSqlClient) => async (sql: string, params?: any[]) => {
     const context = ledgerCycleIo.getStore(), started = performance.now();
     try { return await client.query(sql, params); }
+    catch (error) { markDatabaseFailure(error); }
     finally { if (context) context.databaseMs += performance.now() - started; }
   };
   const result: LedgerSqlPool = { query: query(pool), end: () => pool.end(), connect: async () => {
-    const client = await pool.connect(); return { query: query(client), release: destroy => client.release?.(destroy) };
+    const client = await pool.connect().catch(markDatabaseFailure);
+    return { query: query(client), release: destroy => client.release?.(destroy) };
   } };
   timedPools.set(pool, result); timedPools.set(result, result); return result;
 }
@@ -46,7 +54,8 @@ function timedPool(pool: LedgerSqlPool): LedgerSqlPool {
  * EPERM, EBADF, E2BIG); every errno name begins with E and no SQLSTATE class does (PostgreSQL errcodes: 00-58, F0,
  * HV, P0, XX). */
 export function isLedgerStorageError(error: unknown): boolean {
-  return !!error && typeof error === 'object' && 'code' in error && /^[0-9A-DF-Z][0-9A-Z]{4}$/.test(String(error.code));
+  return !!error && typeof error === 'object' && (databaseFailures.has(error) ||
+    ('code' in error && /^[0-9A-DF-Z][0-9A-Z]{4}$/.test(String(error.code))));
 }
 
 /** Runs `work` on one pooled connection and always gives the connection back. `cleanup` runs after `work` (the
