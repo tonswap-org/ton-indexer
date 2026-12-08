@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { setImmediate } from 'node:timers/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { isLedgerStorageError, ledgerTransaction, PostgresLedgerStore, type LedgerSqlPool, type OwnerCheckRecord } from '../ledger/store';
 import { releasePoolConnectionTest } from './release-pool-connection-test';
@@ -108,15 +109,21 @@ async function cleanupFailureCases() {
 
 async function lockSessionOwnership() {
   const commands: string[] = [];
+  const unlocked: string[] = [];
+  const releases: boolean[] = [];
+  let unconfirmedKey: string | undefined;
   let checkouts = 0;
   const pool: LedgerSqlPool = {
     async connect() {
       checkouts++;
-      return { async query(sql) {
+      return { release(destroy = false) { releases.push(destroy); }, async query(sql, params) {
         commands.push(sql);
         if (sql.includes('current_schema()')) return { rows: [{ schema: 'release' }] };
         if (sql.includes('pg_try_advisory_lock')) return { rows: [{ locked: true }] };
-        if (sql.includes('pg_advisory_unlock')) return { rows: [{ pg_advisory_unlock: true }] };
+        if (sql.includes('pg_advisory_unlock')) {
+          unlocked.push(params![0]);
+          return { rows: [{ pg_advisory_unlock: params![0] !== unconfirmedKey }] };
+        }
         return { rows: [] };
       } };
     },
@@ -143,6 +150,54 @@ async function lockSessionOwnership() {
   assert.equal(checkouts, 1, 'all protected SQL uses the actual advisory-lock backend');
   assert.deepEqual(commands.slice(commands.indexOf('BEGIN'), commands.indexOf('COMMIT') + 1), ['BEGIN', 'market write', 'COMMIT']);
   assert(commands.includes('owner finishing') && commands.includes('dependency write') && !commands.includes('stale dependency write'));
+
+  await store.withAccountLock('testnet', 'owner', async () => {
+    // PostgreSQL grants a repeated session lock to its current backend.
+    // Distinct callbacks on that backend must still compete for the wallet.
+    const results = await Promise.all([
+      store.withAccountLock('testnet', 'wallet', async () => { await setImmediate(); }),
+      store.withAccountLock('testnet', 'wallet', async () => {}),
+    ]);
+    assert.deepEqual(results, [true, false], 'only the first sibling may refresh the same wallet');
+    assert(await store.withAccountLock('testnet', 'wallet', async () => {}));
+
+    commands.length = 0;
+    await Promise.all(['first', 'second'].map(wallet => store.withAccountLock('testnet', wallet, async () => {
+      await ledgerTransaction(pool, async client => {
+        await client.query(wallet + ' debit');
+        await setImmediate();
+        await client.query(wallet + ' credit');
+      });
+    })));
+    for (const wallet of ['first', 'second']) {
+      const debit = commands.indexOf(wallet + ' debit');
+      assert.deepEqual(commands.slice(debit - 1, debit + 3), ['BEGIN', wallet + ' debit', wallet + ' credit', 'COMMIT']);
+    }
+  });
+  assert.equal(checkouts, 2, 'nested callbacks and their transactions need only the outer checkout');
+
+  const sourceError = new Error('wallet read failed');
+  for (const failedUnlock of [false, true]) {
+    unconfirmedKey = failedUnlock ? 'ledger:release:testnet:failed' : undefined;
+    commands.length = unlocked.length = releases.length = 0;
+    let sibling!: Promise<boolean>;
+    await assert.rejects(store.withAccountLock('testnet', 'owner', async () => {
+      sibling = store.withAccountLock('testnet', 'pending', async () => {
+        await setImmediate();
+        assert.deepEqual(releases, [], 'the owner must stay checked out while the sibling awaits its source');
+        await store.pool.query('pending wallet write');
+      });
+      await Promise.all([sibling, store.withAccountLock('testnet', 'failed', async () => { throw sourceError; })]);
+    }), error => error === sourceError);
+    if (failedUnlock) {
+      await assert.rejects(sibling, isLedgerStorageError);
+      assert(!commands.includes('pending wallet write'));
+    } else {
+      assert(await sibling);
+      assert.deepEqual(unlocked, ['failed', 'pending', 'owner'].map(key => 'ledger:release:testnet:' + key));
+    }
+    assert.deepEqual(releases, [failedUnlock]);
+  }
 }
 
 async function main() {

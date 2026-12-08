@@ -30,22 +30,20 @@ export const ledgerCycleIo = new AsyncLocalStorage<{ sourceMs: number; databaseM
 const timedPools = new WeakMap<LedgerSqlPool, LedgerSqlPool>();
 // A session advisory lock and the SQL it authorizes must live on the same
 // PostgreSQL backend. A disconnected session cannot commit a subsequent write.
-const accountLocks = new AsyncLocalStorage<AccountLockSession>();
-class AccountLockSession {
-  private accepting = true;
-  private discarded = false;
+const accountLocks = new AsyncLocalStorage<AccountLockScope>();
+class AccountLockBackend {
+  private readonly keys = new Set<string>();
   private tail = Promise.resolve();
-  constructor(readonly pool: LedgerSqlPool, readonly key: string, readonly parent: AccountLockSession | undefined,
-    private readonly owner: LedgerSqlClient) {}
+  discarded = false;
+  constructor(readonly schema: string, private readonly owner: LedgerSqlClient) {}
 
-  // Reserve the backend for a whole transaction (or nested account lock).
-  // Concurrent queries cannot interleave another writer between BEGIN and COMMIT.
+  // Each borrower gets a whole SQL turn, including COMMIT or ROLLBACK.
   async connect(): Promise<LedgerSqlClient> {
     const previous = this.tail;
     let done!: () => void;
     this.tail = new Promise<void>(resolve => { done = resolve; });
     await previous;
-    if (!this.accepting || this.discarded) {
+    if (this.discarded) {
       done();
       return markDatabaseFailure(new Error('Ledger lock session is unavailable'));
     }
@@ -62,14 +60,62 @@ class AccountLockSession {
       },
     };
   }
+
+  async tryLock(key: string) {
+    const client = await this.connect();
+    try {
+      // PostgreSQL session locks are reentrant. Siblings sharing this backend
+      // must compete for the key on the same SQL turn as the acquisition.
+      if (this.keys.has(key)) return false;
+      const { rows } = await client.query('SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS locked', [key]);
+      if (rows[0]?.locked !== true) return false;
+      this.keys.add(key);
+      return true;
+    } catch (error) {
+      // The server may have taken the lock before its reply was lost.
+      try { await unlock(client, key); } catch { this.discarded = true; }
+      throw error;
+    } finally { client.release!(); }
+  }
+
+  async unlock(key: string) {
+    const client = await this.connect();
+    try {
+      await unlock(client, key);
+      this.keys.delete(key);
+    } catch (error) {
+      this.discarded = true;
+      throw error;
+    } finally { client.release!(); }
+  }
+}
+
+class AccountLockScope {
+  private accepting = true;
+  private readonly children = new Set<Promise<boolean>>();
+  constructor(readonly pool: LedgerSqlPool, readonly backend: AccountLockBackend, readonly parent?: AccountLockScope) {}
+
+  async connect() {
+    if (!this.accepting) return markDatabaseFailure(new Error('Ledger lock session is unavailable'));
+    return this.backend.connect();
+  }
   async query(sql: string, params?: any[]) {
     const client = await this.connect();
     try { return await client.query(sql, params); } finally { client.release!(); }
   }
+
+  async child(work: () => Promise<boolean>) {
+    if (!this.accepting) return markDatabaseFailure(new Error('Ledger lock session is unavailable'));
+    const pending = work();
+    this.children.add(pending);
+    try { return await pending; } finally { this.children.delete(pending); }
+  }
+
   async close() {
     this.accepting = false;
-    await this.tail;
-    return this.discarded;
+    // Promise.all may reject early while a sibling is still in a chain read.
+    // Finish those scopes before unlocking this account or returning its backend.
+    await Promise.allSettled(this.children);
   }
 }
 function activeAccountLock(pool: LedgerSqlPool) {
@@ -301,34 +347,35 @@ export class PostgresLedgerStore {
     account: string,
     work: () => Promise<void>,
   ): Promise<boolean> {
-    // Unlocked after `work` whenever the lock may be held, including when taking it failed.
-    let key: string | undefined;
-    let discard = false;
+    const refresh = async (backend: AccountLockBackend) => {
+      const key = `ledger:${backend.schema}:${network}:${account}`;
+      if (!await backend.tryLock(key)) return false;
+      const scope = new AccountLockScope(this.pool, backend, accountLocks.getStore());
+      let failed = false;
+      try {
+        await accountLocks.run(scope, work);
+        return true;
+      } catch (error) {
+        failed = true;
+        throw error;
+      } finally {
+        await scope.close();
+        // Queue the unlock behind all SQL already admitted by this scope.
+        try { await backend.unlock(key); } catch (error) { if (!failed) throw error; }
+      }
+    };
+
+    const parent = activeAccountLock(this.pool);
+    if (parent) return parent.child(() => refresh(parent.backend));
+
+    let backend: AccountLockBackend | undefined;
     return onLedgerConnection(this.pool, async client => {
       // Resolve on the lock's own connection: search_path is session state.
       const schema = (await client.query("SELECT current_schema() AS schema")).rows[0]?.schema;
       if (typeof schema !== "string" || !schema) throw new Error("ledger_schema_unavailable");
-      key = `ledger:${schema}:${network}:${account}`;
-      for (let held = accountLocks.getStore(); held; held = held.parent) {
-        if (held.pool === this.pool && held.key === key) { key = undefined; return false; }
-      }
-      const locked =
-        (
-          await client.query(
-            "SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS locked",
-            [key],
-          )
-        ).rows[0]?.locked === true;
-      if (!locked) { key = undefined; return false; }
-      const session = new AccountLockSession(this.pool, key, accountLocks.getStore(), client);
-      try { await accountLocks.run(session, work); }
-      finally { discard = await session.close(); }
-      return true;
-    }, async (client, failed) => {
-      if (discard) markDatabaseFailure(new Error('Ledger lock session is unavailable'));
-      if (key !== undefined) await unlock(client, key);
-      else if (failed) return 'discard';
-    });
+      backend = new AccountLockBackend(schema, client);
+      return refresh(backend);
+    }, async () => { if (!backend || backend.discarded) return 'discard'; });
   }
 
   async account(network: Network, account: string) {
