@@ -10,9 +10,9 @@ export function* currentLaunchpadCaptures(): Generator<{ file: string; capture: 
   const root = join(__dirname, '../fixtures/current-launchpad-native');
   const build = join(__dirname, '../fixtures/current-capture-build');
   const bytes = readFileSync(join(root, 'index.json')), index = JSON.parse(bytes.toString());
-  assert.equal(sha(bytes), '4d2c901ceacc7c7abe5bc4409a8b79b8506cf3e6131d1e79dbb406160be0ae4b');
+  assert.equal(sha(bytes), '7592f1bb0d52c05b4b85702bc7b877ce48494402c3fee12e9d99222999456044');
   assert.equal(index.schema, 'tonswap-current-launchpad-fixtures-v1');
-  const snapshot = readCurrentCaptureManifest({ nativeRoot: join(build, 'source'), artifactRoot: join(build, 'artifacts'), manifestPath: join(build, 'manifest.json'), expectedManifestSha256: '533799a0d5f09dfd757faabd056ad8ce044d5440cca0cbb8693acf5b7f794c0a' });
+  const snapshot = readCurrentCaptureManifest({ nativeRoot: join(build, 'source'), artifactRoot: join(build, 'artifacts'), manifestPath: join(build, 'manifest.json'), expectedManifestSha256: '2f3c3e09e9c1bded955df276499e838f5f3eb67ff3bd3eb5e3f4f748b2a2ec03' });
   assertCurrentCaptureTargets(snapshot, index.buildTargets);
   assert.equal(index.manifestSha256, snapshot.sha256);
   const receiptBytes = readFileSync(join(root, 'producer-receipt.json')), receipt = JSON.parse(receiptBytes.toString());
@@ -22,7 +22,7 @@ export function* currentLaunchpadCaptures(): Generator<{ file: string; capture: 
   assert.equal(sha(log), index.logSha256);
   assert.equal(sha(readFileSync(join(root, 'producer-runner.py'))), index.producerRunnerSha256);
   assert.equal(sha(readFileSync(join(root, index.producerSourceArchive.file))), index.producerSourceArchive.sha256);
-  assert.equal(JSON.parse(inventory.toString()).files.length, 351);
+  assert.equal(JSON.parse(inventory.toString()).files.length, 353);
   assert.equal(receipt.sourceLockSha256, sha(inventory)); assert.equal(receipt.logSha256, sha(log));
   assert.equal(receipt.exitCode, 0); assert.deepEqual(receipt.changedSources, []);
   assert.equal(index.files.length, 44); assert.equal(receipt.outputs.length, 44);

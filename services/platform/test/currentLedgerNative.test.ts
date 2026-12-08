@@ -39,9 +39,9 @@ function optionsCapture(name: string) {
   const root = resolve(__dirname, '../../../src/scripts/fixtures/current-options-native');
   const build = resolve(root, '../current-capture-build');
   const indexBytes = readFileSync(resolve(root, 'index.json')), index = JSON.parse(indexBytes.toString());
-  assert.equal(sha(indexBytes), 'a52414190fe2aea63669b0cb2319b6720ce5d3293ba2fde75d490493cd0f5471');
+  assert.equal(sha(indexBytes), '32e3cd3b4d74811c7ef483e1dceae83ffc638f69df41bd5510f064d7388a1162');
   const snapshot = readCurrentCaptureManifest({ nativeRoot: resolve(build, 'source'), artifactRoot: resolve(build, 'artifacts'),
-    manifestPath: resolve(build, 'manifest.json'), expectedManifestSha256: '533799a0d5f09dfd757faabd056ad8ce044d5440cca0cbb8693acf5b7f794c0a' });
+    manifestPath: resolve(build, 'manifest.json'), expectedManifestSha256: '2f3c3e09e9c1bded955df276499e838f5f3eb67ff3bd3eb5e3f4f748b2a2ec03' });
   assertCurrentCaptureTargets(snapshot, Object.keys(snapshot.manifest.targets));
   assert.equal(index.manifestSha256, snapshot.sha256);
   const receiptBytes = readFileSync(resolve(root, 'producer-receipt.json')), receipt = JSON.parse(receiptBytes.toString());
