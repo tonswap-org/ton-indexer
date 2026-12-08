@@ -83,3 +83,23 @@ test('restoring independent liquidity requests never combines amounts across poo
   });
   assert.deepEqual(destinations, [[recipient.toRawString(), '17'], [otherPool.toRawString(), '29']]);
 });
+
+test('a pool withdrawal with query ID zero remains a withdrawal on classification and restore', () => {
+  const row = beginCell().storeInt(3, 32).storeUint(7n, 256).storeMaybeRef(null).endCell();
+  for (const queryId of [1n, 0n]) {
+    const body = beginCell().storeUint(OPCODES.LIQ_REMOVE, 32).storeUint(queryId, 64)
+      .storeAddress(owner).storeUint(0xffffffff, 32).storeCoins(0n).storeCoins(0n)
+      .storeUint(1, 3).storeRef(row).endCell();
+    const message = { source: owner.toString(), destination: recipient.toString(),
+      op: OPCODES.LIQ_REMOVE, value: '1000000000', body: body.toBoc().toString('base64') };
+    const fresh = classifyTransaction(owner.toRawString(), {
+      lt: '1', hash: Buffer.alloc(32, 7).toString('base64'), utime: 1, success: true,
+      inMessage: { op: 0x7369676e, destination: owner.toString() }, outMessages: [message],
+    }, loadOpcodes());
+    const stored: IndexedTx = structuredClone(fresh);
+    stored.kind = 'lp_withdraw';
+    stored.actions = [{ kind: 'lp_withdraw', pool: recipient.toString() }];
+    stored.ui = { ...stored.ui, txType: 'LP Withdraw', kind: stored.kind, actions: stored.actions, detail: { kind: 'lp' } };
+    assert.deepEqual([fresh.kind, restore(stored).kind], ['lp_withdraw', 'lp_withdraw'], 'query ID ' + queryId);
+  }
+});
