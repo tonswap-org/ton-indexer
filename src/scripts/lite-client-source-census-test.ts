@@ -44,7 +44,7 @@ async function main() {
       assert.equal(page[0].rawBoc, tx.raw.toBoc().toString('base64'));
     engine.handler = async () => { throw new LiteServerAnswerError(-400, 'lt not in db'); };
     for (let i = 0; i < 6; i++) {
-      const before = engine.requests.length;
+      const before: number = engine.requests.length;
       await assert.rejects(read(true), code('upstream_unavailable'));
       assert.equal(engine.requests.length, before + 2, 'unavailable census releases its slot for the next caller');
     }
