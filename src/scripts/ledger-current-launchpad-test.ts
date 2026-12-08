@@ -20,11 +20,13 @@ async function main() {
         assert.equal(e.outcome, 'delivered', `${file}: ${e.kind}: ${e.issues}`);
         if (e.kind === 'contribute') {
           // K13: the sale books the exact cost of the tokens it credits; the rest of the payment is its own transfer back
-          // (owed instead if the buyer's side refuses it). The owner paid the whole transfer.
+          // in these successful native captures. The owner paid the whole transfer.
           const t3 = c.bindings.t3Root, booked = BigInt(e.contributionRaw), rest = BigInt(request.amountRaw) - booked;
           assert(booked > 0n && rest >= 0n && BigInt(e.allocationAcquiredRaw) > 0n, `${file}: booked ${booked} of ${request.amountRaw}`);
           assert.equal(e.paidIn[t3], request.amountRaw);
-          assert.equal(BigInt(e.paidOut[t3] ?? '0') + BigInt(e.owedCreditedRaw), rest, `${file}: the rest of the payment comes back`);
+          assert.equal(BigInt(e.paidOut[t3] ?? '0'), rest, `${file}: the buyer received the whole rest`);
+          assert.equal(e.owedCreditedRaw, '0');
+          assert.deepEqual(e.owedCredits, []);
         }
         if (e.kind === 'claim') assert(BigInt(e.allocationRetiredRaw) > 0n);
         if (e.kind === 'lp-seed' || e.kind === 'lp-release') assert(e.lpShares.length > 0);

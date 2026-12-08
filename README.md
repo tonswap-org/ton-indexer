@@ -1646,8 +1646,20 @@ and sequence. A successful notification books the allowance less intervening
 credits. The ledger distinguishes a delivered zero count, a bounced probe and a
 superseded probe. None creates a wallet cash movement.
 
+Launchpad `owedCredits` records each booking with its token root, holder,
+beneficiary, atomic amount and booking transaction hash. For a purchase,
+`owedCreditedRaw` identifies the part of its T3 tender credited back as a
+claim. `paidOut` records physical wallet deliveries. An owed refund and a
+paid refund have distinct ledger outcomes and notifications.
+
 Run `npm run test:ledger:launchpad` for the current native business, discovery,
-holder, recovery and archive suites. The portable v2 corpus retains 44 unchanged
+holder, recovery and archive suites. Eight additional native continuations in
+`current-launchpad-review` exercise default and x6 fees, including a bounced
+change payment, a refused purchase with a direct claim, two payout assets and
+overlapping vesting counts. The archive suite traces the 1,025th buyer’s
+original T3 payment through the archive booking to the later permissionless
+claim and beneficiary wallet credit under both fee profiles. The wallet-freeze
+scenarios inject rent at an explicit sandbox boundary. The portable v2 corpus retains 44 unchanged
 native capture files, all 180 source files and the passing producer receipt.
 All eight worlds qualify the actual discovery graph from exact same-head current
 account envelopes and canonical getters, including explicit original cold-wallet
