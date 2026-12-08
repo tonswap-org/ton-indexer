@@ -191,11 +191,11 @@ export class LiteClientDataSource implements ChainSource {
   }
   /** A valid monotonic head remains usable for explicit-block reads even when
    * current reads must wait for a fresh block or a consistent host clock. */
-  async head(options: { signal?: AbortSignal; current?: boolean } = {}): Promise<ChainHead> {
+  async head(options: { signal?: AbortSignal; current?: boolean; minSeqno?: number } = {}): Promise<ChainHead> {
     const current = options.current === true;
     return this.scope(options, async signal => {
       const cached = this.heads.fresh();
-      if (cached && (!current || this.heads.isCurrent(cached))) return cached;
+      if (cached && cached.seqno >= (options.minSeqno ?? 0) && (!current || this.heads.isCurrent(cached))) return cached;
       return this.shared(current ? 'head:current' : 'head', signal, async signal => {
         let accepted: ChainHead | undefined;
         await this.ensure().query(Functions.liteServer_getMasterchainInfoExt, { kind: 'liteServer.getMasterchainInfoExt', mode: 0 }, {

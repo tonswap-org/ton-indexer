@@ -304,7 +304,7 @@ export class IndexerService {
     read: (head: ChainHead, signal: AbortSignal) => Promise<T>) {
     return withReadDeadline(options, 5_000, async signal => {
       if (this.source.network !== this.network) throw new ChainReadError('upstream_unavailable');
-      const latest = await this.source.head({ signal, current: seqno === undefined });
+      const latest = await this.source.head({ signal, current: seqno === undefined, minSeqno: seqno });
       if (seqno !== undefined && seqno > latest.seqno) throw new ChainReadError('upstream_unavailable');
       const head = seqno === undefined || seqno === latest.seqno ? latest : await this.source.getMasterchainHeadAtSeqno(seqno, { signal });
       if (head.workchain !== -1 || head.shard !== '-9223372036854775808' ||

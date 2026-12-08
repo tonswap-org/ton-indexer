@@ -247,7 +247,7 @@ export class TransactionNotHeldError extends Error {
 }
 export interface ChainSource {
   readonly network: Network;
-  head(options?: { signal?: AbortSignal; current?: boolean }): Promise<ChainHead>;
+  head(options?: { signal?: AbortSignal; current?: boolean; minSeqno?: number }): Promise<ChainHead>;
   read(calls: import('./freshRead').FreshReadCall[], options?: ReadOptions): Promise<{ head: ChainHead; results: import('./freshRead').FreshReadResult[] }>;
   getConfig(options?: ReadOptions): Promise<{ head: ChainHead; configBoc: string }>;
   getAccountState(address: string, options?: ReadOptions): Promise<AccountStateResponse>;
