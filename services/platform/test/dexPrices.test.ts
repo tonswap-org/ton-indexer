@@ -135,9 +135,9 @@ describe('release-bound DEX configuration', () => {
     expect((await unavailable.prices('testnet', [ASSET])).quotes[0]!.issues).toEqual(['dex_release_not_configured']);
     expect(fetcher).not.toHaveBeenCalled();
     expect(() => loadConfig({ ...environment, INDEXER_URL_TESTNET: 'https://other.example.test/v1' })).toThrow('must match');
-    // Serving mainnet first needs public mainnet values (shapes on reserved `.invalid` hosts), then the mainnet release.
-    const mainnetPublic = { APP_ORIGIN: 'https://app.mainnet.invalid', PLATFORM_URL: 'https://app.mainnet.invalid/api/platform',
-      TON_RPC_URL_MAINNET: 'https://rpc.mainnet.invalid/jsonRPC' };
+    // Serving mainnet first needs public mainnet values (`.example` names here; reserved names are refused), then the mainnet release.
+    const mainnetPublic = { APP_ORIGIN: 'https://app.mainnet.example', PLATFORM_URL: 'https://app.mainnet.example/api/platform',
+      TON_RPC_URL_MAINNET: 'https://rpc.mainnet.example/jsonRPC' };
     expect(() => loadConfig({ ...environment, NETWORKS: 'mainnet' })).toThrow('when NETWORKS includes mainnet');
     expect(() => loadConfig({ ...environment, ...mainnetPublic, NETWORKS: 'mainnet' })).toThrow('INDEXER_RELEASE_MANIFEST must name the mainnet release manifest');
     for (const NETWORKS of ['testnet', 'testnet,mainnet']) {
