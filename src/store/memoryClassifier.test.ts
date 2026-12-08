@@ -82,3 +82,26 @@ test('a newly recognized product operation supersedes an enriched transfer or a 
     assert.deepEqual(store.get(stale.address)!.txs[0], fresh);
   }
 });
+
+test('all persisted coin fields are checked before replacing any account', () => {
+  const store = new MemoryStore(loadConfig());
+  const stored = notification(swap, 1n);
+  store.addTransactions(stored.address, [stored]);
+  const original = store.exportSnapshot().entries;
+  const invalid = [
+    { totalFeesRaw: '01' },
+    { inMessage: { forwardFeeRaw: -1 } },
+    { outMessages: [{ value: '1e6' }] },
+    { ui: { ...stored.ui, inValue: '-1' } },
+    { ui: { ...stored.ui, detail: { kind: 'swap', payAmount: 1.25 } } },
+    { ui: { ...stored.ui, detail: { kind: 'swap', payAmountRaw: '7' } } },
+    { actions: [{ kind: 'lp_deposit', minLpOut: ' 0' }] },
+    { ui: { ...stored.ui, actions: [{ kind: 'lp_withdraw', lpBurned: null }] } },
+  ];
+  for (const fields of invalid) {
+    const next = structuredClone(original);
+    next[0].txs.push({ ...stored, lt: '2', ...fields } as typeof stored);
+    assert.throws(() => store.importSnapshot({ version: 1, createdAt: 1, entries: next }), /Invalid transaction/);
+    assert.deepEqual(store.exportSnapshot().entries, original);
+  }
+});

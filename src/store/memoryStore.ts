@@ -5,7 +5,7 @@ import { hasEmptyAccountHistory } from '../data/accountState';
 import { transactionPageReachesHistoryStart } from '../data/dataSource';
 import { loadOpcodes } from '../utils/opcodes';
 import { refreshStoredTransfer } from '../utils/txClassifier';
-import { AccountState, AccountStats, IndexedTx, PageCursor } from '../models';
+import { AccountState, AccountStats, historyActionAmounts, historyDetailAmounts, IndexedTx, PageCursor } from '../models';
 import { Config } from '../config';
 
 export type AddressEntry = {
@@ -45,6 +45,22 @@ const MAX_UINT64 = 0xffff_ffff_ffff_ffffn;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value && typeof value === 'object' && !Array.isArray(value));
+
+const isCoinAmount = (value: unknown): value is string =>
+  typeof value === 'string' && /^(0|[1-9][0-9]*)$/.test(value);
+
+const optionalCoin = (value: unknown) => value === undefined || isCoinAmount(value);
+
+// The public *Raw spellings are derived at serialization. A retained row must not override them.
+const storedAmounts = (row: Record<string, unknown>, fields: readonly string[]) =>
+  fields.every(key => optionalCoin(row[key]) && !(key + 'Raw' in row));
+
+const validMessage = (msg: unknown) => isRecord(msg) &&
+  storedAmounts(msg, ['value']) && optionalCoin(msg.forwardFeeRaw);
+
+const validAction = (action: unknown) => isRecord(action) && typeof action.kind === 'string' &&
+  storedAmounts(action, historyActionAmounts) && (action.kind !== 'transfer' ||
+    (isRecord(action.asset) && (action.asset.kind === 'ton' || action.asset.kind === 'jetton')));
 
 const normalizeAddress = (value: string) => {
   try {
@@ -479,13 +495,15 @@ export class MemoryStore {
           typeof rawTx.utime !== 'number' ||
           !Number.isFinite(rawTx.utime) ||
           typeof rawTx.success !== 'boolean' ||
-          (rawTx.inMessage !== undefined && !isRecord(rawTx.inMessage)) ||
-          !Array.isArray(rawTx.outMessages) || !rawTx.outMessages.every(isRecord) ||
+          !optionalCoin(rawTx.totalFeesRaw) ||
+          (rawTx.inMessage !== undefined && !validMessage(rawTx.inMessage)) ||
+          !Array.isArray(rawTx.outMessages) || !rawTx.outMessages.every(validMessage) ||
           typeof rawTx.kind !== 'string' ||
-          !Array.isArray(rawTx.actions) ||
-          !rawTx.actions.every(action => isRecord(action) && typeof action.kind === 'string' &&
-            (action.kind !== 'transfer' || (isRecord(action.asset) && (action.asset.kind === 'ton' || action.asset.kind === 'jetton')))) ||
-          !isRecord(rawTx.ui) || !isRecord(rawTx.ui.detail) || typeof rawTx.ui.detail.kind !== 'string'
+          !Array.isArray(rawTx.actions) || !rawTx.actions.every(validAction) ||
+          !isRecord(rawTx.ui) || !storedAmounts(rawTx.ui, ['inValue']) ||
+          !Array.isArray(rawTx.ui.actions) || !rawTx.ui.actions.every(validAction) ||
+          !isRecord(rawTx.ui.detail) || typeof rawTx.ui.detail.kind !== 'string' ||
+          !storedAmounts(rawTx.ui.detail, historyDetailAmounts)
         ) {
           throw new Error(`Invalid transaction ${txIndex} in snapshot entry ${address}.`);
         }
@@ -551,7 +569,7 @@ export class MemoryStore {
           !isRecord(rawBalance) ||
           typeof rawBalance.address !== 'string' ||
           normalizeAddress(rawBalance.address) !== address ||
-          typeof rawBalance.balance !== 'string' ||
+          !isCoinAmount(rawBalance.balance) ||
           typeof rawBalance.updatedAt !== 'number' ||
           !Number.isFinite(rawBalance.updatedAt) ||
           hasLastTxLt !== hasLastTxHash ||
