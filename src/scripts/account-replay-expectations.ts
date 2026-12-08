@@ -1,6 +1,6 @@
 /** SHA-256 of the full serialized response on each retained capture and head.
- * The original memory, embedded and native PostgreSQL runs agreed, including
- * forward pages of one row. Each order digest includes creations and snapshotId. */
+ * Order digests come from the native PostgreSQL comparison after 574b76e
+ * introduced creationsComplete. They include every creation field and snapshotId. */
 export const replayExpectations: Readonly<Record<string, string>> = {
   'hub mint': '7767558384a86710d3544bd6055148533c42160737520a61fc2c010031820177',
   'hub redeem': '192e2e704bdfaf3e2875ae1774d84443ddfadde20f374790470b73b528f89965',
@@ -32,26 +32,26 @@ export const replayExpectations: Readonly<Record<string, string>> = {
   'orders cut 160': '25b20b11d12d59cc59d24a0c777d303c1574c89e39b5115f3bf115f628d29738',
   'orders cut 164': 'bfa77dbc9cf5a2438b6de763785466e13260be1d152635015f1535df5ac244f8',
   'orders cut 167': '586e08269d0554bf6b905dad46bc5235a5a1e8b9dab9f2c6ae284391c0a748dd',
-  'orders cut 177': 'd955338a7fc1b9a33a54a99c07ad79b913384310bf674f0ec1f7b6f01431a27e',
+  'orders cut 177': 'fbb3962f84d8d94730a9c19dc71c303d6ed56817e105228a6f55dd27097d286f',
   'orders cut 183': '3ebc9d9b2cc6624fd9b09442ed4b8b8b320f16d87bb6b5b368d3da1d2efebc34',
   'orders cut 189': '8ba3ecc12b907cc9df425c43aa8c4b7128dfe60fb557c9c02300ab38d5b196bf',
   'orders cut 196': '53c09f51284539bf7c65721b95694a54b01697d41cfe9e960be6e799edaf15a0',
   'orders cut 202': 'b862beed1529cc86f22b87a5422732b5e5ed02ba7ee0400889b717487d60a336',
   'orders cut 205': 'cca610ec0622f27cfdafca13699d67f87773736cd3af6ddb3d19ec04beec0345',
-  'orders cut 212': '344453e64ad5319464e4fae9383143941fe00a1a493c4ca60824aa9502f3e4ce',
+  'orders cut 212': '2980ec8356df674a57d6d1c2d095af70d58ebde3ae3fcbb0815bb79cf8ed07fa',
   'orders cut 225': '9aa177a2e1822426ff2d0e7c17a3162c8a5912b907eeac8d2a7c45248ca47bfd',
   'orders cut 233': '9e1849b32364c5a829e8b8aefe18d2d7f064f66c2fc5f57d481b157684df6b44',
   'orders cut 236': '7c4583de611cdf62298a54adef67b36682170ad739dee4e85a9dbed1ac632772',
-  'orders cut 246': 'd64fd58dd54cc0d1c754efad92c4baea030fa1565065b8db69ccb3ed20f932cd',
+  'orders cut 246': 'c80896d3e66bdeb97036139c4275a6523d78ce74833888b52290cd4242e12e36',
   'orders cut 252': '3f89fc4eabde6a7215d62903d6118477e0af44a5ef1274a1a0368ad072bfb0ca',
   'orders cut 258': 'ac6e43ebfd1d580933f610c468cbf72178ffecc73bdce5f682fd40ae8d476758',
   'orders cut 265': '03ffe653f8323f9ee460589849c7202f781987dd539246cd354996d734a8537a',
   'orders cut 271': 'cb40c7b1db8de72d3f514542932e99849d27674f54a30297e8d023d15822fa20',
   'orders cut 274': '4f7efee4b9c853f39949a79ad855f116f05bb5f4f12ee83fe190c79aa4f4df8f',
-  'orders cut 277': '2a58db23c8286a39defb592755d9f25f16c525304dbdbe10752a7b9efc96a543',
-  'orders cut 279': 'd4fe7e171d1e22bb2701b88e4b4151f94dc922147e0015546908b1d3abf7d225',
-  'orders cut 281': '2c6c37fad33332e87353f0f6c683bd09297d97adcaf2749438ee3b2e076fa89b',
-  'orders cut 283': '822a7497fa828022363e83f125ee16ba4e37a2742d7b42fb6f3c0c60889f22e6',
+  'orders cut 277': '1b42cd4476e45debdb9c1ddb925304e874f17feb7d9174c251bfa707d9022ffe',
+  'orders cut 279': '3d92482cde87681f1593dce937217e8f4c53c7e5c1950498b39a1c80599364e9',
+  'orders cut 281': 'efb9edcbacea8fc785ae828e43bda979c9915097f5585c04d7a0609ea262b36e',
+  'orders cut 283': '2d73c514717a20be94da260529783d62475a02dcaba3dbd6f428953d2a81e4f2',
   'orders cut 288': '9f9b12b8997a6eef4c4ac718983419c96c853d04e1f1dde7c5c5f6b217a8e910',
   't3 wallet claim 0': '3a2f62172f9e87a598dd685f776bf00b9bf621d7eb5dca7bc676a2e34276b821',
   't3 wallet claim 1': '20090f620da2f14d041e8eb9294871c361e23ae48e0dcd67f610c2a85a46cc04',
