@@ -17,7 +17,7 @@ Use this checklist for every TON indexer release PR from `develop` to `master`.
   audit findings.
 - Confirm public builds work without private overlays.
 - Confirm production starts with a fixed port and rate limiting enabled.
-- Provide the reviewed native-deployer `tonswap-release-v1` manifest through
+- Provide the reviewed native-deployer `tonswap-release-v2` manifest through
   required `INDEXER_RELEASE_MANIFEST` (file path or HTTPS URL; loopback HTTP
   allowed). Confirm its network/globalId, addresses, approved code pins and
   canonical manifest hash validate. Do not generate a separate registry.
@@ -25,9 +25,8 @@ Use this checklist for every TON indexer release PR from `develop` to `master`.
   starting a changed release, and snapshots/PostgreSQL schemas isolate
   manifest hashes without resuming old ledger jobs under new bindings.
 - Verify current Perps PxStorage and intake/funding getters in one fresh
-  manifest-bound liteserver batch. Retired OPEN/CLOSE getters must fail before
-  any source request. Require current native capture/ledger qualification and
-  deployed execution checks; retained old worker packages are historical evidence.
+  manifest-bound liteserver batch. Require current native capture and ledger
+  qualification and the deployed execution checks.
 - Run or confirm green CI for branch-flow audit, public artifact audit,
   TODO-debt audit, install, production dependency audit, tests, build, and
   release-bound OpenAPI smoke.
@@ -39,7 +38,7 @@ Use this checklist for every TON indexer release PR from `develop` to `master`.
   `TON_INDEXER_EXPECTED_RELEASE_MANIFEST_PATH`, and
   `TON_INDEXER_EXPECTED_CORS_ORIGIN` to the canonical release evidence. Confirm
   both public `/contracts` and `/service-info` report
-  `release: { releaseId, manifestHash }` without obsolete hash aliases.
+  the same `release: { releaseId, manifestHash }` as the pinned manifest.
 - Run `npm run smoke:production`
   against the manifest-derived target and confirm a fresh chain head, service-info, ledger readiness (`ready` for
   this release and its database), OpenAPI, and required wallet routes pass before declaring the release

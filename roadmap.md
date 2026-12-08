@@ -13,46 +13,6 @@ accounts or collect history, and responses cannot be cached. The native release
 producer separately qualifies the installed compiled store on its owned native
 PostgreSQL runtime before its guard admits this build and endpoint.
 
-## Current Perps qualification — 2026-09-27
-
-The current decoder distinguishes ordinary CLOSE's empty context, MODIFY's
-complete prior position and managed CLOSE/CFNG's exact position commitment plus
-native sponsor. It validates pending operation kind separately from terminal
-reason, preserves context identity through the oracle callback and verifies an
-accepted managed exit against its actual prior position. Mesh sponsors require
-job 405 and the configured control return collector; malformed, substituted or
-trailing context fields are rejected.
-An ordinary owner full CLOSE can supersede a pending maintenance CLOSE, even
-with the same business query ID, while allocating a different wire nonce. This
-exception does not allow replacement of other paid pending orders.
-The indexer regression exercises that exception with synthetic intake boundaries
-and an unchanged ordinary-CLOSE wire; the existing native risk suite separately
-tests actual supersession. These are not a captured supersession ledger graph.
-
-Fresh direct-owner CFNG claims use the authenticated oracle callback for economic
-execution. Their native context binds the intake transaction's logical time to
-direct refund kind 0, module 0 and the owner refund address. Existing pending
-funding transfers keep the contract's direct retry path and original settlement
-journal. Oracle acceptance, fee allocation, trader-margin returns and physical
-LP-funded payment remain separate facts with independent evidence.
-
-The managed maintenance decoder regression passed against original final14
-native transaction and storage captures. A later capture-only native test change
-adds accepted/rejected CFNG and exhausted-reserve-close cases. The final15 risk
-producer passes all 53 native tests and independent compilation at source
-closure `c93e4a60...`, with Engine `d3a74ae2...`. Targeted oracle-execution
-integration passes against the authenticated 11-case staged fixture directory,
-including the three new actual claim cases and missing-custody/context negatives.
-The log is `../output/first-testnet/generation-20260925-g33/preparation/indexer-claim-integration-final15-01.log`.
-Earlier final14 captures retain their original provenance. All six final15
-native producers now pass at counts 53/7/32/5/1/1 and their current fixtures are
-adopted. The complete indexer `npm test`, including pretest and all 47 ledger
-scripts, passes alongside both typechecks, 592 web Perps unit tests and 13 browser
-scenarios. The final provenance check verifies all six native receipts and the
-exact current 234-file indexer inventory used by both web projector families.
-The receipt is `../output/first-testnet/generation-20260925-g33/preparation/perps-current-precheck-final15.json`.
-Frozen whole-release qualification and testnet deployment remain pending.
-
 ## Current design
 
 The current service has one reviewed manifest and one locally configured liteserver pool. All mainnet, testnet and localnet peers are supplied through an absolute local global-config path or explicit inline peer list. Testnet is the default network. There is no HTTP provider, remote peer discovery, static address registry or opcode file loading. Native release metadata and deployment/code bindings come only from the manifest; opcodes are bundled.
@@ -81,7 +41,7 @@ Configuration validates before listen; the listener opens before chain/database/
 
 Current validation is Node 22, offline package-owned scripts/typechecks, whole-suite gates and isolated native PostgreSQL 16 tests under INDEXER_TEST_DATABASE_URL. test:ledger runs with only PATH and LANG. The native readiness body, build hash inputs, SQL identities and exported store surfaces remain a cross-repository contract.
 
-A release uses one cutover window: ready the new build/database beside the old one if capacity permits, publish the new web, switch the proxy, then record ledger admission and run release acceptance. If parallel native runtimes cannot fit, publish the web before restarting the indexer. Rollback restores the old proxy upstream/database while keeping the new web. Operational latency, peer reliability, disk capacity and live qualification remain release-session evidence, not claims established by offline tests.
+Start the qualified indexer and verify its manifest, release header and ledger readiness before switching the web origin. Verify web and platform readback for the same release. Follow the rollback checklist if any component fails acceptance. Operational latency, peer reliability, disk capacity and live qualification require release-session evidence.
 
 ## Retained product qualification
 
