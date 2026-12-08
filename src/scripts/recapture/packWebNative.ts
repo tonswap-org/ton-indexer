@@ -7,7 +7,7 @@ import { Cell, loadShardAccount, loadTransaction } from '@ton/core';
 import { decodeSwap } from '../../ledger/currentDlmmState';
 import { decodeJettonTransfer } from '../../utils/txClassifier';
 import { verifyOrderTransaction } from '../../orders/evidence';
-import { sha256 } from './pool';
+import { poolStrings, sha256, writeGzipJson } from './pool';
 
 /**
  * Web fixtures packed from this run's producer captures and indexer collector exports (tonswap_web tests/fixtures and
@@ -28,6 +28,29 @@ const output = (completion: any, run: string, file: string) => {
   assert.equal(completion.outputs.find((o: { path: string }) => o.path === `captures/${file}`)?.sha256, digest, `${file}: completion receipt`);
   return { bytes, digest, capture: JSON.parse(bytes.toString('utf8')) };
 };
+
+/** Preserve the case order used by the web's native Perps evidence tests. */
+export function packWebPerps(o: WebNativePack, producerCommit: string) {
+  const run = o.runs('perps');
+  const receipt = completed(run);
+  const modes = ['open', 'increase', 'addMargin', 'removeMargin', 'close', 'refund', 'refusal', 'funding',
+    'retry-before-mark', 'retry-marked', 'retry-paid', 'owed-before-claim', 'owed-paid', 'profit-paid',
+    'profit-riskOwed-close', 'profit-riskOwed-paid', 'profit-settleRetry-close', 'profit-settleRetry-paid',
+    'incoming-before-mark', 'incoming-marked', 'incoming-refunded', 'profit-riskRetry-close',
+    'profit-riskRetry-marked', 'profit-riskRetry-paid'];
+  const rows = modes.flatMap(kind => ['default', 'x6'].map(config => {
+    const source = kind === 'profit-paid' ? 'profit-plain-paid' : kind;
+    const { capture } = output(receipt, run, `${source}-${config}.json`);
+    const { request, binding, scope, transactions } = capture;
+    assert(request && binding.activityRelay && Array.isArray(transactions) && transactions.length, `${kind}-${config}: release-bound originals`);
+    return { request, binding, scope, transactions, kind, config };
+  }));
+  const { strings, pooled } = poolStrings(rows);
+  const file = join(o.web, 'tests/fixtures/fresh-perps/native-operation-evidence.json.gz');
+  return writeGzipJson(file, { schema: 'tonswap-native-perps-originals-v1',
+    scope: 'Original execution cells with synthetic sandbox block identities. Full account and getter snapshots are in the producer package.',
+    producer: producerCommit, strings, entries: pooled });
+}
 
 /** The route modes in the order the web tests index them (currentSpotRouteFixture(3) is second-refund default,
  * currentSpotRouteFixture(6) success default); the coordinator refund comes last so those indices hold. */

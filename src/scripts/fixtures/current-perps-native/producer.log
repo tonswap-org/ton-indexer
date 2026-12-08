@@ -1,34 +1,34 @@
 
- RUN  v5.0.5 /Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web
+ RUN  v5.0.5 /Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web
 
- ✓ tests/wire/perps.native.test.ts (19 tests) 171708ms
+ ✓ tests/wire/perps.native.test.ts (19 tests) 104870ms
    ✓ current Perps browser funding and native physical execution (3)
-     ✓ rechecks identical discoveries at a later head and rejects changed final funding or a conflicting head 8067ms
-     ✓ opens, increases, adjusts isolated margin and closes through real T3/RiskVault/DLMM (default) 9496ms
-     ✓ opens, increases, adjusts isolated margin and closes through real T3/RiskVault/DLMM (x6) 9454ms
+     ✓ rechecks identical discoveries at a later head and rejects changed final funding or a conflicting head 4562ms
+     ✓ opens, increases, adjusts isolated margin and closes through real T3/RiskVault/DLMM (default) 5707ms
+     ✓ opens, increases, adjusts isolated margin and closes through real T3/RiskVault/DLMM (x6) 5680ms
    ✓ current Perps refusals and native physical recovery (4)
-     ✓ proves reserve refusal refunds, stale limit rejection and funding (default) 8151ms
-     ✓ proves reserve refusal refunds, stale limit rejection and funding (x6) 7834ms
-     ✓ proves original withdrawal after recipient failure and exact wallet retry (default) 8332ms
-     ✓ proves original withdrawal after recipient failure and exact wallet retry (x6) 8472ms
+     ✓ proves reserve refusal refunds, stale limit rejection and funding (default) 5100ms
+     ✓ proves reserve refusal refunds, stale limit rejection and funding (x6) 5077ms
+     ✓ proves original withdrawal after recipient failure and exact wallet retry (default) 5309ms
+     ✓ proves original withdrawal after recipient failure and exact wallet retry (x6) 5310ms
    ✓ current Perps owed continuation (2)
-     ✓ retains original withdrawal until a later exact owed claim delivers (default) 8759ms
-     ✓ retains original withdrawal until a later exact owed claim delivers (x6) 8697ms
+     ✓ retains original withdrawal until a later exact owed claim delivers (default) 5278ms
+     ✓ retains original withdrawal until a later exact owed claim delivers (x6) 5254ms
    ✓ current Perps profitable RiskVault settlement (8)
-     ✓ proves real-pool profit and exact RiskVault physical credit (default plain) 10437ms
-     ✓ proves real-pool profit and exact RiskVault physical credit (x6 plain) 10052ms
-     ✓ proves real-pool profit and exact RiskVault physical credit (default settleRetry) 8507ms
-     ✓ proves real-pool profit and exact RiskVault physical credit (x6 settleRetry) 7381ms
-     ✓ proves real-pool profit and exact RiskVault physical credit (default riskOwed) 7829ms
-     ✓ proves real-pool profit and exact RiskVault physical credit (x6 riskOwed) 7464ms
-     ✓ proves real-pool profit and exact RiskVault physical credit (default riskRetry) 8299ms
-     ✓ proves real-pool profit and exact RiskVault physical credit (x6 riskRetry) 8079ms
+     ✓ proves real-pool profit and exact RiskVault physical credit (default plain) 6305ms
+     ✓ proves real-pool profit and exact RiskVault physical credit (x6 plain) 6729ms
+     ✓ proves real-pool profit and exact RiskVault physical credit (default settleRetry) 5904ms
+     ✓ proves real-pool profit and exact RiskVault physical credit (x6 settleRetry) 6220ms
+     ✓ proves real-pool profit and exact RiskVault physical credit (default riskOwed) 4468ms
+     ✓ proves real-pool profit and exact RiskVault physical credit (x6 riskOwed) 4351ms
+     ✓ proves real-pool profit and exact RiskVault physical credit (default riskRetry) 4988ms
+     ✓ proves real-pool profit and exact RiskVault physical credit (x6 riskRetry) 4999ms
    ✓ current Perps incoming collateral recovery (2)
-     ✓ recovers a failed owner transfer and physically refunds the expired original intent (default) 11710ms
-     ✓ recovers a failed owner transfer and physically refunds the expired original intent (x6) 14678ms
+     ✓ recovers a failed owner transfer and physically refunds the expired original intent (default) 6954ms
+     ✓ recovers a failed owner transfer and physically refunds the expired original intent (x6) 6670ms
 
  Test Files  1 passed (1)
       Tests  19 passed (19)
-   Start at  21:21:14
-   Duration  172.77s (tests 99%)
+   Start at  08:37:37
+   Duration  105.43s (tests 100%)
 

@@ -5,7 +5,10 @@ import { join } from 'node:path';
 import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { Cell, loadTransaction } from '@ton/core';
 import { sha256 } from './pool';
-import { packWebChainDegraded, packWebGovernance, packWebOptions, packWebOwedArchiveAppends, packWebPrices, packWebRelease, packWebRoute, packWebSpot, packWebSpotWires, packWebT3Operations, packWebWalletControls, packWebWalletTransfer } from './packWebNative';
+import { orderShard } from '../../orders/evidence';
+import { emptyOwedArchive } from '../../runtime/currentOwedState';
+import { saleArchiveReader, type CurrentLaunchpadOwedArchiveEvidence, type CurrentLaunchpadOwedArchiveRequest } from '../../runtime/launchpadOwedArchiveEvidence';
+import { packWebChainDegraded, packWebGovernance, packWebOptions, packWebPerps, packWebOwedArchiveAppends, packWebPrices, packWebRelease, packWebRoute, packWebSpot, packWebSpotWires, packWebT3Operations, packWebWalletControls, packWebWalletTransfer } from './packWebNative';
 
 /**
  * The web's own copies of native corpora (tonswap_web tests/fixtures). The web loaders (tests/helpers) define the
@@ -190,27 +193,17 @@ export function packWebLaunchpadCaptures(o: WebPack) {
     const pool = (v: unknown): unknown => typeof v === 'string' ? (v.length < 128 ? v : ref(v)) : Array.isArray(v) ? v.map(pool)
       : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, pool(x)])) : v;
     const cases = data.cases.map((one: object, world: number) => pool({ ...one, world }));
-    const worlds = data.cases.map((one: { completePath: string; completeSha256: string;
-      originalPath?: string; originalSha256?: string; request?: unknown; response?: unknown }) => {
-      if (one.originalPath !== undefined || one.originalSha256 !== undefined || one.request !== undefined || one.response !== undefined) {
-        assert(one.originalPath && one.originalSha256);
-        const original = verifiedJson(one.originalPath, one.originalSha256);
-        assert.deepEqual(original.request, one.request, one.originalPath);
-        const { kind, owner, bodyHash, releaseId, manifestHash } = original.request;
-        const response = one.response as { request: unknown; releaseId: string; manifestHash: string };
-        assert.deepEqual(response.request, { kind, owner, bodyHash }, one.originalPath);
-        assert.equal(response.releaseId, releaseId);
-        assert.equal(response.manifestHash, manifestHash);
-      }
-      return pool(verifiedJson(one.completePath, one.completeSha256));
-    });
+    execFileSync(process.execPath, ['--require', require.resolve('tsx/cjs'), join(__dirname, '../current-launchpad-holder-native-test.ts'),
+      '--verify-export', c(collector)], { stdio: ['ignore', 'ignore', 'inherit'] });
+    const worlds = data.cases.map((one: { completePath: string; completeSha256: string }) =>
+      pool(verifiedJson(one.completePath, one.completeSha256)));
     return { cases: cases.length, sha256: write(w(output), { schema: data.schema, qualification: data.qualification, cases, worlds, strings }) };
   };
   const out: Record<string, unknown> = { holderRecovery: holder('holder-collector.json', 'holder-recovery-collector.json.gz'), holderEmpty: holder('holder-empty-collector.json', 'holder-empty-collector.json.gz') };
   const captures: unknown[] = [];
   for (const config of ['default', 'x6']) {
-    const answers: { stage: string; sourceSha256: string; metadataSha256: string; request: { network: string; releaseId: string; manifestHash: string; sale: string };
-      response: { request: unknown; releaseId: string; manifestHash: string } }[] = json(c(`launchpad-archive-${config}.json`)).cases;
+    const answers: { stage: string; sourceSha256: string; metadataSha256: string; request: CurrentLaunchpadOwedArchiveRequest;
+      response: CurrentLaunchpadOwedArchiveEvidence }[] = json(c(`launchpad-archive-${config}.json`)).cases;
     for (const name of ['appended', 'consumed', 'appended-again']) {
       const dir = join(o.runs('launchpad-archive'), 'captures', config, name), files = readdirSync(dir).filter(file => file.endsWith('-complete.json'));
       assert.equal(files.length, 1, `${config}/${name}: one complete archive capture`);
@@ -229,6 +222,30 @@ export function packWebLaunchpadCaptures(o: WebPack) {
         assert(i >= 0 && capture.results[i]?.kind === 'account', `${config}/${name}: the capture read account ${address}`);
         return { address, ...capture.results[i] };
       };
+      const { response, request } = answer;
+      assert.deepEqual(response.asOf, { masterchainSeqno: capture.head.seqno, unixTime: capture.head.utime, blockRootHash: capture.head.rootHashHex });
+      assert(response.coverage.complete && response.holder?.address === request.sale && response.archive?.slot === request.slot);
+      const account = read(request.sale);
+      const { shard } = orderShard(response.holder.shardAccountBoc, request.sale);
+      const state = shard.account?.storage.state;
+      assert(state?.type === 'active' && state.state.code?.equals(Cell.fromBase64(account.code)) && state.state.data?.equals(Cell.fromBase64(account.data)));
+      assert.equal(shard.lastTransactionLt.toString(), account.lastTx.lt);
+      assert.equal(shard.lastTransactionHash.toString(16).padStart(64, '0'), account.lastTx.hash);
+      const archive = saleArchiveReader({ codeHash: Cell.fromBase64(account.code).hash().toString('hex'), slot: request.slot,
+        identity: { factory: request.factory, creator: request.creator, nonce: BigInt(request.nonce), model: request.model, role: 0 } })(shard, emptyOwedArchive(), false);
+      assert.equal(response.archive.root, archive.root.toString(16).padStart(64, '0'));
+      assert.equal(response.archive.count, String(archive.count));
+      assert.equal(response.archive.total, String(archive.total));
+      assert.deepEqual([stage.archive.count, stage.archive.total, stage.archive.root],
+        [response.archive.count, response.archive.total, String(archive.root)]);
+      assert.equal(response.archive.records.length, stage.archive.records.length);
+      for (const [i, record] of response.archive.records.entries()) {
+        const expected = stage.archive.records[i];
+        assert.deepEqual([record.id, record.owner, record.amountRaw], [expected.id, expected.owner, expected.amountRaw]);
+        assert(Cell.fromBase64(record.proofBoc).equals(Cell.fromBase64(expected.proofBoc)));
+        const original = capture.completeTransactions.find((row: { transactionBoc: string }) => row.transactionBoc === record.appendTransaction.transactionBoc);
+        assert.deepEqual(record.appendTransaction, original, 'archive append requires its original transaction and account boundaries');
+      }
       captures.push({ config, name, source, sourceSha256: answer.sourceSha256, binding: capture.bindings, head: capture.head,
         accounts: [read(capture.bindings.factory), read(answer.request.sale)], request: answer.request, response: answer.response });
     }
@@ -330,6 +347,7 @@ export function packWeb(o: WebPack) {
   out.route = packWebRoute(o);
   out.walletTransfer = packWebWalletTransfer(o);
   out.options = packWebOptions(o);
+  out.perps = packWebPerps(o, o.producerCommit('perps'));
   out.governance = packWebGovernance(o, target => o.manifest.targets[target].codeHash);
   out.spotWires = packWebSpotWires(o, o.manifest.buildHash);
   out.spot = packWebSpot(o);

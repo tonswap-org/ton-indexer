@@ -3,628 +3,1090 @@
   "qualification": "Pre-run static local source closure, package locks, the contracts build and its compiler inputs, and the pinned native executor. Installed node_modules are reused and are not independently locked. Source paths are retained as identity only.",
   "files": [
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/package-lock.json",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/package-lock.json",
       "retained": "source/indexer/package-lock.json",
       "sha256": "a6f9c898d817e8c73067f622c9be68408ab19acd75ab52e154bd9e3ded768873",
       "bytes": 68231
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/package.json",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/package.json",
       "retained": "source/indexer/package.json",
-      "sha256": "784acb93f4332052e160c36dbcabdec373d306be32e74dda74ca2ee0f6d1941c",
-      "bytes": 19061
+      "sha256": "3c8cfd0cb127fa72fd8f9aafc10bf7663fe1e9c389a5a45740a1007059840404",
+      "bytes": 19195
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/api/rpcNetwork.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/api/rpcNetwork.ts",
       "retained": "source/indexer/src/api/rpcNetwork.ts",
       "sha256": "3a89cd0738d221b28502f93708742a75e81cb6cadbb9a46a3f9722a795d7caac",
       "bytes": 1236
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/config/database.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/config/database.ts",
       "retained": "source/indexer/src/config/database.ts",
       "sha256": "0fd7d49573b7ec23c9121c1d702165201736ef84a951e452bd0bbf8ea2c9ff25",
       "bytes": 678
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/config/index.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/config/index.ts",
       "retained": "source/indexer/src/config/index.ts",
       "sha256": "ebe8bd342e66f714ce95ad2ef745965f5d538b73ad30d827a286dd5b3d0609e1",
       "bytes": 14134
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/config/mainnetValues.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/config/mainnetValues.ts",
       "retained": "source/indexer/src/config/mainnetValues.ts",
       "sha256": "4cbf4ce2ec5d7d90a4db14743b6df6cd68c9c9d65448d456835f71d62ca95017",
       "bytes": 2636
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/config/releaseManifest.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/config/releaseManifest.ts",
       "retained": "source/indexer/src/config/releaseManifest.ts",
       "sha256": "290d9d0f96eb2b59843bcf3bbb34a815622e4ee4d0f7681e649cb5054a4df53f",
       "bytes": 11115
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/config/runtimeManifest.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/config/runtimeManifest.ts",
       "retained": "source/indexer/src/config/runtimeManifest.ts",
       "sha256": "b33573ed88dcc2830893498c69ee142c02a2dbcef33a2c34ad7c805ac912bac0",
       "bytes": 19098
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/config/secrets.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/config/secrets.ts",
       "retained": "source/indexer/src/config/secrets.ts",
       "sha256": "c092714d9fbf257106de0a1d64cac201d631f04159501ee7f37ff8812462cc46",
       "bytes": 2686
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/data/accountAnchor.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/data/accountAnchor.ts",
       "retained": "source/indexer/src/data/accountAnchor.ts",
       "sha256": "72943f63b460463231605e155019738b7399a5b37bd48d1ea06bf64ffca838c2",
       "bytes": 6116
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/data/accountState.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/data/accountState.ts",
       "retained": "source/indexer/src/data/accountState.ts",
       "sha256": "a5c157351f08e8750ef8a08889c94d6df464fe86473ba87bb34d9de32bea29d1",
       "bytes": 2502
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/data/dataSource.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/data/dataSource.ts",
       "retained": "source/indexer/src/data/dataSource.ts",
-      "sha256": "5a12539a61cc006aa81bd99372e3b7cb895978163cd614162cfd750f87b13cef",
-      "bytes": 11049
+      "sha256": "3268190edda1e12ccd84d78af4a7b470131c6965b9887206b65c845c0ecd522f",
+      "bytes": 11149
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/data/freshBocValidation.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/data/freshBocValidation.ts",
       "retained": "source/indexer/src/data/freshBocValidation.ts",
       "sha256": "eeabd13b5f5e988205fb8884b529ac55fce22700f402ed79f8f74b0f39983e1e",
       "bytes": 2744
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/data/freshHead.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/data/freshHead.ts",
       "retained": "source/indexer/src/data/freshHead.ts",
       "sha256": "913c7593ec38b13b82fb1f5b813a6358de2fa0212a924549e57a8c6728c1bc51",
       "bytes": 952
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/data/freshRead.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/data/freshRead.ts",
       "retained": "source/indexer/src/data/freshRead.ts",
-      "sha256": "b5f8d8f048bc7ef10e29c83ad6e767dbfc2689754a1a9b272760b51d6ed24a5b",
-      "bytes": 6739
+      "sha256": "e78f1cf37ddd2f70c55e2b74132c4bdf16923ae4539fad630a3d4bda38404b28",
+      "bytes": 6583
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/data/jettonAbi.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/data/jettonAbi.ts",
       "retained": "source/indexer/src/data/jettonAbi.ts",
       "sha256": "7d3bcc39160db9174893289e6b1c94e9db42bb2466762e6163c7b4cc862482f6",
       "bytes": 3551
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/data/jettonWallet.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/data/jettonWallet.ts",
       "retained": "source/indexer/src/data/jettonWallet.ts",
       "sha256": "e8eeb6e0b5d519790a98712a99fad96aaabcc06c74c2c49f4e9a0eb371db85e9",
       "bytes": 8343
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/data/replayCell.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/data/replayCell.ts",
       "retained": "source/indexer/src/data/replayCell.ts",
       "sha256": "e08d431af082b3d069c27ec64ada561a0a1c45d0a74326bc8663ae97cf7cfa5c",
       "bytes": 909
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/data/shardBoc.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/data/shardBoc.ts",
       "retained": "source/indexer/src/data/shardBoc.ts",
       "sha256": "43522bdbefce2c855a2ac154c835e64156f6b52ab885d56fcc1f8c7cdd6b856d",
       "bytes": 2711
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/data/transactionEvidence.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/data/transactionEvidence.ts",
       "retained": "source/indexer/src/data/transactionEvidence.ts",
       "sha256": "43ffc58cf42b19ea78bf3b2b5921053d80c836f66b1f82d86b3dd397940d2af7",
       "bytes": 13889
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/archive.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/archive.ts",
       "retained": "source/indexer/src/ledger/archive.ts",
       "sha256": "691858ab62eb1ed5fae7e960728c1a366ea1f77650694fb0186e7838bc50cb3c",
       "bytes": 16148
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/bindings.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/bindings.ts",
       "retained": "source/indexer/src/ledger/bindings.ts",
       "sha256": "16e36e15007822ef7cfe6d68ca7a82f9a9fca453840c33cf665154269909521e",
       "bytes": 3534
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/buildIdentity.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/buildIdentity.ts",
       "retained": "source/indexer/src/ledger/buildIdentity.ts",
       "sha256": "64921c4de88a6c47c604b8641af8db074aa01686f8e0b89ee1ebe44b5bd1a7d1",
       "bytes": 4323
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentDlmmEconomics.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentDlmmEconomics.ts",
       "retained": "source/indexer/src/ledger/currentDlmmEconomics.ts",
       "sha256": "6c0503d6990e099721149a86291c6c8d9c311062c45bfeeefad65b25863c4f75",
       "bytes": 17318
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentDlmmOrderAbsence.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentDlmmOrderAbsence.ts",
       "retained": "source/indexer/src/ledger/currentDlmmOrderAbsence.ts",
       "sha256": "a4436be8b1cfeecd4e8b83989a9c86262a0b7d6e4c5cf244a7dfbd620fb0d0c1",
       "bytes": 2049
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentDlmmOrderProof.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentDlmmOrderProof.ts",
       "retained": "source/indexer/src/ledger/currentDlmmOrderProof.ts",
       "sha256": "1ed87aea1daad0ef961a8c550703bf1abcbc96325f6b01d77036139b0fe19630",
       "bytes": 23209
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentDlmmOrderRecovery.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentDlmmOrderRecovery.ts",
       "retained": "source/indexer/src/ledger/currentDlmmOrderRecovery.ts",
       "sha256": "212a4985e29c110db87d43d819b1778307d3c71ac99067eeb91d58f3a3cee9b1",
       "bytes": 10259
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentDlmmPhysical.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentDlmmPhysical.ts",
       "retained": "source/indexer/src/ledger/currentDlmmPhysical.ts",
       "sha256": "48d9b8b72da29abd242e1b5117d49a5f64a64fbaee59bea4228be4e6235b966c",
       "bytes": 14073
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentDlmmProjection.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentDlmmProjection.ts",
       "retained": "source/indexer/src/ledger/currentDlmmProjection.ts",
       "sha256": "75522a754c6ff43a0b1f62a42d68c37e469c58eaef8a2f04eee4efec29e65304",
       "bytes": 8774
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentDlmmProof.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentDlmmProof.ts",
       "retained": "source/indexer/src/ledger/currentDlmmProof.ts",
       "sha256": "ca8437f6b7de0ea60dd319b2ad87c46b2cdd1fde426f224bc8715f55ffb0e3a5",
       "bytes": 19723
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentDlmmRouteProof.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentDlmmRouteProof.ts",
       "retained": "source/indexer/src/ledger/currentDlmmRouteProof.ts",
       "sha256": "9d6090b14ba31ddf7e31ae9d37ffe06563e4352cc53efc2d88c97306aca5d0d1",
       "bytes": 15200
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentDlmmState.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentDlmmState.ts",
       "retained": "source/indexer/src/ledger/currentDlmmState.ts",
       "sha256": "11815a51521c3306cf2ad0ecd1d1ba3e3257a5e8b4704d5ac84f96ed8c628857",
       "bytes": 21468
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentDlmmSwapProof.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentDlmmSwapProof.ts",
       "retained": "source/indexer/src/ledger/currentDlmmSwapProof.ts",
       "sha256": "b5966f3d5e25196e9f5f1b97342843c65a6cef547175ed6bd85411ccc3b906bb",
       "bytes": 8839
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentLaunchpad.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentLaunchpad.ts",
       "retained": "source/indexer/src/ledger/currentLaunchpad.ts",
-      "sha256": "dec6874cdcc569ee63dd59edcf4ece0ee2f9d2faed39d40d4a1c45271cfcd857",
-      "bytes": 32579
+      "sha256": "38d7dd8ca9d17de65919d4f03d56d2ffb0e87664f1ee43a1a184e9b8c1791559",
+      "bytes": 31514
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentLaunchpadLiquidity.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentLaunchpadLiquidity.ts",
       "retained": "source/indexer/src/ledger/currentLaunchpadLiquidity.ts",
       "sha256": "b747ea6be5d82fc04c36ea13ada6c0eee2d499ed102aa2d733b65886a60b48a8",
       "bytes": 11802
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentLaunchpadProjection.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentLaunchpadProjection.ts",
       "retained": "source/indexer/src/ledger/currentLaunchpadProjection.ts",
-      "sha256": "2bb6d8106b1c163372550e2517e3f5b7dd10175684cfc6e54afc5c5d946179ef",
-      "bytes": 7717
+      "sha256": "80d40fa350fe374e75527363be9a4bab1b4c7f06aba8d4bcd06b873b311c807a",
+      "bytes": 7750
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentLaunchpadProof.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentLaunchpadProof.ts",
       "retained": "source/indexer/src/ledger/currentLaunchpadProof.ts",
-      "sha256": "4a6ff69c774800720649785e7a1224289e77b3fd70ff297e8262ec68957b7749",
-      "bytes": 13510
+      "sha256": "40170dbeaf40d2873ca83f12355585b29956d49bc250024121f4045b61041024",
+      "bytes": 14422
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentLaunchpadRecovery.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentLaunchpadRecovery.ts",
       "retained": "source/indexer/src/ledger/currentLaunchpadRecovery.ts",
       "sha256": "da9798802c3351bb036eb26ef50ac5f97a694a5eca68aba5c243df79ee57b227",
       "bytes": 8537
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentLaunchpadSeed.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentLaunchpadSeed.ts",
       "retained": "source/indexer/src/ledger/currentLaunchpadSeed.ts",
       "sha256": "3aa64c5ac0fed63cfd97f9879823be6cbcaf803efb6a4aa845fecc0b218a18ae",
       "bytes": 7188
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentLaunchpadState.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentLaunchpadState.ts",
       "retained": "source/indexer/src/ledger/currentLaunchpadState.ts",
-      "sha256": "c97e34a025232ddbb29c8d6093b439ff5b3fed24a49a7e624a2769ed31145811",
-      "bytes": 13290
+      "sha256": "9bfff944daff5e6304f8515dd6b044db4103c466156b29142a86ae55acb34278",
+      "bytes": 14401
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentOptions.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentLaunchpadVesting.ts",
+      "retained": "source/indexer/src/ledger/currentLaunchpadVesting.ts",
+      "sha256": "1de9be724868d090d3781b0d9c6cce548e75ab61d56b124fe21c7d3250369efc",
+      "bytes": 4618
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentOptions.ts",
       "retained": "source/indexer/src/ledger/currentOptions.ts",
       "sha256": "af437b70e380f87558e54bb4262f261b1ab1a62782561c6bd7592cfefa3c1030",
       "bytes": 15159
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentOptionsProjection.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentOptionsProjection.ts",
       "retained": "source/indexer/src/ledger/currentOptionsProjection.ts",
       "sha256": "6f25e7e0034c51da34196175560be09a86c1013c66a2cad80bd07dcf13fc8af4",
       "bytes": 5591
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentOptionsProof.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentOptionsProof.ts",
       "retained": "source/indexer/src/ledger/currentOptionsProof.ts",
       "sha256": "46496fb2d8d9918b99cac7a102eebd595d2a678110fabe3b6ff008c2dd127634",
       "bytes": 42803
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentOptionsState.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentOptionsState.ts",
       "retained": "source/indexer/src/ledger/currentOptionsState.ts",
       "sha256": "2aa3c734bd1a567c0012753dca3e7d164111619a0abe0d6505bf20088d1da734",
       "bytes": 12810
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentPerps.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentPerps.ts",
       "retained": "source/indexer/src/ledger/currentPerps.ts",
       "sha256": "a4be16c04745a741f2f97a6a8440a507747bf320e888473fd744dfbce812b96d",
       "bytes": 16482
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentPerpsEconomics.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentPerpsEconomics.ts",
       "retained": "source/indexer/src/ledger/currentPerpsEconomics.ts",
       "sha256": "2807ea27e96b94927ebb57c92a6bd40117806184e78d3e0405f6a46718cafe47",
       "bytes": 6059
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentPerpsProjection.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentPerpsProjection.ts",
       "retained": "source/indexer/src/ledger/currentPerpsProjection.ts",
       "sha256": "3c63b0fe124d4b90b835d529157a24a140bbd71055ed56952e74b0ecfd748750",
       "bytes": 3471
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentPerpsProof.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentPerpsProof.ts",
       "retained": "source/indexer/src/ledger/currentPerpsProof.ts",
       "sha256": "8e881ffcbf39d2c7895b954dd5a731d883e09f820000cdd185bb36b3919d7a59",
       "bytes": 36931
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentPerpsState.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentPerpsState.ts",
       "retained": "source/indexer/src/ledger/currentPerpsState.ts",
       "sha256": "99e5f2c59263fe55266defe6c45afa8bad96064f995b1dc1013f988185092098",
       "bytes": 9727
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentProtocolEvents.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentProtocolEvents.ts",
       "retained": "source/indexer/src/ledger/currentProtocolEvents.ts",
       "sha256": "01ae11384fe8c29bc69589bac91a1b26efc8504fd3e9e567a6dfb9ef63e6c624",
       "bytes": 13340
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentT3Proof.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentT3Proof.ts",
       "retained": "source/indexer/src/ledger/currentT3Proof.ts",
       "sha256": "8778528ace67c137d888f976a467749be5dc769ac8b8c91bebfb57e02bfdfcab",
       "bytes": 11862
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentT3Receipts.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentT3Receipts.ts",
       "retained": "source/indexer/src/ledger/currentT3Receipts.ts",
       "sha256": "21391f11498b3cc023e8ec40b58f62a8d0ed2996a952faaf4dbd16b5db0cac36",
       "bytes": 35271
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentT3State.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentT3State.ts",
       "retained": "source/indexer/src/ledger/currentT3State.ts",
       "sha256": "7674eb1bf660a35f1f7defecf378027af89f4b43fad688eec543efbe464fdfe4",
       "bytes": 6715
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/currentT3Wire.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/currentT3Wire.ts",
       "retained": "source/indexer/src/ledger/currentT3Wire.ts",
       "sha256": "4916b121b2b24c111ad83ef88deaf7448eba556c5a996745902493606e6f4fad",
       "bytes": 7311
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/discovery.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/discovery.ts",
       "retained": "source/indexer/src/ledger/discovery.ts",
       "sha256": "eaf15d811661cfc884885ab146e31d9b63c86f4dfd504a98ef6619d626c348ad",
       "bytes": 6898
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/jettonFlow.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/jettonFlow.ts",
       "retained": "source/indexer/src/ledger/jettonFlow.ts",
       "sha256": "78f314fd8d7e9d377400b02fe9d8a37bc3526c910e0205eee82c221e5bf84b4d",
       "bytes": 2872
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/normalize.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/normalize.ts",
       "retained": "source/indexer/src/ledger/normalize.ts",
       "sha256": "a15aec4f08438030de50a723c56086c8df6bed666d5fb2b5b7b0089ffbb7e27b",
       "bytes": 9015
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/project.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/project.ts",
       "retained": "source/indexer/src/ledger/project.ts",
       "sha256": "6d8144a500b348b3d610c646f880e236dbb5b2607d80d03f8445f4bba485e954",
       "bytes": 23770
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/publication.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/publication.ts",
       "retained": "source/indexer/src/ledger/publication.ts",
       "sha256": "f18a437167f1a089172aca008f2b8872c877d3032b9b91e0f926cc7539e078f9",
       "bytes": 6166
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/schemaReadiness.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/schemaReadiness.ts",
       "retained": "source/indexer/src/ledger/schemaReadiness.ts",
-      "sha256": "0f26a97a30d3b5b8c46014e370a6475f46a5e1666a9cfd3a76f41e63dd67b4ee",
-      "bytes": 8418
+      "sha256": "b25d4faa23fe479bb9488236bdf69b543a03da32c9716009386ab142f89b1b55",
+      "bytes": 8215
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/store.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/store.ts",
       "retained": "source/indexer/src/ledger/store.ts",
-      "sha256": "38a19fb02af9ac925074e59af48142e4c4ed9988f6c6d2b9bbcd53c9e8533b98",
-      "bytes": 34845
+      "sha256": "11fdd3034b23f4f4edbf1b92e90758cdc21c29857d341fcc894c1f1fcd8686d4",
+      "bytes": 40775
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/t3.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/t3.ts",
       "retained": "source/indexer/src/ledger/t3.ts",
       "sha256": "db07b1d038965017c76466d256ad3f8bc228a8ddaa963e43817fc52483790411",
       "bytes": 28462
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/types.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/types.ts",
       "retained": "source/indexer/src/ledger/types.ts",
       "sha256": "cebcec6d23056f04fb0c640677cbbc3046e953d3fcfdb5cffb17568827355717",
       "bytes": 11208
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/wire.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/wire.ts",
       "retained": "source/indexer/src/ledger/wire.ts",
       "sha256": "985d4189c098484922404b57af05a1972c3bc970eb75770d38ec46e6b43ae8f2",
       "bytes": 5256
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/ledger/wireBodySummary.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/ledger/wireBodySummary.ts",
       "retained": "source/indexer/src/ledger/wireBodySummary.ts",
       "sha256": "365bff9f0db50033ac1300c7f199eeab0b689f88e5d0f03c6dfbd924100c6139",
       "bytes": 2447
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/models.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/models.ts",
       "retained": "source/indexer/src/models.ts",
       "sha256": "3f251f0e3cf6ead3943eaefdf317da964b91969cd2ab8786740855c95210ccd2",
       "bytes": 4485
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/orders/discovery.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/orders/discovery.ts",
       "retained": "source/indexer/src/orders/discovery.ts",
       "sha256": "a92d957a3db814206888f4bdb39bc99801ce673b6514b42afe73f83a7947c1da",
       "bytes": 6333
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/orders/evidence.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/orders/evidence.ts",
       "retained": "source/indexer/src/orders/evidence.ts",
       "sha256": "4c071a4326cd684540445a1188bd07fae2798b23c83bf05805ff2f3e8ae719d5",
       "bytes": 6404
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/orders/factoryQueue.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/orders/factoryQueue.ts",
       "retained": "source/indexer/src/orders/factoryQueue.ts",
       "sha256": "4427caee0fc534af05f47a93da4e79d71eae8aa8d812cc32e609c00082fb7228",
       "bytes": 4534
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/orders/openOrders.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/orders/openOrders.ts",
       "retained": "source/indexer/src/orders/openOrders.ts",
       "sha256": "ffb069e0588e6b74abd4d3ee24be0f4f615d06a853f51fb5cbbe32cf5938b3c1",
       "bytes": 10305
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/orders/state.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/orders/state.ts",
       "retained": "source/indexer/src/orders/state.ts",
       "sha256": "a7b4967cef59284836c88d221448f85cefc63d16160743efd0ee10f93f57e4bb",
       "bytes": 12740
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/releaseState.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/releaseState.ts",
       "retained": "source/indexer/src/releaseState.ts",
       "sha256": "943e96e9aa7d5a5c005feb1b374bed116fedd53851926ca8638c2a04a0064094",
       "bytes": 812
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/accountReplayIndex.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/accountReplayIndex.ts",
       "retained": "source/indexer/src/runtime/accountReplayIndex.ts",
-      "sha256": "6bf0f9a07eaf3e2f1c1fa139244395310934a4919cc94b1059e3e59df75d2056",
-      "bytes": 13450
+      "sha256": "2a08d825ab68db41eec486b771086b787414017742d7511d6f0ffe3c82a8140d",
+      "bytes": 15606
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/currentOwedState.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/currentOwedState.ts",
       "retained": "source/indexer/src/runtime/currentOwedState.ts",
       "sha256": "445d69bde8190c7bb2e386e30e19421e878ca356f0db6a52c13545758836d9f2",
       "bytes": 8533
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/currentWalletClaimSelection.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/currentWalletClaimSelection.ts",
       "retained": "source/indexer/src/runtime/currentWalletClaimSelection.ts",
       "sha256": "083ffc5fad14724350bfd9a1c832b2688a0c2972cdea028fc4fbebd1d486c8a1",
       "bytes": 7429
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/evidenceCells.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/evidenceCells.ts",
       "retained": "source/indexer/src/runtime/evidenceCells.ts",
       "sha256": "a6311abf2ace90452d612c071d44593aee0e87c2e46f68029eb37ae6d9d93c03",
       "bytes": 3895
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/evidenceSize.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/evidenceSize.ts",
       "retained": "source/indexer/src/runtime/evidenceSize.ts",
       "sha256": "8bf1952913d9e7fd50b10fee453ee70ef1a09a93ec7c13f9819c2a16743fdb84",
       "bytes": 1537
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/launchpadEvidenceState.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/launchpadEvidenceState.ts",
       "retained": "source/indexer/src/runtime/launchpadEvidenceState.ts",
       "sha256": "b2254fa817ebef1084301f8dea931d5ef7a07e471b3c156975e69209e7b5c3b0",
       "bytes": 8533
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/launchpadHolderRecoveryEvidence.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/launchpadHolderRecoveryEvidence.ts",
       "retained": "source/indexer/src/runtime/launchpadHolderRecoveryEvidence.ts",
       "sha256": "0bef0650b4238a7fe8127ad3a0ec5a796d95e1529e64f39b5e8d2ba5d2966c08",
       "bytes": 19935
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/launchpadOperationEvidence.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/launchpadOperationEvidence.ts",
       "retained": "source/indexer/src/runtime/launchpadOperationEvidence.ts",
-      "sha256": "6ae1b7362cc48e70c403329a821acf8a85f2b0e46034ca1f133536d97aa9940d",
-      "bytes": 19189
+      "sha256": "b140cd66b5d361a23e10d1e5a4981dbc3d04f3d8647dc9c10e0d9880c82056d7",
+      "bytes": 19411
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/launchpadSalesEvidence.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/launchpadSalesEvidence.ts",
       "retained": "source/indexer/src/runtime/launchpadSalesEvidence.ts",
       "sha256": "18e03a9ffc1ae3a2d6537e0defdb1430b44003d58beabc36de84248e5ebc25ef",
       "bytes": 6189
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/orderStore.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/orderStore.ts",
       "retained": "source/indexer/src/runtime/orderStore.ts",
-      "sha256": "a2b5dc35443bd3720ab2a0106b589c7c63eecc619ad13939c7d509d7dc743c96",
-      "bytes": 10264
+      "sha256": "d3874f8ed4732b751796f545f828240e75d1a6713349f839f112e6a13fef32a2",
+      "bytes": 10484
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/perpsEvidenceState.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/perpsEvidenceState.ts",
       "retained": "source/indexer/src/runtime/perpsEvidenceState.ts",
       "sha256": "5e65d692d49230235aec30e03d2b7ec3d53ed6f705b7f8b91d5e4f0d976e6c79",
       "bytes": 6646
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/perpsOperationEvidence.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/perpsOperationEvidence.ts",
       "retained": "source/indexer/src/runtime/perpsOperationEvidence.ts",
       "sha256": "38fd9195ec4f9936ea506cabc292649801d3b76d548b816fc5f91e4a09247ed2",
       "bytes": 12322
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/perpsWalletClaimEvidence.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/perpsWalletClaimEvidence.ts",
       "retained": "source/indexer/src/runtime/perpsWalletClaimEvidence.ts",
       "sha256": "e1cc79b3850e5f32f36b91f499b7ec0c31745b14bea233716e734678ebee2d81",
       "bytes": 4888
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/pgReplayStore.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/pgReplayStore.ts",
       "retained": "source/indexer/src/runtime/pgReplayStore.ts",
-      "sha256": "1d235d3349f194b3c8c82d76923fcf8d533f2588ecaca69a3d3165314a4c0180",
-      "bytes": 10712
+      "sha256": "34afcbaad973a0c2c868f72264c59d05b3b753629dac6e9da98c0334633025e0",
+      "bytes": 10552
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/physicalEvidence.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/physicalEvidence.ts",
       "retained": "source/indexer/src/runtime/physicalEvidence.ts",
       "sha256": "ebfa768c2af07f1b3dec00e0dfcec5c7ea1a5f108bf5d37d7b495e60753cc95c",
       "bytes": 24432
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/poolOperationEvidence.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/poolOperationEvidence.ts",
       "retained": "source/indexer/src/runtime/poolOperationEvidence.ts",
       "sha256": "f3754bbd45740a64f7816e3712a304367da9cd12e2c4978aa92719d6ed309448",
       "bytes": 18358
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/productEvidence.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/productEvidence.ts",
       "retained": "source/indexer/src/runtime/productEvidence.ts",
       "sha256": "342fd9c427357e6b1e79f538487635b6ff0b85325dcbff7405bd4b8693b5b516",
       "bytes": 24409
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/productExecutionEvidence.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/productExecutionEvidence.ts",
       "retained": "source/indexer/src/runtime/productExecutionEvidence.ts",
       "sha256": "29e2573a571b1069d3861678c7292643a54a3c9e598084404e0ee213053e1f8f",
       "bytes": 1818
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/replayCodeIdentity.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/replayCodeIdentity.ts",
       "retained": "source/indexer/src/runtime/replayCodeIdentity.ts",
-      "sha256": "85272ee0862d23e1f78da7a602d7f50b5a6780f070a44f8ecfc2fbd49ef10810",
-      "bytes": 4117
+      "sha256": "5ad9da513a18b6e95b31cb6c5ffc2acef4a94bd6f4688dfcbfea0d4ddb4f2e33",
+      "bytes": 5323
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/replayPage.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/replayPage.ts",
       "retained": "source/indexer/src/runtime/replayPage.ts",
       "sha256": "4eb90149fb6ef483b4bfaa916eed9d7779a4cbd81ecf2c41a3e35599f0695aa8",
       "bytes": 3768
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/replayStore.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/replayStore.ts",
       "retained": "source/indexer/src/runtime/replayStore.ts",
       "sha256": "ac15fdb692ccfd6e183c5e1e46421a2e16699cc3f5206a09ed1fe36bcbb2df44",
       "bytes": 5573
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/spotEvidenceIdentity.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/spotEvidenceIdentity.ts",
       "retained": "source/indexer/src/runtime/spotEvidenceIdentity.ts",
       "sha256": "b31a8b4043fde1ac1736c92a6958fe042e3b54e61bf4b1f2c751735ad5348019",
       "bytes": 4288
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/spotOperationEvidence.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/spotOperationEvidence.ts",
       "retained": "source/indexer/src/runtime/spotOperationEvidence.ts",
       "sha256": "2611f5a48b2e28cb02e74c61c0348842e38b1d57dafa4188cf51844a7559ab54",
       "bytes": 32091
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/spotOperationRequest.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/spotOperationRequest.ts",
       "retained": "source/indexer/src/runtime/spotOperationRequest.ts",
       "sha256": "6dbb4ab96a2255fdf14cdcb122e2617d45b7fd50a17a3d0ebc2cf58a5422c0bd",
       "bytes": 14244
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/runtime/spotRouteEvidence.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/runtime/spotRouteEvidence.ts",
       "retained": "source/indexer/src/runtime/spotRouteEvidence.ts",
       "sha256": "2a09fd43725c7dca848ee0d2836b70cc98704a2c487dc987e5200515104b5b00",
       "bytes": 13762
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/scripts/current-launchpad-native-evidence-test.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/scripts/current-launchpad-native-evidence-test.ts",
       "retained": "source/indexer/src/scripts/current-launchpad-native-evidence-test.ts",
       "sha256": "eb29ebffdedfc0f6d3b3d3a6e89edc9bd1c48488afd0e567a423719f6287c86d",
       "bytes": 14851
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/scripts/current-perps-native-evidence-test.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/scripts/current-perps-native-evidence-test.ts",
       "retained": "source/indexer/src/scripts/current-perps-native-evidence-test.ts",
       "sha256": "b3a3b1e310b59f7359feee02f6445170be3aae78fb067964515c0fd55d0012d0",
       "bytes": 10439
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/scripts/fixtures/runtimeManifest.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/scripts/fixtures/runtimeManifest.ts",
       "retained": "source/indexer/src/scripts/fixtures/runtimeManifest.ts",
       "sha256": "ce5422bb3b55cfe4bc3a6dff8af93f47d34e1dc36facf6c1a27c92c39cb7777f",
       "bytes": 16561
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/scripts/support/fakeChainSource.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/scripts/support/fakeChainSource.ts",
       "retained": "source/indexer/src/scripts/support/fakeChainSource.ts",
-      "sha256": "26c94b2c38138b071d182396fdb68042a0bc8567eae7623e10436276a50f92f9",
-      "bytes": 912
+      "sha256": "9edd8812eb1f7e2e949bb7621fda57d5b4bab2dab6688ffdb5f7f14c631d115c",
+      "bytes": 996
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/utils/jettonMetadata.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/utils/jettonMetadata.ts",
       "retained": "source/indexer/src/utils/jettonMetadata.ts",
       "sha256": "e59a80b1121a34a7b1f9cb25ca92504361e2738ea119f9ebf13f63d75c657680",
       "bytes": 2200
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/utils/opcodes.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/utils/opcodes.ts",
       "retained": "source/indexer/src/utils/opcodes.ts",
       "sha256": "7e608102ced8e4c5ca5f0be8956461ad71cdcac07a6c77cf33dbb4606c672402",
       "bytes": 1602
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/ton-indexer/src/utils/txClassifier.ts",
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/ton-indexer/src/utils/txClassifier.ts",
       "retained": "source/indexer/src/utils/txClassifier.ts",
       "sha256": "cd61cb960130551425ba074c20a8faddd19e7cde27699f775351f4efd35e2339",
       "bytes": 18417
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/composables/unverifiedOutcome.ts",
+      "retained": "source/web/composables/unverifiedOutcome.ts",
+      "sha256": "a8c228682125ec261fa904e9227534f1a967db0b9abecc3ab68c23ae91d542e6",
+      "bytes": 4087
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/constants.ts",
+      "retained": "source/web/constants.ts",
+      "sha256": "34e79bd486c4957d34b8fee7fa3fb85c436cb14992c6be42bb3260cbe80e5d34",
+      "bytes": 4366
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/i18n/format.ts",
+      "retained": "source/web/i18n/format.ts",
+      "sha256": "095a9ee2baad657edf4b9908f6b9a8174d424e9e5318c17314ecaa1d20c51d34",
+      "bytes": 5987
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/i18n/index.ts",
+      "retained": "source/web/i18n/index.ts",
+      "sha256": "8e3c25cd18b92c3a4dc146b41b7d609d2732c0de3fdb933e86348889bad5ea74",
+      "bytes": 10327
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/i18n/locales/en/review.ts",
+      "retained": "source/web/i18n/locales/en/review.ts",
+      "sha256": "ce693d7ed5c8c9dfba3a27339a1b2919e9faf1754529a73538ae91ed2c9f78d7",
+      "bytes": 18383
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/i18n/message.ts",
+      "retained": "source/web/i18n/message.ts",
+      "sha256": "7a0cf9c3ffe0f036d660ab7fb5bbb2ae9b7c90935d1cb8e202764030823dcd4f",
+      "bytes": 19573
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/i18n/meta.ts",
+      "retained": "source/web/i18n/meta.ts",
+      "sha256": "bc8b67d69c1e5cf4b7b2f392a0a38dea0e320ceeccea8ab494153fb41eac7e28",
+      "bytes": 5142
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/i18n/pseudo.ts",
+      "retained": "source/web/i18n/pseudo.ts",
+      "sha256": "c068a6dde18bb5a7013ef7778a3de578594bf3accf43600681007e0114545ba7",
+      "bytes": 2042
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/package-lock.json",
+      "retained": "source/web/package-lock.json",
+      "sha256": "2b4dc3280240a591e54a343793da900f61d09f1ef4da52f015dca533387fa21f",
+      "bytes": 127554
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/package.json",
+      "retained": "source/web/package.json",
+      "sha256": "da498eea02711ced642efadef2b7fdbbe4498194706728dbddd00feb0c17f538",
+      "bytes": 3712
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/releaseManifest.ts",
+      "retained": "source/web/releaseManifest.ts",
+      "sha256": "ba8e77cc87addcdd0f1b15b679bb5d8e328703d5560a476617c96fd39d48dda0",
+      "bytes": 4994
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/releaseManifestCodec.mjs",
+      "retained": "source/web/releaseManifestCodec.mjs",
+      "sha256": "52ed711e02010151734bb5b6ac11542ba26a6699f99f9915fd5081f4945122d7",
+      "bytes": 16173
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/releaseViteCache.ts",
+      "retained": "source/web/releaseViteCache.ts",
+      "sha256": "f45b86bccfc43197ea1367514ef665dea7f4bfd2c28e57ae7866500ee0cd71e6",
+      "bytes": 1779
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/routes.mjs",
+      "retained": "source/web/routes.mjs",
+      "sha256": "b8dc507f1b3b182416af8b81283589f088fceb04b914231eeee0abf9e28a19cf",
+      "bytes": 20254
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/appError.ts",
+      "retained": "source/web/services/appError.ts",
+      "sha256": "20c0c55e8e0b9febd686ecb3aa50c5b9e79ef02e2d1b068a8ae9c238140b6dca",
+      "bytes": 2048
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/appExecutionNetwork.ts",
+      "retained": "source/web/services/appExecutionNetwork.ts",
+      "sha256": "7bf14ff1da023b87eea58654430f72a094a68fd4d75e47504baf9949312e8559",
+      "bytes": 310
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/assetValuations.ts",
+      "retained": "source/web/services/assetValuations.ts",
+      "sha256": "6f968cb0445e04b52a3c2be5315359f88f3ae811e71bdd74dd6e0c479218276b",
+      "bytes": 15264
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/chainClock.ts",
+      "retained": "source/web/services/chainClock.ts",
+      "sha256": "ca4347abb8a7a84f2fd85682975bc6128c31ec28aa6fe07922e9f0783fcd62e5",
+      "bytes": 3957
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/chainReadError.ts",
+      "retained": "source/web/services/chainReadError.ts",
+      "sha256": "6e14848edd3bd23b9f7230c631b04fef91af0b31f5dc3e31810b8dbff271b0da",
+      "bytes": 1223
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/displayDecimal.ts",
+      "retained": "source/web/services/displayDecimal.ts",
+      "sha256": "f8234a020bc53e482f5a2b71ef392304fb90a438835a02098701f209548d6f0b",
+      "bytes": 2536
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/evidenceCells.ts",
+      "retained": "source/web/services/evidenceCells.ts",
+      "sha256": "0d170f177bf7f77232de38364a09fd65e5fb8dfe471ac2ca231dfaf7b028a289",
+      "bytes": 5507
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/evidenceExpansion.ts",
+      "retained": "source/web/services/evidenceExpansion.ts",
+      "sha256": "0894235250a039aed759aa50c29e8ae94ccb0adf4aa60eadae4d27c8a2598ba0",
+      "bytes": 4505
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/exactWalletTransaction.ts",
+      "retained": "source/web/services/exactWalletTransaction.ts",
+      "sha256": "850d60e86aeeb1b93ec41f675205608ecd8e2c9c0f3e729a30480979b4c40fb5",
+      "bytes": 1654
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/executionNetwork.ts",
+      "retained": "source/web/services/executionNetwork.ts",
+      "sha256": "eed6b25e655d5c4ec8632f0b86f23a12ff0168eb0147691409e69abed84e2f57",
+      "bytes": 823
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/indexer.ts",
+      "retained": "source/web/services/indexer.ts",
+      "sha256": "892b5fbad558a01daa6847e74f2e99f8313bb5d9d64acbe8efa6855afa08e16e",
+      "bytes": 52326
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/indexerHistory.ts",
+      "retained": "source/web/services/indexerHistory.ts",
+      "sha256": "faf5b8f7ffa159df220c5b0e57556f40f65811489fc6bdd02e65d3dc257874e1",
+      "bytes": 4893
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/jettonConfigPrices.ts",
+      "retained": "source/web/services/jettonConfigPrices.ts",
+      "sha256": "99319b2fab66d793053549b02728505787a7979ed5e85f2733d1fe67ea08748c",
+      "bytes": 4949
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/jettonWalletProfile.ts",
+      "retained": "source/web/services/jettonWalletProfile.ts",
+      "sha256": "ada376cde9dd2cc8883eefb1df993e37b23402236c551c3551bb71677183e370",
+      "bytes": 11977
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/nodeEndpoint.ts",
+      "retained": "source/web/services/nodeEndpoint.ts",
+      "sha256": "8de6f26aea42ae766b52a088e3f8bbe17a73911b6737516b2aadb127b984384e",
+      "bytes": 9929
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/operationEvidenceRefusal.ts",
+      "retained": "source/web/services/operationEvidenceRefusal.ts",
+      "sha256": "6d0bfbfb3a0d8427a1d522a926d7b56c4cb1723fe47dad81513497ff2f31d135",
+      "bytes": 3082
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/perps.ts",
+      "retained": "source/web/services/perps.ts",
+      "sha256": "1cda1ef048d35bbf7cb2995ca60ee84a796e30bd8e88695ee86492f64cef048f",
+      "bytes": 9136
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/perpsContracts.ts",
+      "retained": "source/web/services/perpsContracts.ts",
+      "sha256": "d1832d6ffbd3f16708f48bc775bf1f0c367c9a5ac98dffad1d88b3b444ba0b27",
+      "bytes": 19748
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/perpsCurrentEvidence.ts",
+      "retained": "source/web/services/perpsCurrentEvidence.ts",
+      "sha256": "6f818953276862b88750f7ddb19c475e0901e0df3e7797e683e223731eb78552",
+      "bytes": 31464
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/perpsJournal.ts",
+      "retained": "source/web/services/perpsJournal.ts",
+      "sha256": "407a7dbffb64d0cab12527577f811c31a582687e027b0c782c7447d20a279039",
+      "bytes": 17544
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/perpsOraclePreview.ts",
+      "retained": "source/web/services/perpsOraclePreview.ts",
+      "sha256": "73b1a31394ccebbffdd32d2dd50c6dffe06935c6c3fcab86c3b4f6347d2c9759",
+      "bytes": 8054
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/perpsRecoveryActions.ts",
+      "retained": "source/web/services/perpsRecoveryActions.ts",
+      "sha256": "9469e282d6f020a6ba5436e9beb1a5ae7539f09e13bb9d4dc43a4b71ca761c57",
+      "bytes": 6605
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/perpsRecoveryJournal.ts",
+      "retained": "source/web/services/perpsRecoveryJournal.ts",
+      "sha256": "925360fc812ae891b59e9ef7e9ac76f2f8f63103183169004ae6d342fe7d047c",
+      "bytes": 13550
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/platformApi.ts",
+      "retained": "source/web/services/platformApi.ts",
+      "sha256": "637c17f7e49762f8b739982995dc639659e6ae94d65b83854ebebdfa9949c848",
+      "bytes": 3122
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/releaseTransport.ts",
+      "retained": "source/web/services/releaseTransport.ts",
+      "sha256": "9647998b5d76730574f56dc39a058290165f5d7c904e46017f772902d70dbb4e",
+      "bytes": 2555
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/spotContracts.ts",
+      "retained": "source/web/services/spotContracts.ts",
+      "sha256": "bcf16e8ca10dca9d54d6ccc2871d9716c511f4ca0550b09038be29ce4f90972e",
+      "bytes": 26464
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/spotDirectSwapReceipt.ts",
+      "retained": "source/web/services/spotDirectSwapReceipt.ts",
+      "sha256": "1dc73af7b7af9c067281054a1be6e78189cb35885322b9c00ceb4a4f2a3858c9",
+      "bytes": 994
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/spotPoolRead.ts",
+      "retained": "source/web/services/spotPoolRead.ts",
+      "sha256": "de960d318cacd46aadfbaff53a9da175cae004e47edce2e6179af2f6a067ce8d",
+      "bytes": 4923
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/spotPoolWallets.ts",
+      "retained": "source/web/services/spotPoolWallets.ts",
+      "sha256": "1ffd1ff04215fcdf4f3679ee00ae4aff4f2c71e1e485422b49338c33aa8f0885",
+      "bytes": 5936
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/spotQuote.ts",
+      "retained": "source/web/services/spotQuote.ts",
+      "sha256": "a7b25bb22f6b6d8f17efe980f0421b63cfd011812880340dad62444723a6415d",
+      "bytes": 8165
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/spotRoute.ts",
+      "retained": "source/web/services/spotRoute.ts",
+      "sha256": "ee12963f4cf9b6b4ed9e34f7e7c8a408e8d3a77ea7eef90615e0ff92a0aa2530",
+      "bytes": 16487
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/spotRouteProof.ts",
+      "retained": "source/web/services/spotRouteProof.ts",
+      "sha256": "8f797c7030db80d1c0d72df9b7216c58ac36e17a8301f8d24a8b2aaac1d1b996",
+      "bytes": 19262
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/spotSwapAmounts.ts",
+      "retained": "source/web/services/spotSwapAmounts.ts",
+      "sha256": "341c4d2c18c0e33d6e2fd4206d8daf48c645ad1ea6a8c81f0d70b736d3189042",
+      "bytes": 1449
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/spotSwapChainProof.ts",
+      "retained": "source/web/services/spotSwapChainProof.ts",
+      "sha256": "834ec7f792f76159873ee1ab380d412854978220fcfa6e839b2eb569cd0c562f",
+      "bytes": 24821
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/spotSwapIdentity.ts",
+      "retained": "source/web/services/spotSwapIdentity.ts",
+      "sha256": "9a33d6beda1b581619e2630ab4caa7105f0e0ef7f23063295a50f22e6515a80a",
+      "bytes": 3505
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/spotSwapQuotePresentation.ts",
+      "retained": "source/web/services/spotSwapQuotePresentation.ts",
+      "sha256": "27416951ff6db14ad97e64dfb514f5e76cff465295535ade40b003d59520979f",
+      "bytes": 2398
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/t3Contracts.ts",
+      "retained": "source/web/services/t3Contracts.ts",
+      "sha256": "0927b9ccd763b8996464d6ad07828bb7583704d9a2a80b16f2963df8ae3223df",
+      "bytes": 51440
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/t3CurrentEvidence.ts",
+      "retained": "source/web/services/t3CurrentEvidence.ts",
+      "sha256": "79a46ea19b2fecda0de9b5ee5aaea3fbaae5a9a2054b9ac2b3472771ff83eae9",
+      "bytes": 66260
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/t3Redemption.ts",
+      "retained": "source/web/services/t3Redemption.ts",
+      "sha256": "e01282f9ac97509333b84cd761742265c1e05fe0f5415d4ce738a42eb65d980c",
+      "bytes": 17445
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/t3RedemptionBinding.ts",
+      "retained": "source/web/services/t3RedemptionBinding.ts",
+      "sha256": "a8ae7fb89137d581e0dee88ae6c735de21f772de15926fb9d3b4d423245d9005",
+      "bytes": 2060
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/testStablecoinReview.ts",
+      "retained": "source/web/services/testStablecoinReview.ts",
+      "sha256": "d0bef3cd608a698cb0a366dbb622b2822d82ad0daddd1666d97ffe8285c25359",
+      "bytes": 1037
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/tonUnits.ts",
+      "retained": "source/web/services/tonUnits.ts",
+      "sha256": "9e7ff565e02e844d4f6433870bfd78be83aace2143dc058e1d03764ccbf9e243",
+      "bytes": 5374
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/toncenter.ts",
+      "retained": "source/web/services/toncenter.ts",
+      "sha256": "fc8728ae9f98662609d5a04318252e478d70638fd77e20ab33e35f4814271d52",
+      "bytes": 80436
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/transactionId.ts",
+      "retained": "source/web/services/transactionId.ts",
+      "sha256": "8b166319372e269f49b7e44c8983ebe3ec849b144310d791f87d5af3da0b571f",
+      "bytes": 801
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/transactionProofHistory.ts",
+      "retained": "source/web/services/transactionProofHistory.ts",
+      "sha256": "0ab2fe331ba48c066b874c8261a5785066c06b70089aec2f263ece998cbbfc47",
+      "bytes": 12774
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/transportHealth.ts",
+      "retained": "source/web/services/transportHealth.ts",
+      "sha256": "708c3b159a658e186780bc84aabe8dd21baa26db13cd885a05c02aa46f246f37",
+      "bytes": 6061
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/walletAction.ts",
+      "retained": "source/web/services/walletAction.ts",
+      "sha256": "f31689fc4ba5f622032dee04e11a76519108f9a18e072f4ae76bd17501a7f0b2",
+      "bytes": 21142
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/walletRequest.ts",
+      "retained": "source/web/services/walletRequest.ts",
+      "sha256": "3c6d178954513d42964c00ca1d8ac93ef8e06bd23c15db8922f5d0f74948960d",
+      "bytes": 51428
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/walletRequestChain.ts",
+      "retained": "source/web/services/walletRequestChain.ts",
+      "sha256": "e8e8208c5406e9b86231d141fa282e6ab74834ac840cb1522501a1e573d7ebf4",
+      "bytes": 3865
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/walletRequestCodec.ts",
+      "retained": "source/web/services/walletRequestCodec.ts",
+      "sha256": "cbe0a7269384186dc9cfd59cc9a991c52303682e9337c6f43a12d5d21db728bc",
+      "bytes": 2750
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/walletRequestIntent.ts",
+      "retained": "source/web/services/walletRequestIntent.ts",
+      "sha256": "17df0b2b3be8c9342f17e6534a47eb39f58ad9914c68d64b215f04e775479616",
+      "bytes": 21391
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/services/walletRequestNotSent.ts",
+      "retained": "source/web/services/walletRequestNotSent.ts",
+      "sha256": "920d315a3df6a24f132dc8518362ed4f4c24c0ae2ccc998c68ee707f9ffef749",
+      "bytes": 3203
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/tests/fixtures/release-manifest.localnet.json",
+      "retained": "source/web/tests/fixtures/release-manifest.localnet.json",
+      "sha256": "69ab144fc3ce1cd75c4be34f1f5617c5515f63caf8eade12ea8e817affbd3235",
+      "bytes": 13559
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/tests/fixtures/transaction-driven-wire-code.json",
+      "retained": "source/web/tests/fixtures/transaction-driven-wire-code.json",
+      "sha256": "6b5de7e9924e1463eb21fb892c548c06fa00db7a2a2204decb2b5168b7f45b65",
+      "bytes": 2185
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/tests/helpers/captureTimeLimit.ts",
+      "retained": "source/web/tests/helpers/captureTimeLimit.ts",
+      "sha256": "8761168be327813782f69226f93a5763c4dde1403ee46b69094414b24ae58df1",
+      "bytes": 717
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/tests/helpers/contractSandbox.ts",
+      "retained": "source/web/tests/helpers/contractSandbox.ts",
+      "sha256": "66a07b0132cbbe97325e0e9663238cd1db86000b4eb9d3726637cde281602d88",
+      "bytes": 13571
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/tests/helpers/perpsNativeWire.ts",
+      "retained": "source/web/tests/helpers/perpsNativeWire.ts",
+      "sha256": "2fdb55eab9a71a80aebf041e45429df7b839974571ba9747b6dc694c43bd37c7",
+      "bytes": 12101
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/tests/setup/release.ts",
+      "retained": "source/web/tests/setup/release.ts",
+      "sha256": "ebf96ba8e5f5a5f889662c0671032ab740d2fde78fda0d2d8717bc288b0790b5",
+      "bytes": 720
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/tests/wire/perps.native.test.ts",
+      "retained": "source/web/tests/wire/perps.native.test.ts",
+      "sha256": "e262c426357af775ac92e2db14c48bbbedc016facbdb362482bb4d66ea3ec1ce",
+      "bytes": 25486
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/types.ts",
+      "retained": "source/web/types.ts",
+      "sha256": "a7bdb1afbb146a89ff19bca2a1d0cd576dffad21b6962128fbc73d3665229320",
+      "bytes": 2180
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/urlSecurity.ts",
+      "retained": "source/web/urlSecurity.ts",
+      "sha256": "2c2c8a9864accbb7076280bbb1c5d606f1a892676dc683cb207d789180695348",
+      "bytes": 951
+    },
+    {
+      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/takeover-perps/tonswap_web/vitest.config.ts",
+      "retained": "source/web/vitest.config.ts",
+      "sha256": "d144a34546a4135fa1786a3fa801890463b323738471e13cfe7ff292900bcee7",
+      "bytes": 1465
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_tolk/build/BounceWallet.boc",
@@ -2149,462 +2611,6 @@
       "retained": "source/contracts/wrappers/utils/swapPayload.ts",
       "sha256": "841d30fc72b09d1a6a378fe9e0bc25913584c9fd9f4bd8c83ae68560878e1f82",
       "bytes": 11517
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/composables/unverifiedOutcome.ts",
-      "retained": "source/web/composables/unverifiedOutcome.ts",
-      "sha256": "a8c228682125ec261fa904e9227534f1a967db0b9abecc3ab68c23ae91d542e6",
-      "bytes": 4087
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/constants.ts",
-      "retained": "source/web/constants.ts",
-      "sha256": "34e79bd486c4957d34b8fee7fa3fb85c436cb14992c6be42bb3260cbe80e5d34",
-      "bytes": 4366
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/i18n/format.ts",
-      "retained": "source/web/i18n/format.ts",
-      "sha256": "095a9ee2baad657edf4b9908f6b9a8174d424e9e5318c17314ecaa1d20c51d34",
-      "bytes": 5987
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/i18n/index.ts",
-      "retained": "source/web/i18n/index.ts",
-      "sha256": "8e3c25cd18b92c3a4dc146b41b7d609d2732c0de3fdb933e86348889bad5ea74",
-      "bytes": 10327
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/i18n/locales/en/review.ts",
-      "retained": "source/web/i18n/locales/en/review.ts",
-      "sha256": "ce693d7ed5c8c9dfba3a27339a1b2919e9faf1754529a73538ae91ed2c9f78d7",
-      "bytes": 18383
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/i18n/message.ts",
-      "retained": "source/web/i18n/message.ts",
-      "sha256": "7a0cf9c3ffe0f036d660ab7fb5bbb2ae9b7c90935d1cb8e202764030823dcd4f",
-      "bytes": 19573
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/i18n/meta.ts",
-      "retained": "source/web/i18n/meta.ts",
-      "sha256": "bc8b67d69c1e5cf4b7b2f392a0a38dea0e320ceeccea8ab494153fb41eac7e28",
-      "bytes": 5142
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/i18n/pseudo.ts",
-      "retained": "source/web/i18n/pseudo.ts",
-      "sha256": "c068a6dde18bb5a7013ef7778a3de578594bf3accf43600681007e0114545ba7",
-      "bytes": 2042
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/package-lock.json",
-      "retained": "source/web/package-lock.json",
-      "sha256": "2b4dc3280240a591e54a343793da900f61d09f1ef4da52f015dca533387fa21f",
-      "bytes": 127554
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/package.json",
-      "retained": "source/web/package.json",
-      "sha256": "da498eea02711ced642efadef2b7fdbbe4498194706728dbddd00feb0c17f538",
-      "bytes": 3712
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/releaseManifest.ts",
-      "retained": "source/web/releaseManifest.ts",
-      "sha256": "ba8e77cc87addcdd0f1b15b679bb5d8e328703d5560a476617c96fd39d48dda0",
-      "bytes": 4994
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/releaseManifestCodec.mjs",
-      "retained": "source/web/releaseManifestCodec.mjs",
-      "sha256": "6c70bf8959af490d21bf67cf68bb1c0e519706bccb40d7183627bec0c9fbfe9c",
-      "bytes": 16575
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/releaseViteCache.ts",
-      "retained": "source/web/releaseViteCache.ts",
-      "sha256": "f45b86bccfc43197ea1367514ef665dea7f4bfd2c28e57ae7866500ee0cd71e6",
-      "bytes": 1779
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/routes.mjs",
-      "retained": "source/web/routes.mjs",
-      "sha256": "b8dc507f1b3b182416af8b81283589f088fceb04b914231eeee0abf9e28a19cf",
-      "bytes": 20254
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/appError.ts",
-      "retained": "source/web/services/appError.ts",
-      "sha256": "20c0c55e8e0b9febd686ecb3aa50c5b9e79ef02e2d1b068a8ae9c238140b6dca",
-      "bytes": 2048
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/appExecutionNetwork.ts",
-      "retained": "source/web/services/appExecutionNetwork.ts",
-      "sha256": "7bf14ff1da023b87eea58654430f72a094a68fd4d75e47504baf9949312e8559",
-      "bytes": 310
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/assetValuations.ts",
-      "retained": "source/web/services/assetValuations.ts",
-      "sha256": "6f968cb0445e04b52a3c2be5315359f88f3ae811e71bdd74dd6e0c479218276b",
-      "bytes": 15264
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/chainClock.ts",
-      "retained": "source/web/services/chainClock.ts",
-      "sha256": "ca4347abb8a7a84f2fd85682975bc6128c31ec28aa6fe07922e9f0783fcd62e5",
-      "bytes": 3957
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/chainReadError.ts",
-      "retained": "source/web/services/chainReadError.ts",
-      "sha256": "6e14848edd3bd23b9f7230c631b04fef91af0b31f5dc3e31810b8dbff271b0da",
-      "bytes": 1223
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/displayDecimal.ts",
-      "retained": "source/web/services/displayDecimal.ts",
-      "sha256": "f8234a020bc53e482f5a2b71ef392304fb90a438835a02098701f209548d6f0b",
-      "bytes": 2536
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/evidenceCells.ts",
-      "retained": "source/web/services/evidenceCells.ts",
-      "sha256": "0d170f177bf7f77232de38364a09fd65e5fb8dfe471ac2ca231dfaf7b028a289",
-      "bytes": 5507
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/evidenceExpansion.ts",
-      "retained": "source/web/services/evidenceExpansion.ts",
-      "sha256": "0894235250a039aed759aa50c29e8ae94ccb0adf4aa60eadae4d27c8a2598ba0",
-      "bytes": 4505
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/exactWalletTransaction.ts",
-      "retained": "source/web/services/exactWalletTransaction.ts",
-      "sha256": "850d60e86aeeb1b93ec41f675205608ecd8e2c9c0f3e729a30480979b4c40fb5",
-      "bytes": 1654
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/executionNetwork.ts",
-      "retained": "source/web/services/executionNetwork.ts",
-      "sha256": "eed6b25e655d5c4ec8632f0b86f23a12ff0168eb0147691409e69abed84e2f57",
-      "bytes": 823
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/indexer.ts",
-      "retained": "source/web/services/indexer.ts",
-      "sha256": "892b5fbad558a01daa6847e74f2e99f8313bb5d9d64acbe8efa6855afa08e16e",
-      "bytes": 52326
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/indexerHistory.ts",
-      "retained": "source/web/services/indexerHistory.ts",
-      "sha256": "faf5b8f7ffa159df220c5b0e57556f40f65811489fc6bdd02e65d3dc257874e1",
-      "bytes": 4893
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/jettonConfigPrices.ts",
-      "retained": "source/web/services/jettonConfigPrices.ts",
-      "sha256": "99319b2fab66d793053549b02728505787a7979ed5e85f2733d1fe67ea08748c",
-      "bytes": 4949
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/jettonWalletProfile.ts",
-      "retained": "source/web/services/jettonWalletProfile.ts",
-      "sha256": "ada376cde9dd2cc8883eefb1df993e37b23402236c551c3551bb71677183e370",
-      "bytes": 11977
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/nodeEndpoint.ts",
-      "retained": "source/web/services/nodeEndpoint.ts",
-      "sha256": "8de6f26aea42ae766b52a088e3f8bbe17a73911b6737516b2aadb127b984384e",
-      "bytes": 9929
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/operationEvidenceRefusal.ts",
-      "retained": "source/web/services/operationEvidenceRefusal.ts",
-      "sha256": "6d0bfbfb3a0d8427a1d522a926d7b56c4cb1723fe47dad81513497ff2f31d135",
-      "bytes": 3082
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/perps.ts",
-      "retained": "source/web/services/perps.ts",
-      "sha256": "1cda1ef048d35bbf7cb2995ca60ee84a796e30bd8e88695ee86492f64cef048f",
-      "bytes": 9136
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/perpsContracts.ts",
-      "retained": "source/web/services/perpsContracts.ts",
-      "sha256": "f3f30fda0a9c10ff5ab05fc3742b401a4f846b90d38857ed1ef894e5333cd8e3",
-      "bytes": 19725
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/perpsCurrentEvidence.ts",
-      "retained": "source/web/services/perpsCurrentEvidence.ts",
-      "sha256": "c8972f019fae80bfa3d0b32f24963cf7e341b2aaaf9fff1c819f242dd0d4d08c",
-      "bytes": 31390
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/perpsJournal.ts",
-      "retained": "source/web/services/perpsJournal.ts",
-      "sha256": "407a7dbffb64d0cab12527577f811c31a582687e027b0c782c7447d20a279039",
-      "bytes": 17544
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/perpsOraclePreview.ts",
-      "retained": "source/web/services/perpsOraclePreview.ts",
-      "sha256": "73b1a31394ccebbffdd32d2dd50c6dffe06935c6c3fcab86c3b4f6347d2c9759",
-      "bytes": 8054
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/perpsRecoveryActions.ts",
-      "retained": "source/web/services/perpsRecoveryActions.ts",
-      "sha256": "9469e282d6f020a6ba5436e9beb1a5ae7539f09e13bb9d4dc43a4b71ca761c57",
-      "bytes": 6605
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/perpsRecoveryJournal.ts",
-      "retained": "source/web/services/perpsRecoveryJournal.ts",
-      "sha256": "925360fc812ae891b59e9ef7e9ac76f2f8f63103183169004ae6d342fe7d047c",
-      "bytes": 13550
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/platformApi.ts",
-      "retained": "source/web/services/platformApi.ts",
-      "sha256": "637c17f7e49762f8b739982995dc639659e6ae94d65b83854ebebdfa9949c848",
-      "bytes": 3122
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/releaseTransport.ts",
-      "retained": "source/web/services/releaseTransport.ts",
-      "sha256": "9647998b5d76730574f56dc39a058290165f5d7c904e46017f772902d70dbb4e",
-      "bytes": 2555
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/spotContracts.ts",
-      "retained": "source/web/services/spotContracts.ts",
-      "sha256": "bcf16e8ca10dca9d54d6ccc2871d9716c511f4ca0550b09038be29ce4f90972e",
-      "bytes": 26464
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/spotDirectSwapReceipt.ts",
-      "retained": "source/web/services/spotDirectSwapReceipt.ts",
-      "sha256": "1dc73af7b7af9c067281054a1be6e78189cb35885322b9c00ceb4a4f2a3858c9",
-      "bytes": 994
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/spotPoolRead.ts",
-      "retained": "source/web/services/spotPoolRead.ts",
-      "sha256": "de960d318cacd46aadfbaff53a9da175cae004e47edce2e6179af2f6a067ce8d",
-      "bytes": 4923
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/spotPoolWallets.ts",
-      "retained": "source/web/services/spotPoolWallets.ts",
-      "sha256": "1ffd1ff04215fcdf4f3679ee00ae4aff4f2c71e1e485422b49338c33aa8f0885",
-      "bytes": 5936
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/spotQuote.ts",
-      "retained": "source/web/services/spotQuote.ts",
-      "sha256": "a7b25bb22f6b6d8f17efe980f0421b63cfd011812880340dad62444723a6415d",
-      "bytes": 8165
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/spotRoute.ts",
-      "retained": "source/web/services/spotRoute.ts",
-      "sha256": "ee12963f4cf9b6b4ed9e34f7e7c8a408e8d3a77ea7eef90615e0ff92a0aa2530",
-      "bytes": 16487
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/spotRouteProof.ts",
-      "retained": "source/web/services/spotRouteProof.ts",
-      "sha256": "8f797c7030db80d1c0d72df9b7216c58ac36e17a8301f8d24a8b2aaac1d1b996",
-      "bytes": 19262
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/spotSwapAmounts.ts",
-      "retained": "source/web/services/spotSwapAmounts.ts",
-      "sha256": "341c4d2c18c0e33d6e2fd4206d8daf48c645ad1ea6a8c81f0d70b736d3189042",
-      "bytes": 1449
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/spotSwapChainProof.ts",
-      "retained": "source/web/services/spotSwapChainProof.ts",
-      "sha256": "834ec7f792f76159873ee1ab380d412854978220fcfa6e839b2eb569cd0c562f",
-      "bytes": 24821
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/spotSwapIdentity.ts",
-      "retained": "source/web/services/spotSwapIdentity.ts",
-      "sha256": "9a33d6beda1b581619e2630ab4caa7105f0e0ef7f23063295a50f22e6515a80a",
-      "bytes": 3505
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/spotSwapQuotePresentation.ts",
-      "retained": "source/web/services/spotSwapQuotePresentation.ts",
-      "sha256": "27416951ff6db14ad97e64dfb514f5e76cff465295535ade40b003d59520979f",
-      "bytes": 2398
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/t3Contracts.ts",
-      "retained": "source/web/services/t3Contracts.ts",
-      "sha256": "da654a7b840e2c11a1a4ff8314f4489a09b16bd16f79a480a54ffdb817838376",
-      "bytes": 51548
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/t3CurrentEvidence.ts",
-      "retained": "source/web/services/t3CurrentEvidence.ts",
-      "sha256": "79a46ea19b2fecda0de9b5ee5aaea3fbaae5a9a2054b9ac2b3472771ff83eae9",
-      "bytes": 66260
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/t3Redemption.ts",
-      "retained": "source/web/services/t3Redemption.ts",
-      "sha256": "e01282f9ac97509333b84cd761742265c1e05fe0f5415d4ce738a42eb65d980c",
-      "bytes": 17445
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/t3RedemptionBinding.ts",
-      "retained": "source/web/services/t3RedemptionBinding.ts",
-      "sha256": "a8ae7fb89137d581e0dee88ae6c735de21f772de15926fb9d3b4d423245d9005",
-      "bytes": 2060
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/testStablecoinReview.ts",
-      "retained": "source/web/services/testStablecoinReview.ts",
-      "sha256": "d0bef3cd608a698cb0a366dbb622b2822d82ad0daddd1666d97ffe8285c25359",
-      "bytes": 1037
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/tonUnits.ts",
-      "retained": "source/web/services/tonUnits.ts",
-      "sha256": "9e7ff565e02e844d4f6433870bfd78be83aace2143dc058e1d03764ccbf9e243",
-      "bytes": 5374
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/toncenter.ts",
-      "retained": "source/web/services/toncenter.ts",
-      "sha256": "ee3fae58af9dc8d4534add03d6eaece7258fdb205277509ac614ffb4bc66e93e",
-      "bytes": 77163
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/transactionId.ts",
-      "retained": "source/web/services/transactionId.ts",
-      "sha256": "8b166319372e269f49b7e44c8983ebe3ec849b144310d791f87d5af3da0b571f",
-      "bytes": 801
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/transactionProofHistory.ts",
-      "retained": "source/web/services/transactionProofHistory.ts",
-      "sha256": "0ab2fe331ba48c066b874c8261a5785066c06b70089aec2f263ece998cbbfc47",
-      "bytes": 12774
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/transportHealth.ts",
-      "retained": "source/web/services/transportHealth.ts",
-      "sha256": "708c3b159a658e186780bc84aabe8dd21baa26db13cd885a05c02aa46f246f37",
-      "bytes": 6061
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/walletAction.ts",
-      "retained": "source/web/services/walletAction.ts",
-      "sha256": "f31689fc4ba5f622032dee04e11a76519108f9a18e072f4ae76bd17501a7f0b2",
-      "bytes": 21142
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/walletRequest.ts",
-      "retained": "source/web/services/walletRequest.ts",
-      "sha256": "3c6d178954513d42964c00ca1d8ac93ef8e06bd23c15db8922f5d0f74948960d",
-      "bytes": 51428
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/walletRequestChain.ts",
-      "retained": "source/web/services/walletRequestChain.ts",
-      "sha256": "e8e8208c5406e9b86231d141fa282e6ab74834ac840cb1522501a1e573d7ebf4",
-      "bytes": 3865
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/walletRequestCodec.ts",
-      "retained": "source/web/services/walletRequestCodec.ts",
-      "sha256": "cbe0a7269384186dc9cfd59cc9a991c52303682e9337c6f43a12d5d21db728bc",
-      "bytes": 2750
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/walletRequestIntent.ts",
-      "retained": "source/web/services/walletRequestIntent.ts",
-      "sha256": "4e0c9b40096f2a9d7d0bb907b7cc074ab627b194289fa51a6d308fc79832a93c",
-      "bytes": 22782
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/services/walletRequestNotSent.ts",
-      "retained": "source/web/services/walletRequestNotSent.ts",
-      "sha256": "920d315a3df6a24f132dc8518362ed4f4c24c0ae2ccc998c68ee707f9ffef749",
-      "bytes": 3203
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/tests/fixtures/release-manifest.localnet.json",
-      "retained": "source/web/tests/fixtures/release-manifest.localnet.json",
-      "sha256": "69ab144fc3ce1cd75c4be34f1f5617c5515f63caf8eade12ea8e817affbd3235",
-      "bytes": 13559
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/tests/fixtures/transaction-driven-wire-code.json",
-      "retained": "source/web/tests/fixtures/transaction-driven-wire-code.json",
-      "sha256": "6b5de7e9924e1463eb21fb892c548c06fa00db7a2a2204decb2b5168b7f45b65",
-      "bytes": 2185
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/tests/helpers/captureTimeLimit.ts",
-      "retained": "source/web/tests/helpers/captureTimeLimit.ts",
-      "sha256": "8761168be327813782f69226f93a5763c4dde1403ee46b69094414b24ae58df1",
-      "bytes": 717
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/tests/helpers/contractSandbox.ts",
-      "retained": "source/web/tests/helpers/contractSandbox.ts",
-      "sha256": "66a07b0132cbbe97325e0e9663238cd1db86000b4eb9d3726637cde281602d88",
-      "bytes": 13571
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/tests/helpers/perpsNativeWire.ts",
-      "retained": "source/web/tests/helpers/perpsNativeWire.ts",
-      "sha256": "2fdb55eab9a71a80aebf041e45429df7b839974571ba9747b6dc694c43bd37c7",
-      "bytes": 12101
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/tests/setup/release.ts",
-      "retained": "source/web/tests/setup/release.ts",
-      "sha256": "ebf96ba8e5f5a5f889662c0671032ab740d2fde78fda0d2d8717bc288b0790b5",
-      "bytes": 720
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/tests/wire/perps.native.test.ts",
-      "retained": "source/web/tests/wire/perps.native.test.ts",
-      "sha256": "e262c426357af775ac92e2db14c48bbbedc016facbdb362482bb4d66ea3ec1ce",
-      "bytes": 25486
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/types.ts",
-      "retained": "source/web/types.ts",
-      "sha256": "a7bdb1afbb146a89ff19bca2a1d0cd576dffad21b6962128fbc73d3665229320",
-      "bytes": 2180
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/urlSecurity.ts",
-      "retained": "source/web/urlSecurity.ts",
-      "sha256": "2c2c8a9864accbb7076280bbb1c5d606f1a892676dc683cb207d789180695348",
-      "bytes": 951
-    },
-    {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web/vitest.config.ts",
-      "retained": "source/web/vitest.config.ts",
-      "sha256": "d144a34546a4135fa1786a3fa801890463b323738471e13cfe7ff292900bcee7",
-      "bytes": 1465
     }
   ]
 }
