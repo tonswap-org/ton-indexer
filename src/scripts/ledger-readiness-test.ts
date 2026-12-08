@@ -32,7 +32,12 @@ const metadataOf = (manifest: typeof runtime): RegistryMetadata =>
   ({ runtime: manifest, releaseId: manifest.releaseId, manifestHash: manifest.manifestHash, registryHash: '' });
 
 /** The contracts release tool's own readiness check from the selected checkout. */
-export async function contractsReadinessValidator(contracts = resolve(process.env.TONSWAP_TOLK_DIR ?? join(root, '../tonswap_tolk'))) {
+export async function contractsReadinessValidator(
+  contracts = resolve(process.env.TONSWAP_TOLK_DIR ?? join(root, '../tonswap_tolk')),
+  suite = process.env.INDEXER_READINESS_SUITE ?? 'contracts',
+) {
+  if (suite === 'indexer') return undefined;
+  if (suite !== 'contracts') throw Error('INDEXER_READINESS_SUITE must be contracts or indexer. INDEXER_READINESS_SUITE には contracts または indexer を指定してください。');
   const file = join(contracts, 'deploy/ledgerAdmission.ts');
   if (!existsSync(file)) throw Error(`Contracts readiness verification requires deploy/ledgerAdmission.ts at ${contracts} (set TONSWAP_TOLK_DIR).`);
   const module = await import(file) as { validateReadiness(value: unknown, manifest: unknown, build: unknown, now?: number): unknown };
@@ -48,7 +53,7 @@ async function main() {
   const db = new PGlite();
   const mainnetDb = new PGlite();
   try {
-    await assert.rejects(contractsReadinessValidator(join(fixture, 'absent')), /deploy\/ledgerAdmission\.ts/);
+    await assert.rejects(contractsReadinessValidator(join(fixture, 'absent'), 'contracts'), /deploy\/ledgerAdmission\.ts/);
     cpSync(join(root, 'dist'), join(fixture, 'dist'), { recursive: true });
     mkdirSync(join(fixture, 'sql'));
     writeFileSync(join(fixture, 'sql/ledger.sql'), sql);
@@ -139,25 +144,27 @@ async function main() {
     await unavailable({ network: 'mainnet', metadata: mainnetMetadata, pool });
     await unavailable({ network: 'testnet', metadata, pool: mainnetPool });
 
-    // The contracts' activate-ledger/publish check accepts exactly these answers and refuses each identity mismatch.
-    const identity = { sha256: build.identity.sha256, sqlSha256: build.identity.sqlSha256 };
-    const refuses = (answer: unknown, manifest: unknown, pin = identity, now = mainnetReceivedAt) =>
-      assert.throws(() => validateReadiness(structuredClone(answer), manifest, pin, now), /release\/build\/database\/URL identity mismatch/);
-    validateReadiness(body, runtime, identity, testnetReceivedAt);
-    validateReadiness(mainnetBody, mainnetRuntime, identity, mainnetReceivedAt);
-    refuses(mainnetBody, runtime);
-    refuses(body, mainnetRuntime, identity, testnetReceivedAt);
-    refuses({ ...mainnetBody, network: 'testnet', chainId: 'ton:testnet' }, mainnetRuntime);
-    refuses(mainnetBody, { ...mainnetRuntime, releaseId: `mainnet-other-${'b'.repeat(12)}` });
-    refuses(mainnetBody, { ...mainnetRuntime, manifestHash: 'e'.repeat(64) });
-    refuses(mainnetBody, mainnetRuntime, { ...identity, sha256: 'e'.repeat(64) });
-    refuses(mainnetBody, mainnetRuntime, { ...identity, sqlSha256: 'e'.repeat(64) });
-    refuses({ ...mainnetBody, database: { ...mainnetBody.database, schema } }, mainnetRuntime);
-    refuses({ ...mainnetBody, database: { ...mainnetBody.database, manifestHash: runtime.manifestHash } }, mainnetRuntime);
-    refuses(mainnetBody, { ...mainnetRuntime, services: { ...mainnetServices, indexer: 'https://other.mainnet.example/api/indexer' } });
-    refuses({ ...mainnetBody, serviceId: 'other.mainnet.example/api/indexer' }, mainnetRuntime);
-    refuses({ ...mainnetBody, checkedAt: new Date(mainnetReceivedAt - 120_000).toISOString() }, mainnetRuntime);
-    console.log('Contracts readiness cross-check passed: testnet and mainnet answers accepted; network, release, build, database, URL and staleness mismatches refused.');
+    if (validateReadiness) {
+      // The contracts' activate-ledger/publish check accepts exactly these answers and refuses each identity mismatch.
+      const identity = { sha256: build.identity.sha256, sqlSha256: build.identity.sqlSha256 };
+      const refuses = (answer: unknown, manifest: unknown, pin = identity, now = mainnetReceivedAt) =>
+        assert.throws(() => validateReadiness(structuredClone(answer), manifest, pin, now), /release\/build\/database\/URL identity mismatch/);
+      validateReadiness(body, runtime, identity, testnetReceivedAt);
+      validateReadiness(mainnetBody, mainnetRuntime, identity, mainnetReceivedAt);
+      refuses(mainnetBody, runtime);
+      refuses(body, mainnetRuntime, identity, testnetReceivedAt);
+      refuses({ ...mainnetBody, network: 'testnet', chainId: 'ton:testnet' }, mainnetRuntime);
+      refuses(mainnetBody, { ...mainnetRuntime, releaseId: `mainnet-other-${'b'.repeat(12)}` });
+      refuses(mainnetBody, { ...mainnetRuntime, manifestHash: 'e'.repeat(64) });
+      refuses(mainnetBody, mainnetRuntime, { ...identity, sha256: 'e'.repeat(64) });
+      refuses(mainnetBody, mainnetRuntime, { ...identity, sqlSha256: 'e'.repeat(64) });
+      refuses({ ...mainnetBody, database: { ...mainnetBody.database, schema } }, mainnetRuntime);
+      refuses({ ...mainnetBody, database: { ...mainnetBody.database, manifestHash: runtime.manifestHash } }, mainnetRuntime);
+      refuses(mainnetBody, { ...mainnetRuntime, services: { ...mainnetServices, indexer: 'https://other.mainnet.example/api/indexer' } });
+      refuses({ ...mainnetBody, serviceId: 'other.mainnet.example/api/indexer' }, mainnetRuntime);
+      refuses({ ...mainnetBody, checkedAt: new Date(mainnetReceivedAt - 120_000).toISOString() }, mainnetRuntime);
+      console.log('Contracts readiness cross-check passed: testnet and mainnet answers accepted; network, release, build, database, URL and staleness mismatches refused.');
+    }
 
     await db.exec('SET search_path TO public');
     await unavailable();
