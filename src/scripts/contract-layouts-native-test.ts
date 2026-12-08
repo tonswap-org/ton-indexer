@@ -30,7 +30,7 @@ import { currentT3BoundaryConfig } from '../ledger/currentT3Proof';
 import { CurrentOwedArchiveTree } from '../runtime/launchpadOwedArchiveEvidence';
 import { readLaunchChild, readLaunchSaleConfig } from '../runtime/launchpadEvidenceState';
 import { orderCreationKey, readOrderFactory } from '../orders/factoryQueue';
-import { legacyRuntimeManifestFixture, runtimeManifestFixture } from './fixtures/runtimeManifest';
+import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 
 type Policy = { factory: string; shoutHash: string; shoutDepth: number; outperfHash: string; outperfDepth: number };
 type RingCase = { name: string; boc: string; count: number; curValue: number; curHealthy: boolean; splitOldest: boolean;
@@ -344,27 +344,24 @@ function check(f: Fixture) {
     checks += 3;
   }
 
-  // A v1 release reads only the unbound holder, a v2 release only the holder bound to its FeeRouter.
-  const v1 = legacyRuntimeManifestFixture(), v2 = runtimeManifestFixture({ schema: 'tonswap-release-v2' });
+  const manifest = runtimeManifestFixture();
   assert.deepEqual(f.holders.map(h => `${h.role}:${h.relay}`), ['Governance', 'RiskVault'].flatMap(r => ['none', 'feeRouter', 'other'].map(x => `${r}:${x}`)));
   for (const h of f.holders) {
-    const data = cell(h.boc), read = (m: typeof v1) => readCurrentOwedState(data, h.role, m, m.contracts[h.role]!.address);
-    const master = (h.role === 'Governance' ? v1.contracts.TSMinter : v1.contracts.T3Hub)!.address;
-    for (const [m, accepts] of [[v1, h.relay === 'none'], [v2, h.relay === 'feeRouter']] as const) {
-      if (accepts) assert.equal(read(m).slots.get(0)?.master, master, `${h.role} ${h.relay}`);
-      else rejects(() => read(m), `${h.role} ${h.relay} under ${m.schema}`);
-      checks++;
-    }
+    const data = cell(h.boc), read = () => readCurrentOwedState(data, h.role, manifest, manifest.contracts[h.role]!.address);
+    const master = (h.role === 'Governance' ? manifest.contracts.TSMinter : manifest.contracts.T3Hub)!.address;
+    if (h.relay === 'feeRouter') assert.equal(read().slots.get(0)?.master, master);
+    else rejects(read, `${h.role} ${h.relay}`);
+    checks++;
     if (h.role === 'Governance') {
       const relay = readGovernanceStorage(data).activityRelay?.toRawString() ?? null;
-      assert.equal(relay, { none: null, feeRouter: v1.contracts.FeeRouter!.address, other: `0:${'47'.repeat(32)}` }[h.relay], `Governance storage reader: ${h.relay}`); checks++;
+      assert.equal(relay, { none: null, feeRouter: manifest.contracts.FeeRouter!.address, other: `0:${'47'.repeat(32)}` }[h.relay], `Governance storage reader: ${h.relay}`); checks++;
     }
     if (h.relay === 'feeRouter') {
       // Nothing may follow the relay.
       const extended = h.role === 'RiskVault' ? beginCell().storeSlice(data.beginParse()).storeBit(false).endCell() : (() => {
         const b = beginCell().storeBits(data.beginParse().loadBits(data.bits.length));
         data.refs.forEach((r, i) => b.storeRef(i === 0 ? beginCell().storeSlice(r.beginParse()).storeBit(false).endCell() : r)); return b.endCell(); })();
-      rejects(() => readCurrentOwedState(extended, h.role, v2, v2.contracts[h.role]!.address), `${h.role}: a bit after the relay`); checks++;
+      rejects(() => readCurrentOwedState(extended, h.role, manifest, manifest.contracts[h.role]!.address), `${h.role}: a bit after the relay`); checks++;
     }
   }
 
