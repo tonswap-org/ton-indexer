@@ -34,9 +34,10 @@
  * RECAPTURE_RECOLLECT=1 (in a finished run directory: keep every producer's and contracts capture's recording as it is,
  * make every indexer collector export and getter probe again with this indexer checkout, then 3-5; for a change in the
  * indexer's collectors. The contracts commit and capture build must be the run's; the web checkout may have moved, and
- * the packed fixtures keep naming the web commit the producers ran from. A producer that read a collector export
- * (holder-proof) refuses if that export changed: it needs a new run), RECAPTURE_SKIP_TESTS=1 (stop after 4; run the
- * suites yourself).
+ * the packed fixtures keep naming the web commit the producers ran from. A collector export a producer read
+ * (holder-proof reads the holder collector's) stays as recorded; the export this checkout makes is written beside it as
+ * <name>.recollected.json and the log says whether it differs, in which case that family needs a new run),
+ * RECAPTURE_SKIP_TESTS=1 (stop after 4; run the suites yourself).
  * The web checkout must be a sibling of this indexer checkout (web suites import ../ton-indexer and ../tonswap_tolk).
  */
 import assert from 'node:assert/strict';
@@ -226,9 +227,20 @@ async function contractsCapture(name: string) {
     await must(`contracts capture ${name}`, ['npm', 'run', 'capture', '--', name, out, ...SCALE], contracts, log, AGENT_ENV);
   });
 }
+/** Collector exports a producer suite read (SPECS inputs). */
+const producerInputs = () => new Set(Object.values(SPECS).flatMap(spec => Object.values(spec.inputs ?? {})));
 /** An indexer collector export; with RECAPTURE_RESUME=1 an export already written in this run directory is kept. */
 async function collector(name: string, output: string, command: string[], extra: Record<string, string> = {}) {
   if (RESUME && existsSync(output)) return say(`kept ${name}`);
+  if (RECOLLECT && producerInputs().has(output)) {
+    // A kept producer ran over the recorded export, so that export stays; the one this checkout makes is written beside it.
+    const again = output.replace(/\.json$/, '.recollected.json');
+    rmSync(again, { force: true });
+    await must(name, command.map(arg => arg === output ? again : arg), INDEXER, join(root, 'logs', `${basename(again, '.json')}.log`), extra);
+    return say(sha256(readFileSync(again)) === sha256(readFileSync(output))
+      ? `${name}: the export made again is the recorded one`
+      : `${name}: a kept producer read the recorded export and this checkout makes another (${again}); the recorded one stays, so its family needs a new run`);
+  }
   rmSync(output, { force: true });
   await must(name, command, INDEXER, join(root, 'logs', `${basename(output, '.json')}.log`), extra);
 }
