@@ -15,8 +15,6 @@ export const historicalPositive = (value: unknown): string | null => {
   if (length > historicalDecimalLimit) throw new Error('Historical price exceeds the supported plain-decimal length.');
   return number.toFixed();
 };
-export const historicalDecimalMatches = (value: unknown): value is string => typeof value === 'string' &&
-  value.length <= historicalDecimalLimit && /^(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/.test(value) && historicalPositive(value) === value;
 
 export const HISTORICAL_ANCHOR_METHOD = 'coingecko-hourly-latest-at-or-before-v1' as const;
 export const HISTORICAL_ANCHOR_LOOKBACK_SECONDS = 7200;

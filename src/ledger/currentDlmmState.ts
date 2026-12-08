@@ -94,12 +94,33 @@ export function decodeNativeFarm(id:bigint,cell:Cell|null):NativeFarm|null{if(!c
 
 export function nativeLiqAddBody(owner:string,binId:number,amount:bigint,minShares:bigint){if(!Number.isInteger(binId)||Math.abs(binId)>200000||amount<=0n||minShares<=0n||minShares>=1n<<256n)throw fail('Invalid liquidity terms');return beginCell().storeUint(POOL_OP.add,32).storeAddress(Address.parse(owner)).storeBit(true).storeUint(1,3).storeRef(beginCell().storeInt(binId,32).storeCoins(amount).storeUint(minShares,256).storeBit(false).endCell()).endCell();}
 export function decodeNativeLiqAdd(body:Cell){const s=body.beginParse();if(s.loadUint(32)!==POOL_OP.add)throw fail('Wrong liquidity opcode');const owner=s.loadAddress().toRawString(),notify=s.loadBit(),count=s.loadUint(3),r=s.loadRef().beginParse();s.endParse();const row={binId:r.loadInt(32),amount:r.loadCoins(),minShares:r.loadUintBig(256)};if(r.loadMaybeRef()||count!==1)throw fail('Wrong liquidity row count');r.endParse();return{owner,notify,...row};}
-export function nativeLiqRemoveBody(owner:string,rows:readonly {binId:number;shares:bigint}[],queryId:bigint,deadline:number,minT3:bigint,minX:bigint){
- if(rows.length<1||rows.length>2||!Number.isInteger(deadline)||deadline<=0||deadline>0xffffffff||queryId<=0n||queryId>=1n<<64n||minT3<0n||minX<0n)throw fail('Invalid liquidity removal');let next:Cell|null=null;
- const sorted=[...rows].sort((a,b)=>a.binId-b.binId);for(let i=sorted.length-1;i>=0;i--){const row=sorted[i];if(!Number.isInteger(row.binId)||Math.abs(row.binId)>200000||row.shares<0n||row.shares>=1n<<256n||i>0&&row.binId===sorted[i-1].binId)throw fail('Invalid removal row');next=beginCell().storeInt(row.binId,32).storeUint(row.shares,256).storeMaybeRef(next).endCell();}
- return beginCell().storeUint(POOL_OP.remove,32).storeUint(queryId,64).storeAddress(Address.parse(owner)).storeUint(deadline,32).storeCoins(minT3).storeCoins(minX).storeUint(sorted.length,3).storeRef(next!).endCell();
+/** Read the original LiqRemove and its ordered rows as the pool does in pool_remove_try_parse. */
+export function decodeNativeLiqRemove(body: Cell) {
+  const s = dlmmOrdinary(body);
+  if (s.loadUint(32) !== POOL_OP.remove) throw fail('Wrong removal opcode');
+  const queryId = s.loadUintBig(64);
+  const owner = address(s).toRawString();
+  const deadline = s.loadUint(32);
+  const minT3 = s.loadCoins(), minX = s.loadCoins();
+  const count = s.loadUint(3);
+  if (count < 1 || count > 2) throw fail('Invalid removal row count');
+  let next: Cell | null = s.loadRef();
+  s.endParse();
+
+  const rows: { binId: number; shares: bigint }[] = [];
+  for (let i = 0; i < count; i++) {
+    if (!next) throw fail('Truncated removal');
+    const row = dlmmOrdinary(next);
+    const binId = row.loadInt(32), shares = row.loadUintBig(256);
+    if (i > 0 && binId <= rows[i - 1].binId) throw fail('Unordered removal bins');
+    rows.push({ binId, shares });
+    next = row.loadMaybeRef();
+    row.endParse();
+  }
+  if (next) throw fail('Unexpected removal row');
+  return { owner, queryId, deadline, minT3, minX, rows };
 }
-export function decodeNativeLiqRemove(body:Cell){const s=body.beginParse();if(s.loadUint(32)!==POOL_OP.remove)throw fail('Wrong removal opcode');const queryId=s.loadUintBig(64),owner=s.loadAddress().toRawString(),deadline=s.loadUint(32),minT3=s.loadCoins(),minX=s.loadCoins(),count=s.loadUint(3);let next:Cell|null=s.loadRef();s.endParse();const rows:{binId:number;shares:bigint}[]=[];for(let i=0;i<count;i++){if(!next)throw fail('Truncated removal');const v:ReturnType<Cell['beginParse']>=next.beginParse();rows.push({binId:v.loadInt(32),shares:v.loadUintBig(256)});next=v.loadMaybeRef();v.endParse();}if(next||!body.equals(nativeLiqRemoveBody(owner,rows,queryId,deadline,minT3,minX)))throw fail('Invalid removal body');return{owner,queryId,deadline,minT3,minX,rows};}
+
 export const nativeFarmCreateBody=(binId:number,duration:number)=>beginCell().storeUint(POOL_OP.farmCreate,32).storeInt(binId,32).storeUint(duration,32).endCell();
 export function nativeFarmActionBody(action:number,id:bigint,owner:string,queryId:bigint){if(action<1||action>5)throw fail('Invalid farm action');return beginCell().storeUint(POOL_OP.farmAction,32).storeUint(queryId,64).storeUint(action,8).storeUint(id,64).storeAddress(Address.parse(owner)).endCell();}
 

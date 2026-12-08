@@ -37,10 +37,12 @@ const cashLegProperties = {
 };
 const cashLegRequired = ["direction", "amountRaw", "ownerTransaction", "debitTransaction", "creditTransaction", "wallet", "otherOwner"];
 const shareChange = { binId: { type: "integer", minimum: -200000, maximum: 200000 }, beforeRaw: rawAmount, afterRaw: rawAmount, deltaRaw: signedAmount };
+const routeAmount = { ...rawAmount, maxLength: 120 };
+const routeAddress = { ...productAddress, pattern: "^(0|-?[1-9][0-9]*):[0-9a-f]{64}$" };
 const currentDlmmRouteHop = strict(
   ["pool", "side", "poolTransactionHash", "status", "reason", "amountInRaw", "amountOutRaw", "grossFeeT3Raw", "protocolFeeT3Raw"],
-  { pool: productAddress, side, poolTransactionHash: hash256, status: { type: "string", enum: ["executed", "refunded", "owed"] },
-    reason: { type: "integer", minimum: 0, maximum: 255 }, amountInRaw: rawAmount, amountOutRaw: rawAmount, grossFeeT3Raw: rawAmount, protocolFeeT3Raw: rawAmount },
+  { pool: routeAddress, side, poolTransactionHash: hash256, status: { type: "string", enum: ["executed", "refunded", "owed"] },
+    reason: { type: "integer", minimum: 0, maximum: 255 }, amountInRaw: routeAmount, amountOutRaw: routeAmount, grossFeeT3Raw: routeAmount, protocolFeeT3Raw: routeAmount },
   "One pool of a route, as that pool's SWE3 log and committed reserves record it. side 1 pays the pool's X token, side 0 pays T3.");
 const currentDlmmEconomics = strict(
   [...productCommonRequired, "kind", "outcome", "pool", "t3Root", "side", "paidInRaw", "paidOutT3Raw", "paidOutXRaw", "pendingOutT3Raw", "pendingOutXRaw",
@@ -60,17 +62,21 @@ const currentDlmmEconomics = strict(
     order: strict(["address", "nonce", "fundedInRaw", "consumedInRaw", "receivedOutRaw", "refundedInRaw", "executedSlices", "closeReason"],
       { address: productAddress, nonce: rawAmount, fundedInRaw: rawAmount, consumedInRaw: rawAmount, receivedOutRaw: rawAmount,
         refundedInRaw: rawAmount, executedSlices: { type: "integer", minimum: 0 }, closeReason: { type: "integer", minimum: 0 } }),
-    route: strict(["coordinator", "pool2", "outputRoot", "minIntermediateRaw", "minOutRaw", "stage", "hops"],
-      { coordinator: productAddress, pool2: productAddress, outputRoot: productAddress, minIntermediateRaw: rawAmount, minOutRaw: rawAmount,
+    route: { ...strict(["coordinator", "pool2", "outputRoot", "minIntermediateRaw", "minOutRaw", "stage", "hops"],
+      { coordinator: routeAddress, pool2: routeAddress, outputRoot: routeAddress, minIntermediateRaw: routeAmount, minOutRaw: routeAmount,
         stage: { type: "string", enum: ["pending", "delivered", "first-refunded", "second-refunded", "coordinator-refunded"],
           description: "delivered: the second pool paid outputRoot to the owner; first-refunded: the first pool returned the input; second-refunded: the first hop executed and the second pool returned its T3 to the owner (outcome refunded); coordinator-refunded: the first hop executed and the SwapCoordinator refused the second hop and returned the T3 to the owner itself, the second pool never ran (outcome refunded, see coordinatorRefusal); pending: a step is not yet proved." },
         hops: { type: "array", maxItems: 2, items: currentDlmmRouteHop },
         coordinatorRefusal: strict(["reason", "plain", "amountRaw", "coordinatorTransactionHash"],
           { reason: { type: "integer", enum: [1, 4, 5, 6, 11], description: "The coordinator's RTE3 reason: 1 the route continuation or its second swap request did not parse, 4 deadline passed, 5 an address check failed, 6 the forwarded value could not pay the second hop, 11 the second swap request exceeded the size limit." },
             plain: { type: "boolean", description: "true: REFUND_PLAIN, the refund carried no SwapResult receipt and no forward value." },
-            amountRaw: rawAmount, coordinatorTransactionHash: hash256 },
+            amountRaw: routeAmount, coordinatorTransactionHash: hash256 },
           "Present only with stage coordinator-refunded.") },
-      "Present on a swap sent through the release SwapCoordinator: the first pool swaps into T3, the coordinator forwards it, the second pool swaps T3 into outputRoot.") },
+      "Present on a swap sent through the release SwapCoordinator: the first pool swaps into T3, the coordinator forwards it, the second pool swaps T3 into outputRoot."),
+      if: { properties: { stage: { const: "coordinator-refunded" } } },
+      then: { required: ["coordinatorRefusal"] },
+      else: { not: { required: ["coordinatorRefusal"] } },
+    } },
   "Current DLMM economics from the owner's original dispatch, each pool's notification, SWE3 log and committed reserves, and the physical wallet credits. Cash entries annotate the same LedgerMovement values and must never be added to them. Missing evidence remains unresolved.");
 const perpsPosition = { type: ["object", "null"], additionalProperties: false,
   required: ["generation", "sizeRaw", "marginRaw", "entryNotionalRaw", "lastFundingIndexRaw", "reservedRaw", "pendingFundingRaw", "collectedLossRaw", "remainingEntitlementRaw"],
@@ -347,21 +353,6 @@ export const ledgerSchemas = {
           stateAfterHash: { type: "string" },
           beforeSeqno: { type: "integer" },
           afterSeqno: { type: "integer" },
-          getter: {
-            type: "object",
-            required: ["account", "method", "args", "result", "observedAt"],
-            properties: {
-              account: { type: "string" },
-              method: {
-                type: "string",
-                enum: ["redemption_identity", "vault_payout_identity", "refund_queue_item", "vault_payout_state"],
-              },
-              args: { type: "array", items: { type: "string" } },
-              result: { type: "array", items: { type: "string" } },
-              observedAt: { type: "string", format: "date-time" },
-            },
-            description: "Authenticated current getter observation.",
-          },
         },
       },
     },
@@ -396,7 +387,7 @@ export const ledgerSchemas = {
       totalFeesRaw: {
         type: ["string", "null"],
         description:
-          "Sum of native transaction fees across grouped owned accounts, also represented by transaction_fee movements. Never sum both. Outgoing message forwarding/IHR fees are separate fee movements.",
+          "Sum of native transaction fees across grouped owned accounts, also represented by transaction_fee movements. Never sum both. Outgoing message forwarding fees are separate fee movements. TVM12 extraFlagsRaw is message metadata with no cash value. 保有アカウントの取引手数料の合計です。同じ手数料は transaction_fee にも記録されるため、二重に加算しないでください。送信メッセージの転送手数料は別に計上します。TVM12 の extraFlagsRaw は金額を表しません。",
       },
       movements: {
         type: "array",

@@ -1,9 +1,7 @@
 import { Address, Cell, loadTransaction, Slice, type Transaction } from '@ton/core';
-import { validJettonWalletProfile, type JettonWalletBudget } from './config/runtimeManifest';
+import { RUNTIME_CONTRACT_ROLES, validJettonWalletProfile, type JettonWalletBudget } from './config/runtimeManifest';
 import { RawTransaction } from './data/dataSource';
 import { assertOriginalTransactionPage } from './data/transactionEvidence';
-
-const isPlaceholder = (value: string) => value.startsWith('REPLACE_');
 
 const normalizeAddress = (value: string) => {
   try {
@@ -15,11 +13,6 @@ const normalizeAddress = (value: string) => {
 
 const OP_POOL_READY = 0x50524459;
 const OP_POOL_LISTED = 0x504c5333;
-const isPoolRole = (role: string) => role === 'DlmmPool' ||
-  /^Market(?:0|[1-9][0-9]*)(?:Perps)?Pool$/.test(role) ||
-  /^Spot(?:0|[1-9][0-9]*)Pool$/.test(role) ||
-  /^Launchpad(?:Fixed|Bonding|Auction)(?:Perps)?Pool$/.test(role);
-
 const budgetWidths = [['senderGas',32],['walletBounceGas',32],['burnWalletGas',32],['smallPayloadCells',16],['largeWalletGas',32],['largeSenderGas',32],['rentSeconds',32],['rentBits',32],['rentCells',16],['initBits',32],['initCells',16],['initCopies',8],['transferBits',16],['transferCells',8],['transferCopies',8]] as const;
 const validPoolId = (cell: Cell) => {
   if (cell.isExotic) return false;
@@ -42,22 +35,16 @@ const deployedPool = (body: Slice, source: Address, factory: Address, transactio
   return pool;
 };
 export class PoolTracker {
-  private factories = new Set<string>();
-  private pools = new Set<string>();
-  private knownContracts = new Set<string>();
+  private readonly factory?: string;
+  private readonly pools = new Set<string>();
+  private readonly knownContracts = new Set<string>();
 
-  constructor(registry?: Record<string, string>) {
-    if (!registry) return;
-    for (const [key, value] of Object.entries(registry)) {
-      if (!value || isPlaceholder(value)) continue;
-      const address = normalizeAddress(value);
-      if (!address) continue;
+  constructor(contracts: Record<string, string> = {}) {
+    for (const role of RUNTIME_CONTRACT_ROLES) {
+      if (!contracts[role]) continue;
+      const address = Address.parse(contracts[role]).toRawString();
       this.knownContracts.add(address);
-      if (key === 'DlmmPoolFactory') {
-        this.factories.add(address);
-      } else if (isPoolRole(key)) {
-        this.pools.add(address);
-      }
+      if (role === 'DlmmPoolFactory') this.factory = address;
     }
   }
 
@@ -72,12 +59,12 @@ export class PoolTracker {
   }
 
   getFactoryCount() {
-    return this.factories.size;
+    return this.factory ? 1 : 0;
   }
 
   private observeTransaction(tx: RawTransaction) {
     const factory = tx.inMessage?.destination && normalizeAddress(tx.inMessage.destination);
-    if (!factory || !this.factories.has(factory)) return;
+    if (!factory || factory !== this.factory) return;
     try {
       // A create request or outgoing deploy only proves an attempt. Count the
       // Pool only after READY emits its accepted listing at the Factory. Original

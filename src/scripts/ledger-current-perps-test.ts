@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { currentPerpsProjectionFixture,currentPerpsGraphFixture } from './support/currentPerpsFixture';
 import { projectOwnerLedger } from '../ledger/project';
 import { verifyOrderTransaction } from '../orders/evidence';
-import { Address, beginCell } from '@ton/core';
+import { Address, beginCell, Cell } from '@ton/core';
 import type { NativePerpsProofBinding } from '../ledger/currentPerpsProof';
+import { decodeNativePerpsTrade, PERPS_OP } from '../ledger/currentPerpsState';
 import { decodeCurrentPerpsOperations } from '../ledger/currentPerps';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 export function perpsCaptureBinding(c: any): NativePerpsProofBinding {
@@ -14,7 +15,24 @@ export function perpsCaptureBinding(c: any): NativePerpsProofBinding {
  if(!Array.isArray(b.launchPools))throw Error('Perps capture predates PxPeers.launchPools; capture it again from the current contracts');b.launchPools=b.launchPools.map(a);
  const m=runtimeManifestFixture();return{perps:b,network:c.request.network,releaseId:c.request.releaseId,manifestHash:c.request.manifestHash,riskVaultHash:m.contracts.RiskVault!.codeHash,proofCodeHash:m.templates.T3RecoveryProof};
 }
+function checkOriginalPerpsCommand() {
+  const queryId = (1n << 64n) - 1n;
+  const header = () => beginCell().storeUint(PERPS_OP.close, 32).storeUint(queryId, 64).storeUint(1, 32)
+    .storeUint(1, 64).storeUint(0xffffffff, 32).storeInt(0, 128);
+  // The engine reads the declared number of bytes. These original commands encode the same limit.
+  const canonical = header().storeCoins(1n).endCell();
+  const padded = header().storeUint(2, 4).storeUint(1, 16).endCell();
+  assert(!canonical.equals(padded));
+  assert.deepEqual(decodeNativePerpsTrade(padded), decodeNativePerpsTrade(canonical));
+  for (const invalid of [
+    header().storeUint(2, 4).storeUint(1, 8).endCell(),
+    beginCell().storeSlice(padded.beginParse()).storeBit(false).endCell(),
+    beginCell().storeSlice(padded.beginParse()).storeRef(Cell.EMPTY).endCell(),
+  ]) assert.throws(() => decodeNativePerpsTrade(invalid));
+}
+
 async function main(){
+ checkOriginalPerpsCommand();
  const dir=process.argv[2];let checks=0;
  const projectedCases=new Set(['open','close','funding','refund','refusal','addMargin','increase','removeMargin','owed-before-claim','owed-paid','retry-paid','profit-riskOwed-paid','profit-riskRetry-paid','profit-settleRetry-close']);
  for(const {file,capture:c} of currentPerpsCaptures(dir)){

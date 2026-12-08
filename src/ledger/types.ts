@@ -191,7 +191,6 @@ export const LEDGER_ISSUE_CODES = [
   "transaction_not_decoded",
   "watch_capacity_reached",
 ] as const;
-export type LedgerIssueCode = (typeof LEDGER_ISSUE_CODES)[number];
 
 /** Why a current DLMM operation is published incomplete, in order of
  * precedence: a cash debit that cannot be tied to exactly one outgoing message

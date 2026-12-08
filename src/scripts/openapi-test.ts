@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import Fastify from 'fastify';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
@@ -9,6 +11,23 @@ import { runtimeMetadataFixture } from './fixtures/runtimeManifest';
 
 const config = loadConfig();
 const spec = buildOpenApi(config, runtimeMetadataFixture(config.network));
+test('public route schema binds coordinator refusal to its stage', async () => {
+  const app = Fastify({ ajv: { customOptions: { removeAdditional: false, coerceTypes: false } } });
+  const route = spec.components.schemas.LedgerEvent.properties.settlement.properties.currentDlmm.properties.route;
+  app.post('/', { schema: { body: route } }, (_, reply) => reply.code(204).send());
+  const address = '0:' + 'a'.repeat(64);
+  const common = { coordinator: address, pool2: address, outputRoot: address, minIntermediateRaw: '0', minOutRaw: '1', hops: [] };
+  const refusal = { reason: 4, plain: false, amountRaw: '10', coordinatorTransactionHash: 'b'.repeat(64) };
+  try {
+    for (const stage of ['pending', 'delivered', 'first-refunded', 'second-refunded', 'coordinator-refunded']) {
+      for (const present of [true, false]) {
+        const payload = { ...common, stage, ...(present ? { coordinatorRefusal: refusal } : {}) };
+        const res = await app.inject({ method: 'POST', url: '/', payload });
+        assert.equal(res.statusCode, present === (stage === 'coordinator-refunded') ? 204 : 400, stage + '/' + present);
+      }
+    }
+  } finally { await app.close(); }
+});
 assert.equal(spec.openapi, '3.1.0');
 const assertNoLegacyNullableKeyword = (value: unknown, path = '$'): void => {
   if (!value || typeof value !== 'object') return;
@@ -47,8 +66,8 @@ const txEntry =
   spec.components?.schemas?.TxEntry?.properties?.detail?.properties ??
   ({} as Record<string, unknown>);
 assert.ok('executionType' in txEntry);
-assert.ok('twapSlice' in txEntry);
-assert.ok('twapTotal' in txEntry);
+assert.equal('twapSlice' in txEntry, false);
+assert.equal('twapTotal' in txEntry, false);
 assert.ok('queryId' in txEntry);
 assert.ok('querySequence' in txEntry);
 assert.ok('queryNonce' in txEntry);

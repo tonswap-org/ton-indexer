@@ -8,6 +8,7 @@ import {
 } from '../indexerService';
 import type { RegistryMetadata } from '../config/releaseManifest';
 import type { Network } from '../config';
+import { historyActionAmounts, historyDetailAmounts, type MessageSummary, type UiTx } from '../models';
 import { PUBLIC_RPC_ZERO_STATES } from './rpcNetwork';
 import { MetricsService } from '../metrics';
 import { SnapshotService } from '../snapshotService';
@@ -80,6 +81,24 @@ type RoutesConfig = {
   edgeKey?: string;
   adminToken?: string;
 };
+
+type HistoryEntry = UiTx & { inMessage?: MessageSummary; outMessages?: MessageSummary[] };
+
+function historySummary(value: object, amountFields: readonly string[]) {
+  return Object.fromEntries(Object.entries(value)
+    .filter(([key]) => key !== 'twapSlice' && key !== 'twapTotal')
+    .map(([key, field]) => [amountFields.includes(key) ? key + 'Raw' : key, field]));
+}
+
+function historyMessage({ value, ...message }: MessageSummary) {
+  return { ...message, valueRaw: value };
+}
+
+function historyEntry({ inValue, inMessage, outMessages, detail, actions, ...tx }: HistoryEntry) {
+  return { ...tx, inValueRaw: inValue, inMessage: inMessage && historyMessage(inMessage),
+    outMessages: outMessages?.map(historyMessage), detail: historySummary(detail, historyDetailAmounts),
+    actions: actions.map(action => historySummary(action, historyActionAmounts)) };
+}
 
 const decodeCanonicalBase64 = (input: string): Buffer | null => {
   if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(input)) return null;
@@ -1252,14 +1271,14 @@ export const registerRoutes = (
         if ((cursorLt !== undefined) !== (cursorHash !== undefined)) {
           return sendError(reply, 400, 'cursor_mismatch', 'cursor_lt and cursor_hash must be provided together');
         }
-        if (cursorLt !== undefined && cursorHash !== undefined) {
-          if (!isValidLt(cursorLt) || !isValidHashBase64(cursorHash)) {
-            return sendError(reply, 400, 'invalid_cursor', 'invalid cursor');
-          }
-          const canonicalHash = Buffer.from(cursorHash, 'base64').toString('base64');
-          return await service.getTransactionsByCursor(addr, cursorLt, canonicalHash, { signal: requestDeadline(request, ROUTE_DEADLINE_MS.rpc) });
+        if (cursorLt !== undefined && cursorHash !== undefined && (!isValidLt(cursorLt) || !isValidHashBase64(cursorHash))) {
+          return sendError(reply, 400, 'invalid_cursor', 'invalid cursor');
         }
-        return await service.getTransactions(addr, page, { signal: requestDeadline(request, ROUTE_DEADLINE_MS.rpc) });
+        const options = { signal: requestDeadline(request, ROUTE_DEADLINE_MS.rpc) };
+        const history = cursorLt !== undefined && cursorHash !== undefined
+          ? await service.getTransactionsByCursor(addr, cursorLt, Buffer.from(cursorHash, 'base64').toString('base64'), options)
+          : await service.getTransactions(addr, page, options);
+        return { ...history, txs: history.txs.map(historyEntry) };
       } catch (error) {
         return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'transaction request failed' });
       }

@@ -15,7 +15,7 @@ import { parseRuntimeReleaseManifest, parseRuntimeReleaseManifestText, type Runt
 export { hashReleaseManifest } from './runtimeManifest';
 
 
-export type RegistryMarketMetadata = {
+type PerpsMarketMetadata = {
   saleModel?: 'fixed' | 'bonding' | 'dutch';
   marketKey: string;
   marketAddress: string;
@@ -37,7 +37,7 @@ export type RegistryMarketMetadata = {
   oracle?: {status:'pending'|'ready';reason:string|null;observationTimestamp:string;windows:Array<{seconds:string;available:boolean;elapsed:string;priceQ64:string}>};
 };
 
-export type RegistrySpotMarketMetadata = Pick<RegistryMarketMetadata,
+export type RegistrySpotMarketMetadata = Pick<PerpsMarketMetadata,
   'marketKey' | 'marketAddress' | 'tokenRoot' | 'assetSymbol' | 'quoteSymbol' |
   'assetDecimals' | 'quoteDecimals' | 'configuration' | 'oracle'> & {
     tokenRootCodeHash?: string;
@@ -50,7 +50,7 @@ export type RegistrySpotMarketMetadata = Pick<RegistryMarketMetadata,
     walletBudgetX?: RuntimeReleaseManifest['spotMarkets'][number]['walletBudgetX'];
     poolCodeHash: string;
   };
-export type RegistryApprovedComparison = {
+type ApprovedComparison = {
   templateId: number;
   baseSymbol: string;
   comparisonSymbol: string;
@@ -58,19 +58,17 @@ export type RegistryApprovedComparison = {
   comparisonPool: string;
 };
 
-export type CanonicalReleaseManifest = RuntimeReleaseManifest;
-
 export type RegistryMetadata = {
   releaseId: string | null;
   registryHash: string;
   manifestHash?: string | null;
-  markets?: RegistryMarketMetadata[];
+  markets?: PerpsMarketMetadata[];
   spotMarkets?: RegistrySpotMarketMetadata[];
-  approvedComparisons?: RegistryApprovedComparison[];
+  approvedComparisons?: ApprovedComparison[];
   runtime?: RuntimeReleaseManifest;
 };
 
-export type RegistryBundle = {
+type ReleaseManifestBundle = {
   contracts: Record<string, string>;
   metadata: RegistryMetadata;
 };
@@ -233,13 +231,13 @@ const instrumentMetadata = (manifest: RuntimeReleaseManifest) => {
       poolCodeHash: manifest.templates.DlmmPool,
       assetSymbol: spot.symbol, quoteSymbol: 'T3', assetDecimals: base.decimals, quoteDecimals: token('T3').decimals };
   }).sort((a, b) => a.marketKey.localeCompare(b.marketKey));
-  const markets: RegistryMarketMetadata[] = manifest.perpsMarkets.map(market => {
+  const markets: PerpsMarketMetadata[] = manifest.perpsMarkets.map(market => {
     const spot = spotMarkets.find(s => s.assetSymbol === market.symbol && s.marketAddress === market.pool);
     if (!spot) throw Error('Release manifest perps pool binding is unavailable');
     return { ...spot, perpsMarketId: market.marketId, perpsPool: market.pool,
       perpsPoolCodeHash: manifest.templates.DlmmPool, perpsCandleMarketKey: `perps-oracle:${market.marketId}` };
   }).sort((a, b) => a.perpsMarketId - b.perpsMarketId);
-  const comparisons = new Map<number, RegistryApprovedComparison>();
+  const comparisons = new Map<number, ApprovedComparison>();
   for (const option of manifest.options.filter(o => o.kind === 'outperformance')) {
     const base = spotMarkets.find(s => s.assetSymbol === option.symbol)!;
     const comparison = spotMarkets.find(s => s.assetSymbol === option.comparisonSymbol)!;
@@ -254,13 +252,13 @@ export type ParsedReleaseManifest = {
   releaseId: string;
   registryHash: string;
   manifestHash: string;
-  markets: RegistryMarketMetadata[];
+  markets: PerpsMarketMetadata[];
   spotMarkets: RegistrySpotMarketMetadata[];
-  approvedComparisons: RegistryApprovedComparison[];
+  approvedComparisons: ApprovedComparison[];
   runtime: RuntimeReleaseManifest;
 };
 
-export const buildRuntimeManifestBundle = (runtime: RuntimeReleaseManifest): RegistryBundle => {
+export const buildRuntimeManifestBundle = (runtime: RuntimeReleaseManifest): ReleaseManifestBundle => {
   const contracts = sortedRecord(Object.fromEntries(Object.entries(runtime.contracts).map(([role, contract]) => [role, contract!.address])));
   return { contracts, metadata: { releaseId: runtime.releaseId, manifestHash: runtime.manifestHash,
     registryHash: hashRegistry(contracts), ...instrumentMetadata(runtime), runtime } };

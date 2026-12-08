@@ -1,18 +1,19 @@
 # Rollback checklist
 
-The release window publishes this phase's web first and switches the indexer afterward. The previous web cannot consume the new indexer contract. Keep the prior compiled indexer, manifest, database/schema, snapshots and complete journals available throughout cutover. A retained older build may still require its original native worker package and environment pins; preserve those dependencies with that build.
+Record the affected network and manifest hash, build, failing request, chain
+boundary, component health and incident owner. Preserve the release journals,
+database and snapshots.
 
-## Trigger and evidence
-
-Roll back when health/readiness, current balances/anchors, history or settlement evidence fail release thresholds. Record the exact build/release/manifest identities, request and chain boundary, typed failure, component health, disk capacity and pool metrics. Preserve evidence and assign one incident owner.
-
-## Restore service
-
-1. Switch the reviewed proxy upstream back to the retained prior indexer process and its own prior database. Keep the new web deployed; it works with both indexer contracts.
-2. If capacity required a single-worker restart, stop the failing worker cleanly and restart the retained build with its original manifest, database, runtime dependencies and port. Never point the old build at the new schema.
-3. Verify proxy syntax, exact manifest service identity, chain and ledger readiness, the restored build's required Perps checks, CORS, balances, original transaction evidence and representative ledger reads. Current PxStorage uses intake/funding reads; an older build may still need its retained native worker.
-4. Keep the failed build/database and all signing/release journals intact for diagnosis. Do not reset journals, infer historical proof from hashes, delete publication generations or perform an in-place schema rollback.
-
-## Recovery
-
-Apply a focused source fix under its owning package, run owned checks and the required full/native gates, then repeat the same web-first release ordering. Record acceptance after both cutover steps; never announce or run release acceptance in the middle of the window. Host cleanup requires current process ownership and release/capture references, not an age or directory-name heuristic.
+1. If readiness, balance, history or settlement checks fail, take the affected
+   release out of public service. On the first mainnet launch there is no
+   previously accepted mainnet release to restore. Keep the service unavailable
+   while the incident owner prepares and qualifies the correction.
+2. On a network with a previously accepted release, verify that its manifest
+   still matches the deployed contracts. Restore its compiled indexer with its
+   own database and snapshots, its matching platform service and web build.
+   A web or service rollback cannot reverse a chain transaction.
+3. Before restoring traffic, verify the proxy configuration, the indexer and
+   platform release headers, ledger readiness, CORS, balances, representative
+   transaction evidence and web readback against that release.
+4. Keep the failed release and its operational data for diagnosis. Run the
+   relevant tests, native gates and release smoke checks before a new cutover.
