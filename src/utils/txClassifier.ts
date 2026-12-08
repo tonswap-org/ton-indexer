@@ -152,22 +152,18 @@ export const decodeJettonNotification = (body?: string): DecodedJettonNotificati
 
 type SwapExecutionHint = {
   executionType: SwapExecutionType;
-  twapSlice?: number;
-  twapTotal?: number;
   payTokenSymbol?: string;
   receiveTokenSymbol?: string;
   querySequence?: number;
   queryNonce?: number;
 };
 
-// The web's swap transfer query id (tonswap_web services/spotSwapSubmission.ts): magic 0xd2, mode, TWAP step and
-// total (bits 44-53, which the web leaves zero), the two token codes, a sequence and a nonce. The pool's notification
-// carries the same query id. Other query ids carry no hint: the swap then names no tokens.
+// The swap query ID carries the web client's mode, token codes, sequence and nonce.
+// Bits 44–53 are reserved. The pool notification preserves the original query ID.
 const SWAP_EXECUTION_QUERY_MAGIC = 0xd2n;
 const SWAP_EXECUTION_MODE_MARKET = 0;
 const SWAP_EXECUTION_MODE_LIMIT = 1;
 const SWAP_EXECUTION_MODE_TWAP = 2;
-const SWAP_EXECUTION_MAX_STEP = 31;
 const SWAP_QUERY_TOKEN_SYMBOL_BY_CODE: Record<number, string> = {
   1: 'GRAM',
   2: 'T3',
@@ -177,16 +173,12 @@ const SWAP_QUERY_TOKEN_SYMBOL_BY_CODE: Record<number, string> = {
   6: 'TS',
 };
 
-const mapExecutionMode = (
-  mode: number,
-  twapSlice?: number,
-  twapTotal?: number
-): SwapExecutionHint => {
+const mapExecutionMode = (mode: number): SwapExecutionHint => {
   if (mode === SWAP_EXECUTION_MODE_LIMIT) {
     return { executionType: 'limit' };
   }
   if (mode === SWAP_EXECUTION_MODE_TWAP) {
-    return { executionType: 'twap', twapSlice, twapTotal };
+    return { executionType: 'twap' };
   }
   if (mode === SWAP_EXECUTION_MODE_MARKET) {
     return { executionType: 'market' };
@@ -197,14 +189,10 @@ const mapExecutionMode = (
 const decodeSwapExecutionHint = (queryId: bigint): SwapExecutionHint | null => {
   if (((queryId >> 56n) & 0xffn) !== SWAP_EXECUTION_QUERY_MAGIC) return null;
   const mode = Number((queryId >> 54n) & 0x03n);
-  const rawSlice = Number((queryId >> 49n) & 0x1fn);
-  const rawTotal = Number((queryId >> 44n) & 0x1fn);
   const payTokenCode = Number((queryId >> 38n) & 0x3fn);
   const receiveTokenCode = Number((queryId >> 32n) & 0x3fn);
-  const twapSlice = rawSlice > 0 && rawSlice <= SWAP_EXECUTION_MAX_STEP ? rawSlice : undefined;
-  const twapTotal = rawTotal > 0 && rawTotal <= SWAP_EXECUTION_MAX_STEP ? rawTotal : undefined;
   return {
-    ...mapExecutionMode(mode, twapSlice, twapTotal),
+    ...mapExecutionMode(mode),
     payTokenSymbol: SWAP_QUERY_TOKEN_SYMBOL_BY_CODE[payTokenCode],
     receiveTokenSymbol: SWAP_QUERY_TOKEN_SYMBOL_BY_CODE[receiveTokenCode],
     querySequence: Number((queryId >> 8n) & 0xffffffn),
@@ -313,8 +301,6 @@ export const classifyTransaction = (
       sender: viaTransfer ? undefined : swapViaNotify!.decoded.sender,
       queryId,
       executionType: hint?.executionType,
-      twapSlice: hint?.twapSlice,
-      twapTotal: hint?.twapTotal,
       querySequence: hint?.querySequence,
       queryNonce: hint?.queryNonce,
     });
@@ -326,8 +312,6 @@ export const classifyTransaction = (
       receiveToken: hint?.receiveTokenSymbol,
       queryId,
       executionType: hint?.executionType,
-      twapSlice: hint?.twapSlice,
-      twapTotal: hint?.twapTotal,
       querySequence: hint?.querySequence,
       queryNonce: hint?.queryNonce,
     };
@@ -437,26 +421,20 @@ export const classifyTransaction = (
   };
 };
 
-/** Refresh built-in transfer summaries when a snapshot still carries their original messages. */
+/** Reclassify generic cached summaries from their original messages. Keep separately enriched asset identities. */
 export function refreshStoredTransfer(tx: IndexedTx, opcodes: OpcodeSets): void {
-  const detail = tx.ui.detail;
-  if (tx.actions.length > 1) return;
-  const first = tx.actions[0];
-  if (tx.kind === 'contract_call') {
-    if (detail?.kind !== 'contract_call' || first?.kind !== 'contract_call' ||
-      !isV5NativePayment(tx.address, tx.inMessage, tx.outMessages)) return;
-  } else {
-    if (tx.kind !== 'transfer' || detail?.kind !== 'transfer') return;
-    const asset = first?.kind === 'transfer' ? first.asset : undefined;
-    const native = detail.asset === 'ton' && asset?.kind === 'ton';
-    const genericJetton = detail.asset === 'jetton' && ((!first && detail.amount === undefined) ||
-      (asset?.kind === 'jetton' && asset.master === 'unknown' && asset.symbol === undefined &&
-       asset.decimals === undefined && asset.wallet === undefined));
-    if (!native && !genericJetton) return;
-  }
+  if (!tx.inMessage && !tx.outMessages.length) return;
+  if (tx.kind === 'transfer') {
+    if (tx.ui.detail.kind !== 'transfer' || tx.actions.some(action =>
+      action.kind !== 'transfer' || (action.asset.kind === 'jetton' &&
+        (action.asset.master !== 'unknown' || action.asset.wallet !== undefined ||
+         action.asset.symbol !== undefined || action.asset.decimals !== undefined)))) return;
+  } else if (tx.kind === 'contract_call') {
+    if (tx.ui.detail.kind !== 'contract_call' || tx.actions.some(action => action.kind !== 'contract_call')) return;
+  } else if (tx.kind !== 'unknown') return;
+
   const current = classifyTransaction(tx.address, tx, opcodes);
-  if (current.ui.detail.kind !== 'transfer') return;
-  if (detail?.kind === 'transfer' && current.ui.detail.asset !== undefined && current.ui.detail.asset !== detail.asset) return;
+  if (current.kind === 'unknown') return;
   tx.kind = current.kind;
   tx.actions = current.actions;
   tx.ui = { ...tx.ui, kind: current.kind, actions: current.actions, txType: current.ui.txType, detail: current.ui.detail };
