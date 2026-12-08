@@ -12,7 +12,6 @@ const fail = (message: string): never => { throw perpsContractError(message); };
 const ordinary = (c: Cell) => c.isExotic ? fail('Exotic Perps state') : c.beginParse();
 const address = (s: Slice) => { const a = s.loadAddress(); return a.workChain === 0 ? a : fail('Perps requires a basechain identity'); };
 const finish = <T>(s: Slice, value: T): T => { s.endParse(); return value; };
-const uint = (v: bigint, bits: number) => v >= 0n && v < 1n << BigInt(bits) ? v : fail('Invalid Perps integer');
 const marketId = (n: number) => Number.isInteger(n) && n >= 1 && n <= 4 ? n : fail('Invalid Perps market');
 
 export type NativePerpsTrade = {
@@ -20,29 +19,6 @@ export type NativePerpsTrade = {
   queryId: bigint; marketId: number; deadline: number; gen?: bigint;
   size?: bigint; limit?: bigint; leverage?: number; amount?: bigint;
 };
-export function nativePerpsTradeBody(t: NativePerpsTrade) {
-  const b = beginCell().storeUint(PERPS_OP[t.kind], 32).storeUint(uint(t.queryId, 64), 64)
-    .storeUint(marketId(t.marketId), 32);
-  if (!Number.isSafeInteger(t.deadline) || t.deadline <= 0 || t.deadline >= 2 ** 32) fail('Invalid Perps deadline');
-  if (t.kind !== 'open') {
-    if (!t.gen) fail('Existing positions require their exact generation');
-    b.storeUint(uint(t.gen!, 64), 64).storeUint(t.deadline, 32);
-  }
-  if (t.kind === 'open' || t.kind === 'increase' || t.kind === 'close') {
-    const size = t.size ?? 0n, limit = t.limit ?? 0n;
-    if (size <= -(1n << 127n) || size >= 1n << 127n || (t.kind !== 'close' && size === 0n) || limit <= 0n) fail('Invalid Perps size or limit');
-    b.storeInt(size, 128).storeCoins(uint(limit, 120));
-  }
-  if (t.kind === 'open') {
-    if (!Number.isInteger(t.leverage) || t.leverage! < 1 || t.leverage! > 10_000) fail('First-release leverage cannot exceed 1x');
-    b.storeUint(t.leverage!, 32).storeUint(t.deadline, 32);
-  }
-  if (t.kind === 'removeMargin') {
-    if (!t.amount || t.amount <= 0n) fail('Margin removal requires a positive amount');
-    b.storeCoins(uint(t.amount!, 120));
-  }
-  return b.endCell();
-}
 export const nativePerpsPositionKey = (owner: Address, id: number) => BigInt('0x' + beginCell().storeAddress(owner).storeUint(marketId(id), 32).endCell().hash().toString('hex'));
 export function decodeNativePerpsPosition(c: Cell, positionKey?: bigint) {
   const s = ordinary(c), gen = s.loadUintBig(64), size = s.loadIntBig(128), margin = s.loadCoins(),
@@ -131,10 +107,10 @@ function validateJettonWalletProfile(p: FreshJettonSlot) { if (!validJettonWalle
 export function decodeNativePerpsTrade(body: Cell): NativePerpsTrade {
   const s = ordinary(body), op = s.loadUint(32), kind = (['open','increase','addMargin','removeMargin','close','funding'] as const).find(k => PERPS_OP[k] === op);
   if (!kind) return fail('Unknown current Perps command');
-  const trade: NativePerpsTrade = { kind, queryId:s.loadUintBig(64), marketId:s.loadUint(32), deadline:0 };
+  const trade: NativePerpsTrade = { kind, queryId:s.loadUintBig(64), marketId:marketId(s.loadUint(32)), deadline:0 };
   if (kind !== 'open') { trade.gen = s.loadUintBig(64); trade.deadline = s.loadUint(32); }
   if (kind === 'open' || kind === 'increase' || kind === 'close') { trade.size = s.loadIntBig(128); trade.limit = s.loadCoins(); }
   if (kind === 'open') { trade.leverage = s.loadUint(32); trade.deadline = s.loadUint(32); }
   if (kind === 'removeMargin') trade.amount = s.loadCoins();
-  s.endParse(); if (!nativePerpsTradeBody(trade).equals(body)) return fail('Noncanonical current Perps command'); return trade;
+  return finish(s, trade);
 }

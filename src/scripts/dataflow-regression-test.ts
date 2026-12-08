@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Address, beginCell, Cell } from '@ton/core';
 import {RawTransaction} from '../data/dataSource';
 import { evaluateTransactionStatus } from '../data/transactionEvidence';
-import { encodeSwap, nativeLiqAddBody, nativeLiqRemoveBody } from '../ledger/currentDlmmState';
+import { decodeNativeLiqRemove, encodeSwap, nativeLiqAddBody } from '../ledger/currentDlmmState';
 import { loadOpcodes } from '../utils/opcodes';
 import { classifyTransaction, refreshStoredTransfer } from '../utils/txClassifier';
 
@@ -187,8 +187,31 @@ const testDirectActionsUseMatchedMessagePool = () => {
     });
   const boc = (cell: Cell) => cell.toBoc({ idx: false }).toString('base64');
 
+  const row = (binId: number, shares: bigint, next: Cell | null = null) =>
+    beginCell().storeInt(binId, 32).storeUint(shares, 256).storeMaybeRef(next).endCell();
+  const maxId = (1n << 64n) - 1n;
+  const maxShares = (1n << 256n) - 1n;
+  const remove = (count: number, first: Cell, recipient = account) => beginCell()
+    .storeUint(0x4c515233, 32).storeUint(maxId, 64).storeAddress(recipient).storeUint(0xffffffff, 32)
+    .storeUint(2, 4).storeUint(1, 16).storeCoins(0n).storeUint(count, 3).storeRef(first).endCell();
   const withdrawal = classifyTransaction(account.toRawString(),
-    directTransaction(0x4c515233, boc(nativeLiqRemoveBody(account.toRawString(), [{ binId: -3, shares: 44n }], 7n, 1_800_000_000, 0n, 0n))), opcodes);
+    directTransaction(0x4c515233, boc(remove(1, row(-3, 44n)))), opcodes);
+  const low = -(2 ** 31), high = 2 ** 31 - 1;
+  const two = decodeNativeLiqRemove(remove(2, row(low, 0n, row(high, maxShares))));
+  assert.deepEqual(two, { owner: account.toRawString(), queryId: maxId, deadline: 0xffffffff, minT3: 1n, minX: 0n,
+    rows: [{ binId: low, shares: 0n }, { binId: high, shares: maxShares }] });
+  const first = row(1, 5n);
+  const body = remove(1, first);
+  for (const invalid of [
+    remove(0, first), remove(3, first), remove(2, first), remove(1, row(1, 5n, first)),
+    remove(2, row(1, 5n, first)), remove(2, row(2, 5n, first)),
+    remove(1, beginCell().storeInt(1, 32).storeUint(0n, 255).endCell()),
+    remove(1, beginCell().storeSlice(first.beginParse()).storeBit(false).endCell()),
+    remove(1, beginCell().storeSlice(first.beginParse()).storeRef(Cell.EMPTY).endCell()),
+    beginCell().storeSlice(body.beginParse()).storeBit(false).endCell(),
+    beginCell().storeSlice(body.beginParse()).storeRef(Cell.EMPTY).endCell(),
+    remove(1, first, new Address(-1, account.hash)),
+  ]) assert.throws(() => decodeNativeLiqRemove(invalid));
   assert.equal(withdrawal.kind, 'lp_withdraw');
   assert.deepEqual(withdrawal.actions, [{ kind: 'lp_withdraw', pool: pool.toString({ urlSafe: true, bounceable: true }), lpBurned: '44', binId: -3 }]);
 
