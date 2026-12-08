@@ -4,10 +4,17 @@ import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, posix, resolve } from 'node:path';
 import { Cell } from '@ton/core';
 import ts from 'typescript';
-import { CAPTURE_SANDBOX_TREASURY_HASH, type CaptureBuiltTarget, type CaptureBoundTarget } from './capture-build';
 
-/** Explicit 1.5 producer qualification. The retained 1.4.2 verifier stays unchanged.
- * Neither a manifest nor this verification enables a runtime business decoder. */
+type CaptureBuiltTarget = {
+  source: string; codeHash: string; bocBytes: number; cells: number; bits: number; inputs: Record<string, string>;
+};
+type CaptureBoundTarget = {
+  source: string; codeHash: string; artifact: string; artifactSha256: string;
+  inputs: Record<string, string>; inputsSha256: string;
+};
+const CAPTURE_SANDBOX_TREASURY_HASH = 'd992502b94ea96e7b34e5d62ffb0c6fc73d78b3e61f11f0848fb3a1eb1afc912';
+
+/** Qualify the original producer build and per-target source closures. */
 export const CURRENT_CAPTURE_COMPILER = {
   version: '1.5.0', source: 'https://codeload.github.com/ton-blockchain/tolk-js/tar.gz/50d69ab6678de0607db03a7e0e8e3e1c62e07dce',
 } as const;
