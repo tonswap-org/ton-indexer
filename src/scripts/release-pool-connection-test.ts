@@ -18,6 +18,8 @@ async function scripted() {
   class Client extends EventEmitter {
     destroyed = false;
     async query(sql: string) {
+      // A FATAL response can reject a running statement before pg emits its later socket error.
+      if (sql === 'terminated statement') throw fatal;
       if (failure && sql.includes('pg_advisory_xact_lock')) { this.emit('error', fatal); throw failure; }
       if (sql.includes('current_schema')) return { rows: [{ schema, path: schema }] };
       if (sql.startsWith('SELECT manifest_hash')) return { rows: [{ manifest_hash: hash }] };
@@ -49,6 +51,11 @@ async function scripted() {
       await pool.query('SELECT 1');
       assert.notEqual(raw.client, lost);
       assert.equal(raw.client.listenerCount('error'), 0);
+      const terminated = raw.client;
+      await assert.rejects(pool.query('terminated statement'), error => error === fatal);
+      assert(terminated.destroyed, 'a statement-level FATAL must not reenter the idle pool while its socket is closing');
+      await pool.query('SELECT 1');
+      assert.notEqual(raw.client, terminated);
     } finally { await pool.end(); }
     failure = Error('original startup statement failure');
     await assert.rejects(createReleaseLedgerPool('postgres://localhost/test', hash), error => error === failure);

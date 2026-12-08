@@ -78,28 +78,26 @@ async function onLedgerConnection<T>(pool: LedgerSqlPool, work: (client: LedgerS
 
 /** One transaction on its own connection: COMMIT after `work`, ROLLBACK after any failure (of BEGIN, `work` or
  * COMMIT), with `onLedgerConnection`'s guarantees. Every transaction of the ledger, order and replay stores runs here. */
-export function ledgerTransaction<T>(pool: LedgerSqlPool, work: (client: LedgerSqlClient) => Promise<T>): Promise<T> {
+export function ledgerTransaction<T>(pool: LedgerSqlPool, work: (client: LedgerSqlClient) => Promise<T>,
+  begin: 'BEGIN' | 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' = 'BEGIN'): Promise<T> {
   return onLedgerConnection(pool, async client => {
-    await client.query('BEGIN');
+    await client.query(begin);
     const value = await work(client);
     await client.query('COMMIT');
     return value;
   }, async (client, failed) => { if (failed) await client.query('ROLLBACK'); });
 }
 
-const unlock = (client: LedgerSqlClient, key: string) => client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [key]);
+async function unlock(client: LedgerSqlClient, key: string) {
+  const { rows } = await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [key]);
+  if (rows[0]?.pg_advisory_unlock !== true) throw new Error('Ledger advisory unlock was not confirmed');
+}
 
-/** A session-level lock can outlive failed work. Drop the connection if its unlock is unconfirmed. */
-export async function releaseLedgerLock(client: LedgerSqlClient, key?: string): Promise<void> {
-  let destroy = false;
-  try {
-    if (key !== undefined) await unlock(client, key);
-  } catch (error) {
-    destroy = true;
-    throw error;
-  } finally {
-    client.release?.(destroy);
-  }
+export function withLedgerSchemaLock<T>(pool: LedgerSqlPool, work: (client: LedgerSqlClient) => Promise<T>) {
+  return onLedgerConnection(pool, async client => {
+    await client.query("SELECT pg_advisory_lock(hashtextextended('tonswap:ledger:schema',0))");
+    return work(client);
+  }, client => unlock(client, 'tonswap:ledger:schema'));
 }
 
 type Cursor = {
@@ -228,10 +226,7 @@ export class PostgresLedgerStore {
   }
 
   async initialize() {
-    await onLedgerConnection(this.pool, async client => {
-      await client.query(
-        "SELECT pg_advisory_lock(hashtextextended('tonswap:ledger:schema',0))",
-      );
+    await withLedgerSchemaLock(this.pool, async client => {
       await client.query(
         readFileSync(resolve(__dirname, "../../sql/ledger.sql"), "utf8"),
       );
@@ -242,7 +237,7 @@ export class PostgresLedgerStore {
       await client.query("SELECT network,wallet,owner,master,code_hash,verified_seqno FROM ledger_wallet_identities LIMIT 0");
       await client.query("SELECT discovery_revision FROM ledger_runs LIMIT 0");
       await client.query("SELECT generation_order,backoff_seconds,retry_after FROM ledger_perps_ranges LIMIT 0");
-    }, async client => { await unlock(client, 'tonswap:ledger:schema'); });
+    });
   }
 
   async withAccountLock(

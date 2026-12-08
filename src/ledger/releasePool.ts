@@ -54,7 +54,14 @@ export async function createReleaseLedgerPool(connectionString: string, manifest
         async query(sql: string, params?: any[]) {
           const error = lost.get(client);
           if (error) throw error;
-          return client.query(sql, params);
+          try { return await client.query(sql, params); }
+          catch (error) {
+            // The server can terminate the session in its reply before the
+            // subsequent socket close reaches pg's client error listener.
+            if (error instanceof Error && 'severity' in error && (error.severity === 'FATAL' || error.severity === 'PANIC'))
+              onClientError.call(client, error);
+            throw error;
+          }
         },
         release: (destroy = false) => client.release(destroy || lost.has(client)),
       };

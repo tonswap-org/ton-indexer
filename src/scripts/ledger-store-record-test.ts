@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { isLedgerStorageError, PostgresLedgerStore, type LedgerSqlPool, type OwnerCheckRecord } from '../ledger/store';
+import { releasePoolConnectionTest } from './release-pool-connection-test';
+import { assertLedgerDatabaseReady, type LedgerCatalog } from '../ledger/schemaReadiness';
 import { droppingPool } from './support/droppedConnection';
 import { PostgresMarketStore } from '../ledger/marketStore';
 import type { CurrentDlmmMarketProjection } from '../ledger/currentDlmmMarketTypes';
@@ -19,7 +21,10 @@ async function interruptedUnlocks() {
         async query(sql) {
           if (sql.includes('current_schema()')) return { rows: [{ schema: 'test' }] };
           if (sql.includes('pg_try_advisory_lock')) return { rows: [{ locked: true }] };
-          if (failUnlock && sql.includes('pg_advisory_unlock')) throw Error('unlock interrupted');
+          if (sql.includes('pg_advisory_unlock')) {
+            if (failUnlock) throw Error('unlock interrupted');
+            return { rows: [{ pg_advisory_unlock: true }] };
+          }
           return { rows: [] };
         },
         release(destroy = false) { assert(checkedOut); checkedOut = false; released.push(destroy); },
@@ -71,7 +76,37 @@ async function droppedConnections(base: LedgerSqlPool) {
   assert.equal(isLedgerStorageError(failure), false);
 }
 
+async function cleanupFailureCases() {
+  let discard: boolean | undefined;
+  const unconfirmed: LedgerSqlPool = {
+    connect: async () => ({ query: unconfirmed.query, release: destroyed => { discard = destroyed; } }),
+    query: async () => ({ rows: [{ pg_advisory_unlock: false }] }), end: async () => {},
+  };
+  await assert.rejects(new PostgresMarketStore(unconfirmed, 'dlmm-market-ledger-v2').initialize(), /unlock/i);
+  assert.equal(discard, true);
+  const causes = [Error('market schema query failed'), Error('readiness statement failed')];
+  for (const [index, primary] of causes.entries()) {
+    const releases: (boolean | undefined)[] = [];
+    const pool: LedgerSqlPool = {
+      query: async () => { throw Error('unexpected direct query'); }, end: async () => {},
+      async connect() {
+        return { release: discard => { releases.push(discard); }, async query(sql) {
+          if (sql === 'ROLLBACK' || sql.includes('pg_advisory_unlock')) throw Error('cleanup failed');
+          if (sql.startsWith('BEGIN') || sql.includes('pg_advisory_lock')) return { rows: [] };
+          throw primary;
+        } };
+      },
+    };
+    const work = index === 0 ? new PostgresMarketStore(pool, 'dlmm-market-ledger-v2').initialize()
+      : assertLedgerDatabaseReady(pool, '0'.repeat(64), {} as LedgerCatalog);
+    await assert.rejects(work, error => error === primary);
+    assert.deepEqual(releases, [true]);
+  }
+}
+
 async function main() {
+  await releasePoolConnectionTest();
+  await cleanupFailureCases();
   await interruptedUnlocks();
   const db = new PGlite();
   const pool: LedgerSqlPool = {
