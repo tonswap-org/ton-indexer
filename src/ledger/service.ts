@@ -10,7 +10,7 @@ import type { Logger } from '../utils/logger';
 import { PostgresLedgerStore, ledgerCycleIo, projectionFingerprint, validProjectionScope, type OwnerCheckRecord } from './store';
 import { canonicalLedgerAddress, canonicalLedgerHash } from './normalize';
 import type { LedgerQuery, LedgerDiscoveryQuery, LedgerEvent } from './types';
-import { LedgerGraphBuilder } from './graph';
+import { LedgerGraphBuilder, type LedgerGraphOptions } from './graph';
 import { projectOwnerLedger } from './project';
 import { WalletIdentityStore } from './identities';
 import type { JettonTokenPin } from '../data/jettonWallet';
@@ -55,23 +55,11 @@ export class LedgerService {
     private opcodes: OpcodeSets,
     private logger: Logger,
     private concurrency = 2,
-    private options: {
-      jettonRoots?: string[];
+    private options: LedgerGraphOptions & {
       tokens?: Array<JettonTokenPin & { symbol?: string; decimals?: number }>;
-      optionFactory?: string;
-      optionVault?: string;
-      currentDlmmBinding?: import("./currentDlmmPhysical").CurrentDlmmConfigBinding;
-      currentLaunchpadBinding?: import("./currentLaunchpadProof").CurrentLaunchpadBinding;
-      currentPerpsBinding?: import("./currentPerpsProof").NativePerpsProofBinding;
-      currentOptionsBinding?: import("./currentOptionsProof").NativeOptionProofBinding;
-      t3RedemptionBinding?: import("./bindings").LedgerT3RedemptionBinding;
-      t3Hub?: string;
-      t3Root?: string;
-      perpsEngine?: string;
       perpsEngineCodeHash?: string;
       maxWatchedAccounts?: number;
       maxPagesPerSync?: number;
-      maxRelatedAccounts?: number;
       dependencyPools?: string[];
       readStore?: PostgresLedgerStore;
       metrics?: RuntimeMetrics;
@@ -279,11 +267,7 @@ export class LedgerService {
         }
         timings.chainMs = performance.now() - phase;
         phase = performance.now();
-        const builder = new LedgerGraphBuilder(this.network, this.source, this.store,
-          this.options.jettonRoots ?? [], undefined, this.identities, createRefreshDependency(deps),
-          this.options.maxRelatedAccounts ?? 256, this.options.optionFactory, this.options.t3Hub, this.options.t3Root,
-          this.options.perpsEngine, this.options.perpsEngineCodeHash, this.options.optionVault, undefined,
-          this.options.t3RedemptionBinding, undefined, [], [], this.options.currentOptionsBinding, this.options.currentPerpsBinding, this.options.currentDlmmBinding, this.options.currentLaunchpadBinding);
+        const builder = new LedgerGraphBuilder(this.network, this.source, this.store, this.identities, createRefreshDependency(deps), this.options);
         const graph = await builder.build(account, generation, cycle);
         timings.graphMs = performance.now() - phase;
         phase = performance.now();

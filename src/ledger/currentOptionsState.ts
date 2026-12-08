@@ -136,11 +136,9 @@ const seriesCodec = codec<NativeOptionSeries>(s => {
     t.endParse();
     const creation = decodeOptionCreation(terms.creationCell);
     const state = { funded: s.loadCoins(), fundIntent: s.loadUintBig(64), withdrawnBacking: s.loadCoins(), locked: s.loadCoins(), pendingLock: s.loadCoins(), pendingNotional: s.loadCoins(), openNotional: s.loadCoins(), purged: s.loadBit(), recordCount: s.loadUint(16) };
-  if (s.remainingBits === 107) {
-    // V2 stores settlement phase, due time, payout cursor and retry count before the position map.
+    // FactorySeries settlement phase, due time, payout cursor and retry count precede positions.
     s.loadUint(2); s.loadUint(32); s.loadUintBig(64); s.loadUint(8);
-  }
-  const positions = s.loadDict(Dictionary.Keys.BigUint(64), positionCodec);
+    const positions = s.loadDict(Dictionary.Keys.BigUint(64), positionCodec);
     return finished(s, { ...terms, creation, ...state, positions });
 });
 const pendingCodec = codec(s => finished(s, { seriesId: s.loadUintBig(64), buyer: addr(s), notional: s.loadCoins(), net: s.loadCoins(), fee: s.loadCoins(), lock: s.loadCoins() }));
@@ -157,16 +155,13 @@ const childPositionCodec = codec<NativeOptionChildPosition>(s => { const owner =
 export function decodeOptionFactory(c: Cell) {
     const s = ordinary(c), governance = addr(s), closed = s.loadBit(), peers = ordinary(s.loadRef()), p = ordinary(s.loadRef());
     const vault = addr(peers), manager = optionalAddr(peers), shoutCode = peers.loadRef(), outperfCode = peers.loadRef();
-    const activityRelay = peers.remainingBits ? addr(peers) : null;
+    const activityRelay = addr(peers);
     peers.endParse();
     const policy = { used: p.loadCoins(), cap: p.loadCoins(), feeBps: p.loadUint(16), bumpActivate: p.loadUint(16), bumpDeactivate: p.loadUint(16), pauseThreshold: p.loadUint(16), bumpPercent: p.loadUint(16), bumpActive: p.loadBit(), fundedTotal: p.loadCoins(), lockedTotal: p.loadCoins(), pendingNotional: p.loadCoins(), seriesCount: p.loadUint(16), recordCount: p.loadUint(16), shoutCollateral: p.loadUint(32), outperfCollateral: p.loadUint(32) };
-  const activity = p.remainingBits !== 0;
-  if (activity) {
     const due = p.loadMaybeRef();
     if (due?.isExotic) throw Error('Invalid option due index');
-  }
-  p.endParse();
-    return finished(s, { governance, closed, vault, manager, shoutCode, outperfCode, activity, activityRelay, policy, series: s.loadDict(Dictionary.Keys.BigUint(64), seriesCodec), pending: s.loadDict(Dictionary.Keys.BigUint(64), pendingCodec) });
+    p.endParse();
+    return finished(s, { governance, closed, vault, manager, shoutCode, outperfCode, activityRelay, policy, series: s.loadDict(Dictionary.Keys.BigUint(64), seriesCodec), pending: s.loadDict(Dictionary.Keys.BigUint(64), pendingCodec) });
 }
 export function decodeOptionManager(c: Cell) {
     const s = ordinary(c);
@@ -186,10 +181,11 @@ export function decodeOptionVault(c: Cell) {
     const book = finished(b, { nextIntentId, intentCount, escrowCount, writerCount, totals, writers: b.loadDict(Dictionary.Keys.BigUint(64), optionWriterCodec), escrows: b.loadDict(Dictionary.Keys.BigUint(128), optionEscrowCodec), intents: b.loadDict(Dictionary.Keys.BigUint(64), optionIntentCodec) });
     return { governance, closed, feeSink, treasury, factory, slots, owed, recovery, sweeps, book };
 }
-export function decodeOptionChild(c: Cell) {
+export function decodeOptionChild(c: Cell, kind: number) {
+    if (kind !== 1 && kind !== 2) fail('Unknown Options child kind. オプション子コントラクトの種類を認識できません。');
     const s = ordinary(c), factory = addr(s), seriesId = s.loadUintBig(64), termsCell = s.loadMaybeRef(), o = ordinary(s.loadRef());
     const t = termsCell ? ordinary(termsCell) : null;
-    const terms = t ? { writer: addr(t), expiry: t.loadUint(32), maxNotional: t.loadCoins(), strikeBps: t.loadUint(32), collateralBps: t.loadUint(32), cooldown: t.loadUint(32), floorWindow: t.loadUint(32), pools: t.loadRef(), activityRelay: t.remainingBits ? addr(t) : null } : null;
+    const terms = t ? { writer: addr(t), expiry: t.loadUint(32), maxNotional: t.loadCoins(), strikeBps: t.loadUint(32), collateralBps: t.loadUint(32), cooldown: t.loadUint(32), floorWindow: t.loadUint(32), pools: t.loadRef(), activityRelay: kind === 1 ? addr(t) : null } : null;
     let pools: {
         basePool: Address;
         quotePool: Address | null;
@@ -199,11 +195,11 @@ export function decodeOptionChild(c: Cell) {
         const p = ordinary(terms.pools);
         pools = finished(p, { basePool: addr(p), quotePool: optionalAddr(p) });
     }
-    const oracle = finished(o, { initial: o.loadUintBig(128), quoteInitial: o.loadUintBig(128), strike: o.loadUintBig(128), answered0: o.loadBit(), medium0: o.loadUintBig(128), long0: o.loadUintBig(128), answered1: o.loadBit(), medium1: o.loadUintBig(128), long1: o.loadUintBig(128), state: o.loadUint(2), window: o.loadUint(16), decidedAt: o.loadUintBig(64), failures: o.remainingBits === 8 ? o.loadUint(8) : 0 });
+    const oracle = finished(o, { initial: o.loadUintBig(128), quoteInitial: o.loadUintBig(128), strike: o.loadUintBig(128), answered0: o.loadBit(), medium0: o.loadUintBig(128), long0: o.loadUintBig(128), answered1: o.loadBit(), medium1: o.loadUintBig(128), long1: o.loadUintBig(128), state: o.loadUint(2), window: o.loadUint(16), decidedAt: o.loadUintBig(64), failures: o.loadUint(8) });
     return finished(s, { factory, seriesId, terms: terms && pools ? { ...terms, ...pools } : null, oracle, positionCount: s.loadUint(16), openNotional: s.loadCoins(), positions: s.loadDict(Dictionary.Keys.BigUint(64), childPositionCodec) });
 }
-export const optionChildAddress = (factory: Address, seriesId: bigint, code: Cell, activity = false) => {
-    const oracle = beginCell().storeUint(0, 384).storeBit(false).storeUint(0, 256).storeBit(false).storeUint(0, 256).storeUint(0, activity ? 90 : 82).endCell();
+export const optionChildAddress = (factory: Address, seriesId: bigint, code: Cell) => {
+    const oracle = beginCell().storeUint(0, 384).storeBit(false).storeUint(0, 256).storeBit(false).storeUint(0, 256).storeUint(0, 90).endCell();
     const data = beginCell().storeAddress(factory).storeUint(seriesId, 64).storeMaybeRef(null).storeRef(oracle).storeUint(0, 16).storeCoins(0).storeDict(null).endCell();
     return contractAddress(0, { code, data });
 };

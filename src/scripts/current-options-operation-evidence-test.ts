@@ -45,8 +45,6 @@ export function optionsCaptureAdapter(c:any){
   const store:PhysicalEvidenceStore={evidenceBoundary:async(account,lt,hash)=>control.missingAccount===account||control.missingBoundary===`${account}:${lt}:${hash}`?null:retained.get(`${account}:${lt}:${hash}`)??null,
     retain:async()=>{throw Error('Read-only original fixture');}};
   const b=c.binding.options,base=runtimeManifestFixture(),manifest={...base,network:'ton:localnet' as const,releaseId:c.request.releaseId,manifestHash:c.request.manifestHash,
-    // A capture whose factory names an activity relay comes from a transaction-driven (tonswap-release-v2) build.
-    ...(b.activityRelay?{schema:'tonswap-release-v2' as const,execution:'transaction-driven' as const}:{}),
     contracts:{...base.contracts,OptionFactory:{address:b.factory,codeHash:b.factoryHash},OptionVault:{address:b.vault,codeHash:b.vaultHash},
       OptionSeriesManager:{address:b.manager,codeHash:b.managerHash},Governance:{...base.contracts.Governance!,address:b.governance},FeeRouter:{...base.contracts.FeeRouter!,address:b.feeSink},
       Treasury:{...base.contracts.Treasury!,address:b.treasury},T3Hub:{address:b.t3Root,codeHash:b.t3MasterHash}},

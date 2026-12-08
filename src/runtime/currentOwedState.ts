@@ -4,7 +4,7 @@ import { Address, beginCell, Cell, Dictionary, type Slice } from '@ton/core';
  * before using this layout; getters cannot select or substitute a layout. */
 export const OWED_ROLES = ['Governance','MerkleClaim','SwapCoordinator','PerpsEngine','RiskVault','OptionVault','FeeRouter','BuybackExecutor','EmissionsSplitter','CoverVault'] as const;
 export type OwedRole = typeof OWED_ROLES[number] | 'DlmmPool';
-export type OwedManifest = { schema?: string; contracts: Partial<Record<string,{address:string;codeHash:string}>>; templates: {DlmmPool:string};
+export type OwedManifest = { contracts: Partial<Record<string,{address:string;codeHash:string}>>; templates: {DlmmPool:string};
   tokens: readonly {root:string;masterCodeHash:string;walletCodeHash:string;symbol:string;decimals:number}[];
   spotMarkets: readonly {pool:string;symbol:string;binSpacing:number;feePips:number;xDecimals:number}[] };
 const fail=()=>Error('Unverified current owed holder');
@@ -14,7 +14,7 @@ const addr=(v:Slice)=>{const a=v.loadAddress().toRawString();owedCheck(/^0:[0-9a
 const onlyRead=()=>{throw fail();};
 // Release-bound holders end with their activity relay (platform_activity.tolk platform_activity_peer,
 // governance_activity.tolk governance_relay): a tonswap-release-v2 deployment binds it to its FeeRouter.
-const activityRelay=(r:Slice,manifest:OwedManifest)=>owedCheck((r.remainingBits?addr(r):null)===(manifest.schema==='tonswap-release-v2'?manifest.contracts.FeeRouter?.address??'':null));
+const activityRelay=(r:Slice,manifest:OwedManifest)=>owedCheck(addr(r)===manifest.contracts.FeeRouter?.address);
 export function owedHolderPin(manifest:OwedManifest,holder:string,allowPublicPoolCandidate=false):{role:OwedRole;codeHash:string} {
   owedCheck(/^0:[0-9a-f]{64}$/.test(holder)&&!/^0:0+$/.test(holder)&&Address.parse(holder).toRawString()===holder);
   const matches=OWED_ROLES.filter(role=>manifest.contracts[role]?.address===holder);

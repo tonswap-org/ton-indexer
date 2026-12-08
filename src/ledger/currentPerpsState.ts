@@ -74,7 +74,7 @@ export function decodeNativePerpsState(c: Cell) {
 }
 export type NativePerpsState = ReturnType<typeof decodeNativePerpsState>;
 export type PerpsBinding = {
-  activityRelay?: Address;
+  activityRelay: Address;
   engine: Address; engineHash: string; governance: Address; feeSink: Address; treasury: Address; riskVault: Address;
   t3Root: Address; t3MasterHash: string; t3WalletHash: string; poolHash: string; markets: Map<number, Address>;
   /** The release spot pools (manifest spotMarkets), which the engine's PxPeers.launchPools must equal. */

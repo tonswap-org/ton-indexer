@@ -85,17 +85,9 @@ describe('release-bound DEX configuration', () => {
     const manifest = currentNativeDexManifest(); change(manifest);
     expect(() => parseDexReleaseManifest(signDexManifest(manifest))).toThrow();
   });
-  it.each([
-    ['missing keeper', (m: any) => { delete m.orderKeeper; }],
-    ['null keeper', (m: any) => { m.orderKeeper = null; }],
-    ['obsolete keeper tuning', (m: any) => { m.orderKeeper.maxSteps = 1; }],
-    ['keeper aliases a contract', (m: any) => { m.orderKeeper.address = m.contracts.T3Hub.address; }],
-    ['keeper aliases a pool', (m: any) => { m.orderKeeper.address = m.spotMarkets[0].pool; }],
-  ])('rejects v1 manifests with %s', (_label, change) => {
-    const { execution: _execution, ...base } = currentNativeDexManifest();
-    const manifest = { ...base, schema: 'tonswap-release-v1', orderKeeper: { address: POOL } };
-    expect(() => parseDexReleaseManifest(signDexManifest(manifest))).not.toThrow();
-    change(manifest);
+  it.each([1, 3])('refuses an unsupported release version %i with a valid hash', version => {
+    const { execution, ...base } = currentNativeDexManifest();
+    const manifest = { ...base, schema: `tonswap-release-v${version}`, orderKeeper: { address: POOL } };
     expect(() => parseDexReleaseManifest(signDexManifest(manifest))).toThrow();
   });
   it('rejects a manifest whose contents changed after its hash was computed', () => {
@@ -145,7 +137,7 @@ describe('release-bound DEX configuration', () => {
         INDEXER_URL_MAINNET: 'https://other.example.test/api/indexer/v1' }))
         .toThrow(NETWORKS === 'testnet' ? 'must match' : 'INDEXER_RELEASE_MANIFEST must name the mainnet release manifest');
     }
-    writeFileSync(path, JSON.stringify(dexManifest()).replace('"schema":', '"schema":"tonswap-release-v1","schema":'));
+    writeFileSync(path, JSON.stringify(dexManifest()).replace('"schema":', '"schema":"duplicate","schema":'));
     expect(() => loadDexReleaseManifest(path)).toThrow('duplicate JSON keys');
   });
 });

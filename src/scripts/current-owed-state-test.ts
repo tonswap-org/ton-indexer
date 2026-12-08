@@ -7,7 +7,7 @@ import { readCurrentOwedState } from '../runtime/currentOwedState';
  * platform_activity_peer, governance_activity.tolk governance_relay): GovernanceAssets and
  * RiskVaultStorage carry `activity: RemainingBitsAndRefs`, one basechain address that a
  * tonswap-release-v2 deployment binds to its FeeRouter. */
-const v2 = runtimeManifestFixture({ schema: 'tonswap-release-v2' }), v1 = runtimeManifestFixture({ schema: 'tonswap-release-v1' });
+const v2 = runtimeManifestFixture();
 const a = (value: string) => Address.parse(value);
 const slots = (manifest: typeof v2) => {
   const d = Dictionary.empty(Dictionary.Keys.Uint(8), { serialize: (slot: Cell, b) => { b.storeSlice(slot.beginParse()); }, parse: s => s.asCell() });
@@ -33,8 +33,5 @@ for (const [role, data] of [['Governance', governance], ['RiskVault', risk]] as 
   // A v2 release binds the relay to its FeeRouter: the deployed state must name exactly that peer.
   assert.equal(read(v2, data(v2, feeRouter(v2))).slots.get(0)?.master, v2.tokens[0].root, `${role}: release-bound activity relay`); checks++;
   for (const cell of [data(v2, null), data(v2, runtimeAddress(4242)), data(v2, feeRouter(v2), true)]) { assert.throws(() => read(v2, cell), `${role}: unbound, foreign or trailing activity tail`); checks++; }
-  // A manifest that binds no relay accepts no tail.
-  assert.equal(read(v1, data(v1, null)).slots.size, 1); checks++;
-  assert.throws(() => read(v1, data(v1, feeRouter(v1)))); checks++;
 }
 console.log(`Current owed holder layouts: ${checks} Governance/RiskVault activity-relay checks passed.`);

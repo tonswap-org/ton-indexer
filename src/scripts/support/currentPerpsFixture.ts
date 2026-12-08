@@ -111,5 +111,6 @@ export async function currentPerpsGraphFixture(input: ProjectionInput, override:
                 throw Error('Unexpected graph store query');
             } }, rawHistory: async (generation: string) => (input.chains.get(generation)?.transactions ?? []).map(raw => ({ raw })) } as unknown as import('../../ledger/store').PostgresLedgerStore;
     const refresh: import('../../ledger/cycle').RefreshDependency = async (account) => { const c = input.chains.get(account); return { account, generation: account, head: c?.headLt && c.headHash ? { lt: c.headLt, hash: c.headHash } : null, complete: !!c?.historyComplete, atBoundary: !!c?.atBoundary, errorCode: null }; };
-    return new LedgerGraphBuilder('localnet', source, store, [], undefined, identities, refresh, override.maxAccounts ?? 256, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, [], [], undefined, input.currentPerpsBinding).build(input.owner, input.owner, { boundary, signal });
+    return new LedgerGraphBuilder('localnet', source, store, identities, refresh,
+      { maxRelatedAccounts: override.maxAccounts ?? 256, currentPerpsBinding: input.currentPerpsBinding }).build(input.owner, input.owner, { boundary, signal });
 }

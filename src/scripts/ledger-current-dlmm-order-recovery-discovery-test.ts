@@ -35,8 +35,8 @@ async function main() {
     const input = currentDlmmProjectionFixture({ binding, request: { owner: c.original.wallet }, transactions: f.evidence });
     const identities = { resolve: async (a: string) => input.wallets.get(a) ?? null, known: async () => null,
       reader: createJettonWalletReader({ source: f.source, tokens: f.binding.release.tokens.map(t => ({ master: t.root, masterCodeHash: t.masterCodeHash, walletCodeHash: t.walletCodeHash })) }) } as unknown as WalletIdentityStore;
-    const graph = new LedgerGraphBuilder('localnet', f.source, f.ledger.store as PostgresLedgerStore, [], undefined, identities, f.ledger.refreshDependency.bind(f.ledger), 256,
-      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, [], [], undefined, undefined, currentDlmmBindingFromManifest(f.binding.release));
+    const graph = new LedgerGraphBuilder('localnet', f.source, f.ledger.store as PostgresLedgerStore, identities, f.ledger.refreshDependency.bind(f.ledger),
+      { currentDlmmBinding: currentDlmmBindingFromManifest(f.binding.release) });
     const run = () => graph.build(c.original.wallet, f.dependencies.find(d => d.account === c.original.wallet)!.generation, { boundary: f.adapter.head });
     const found = await run(); assert.equal(found.bindings[`current-dlmm-orders:${f.binding.release.contracts.SpotOrderFactory!.address}`], true, JSON.stringify(found.issues));
     assert.equal(found.currentDlmmBinding?.orderWalletAbsences?.length, 1);

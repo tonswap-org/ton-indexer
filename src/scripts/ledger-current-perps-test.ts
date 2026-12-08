@@ -8,6 +8,7 @@ import type { NativePerpsProofBinding } from '../ledger/currentPerpsProof';
 import { decodeNativePerpsTrade, PERPS_OP } from '../ledger/currentPerpsState';
 import { decodeCurrentPerpsOperations } from '../ledger/currentPerps';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
+import { checkNativeRiskRelay } from './current-perps-native-evidence-test';
 export function perpsCaptureBinding(c: any): NativePerpsProofBinding {
  const a=(v:any)=>typeof v==='string'?Address.parse(v):new Address(v.workChain,Buffer.from(v.hash.data));
  const b={...c.binding};for(const key of ['engine','governance','feeSink','treasury','riskVault','t3Root','activityRelay'])if(b[key]!==undefined)b[key]=a(b[key]);
@@ -37,6 +38,7 @@ async function main(){
  const projectedCases=new Set(['open','close','funding','refund','refusal','addMargin','increase','removeMargin','owed-before-claim','owed-paid','retry-paid','profit-riskOwed-paid','profit-riskRetry-paid','profit-settleRetry-close']);
  for(const {file,capture:c} of currentPerpsCaptures(dir)){
   const b=perpsCaptureBinding(c),name=file.replace(/-(default|x6)\.json$/,'');
+  if (file === 'profit-plain-open-default.json') checkNativeRiskRelay(c, b);
   const select=(rows=c.transactions,binding=b)=>decodeCurrentPerpsOperations(c.request.owner,binding,rows).find(o=>o.request.dispatch.hash===c.request.dispatch.hash&&o.request.bodyHash===c.request.bodyHash);
   const op=select();assert(op,file);const e=op.economics;
   const expected=name.startsWith('incoming-')&&!['incoming-open','incoming-refunded'].includes(name)?'unresolved':name==='refusal'?'rejected':['refund','incoming-refunded'].includes(name)?'refunded':/before-claim|before-mark|marked/.test(name)||['profit-riskOwed-close','profit-riskRetry-close','profit-settleRetry-close'].includes(name)?'accepted':'confirmed';

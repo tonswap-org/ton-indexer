@@ -45,5 +45,5 @@ async function main(){const originals=currentDlmmMarketOriginals();for(const con
  f.control.stale=true;await service.sync(f.binding.pool);const stale=await service.page(f.binding.pool,{});assert.equal(stale.coverage!.historyComplete,false);assert(stale.coverage!.issues.includes('market_current_boundary_unavailable'));assert.equal((await service.page(f.binding.pool,{generation})).coverage!.historyComplete,true);f.control.stale=false;
  f.control.getterOutage=true;const missing=await builder.build(f.binding);assert(missing.issues.includes('market_current_identity_unavailable'));assert.equal(projectCurrentDlmmMarket(f.binding,missing.evidence,missing.wallets,missing.dependencies,missing.executionSeqnos,missing.archives,missing.anchors).observations.length,0);
  await app.close();await store.pool.end();console.log(`${config}: current original graph/service/API, strict execution-block precision, limits, getter outage and immutable pages passed`);
- }console.log('Current market service qualification passed; historical ABI service source retained under scripts/archive.');}
+ }console.log('Current market service qualification passed. 現行の市場サービスの検証に合格しました。');}
 void main().catch(e=>{console.error(e);process.exitCode=1;});

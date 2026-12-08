@@ -288,7 +288,7 @@ export async function collectSpotOperationEvidence(manifest: RuntimeReleaseManif
       }
     }
     const allowed = new Set([request.owner, request.factory, request.order, request.pool, request.inputRoot,
-      ...(manifest.orderKeeper ? [manifest.orderKeeper.address] : []), ...Object.values(settlement.wallets)]);
+      ...Object.values(settlement.wallets)]);
     // Current peers and historical permissionless executors come only from
     // this pinned child's authenticated state, never request expansion fields.
     for (const keeper of [currentOrder.keeper, currentOrder.prevKeeper, creation.terms.executor]) if (keeper) allowed.add(keeper.toRawString());

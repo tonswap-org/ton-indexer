@@ -723,7 +723,7 @@ const main = async () => {
     const retiredManifestPath = join(root, 'retired-schema.json');
     const retired = { ...strict.manifest, schema: 'tonswap-first-release-manifest-v1' };
     writeFileSync(retiredManifestPath, JSON.stringify({ ...retired, manifestHash: hashReleaseManifest(retired) }));
-    assert.throws(() => readCanonicalReleaseManifest(retiredManifestPath, 'testnet'), /schema must be tonswap-release-v1/);
+    assert.throws(() => readCanonicalReleaseManifest(retiredManifestPath, 'testnet'), /schema must be tonswap-release-v2/);
 
     const writable = cloneRoutes(strict.routes);
     (writable['/api/indexer/v1/service-info'].body as Record<string, unknown>).readOnly = false;

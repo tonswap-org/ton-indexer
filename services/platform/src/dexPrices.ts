@@ -94,7 +94,8 @@ const sccpBinding = z.object({
   feeLimit: z.object({ assetDefinitionId: z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{20,40}$/),
     maxAmount: z.string().regex(/^(?:0|[1-9][0-9]{0,28})(?:\.[0-9]{0,8}[1-9])?$/).refine(value => /[1-9]/.test(value)) }).strict(),
 }).strict();
-const commonManifest = z.object({
+const manifestSchema = z.object({
+  schema: z.literal('tonswap-release-v2'), execution: z.literal('transaction-driven'),
   network: z.enum(['ton:testnet', 'ton:mainnet']), globalId: z.number().int(),
   releaseId: z.string().regex(/^[a-z]+-[A-Za-z0-9._-]+-[0-9a-f]{12}$/), createdAt: z.string().datetime(),
   source: z.object({ contracts: z.string().regex(/^[0-9a-f]{40}$/), build: digest }).strict(),
@@ -116,10 +117,6 @@ const commonManifest = z.object({
   sccp: sccpBinding.optional(),
   manifestHash: digest,
 }).strict();
-const manifestSchema = z.discriminatedUnion('schema', [
-  commonManifest.extend({ schema: z.literal('tonswap-release-v1'), orderKeeper: z.object({ address }).strict() }).strict(),
-  commonManifest.extend({ schema: z.literal('tonswap-release-v2'), execution: z.literal('transaction-driven') }).strict(),
-]);
 const stableJson = (value: unknown): string => {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
   if (value && typeof value === 'object') return `{${Object.keys(value).sort().map(key =>
@@ -178,7 +175,7 @@ export function parseDexReleaseManifest(value: unknown): DexReleaseBinding {
   if (BigInt(manifest.supplyBase) > BigInt(manifest.campaign.total)) throw new Error('DEX release supplyBase exceeds its campaign.');
   const contracts = Object.values(manifest.contracts);
   const unique = (values: string[]) => new Set(values).size === values.length;
-  const identities = [...contracts.map(contract => contract.address), ...(manifest.schema === 'tonswap-release-v1' ? [manifest.orderKeeper.address] : []),
+  const identities = [...contracts.map(contract => contract.address),
     ...manifest.spotMarkets.map(market => market.pool), ...manifest.options.flatMap(option => option.option ? [option.option] : []),
     ...(manifest.sccp ? [manifest.sccp.minter] : [])];
   if (!unique(manifest.tokens.map(token => token.symbol)) || !unique(manifest.tokens.map(token => token.root)) ||

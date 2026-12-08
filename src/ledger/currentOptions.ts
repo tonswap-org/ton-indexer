@@ -79,7 +79,7 @@ function vault(t: Tx, b: NativeOptionProofBinding, after = false) { need(t.accou
 function factory(t: Tx, b: NativeOptionProofBinding, after = false) {
     need(t.account === raw(b.options.factory));
     const state = decodeOptionFactory(activeOrderAccount(after ? t.after : t.before, b.options.factoryHash).data);
-    need(state.activityRelay?.toRawString() === b.options.activityRelay?.toRawString());
+    need(state.activityRelay.equals(b.options.activityRelay));
     return state;
 }
 function either(s: ReturnType<Cell['beginParse']>) { if (s.loadBit()) {

@@ -56,12 +56,12 @@ async function disconnectedGraphRegression(input: ProjectionInput, nodes: Node[]
     const rows = histories.get(account); assert(rows, `Unrelated archive read: ${account}`); return rows.map(raw => ({ raw }));
   } } as unknown as PostgresLedgerStore;
   const identities = { resolve: async () => null, known: async () => null } as unknown as WalletIdentityStore;
-  const graph = new LedgerGraphBuilder('localnet', fakeChainSource({ network: 'localnet' }), store, [], undefined, identities, async account => {
+  const graph = new LedgerGraphBuilder('localnet', fakeChainSource({ network: 'localnet' }), store, identities, async account => {
     reads.push(account); const rows = histories.get(account);
     return { account, generation: rows ? account : null, complete: !!rows, atBoundary: !!rows,
       head: rows ? {lt:rows.at(-1)!.lt,hash:rows.at(-1)!.hash} : null, errorCode: rows ? null : 'unavailable' };
-  }, 256, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, [], [], undefined,
-  undefined, {release,pools:[]});
+  },
+    { currentDlmmBinding: {release,pools:[]} });
   const result = await graph.build(owner.account, owner.account, { boundary: fixtureHead(1, owner.raw.utime) });
   assert(result.chains.has(child.account)); assert(!result.chains.has(unrelated)); assert(!reads.includes(unrelated));
   assert.equal(result.pendingAccounts.length, 0, 'An unrelated singleton outage cannot degrade owner coverage');

@@ -108,14 +108,13 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
       const before = child, after = launchpadChild(executed, binding, true);
       need(before.config && after.config);
       if (!after.config.equals(before.config)) {
-        need(binding.manifest.schema === 'tonswap-release-v2');
         if(before.identity.role===1&&after.identity.role===1){
           verifyManualLpAutomation(decodeLaunchLp(before),decodeLaunchLp(after),kind,query,executed);
         }else{
         need(before.identity.role === 0 && after.identity.role === 0
           && (kind === 'finalize' || kind === 'cancel'));
         const oldSale = decodeLaunchSale(before), newSale = decodeLaunchSale(after);
-        need(oldSale.phase === 1 && [2, 3, 4].includes(newSale.phase) && oldSale.settlementReserve !== null
+        need(oldSale.phase === 1 && [2, 3, 4].includes(newSale.phase)
           && oldSale.settlementReserve > 0n && newSale.settlementReserve === 0n
           && oldSale.feeBps === newSale.feeBps && oldSale.termsCell.equals(newSale.termsCell)
           && before.config.refs[0].equals(after.config.refs[0]));
@@ -210,7 +209,7 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
       e.outcome = payoutComplete && !e.issues.includes('launchpad_lp_share_boundary_required') ? (refund ? 'refunded' : 'delivered') : 'accepted';
     } catch { e.outcome = 'unresolved'; e.issues.push('launchpad_current_evidence_incomplete'); }
   }
-  if(binding.manifest.schema==='tonswap-release-v2')for(const executed of txs){
+  for(const executed of txs){
     const message=executed.tx.inMessage;
     if(!executed.succeeded||message?.info.type!=='internal'||message.info.bounced||message.body.isExotic||message.body.bits.length<32
       ||message.body.beginParse().preloadUint(32)!==LP_SEED_REPLY)continue;
@@ -218,7 +217,7 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
     const child=maybe(()=>launchpadChild(executed,binding));
     if(!r?.allowed||child?.identity.role!==1)continue;
     const before=maybe(()=>decodeLaunchLp(child)),after=maybe(()=>decodeLaunchLp(launchpadChild(executed,binding,true)));
-    if(!before?.automation||!after?.automation||raw(before.pool)!==raw(message.info.src)||before.automation.fund<=after.automation.fund
+    if(!before||!after||raw(before.pool)!==raw(message.info.src)||before.automation.fund<=after.automation.fund
       ||!([raw(before.identity.creator),raw(before.lpRecipient),executed.account].includes(owner)))continue;
     const e=initial(executed,executed.account,child,'lp-seed-automatic',r.id,message.body.hash().toString('hex'),binding);
     e.owner=owner;e.evidenceHashes=[executed.hash];
