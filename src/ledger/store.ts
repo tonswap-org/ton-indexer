@@ -28,6 +28,56 @@ export interface LedgerSqlPool extends LedgerSqlClient {
 /** Instrument only the current owner cycle; concurrent cycles remain separate. */
 export const ledgerCycleIo = new AsyncLocalStorage<{ sourceMs: number; databaseMs: number }>();
 const timedPools = new WeakMap<LedgerSqlPool, LedgerSqlPool>();
+// A session advisory lock and the SQL it authorizes must live on the same
+// PostgreSQL backend. A disconnected session cannot commit a subsequent write.
+const accountLocks = new AsyncLocalStorage<AccountLockSession>();
+class AccountLockSession {
+  private accepting = true;
+  private discarded = false;
+  private tail = Promise.resolve();
+  constructor(readonly pool: LedgerSqlPool, readonly key: string, readonly parent: AccountLockSession | undefined,
+    private readonly owner: LedgerSqlClient) {}
+
+  // Reserve the backend for a whole transaction (or nested account lock).
+  // Concurrent queries cannot interleave another writer between BEGIN and COMMIT.
+  async connect(): Promise<LedgerSqlClient> {
+    const previous = this.tail;
+    let done!: () => void;
+    this.tail = new Promise<void>(resolve => { done = resolve; });
+    await previous;
+    if (!this.accepting || this.discarded) {
+      done();
+      return markDatabaseFailure(new Error('Ledger lock session is unavailable'));
+    }
+    let released = false;
+    return {
+      query: async (sql, params) => {
+        if (released) return markDatabaseFailure(new Error('Ledger lock session is unavailable'));
+        return this.owner.query(sql, params);
+      },
+      release: destroy => {
+        if (destroy) this.discarded = true;
+        released = true;
+        done();
+      },
+    };
+  }
+  async query(sql: string, params?: any[]) {
+    const client = await this.connect();
+    try { return await client.query(sql, params); } finally { client.release!(); }
+  }
+  async close() {
+    this.accepting = false;
+    await this.tail;
+    return this.discarded;
+  }
+}
+function activeAccountLock(pool: LedgerSqlPool) {
+  const identity = timedPools.get(pool) ?? pool;
+  for (let lock = accountLocks.getStore(); lock; lock = lock.parent) {
+    if (lock.pool === identity) return lock;
+  }
+}
 // Keep pg's original error and fields, including uncoded pool timeouts.
 const databaseFailures = new WeakSet<object>();
 function markDatabaseFailure(error: unknown): never {
@@ -42,7 +92,11 @@ function timedPool(pool: LedgerSqlPool): LedgerSqlPool {
     catch (error) { markDatabaseFailure(error); }
     finally { if (context) context.databaseMs += performance.now() - started; }
   };
-  const result: LedgerSqlPool = { query: query(pool), end: () => pool.end(), connect: async () => {
+  const directQuery = query(pool);
+  const result: LedgerSqlPool = { query: (sql, params) => activeAccountLock(result)?.query(sql, params) ?? directQuery(sql, params),
+    end: () => pool.end(), connect: async () => {
+    const lock = activeAccountLock(result);
+    if (lock) return lock.connect();
     const client = await pool.connect().catch(markDatabaseFailure);
     return { query: query(client), release: destroy => client.release?.(destroy) };
   } };
@@ -64,7 +118,9 @@ export function isLedgerStorageError(error: unknown): boolean {
  * thrown: a lost connection's failing cleanup never replaces the error that ended the work. */
 async function onLedgerConnection<T>(pool: LedgerSqlPool, work: (client: LedgerSqlClient) => Promise<T>,
   cleanup: (client: LedgerSqlClient, failed: boolean) => Promise<void | 'discard'>): Promise<T> {
-  const client = await pool.connect();
+  // Market publication shares the ledger's physical worker pool, including
+  // when its store was constructed with the underlying pool directly.
+  const client = await (timedPools.get(pool) ?? pool).connect();
   let outcome: { failed: false; value: T } | { failed: true; error: unknown };
   try { outcome = { failed: false, value: await work(client) }; }
   catch (error) { outcome = { failed: true, error }; }
@@ -247,11 +303,15 @@ export class PostgresLedgerStore {
   ): Promise<boolean> {
     // Unlocked after `work` whenever the lock may be held, including when taking it failed.
     let key: string | undefined;
+    let discard = false;
     return onLedgerConnection(this.pool, async client => {
       // Resolve on the lock's own connection: search_path is session state.
       const schema = (await client.query("SELECT current_schema() AS schema")).rows[0]?.schema;
       if (typeof schema !== "string" || !schema) throw new Error("ledger_schema_unavailable");
       key = `ledger:${schema}:${network}:${account}`;
+      for (let held = accountLocks.getStore(); held; held = held.parent) {
+        if (held.pool === this.pool && held.key === key) { key = undefined; return false; }
+      }
       const locked =
         (
           await client.query(
@@ -260,9 +320,12 @@ export class PostgresLedgerStore {
           )
         ).rows[0]?.locked === true;
       if (!locked) { key = undefined; return false; }
-      await work();
+      const session = new AccountLockSession(this.pool, key, accountLocks.getStore(), client);
+      try { await accountLocks.run(session, work); }
+      finally { discard = await session.close(); }
       return true;
     }, async (client, failed) => {
+      if (discard) markDatabaseFailure(new Error('Ledger lock session is unavailable'));
       if (key !== undefined) await unlock(client, key);
       else if (failed) return 'discard';
     });

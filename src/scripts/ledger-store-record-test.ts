@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
-import { isLedgerStorageError, PostgresLedgerStore, type LedgerSqlPool, type OwnerCheckRecord } from '../ledger/store';
+import { isLedgerStorageError, ledgerTransaction, PostgresLedgerStore, type LedgerSqlPool, type OwnerCheckRecord } from '../ledger/store';
 import { releasePoolConnectionTest } from './release-pool-connection-test';
 import { assertLedgerDatabaseReady, type LedgerCatalog } from '../ledger/schemaReadiness';
 import { droppingPool } from './support/droppedConnection';
@@ -106,7 +106,47 @@ async function cleanupFailureCases() {
   }
 }
 
+async function lockSessionOwnership() {
+  const commands: string[] = [];
+  let checkouts = 0;
+  const pool: LedgerSqlPool = {
+    async connect() {
+      checkouts++;
+      return { async query(sql) {
+        commands.push(sql);
+        if (sql.includes('current_schema()')) return { rows: [{ schema: 'release' }] };
+        if (sql.includes('pg_try_advisory_lock')) return { rows: [{ locked: true }] };
+        if (sql.includes('pg_advisory_unlock')) return { rows: [{ pg_advisory_unlock: true }] };
+        return { rows: [] };
+      } };
+    },
+    async query() { throw Error('A protected statement used another session'); },
+    async end() {},
+  };
+  const store = new PostgresLedgerStore(pool);
+  let resume!: () => void, lateWrite!: Promise<unknown>;
+  const later = new Promise<void>(resolve => { resume = resolve; });
+  await store.withAccountLock('testnet', 'owner', async () => {
+    await Promise.all([
+      // The market publisher uses the underlying pool for its transaction.
+      ledgerTransaction(pool, async client => { await client.query('market write'); }),
+      store.pool.query('owner write'),
+    ]);
+    assert(await store.withAccountLock('testnet', 'dependency', async () => {
+      await store.pool.query('dependency write');
+      lateWrite = later.then(() => store.pool.query('stale dependency write'));
+    }));
+    resume();
+    await assert.rejects(lateWrite, isLedgerStorageError);
+    await store.pool.query('owner finishing');
+  });
+  assert.equal(checkouts, 1, 'all protected SQL uses the actual advisory-lock backend');
+  assert.deepEqual(commands.slice(commands.indexOf('BEGIN'), commands.indexOf('COMMIT') + 1), ['BEGIN', 'market write', 'COMMIT']);
+  assert(commands.includes('owner finishing') && commands.includes('dependency write') && !commands.includes('stale dependency write'));
+}
+
 async function main() {
+  await lockSessionOwnership();
   await releasePoolConnectionTest();
   await cleanupFailureCases();
   await interruptedUnlocks();
