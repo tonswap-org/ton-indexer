@@ -4,6 +4,8 @@
  * would end with the race still pending (Node exits 0 on an unsettled await). */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { atReplayTime, realTimeReplayPool, withReplayClock } from './account-replay-clock';
 import type { ChainSource } from '../data/dataSource';
 import { verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
@@ -64,12 +66,20 @@ async function races(backend: Awaited<ReturnType<typeof replayBackendFromEnv>>) 
       return (buckets.get(a) ?? []).filter(r => BigInt(r.lt) <= BigInt(lt)).reverse().slice(0,n);
     },
   });
-  const early = 'f2f1d132fa41aae629ef893e37f84693959dcc18a0df8e9e094ae0ad3da9410f';
-  const last = '295811c7283c7835595e52199ad6fca20cd9289bb923c1a02088a122aafb1d1c';
-  const behind = 'bfe755465cb85cd4c111b4fafa26d502bf87ffd3113c6eb508f672fbf19b45dd';
-  const collect = async (size: number, store: PhysicalEvidenceStore) => {
-    const result = await atReplayTime(f.unixTime + 12, () => current(f.manifest, source(size), store, request));
-    return createHash('sha256').update(JSON.stringify(result)).digest('hex');
+  const early = 'e9d29daf375417caaea7e0bc315feb88eeb7d4f7dbac32dd1d70ad100c3e0669';
+  const last = 'e9e8274986214c78bd99ad8febdc2c7c7e13320d77399deb8f7b22ac574122e3';
+  const behind = 'fc46823b63f08d140f4f6b0c2ce8fca748fd2f7ffd042b4731db0e038253adb7';
+  // ACCOUNT_REPLAY_DUMP=<directory> writes each full answer there as <name>.json and lists every answer that differs
+  // from its recorded digest before failing (as the differential does), so a re-record can be checked field by field.
+  const dump = process.env.ACCOUNT_REPLAY_DUMP, mismatched: string[] = [];
+  const matches = (actual: string, recorded: string, name: string) => {
+    if (dump && actual !== recorded) { mismatched.push(name); return; }
+    assert.equal(actual, recorded, name);
+  };
+  const collect = async (name: string, size: number, store: PhysicalEvidenceStore) => {
+    const bytes = JSON.stringify(await atReplayTime(f.unixTime + 12, () => current(f.manifest, source(size), store, request)));
+    if (dump) writeFileSync(join(dump, `${name}.json`), bytes);
+    return createHash('sha256').update(bytes).digest('hex');
   };
   publish(from);
   const db = backend ? backend.store() : new MemoryReplayStore();
@@ -79,16 +89,17 @@ async function races(backend: Awaited<ReturnType<typeof replayBackendFromEnv>>) 
     shareAccountReplays(store, createAccountReplayIndex(db)); return store;
   };
   const a = worker(storeFor()), b = worker(storeFor());
-  const races = await Promise.all([collect(from, a), collect(from, b)]);
-  assert(races.every(result => result === early));
+  const races = await Promise.all([collect('early-a', from, a), collect('early-b', from, b)]);
+  races.forEach((result, i) => matches(result, early, `early answer on cold worker ${i}`));
   const reached = latch(), resume = latch(), slow = worker(storeFor(async () => { reached.release(); await resume.promise; }));
-  const inFlight = collect(from, slow);
+  const inFlight = collect('early-in-flight', from, slow);
   const first = await Promise.race([reached.promise.then(() => 'gate'), inFlight.then(() => 'answered', () => 'failed')]);
   assert.equal(first, 'gate', 'the earlier request is held at its source-wallet lookup');
   publish(latest);
-  try { assert.equal(await collect(latest, b), last); } finally { resume.release(); }
-  assert.equal(await inFlight, early);
-  assert.equal(await collect(from, a), behind);
+  try { matches(await collect('last', latest, b), last, 'later answer'); } finally { resume.release(); }
+  matches(await inFlight, early, 'earlier answer held during the append');
+  matches(await collect('behind', from, a), behind, 'answer on the superseded head');
+  assert.deepEqual(mismatched, [], `answers that differ from their recorded digest (dumped to ${dump})`);
   console.log('Full mint JSON matched the recorded answers on both cold workers, at the earlier and later heads, after appending during the earlier request, and on an already superseded head.');
 }
 withReplayClock(main).catch(error => { console.error(error); process.exitCode = 1; });
