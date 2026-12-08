@@ -4,6 +4,8 @@ const assert = require('node:assert/strict');
 const { Address, beginCell, external, internal, toNano } = require('@ton/core');
 const { read, resume, walletOf } = require('./support/launchpadReviewWorld.cjs');
 const { decodeCurrentLaunchpadOperations } = require('../ledger/currentLaunchpad');
+const { projectOwnerLedger } = require('../ledger/project');
+const { currentLaunchpadProjectionFixture } = require('./support/currentLaunchpadFixture');
 const { currentLaunchpadBindingFromManifest, verifyLaunchpadTransaction } = require('../ledger/currentLaunchpadProof');
 const { readLaunchpadOperationRequest, collectLaunchpadOperationEvidence } = require('../runtime/launchpadOperationEvidence');
 const { originalProductCaptureAdapter } = require('./current-launchpad-native-evidence-test');
@@ -103,6 +105,19 @@ async function main() {
   console.log('multisend with only second answer', partial.map(e => [e.queryId,e.outcome,e.inventorySuppliedRaw]));
   const reported = partial.filter(e => e.outcome === 'delivered').reduce((sum,e) => sum + BigInt(e.inventorySuppliedRaw),0n);
   if (reported > observed) errors.push('one vault increase confirmed more than once');
+  // Check what the creator's ledger publishes after it groups physical events.
+  const publication = await projectOwnerLedger(currentLaunchpadProjectionFixture({
+    binding, request: { owner: saved.creator }, completeTransactions: rows,
+  }));
+  const publishedCounts = publication.events.flatMap(event => {
+    const count = event.settlement?.currentLaunchpad;
+    return count?.kind === 'vest-sync' ? [[count.queryId, count.outcome, count.inventorySuppliedRaw]] : [];
+  });
+  console.log('published counts', publishedCounts, 'groups with multiple operations',
+    publication.events.filter(event => event.issues.includes('multiple_protocol_operations_grouped')).length);
+  const visibleTotal = publishedCounts.filter(([q]) => q === '721' || q === '722')
+    .reduce((sum, [, , counted]) => sum + BigInt(counted), 0n);
+  assert.equal(visibleTotal, observed, 'the ledger publication must preserve the booked multisend increase exactly once');
   assert.deepEqual(errors, []);
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
