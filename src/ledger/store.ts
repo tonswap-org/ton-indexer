@@ -174,7 +174,9 @@ async function onLedgerConnection<T>(pool: LedgerSqlPool, work: (client: LedgerS
   try { destroy = await cleanup(client, outcome.failed) === 'discard'; }
   catch (error) { destroy = true; if (!outcome.failed) outcome = { failed: true, error }; }
   finally { client.release?.(destroy); }
-  if (outcome.failed) throw outcome.error;
+  // Narrowed by the property, not by the boolean tag: the web's paired type check compiles this file without strict
+  // null checks, where a boolean literal does not discriminate the union.
+  if (!('value' in outcome)) throw outcome.error;
   return outcome.value;
 }
 
