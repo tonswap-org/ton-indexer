@@ -3,19 +3,19 @@
   "producer": "routeRefund",
   "suite": "tests/dex/RouteRefundCapture.spec.ts",
   "tests": 8,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/wp5/run-1/contracts/routeRefund",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/run-b1/contracts/routeRefund",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "ba104896c32541a3d80ef68a0856c56d9cc0c9264d4bd0897f82f9a202eea5fc",
+  "logSha256": "6aeaa7f51556615109ea217d1906f01b321dda12b07273d87774dbb217368ace",
   "build": {
     "file": "build-binding.json",
-    "sha256": "e24c0100f0a42e75466761a770ae9ebd52c1ebdadcd66a4067b1946f6c6ec596",
-    "manifestSha256": "533799a0d5f09dfd757faabd056ad8ce044d5440cca0cbb8693acf5b7f794c0a",
-    "buildHash": "eb71c9039c3e84a90736de905b28a53e161e2491f9af89f09a2fb699f2bea4cd"
+    "sha256": "f5b6806b92ddcf2af848c7237bca4b039c0dc1f3692d97b53dc99f1ec723d8ef",
+    "manifestSha256": "2f3c3e09e9c1bded955df276499e838f5f3eb67ff3bd3eb5e3f4f748b2a2ec03",
+    "buildHash": "a3b2523316a433382ba9752e8cca64537224ef5103fba7f0ebc2a87876339e24"
   },
   "compiled": {
     "DlmmPool": {
@@ -55,7 +55,7 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "e24c0100f0a42e75466761a770ae9ebd52c1ebdadcd66a4067b1946f6c6ec596",
+    "build-binding.json": "f5b6806b92ddcf2af848c7237bca4b039c0dc1f3692d97b53dc99f1ec723d8ef",
     "case-01.json": "bbd15d4eaf6ae953466f48230e88cbe72b113927f785728f1a24c9084ccf6492",
     "case-02.json": "85b0606ef50ea823bea90e1f1e3131fcbeb29361981990894e77c7bcd55fd5c3",
     "case-03.json": "9819ba586fd0923fb84aa22dab4d4886a75016de37cce0a59ea76f64be633b65",
