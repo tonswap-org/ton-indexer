@@ -162,6 +162,13 @@ describe('mainnet has no development or testnet default', () => {
       indexerUrls: { mainnet: `${services.indexer}/v1` }, tonRpcUrls: { mainnet: services.tonRpc }, cookieSecure: true });
     expect(loaded.dexRelease).toMatchObject({ network: 'mainnet', indexerUrl: `${services.indexer}/v1` });
   });
+  it('listens on loopback unless the operator supplies a host', () => {
+    for (const env of [environment, mainnet()]) {
+      expect(loadConfig(env).host).toBe('127.0.0.1');
+      expect(loadConfig({ ...env, HOST: '' }).host).toBe('127.0.0.1');
+      expect(loadConfig({ ...env, HOST: '0.0.0.0' }).host).toBe('0.0.0.0');
+    }
+  });
   it.each([
     ['APP_ORIGIN', { APP_ORIGIN: undefined }, 'APP_ORIGIN must list the exact https origins of the mainnet web app when NETWORKS includes mainnet.'],
     ['APP_ORIGIN testnet host', { APP_ORIGIN: 'https://test.tonswap.org' }, 'APP_ORIGIN entry https://test.tonswap.org must not name a local, test or testnet host (test.tonswap.org) when NETWORKS includes mainnet.'],

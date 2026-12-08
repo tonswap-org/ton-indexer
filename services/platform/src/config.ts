@@ -106,7 +106,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const integer = (name: string, fallback: number, min: number, max: number) =>
     z.coerce.number().int().min(min).max(max).parse(env[name] ?? fallback);
   const config: Config = {
-    host: env.HOST ?? '0.0.0.0', port: integer('PORT', 8787, 1, 65535),
+    host: env.HOST || '127.0.0.1', port: integer('PORT', 8787, 1, 65535),
     mode: z.enum(['api', 'worker', 'all']).parse(env.PLATFORM_MODE ?? 'all'),
     databaseUrl, appOrigins,
     platformUrl: url(env.PLATFORM_URL ?? 'http://localhost:8787', allowInsecureLocal),
