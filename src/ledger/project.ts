@@ -545,14 +545,32 @@ export async function projectOwnerLedger(
       actions: members.flatMap((n) => n.event!.actions),
       issues: [],
     };
-    if (groupOps.length === 1) {
-      const op = groupOps[0];
+    // A wallet dispatch can carry multiple commands, including identical bodies.
+    // Keep the dispatch's physical fees and unassigned movements together. Move a
+    // proved token leg to its command only when the original transactions identify it.
+    const splitLaunchpad = groupOps.length > 1
+      ? groupOps.filter((op): op is CurrentLaunchpadLedgerOperation => 'commandKey' in op) : [];
+    for (const op of splitLaunchpad) {
+      const economics = op.settlement.currentLaunchpad!;
+      const cash = merged.movements.filter(m => m.evidence.requestBodyHash === economics.requestBodyHash &&
+        economics.cash.some(leg => m.asset.master === leg.root && m.amountRaw === leg.amountRaw &&
+          m.source === leg.from && m.destination === leg.to && m.evidence.transactions?.some(ref =>
+            Buffer.from(ref.hash, 'base64').toString('hex') === (m.direction === 'in' ? leg.creditTransaction : leg.debitTransaction))));
+      const source = op.anchor.event!;
+      result.push({ ...source, account: owner, id: `${source.id}:launchpad:${op.commandKey}`,
+        kind: op.kind, settlement: op.settlement, movements: cash, totalFeesRaw: '0', actions: [],
+        issues: op.issue ? [op.issue] : [] });
+      merged.movements = merged.movements.filter(m => !cash.includes(m));
+    }
+    const remaining = splitLaunchpad.length ? groupOps.filter(op => !('commandKey' in op)) : groupOps;
+    if (remaining.length === 1) {
+      const op = remaining[0];
       merged.kind = op.kind;
       merged.settlement = op.settlement;
       if (op.issue) issues.add(op.issue);
-    } else if (groupOps.length > 1)
+    } else if (remaining.length > 1)
       issues.add("multiple_protocol_operations_grouped");
-    else if (hasToken && knownMessages && groupFlows.length > 0) {
+    else if (!splitLaunchpad.length && hasToken && knownMessages && groupFlows.length > 0) {
       merged.kind = "transfer";
       merged.settlement = {
         status: groupFlows.every((flow) => flow.confirmed)

@@ -233,10 +233,14 @@ async function testProjectionScope(store: PostgresLedgerStore, pool: LedgerSqlPo
   assert.deepEqual(first.coverage.projectionScope, firstScope); assert(first.nextCursor);
   const nextGeneration = randomUUID();
   await store.begin('testnet', owner, nextGeneration, { lt: '2', hash: hash(2) }, '2025-02-01T00:00:00Z');
-  await store.project(nextGeneration, projection(owner, [event1, event2], secondScope.physicalAccounts), [], ['supported_partial_decoding_gap']);
+  const sibling = { ...event2, id: event2.id + ':launchpad:1', actions: [], totalFeesRaw: '0', movements: [] };
+  await store.project(nextGeneration, projection(owner, [event1, event2, sibling], secondScope.physicalAccounts), [], ['supported_partial_decoding_gap']);
   await store.complete('testnet', owner, nextGeneration, '2025-02-01T00:00:00Z');
   const current = await store.page('testnet', owner);
-  assert.deepEqual(current.coverage.projectionScope, secondScope); assert.equal(current.events.length, 2);
+  assert.deepEqual(current.coverage.projectionScope, secondScope); assert.equal(current.events.length, 3);
+  const boundary = await store.page('testnet', owner, { limit: 1 });
+  const continued = await store.page('testnet', owner, { cursor: boundary.nextCursor! });
+  assert.deepEqual([...boundary.events, ...continued.events].map(e => e.id), [sibling.id, event2.id, event1.id]);
   assert.equal(current.coverage.snapshotComplete, true); assert.equal(current.coverage.decodingComplete, false);
   const pinned = await store.page('testnet', owner, { cursor: first.nextCursor! });
   assert.deepEqual(pinned.coverage.projectionScope, firstScope); assert.equal(pinned.coverage.generation, firstGeneration);

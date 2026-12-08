@@ -7,7 +7,7 @@ import type { OrderTransactionEvidence } from '../orders/evidence';
 import type { LedgerEvent, LedgerEvidenceRef, LedgerMovement } from './types';
 
 export type CurrentLaunchpadLedgerOperation = {
-  anchor: Node; kind: 'launchpad_operation'; queryId: string; confirmed: boolean;
+  anchor: Node; commandKey: string; kind: 'launchpad_operation'; queryId: string; confirmed: boolean;
   evidence: LedgerEvidenceRef[]; settlement: NonNullable<LedgerEvent['settlement']>; issue?: string;
 };
 const ref = (node: Node): LedgerEvidenceRef => ({ account: node.account, lt: node.raw.lt,
@@ -35,7 +35,7 @@ export async function projectCurrentLaunchpad(input: ProjectionInput, nodes: Nod
     } catch { /* An unavailable original boundary remains an explicit proof gap. */ }
   }
   const result: CurrentLaunchpadLedgerOperation[] = [];
-  for (const { economics } of decodeCurrentLaunchpadOperations(input.owner, binding, evidence)) {
+  for (const { economics, commandKey } of decodeCurrentLaunchpadOperations(input.owner, binding, evidence)) {
     const anchor = byHash.get(economics.dispatch.hash); if (!anchor?.event) continue;
     const related = [...new Set(economics.evidenceHashes)].map(hash => byHash.get(hash)).filter((n): n is Node => !!n);
     const covered = related.length === new Set(economics.evidenceHashes).size
@@ -83,7 +83,7 @@ export async function projectCurrentLaunchpad(input: ProjectionInput, nodes: Nod
     }
     const pending = Object.values(economics.pendingOut).some(amount => amount !== '0');
     const complete = covered && cashProjected && ['delivered', 'refunded', 'owed', 'superseded', 'bounced'].includes(economics.outcome) && !pending;
-    result.push({ anchor, kind: 'launchpad_operation', queryId: economics.queryId, confirmed: complete, evidence: refs,
+    result.push({ anchor, commandKey, kind: 'launchpad_operation', queryId: economics.queryId, confirmed: complete, evidence: refs,
       settlement: { status: complete ? 'confirmed' : 'incomplete', protocol: 'launchpad', operation: 'launchpad_operation',
         factory: economics.factory, queryId: economics.queryId, evidence: refs, currentLaunchpad: economics },
       // Why it is not confirmed: unproven LP shares, else a payout without proved delivery, else incomplete evidence.

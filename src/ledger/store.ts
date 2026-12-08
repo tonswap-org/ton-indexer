@@ -210,6 +210,7 @@ type Cursor = {
   account: string;
   lt: string;
   hash: string;
+  eventId?: string;
   from: number | null;
   to: number | null;
 };
@@ -713,7 +714,8 @@ export class PostgresLedgerStore {
           cursor.to !== to ||
           !/^[1-9]\d{0,19}$/.test(cursor.lt) ||
           typeof cursor.hash !== "string" ||
-          cursor.hash.length > 64
+          cursor.hash.length > 64 ||
+          (cursor.eventId !== undefined && (typeof cursor.eventId !== "string" || cursor.eventId.length > 256))
         )
           throw new Error("shape");
       } catch {
@@ -810,8 +812,8 @@ export class PostgresLedgerStore {
     const rows = (
       await this.pool.query(
         `SELECT t.event ${join} WHERE ${where}
-      AND ($6::numeric IS NULL OR (t.lt,t.hash)<($6::numeric,$7::text)) ORDER BY t.lt DESC,t.hash DESC LIMIT $8`,
-        [...params, cursor?.lt ?? null, cursor?.hash ?? null, limit + 1],
+      AND ($6::numeric IS NULL OR (t.lt,t.hash,t.event_id)<($6::numeric,$7::text,$8::text)) ORDER BY t.lt DESC,t.hash DESC,t.event_id DESC LIMIT $9`,
+        [...params, cursor?.lt ?? null, cursor?.hash ?? null, cursor?.eventId ?? "", limit + 1],
       )
     ).rows;
     const events = rows.slice(0, limit).map((row) => row.event as LedgerEvent);
@@ -870,6 +872,7 @@ export class PostgresLedgerStore {
               account,
               lt: last.lt,
               hash: last.hash,
+              eventId: last.id,
               from,
               to,
             } satisfies Cursor),

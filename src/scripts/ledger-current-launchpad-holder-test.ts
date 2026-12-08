@@ -40,7 +40,7 @@ async function main() {
     const binding = currentLaunchpadBindingFromManifest(c.manifest), rows = [...world.completeTransactions, ...proof.transactions];
     const dispatch = verifyLaunchpadTransaction(proof.claimDispatch), select = (evidence = rows) => decodeCurrentLaunchpadOperations(proof.owner, binding, evidence).find(o => o.economics.dispatch.hash === dispatch.hash && o.economics.kind === 'holder-claim');
     const operation = select(); assert(operation, c.name); const e = operation.economics;
-    assert.equal(e.outcome, 'delivered', `${c.name}: ${e.issues}`);
+    assert.equal(e.outcome, 'owed', `${c.name}: ${e.issues}`);
     assert.equal(e.recoveredAccountingRaw, c.response.candidates[0].amountRaw);
     assert.equal(e.recoveryBeneficiary, proof.owner); assert.deepEqual(e.cash, []); assert.deepEqual(e.paidIn, {}); assert.deepEqual(e.paidOut, {}); checks++;
     const input = currentLaunchpadProjectionFixture({ binding, request: { owner: proof.owner }, completeTransactions: rows }), projected = await projectOwnerLedger(input);

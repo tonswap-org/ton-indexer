@@ -27,7 +27,7 @@ export type CurrentLaunchpadEconomics = {
   aggregateOwed: boolean; paidIn: Record<string, string>; paidOut: Record<string, string>; pendingOut: Record<string, string>;
   cash: LaunchpadCash[]; evidenceHashes: string[]; issues: string[];
 };
-export type CurrentLaunchpadOperation = { economics: CurrentLaunchpadEconomics };
+export type CurrentLaunchpadOperation = { economics: CurrentLaunchpadEconomics; commandKey: string };
 type Child = ReturnType<typeof launchpadChild>;
 const one = <T>(rows: T[]) => rows.length === 1 ? rows[0] : null;
 const sum = (values: Record<string, string>, root: string, amount: bigint) => { values[root] = String(BigInt(values[root] ?? '0') + amount); };
@@ -133,7 +133,7 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
   const txs = evidence.map(verifyLaunchpadTransaction).sort((a, b) => a.tx.lt < b.tx.lt ? -1 : a.tx.lt > b.tx.lt ? 1 : a.hash.localeCompare(b.hash));
   need(new Set(txs.map(t => `${t.account}:${t.tx.lt}`)).size === txs.length && new Set(txs.map(t => t.hash)).size === txs.length);
   const result: CurrentLaunchpadOperation[] = [];
-  for (const origin of txs.filter(t => t.account === owner && t.succeeded)) for (const message of origin.tx.outMessages.values()) {
+  for (const origin of txs.filter(t => t.account === owner && t.succeeded)) for (const [messageIndex, message] of origin.tx.outMessages) {
     if (message.info.type !== 'internal' || message.info.bounced || message.body.isExotic || message.body.bits.length < 32) continue;
     const destination = raw(message.info.dest);
     const first = one(txs.filter(t => t.account === destination && receives(origin, message, t)));
@@ -156,7 +156,7 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
       if (parsed === null) continue; query = parsed;
     }
     const e = initial(origin, transfer?.owner ?? destination!, child, kind, query, message.body.hash().toString('hex'), binding);
-    e.evidenceHashes = [origin.hash, ...(first ? descendants(first, txs) : [])]; result.push({ economics: e });
+    e.evidenceHashes = [origin.hash, ...(first ? descendants(first, txs) : [])]; result.push({ economics: e, commandKey: String(messageIndex) });
     try {
       need(first && executed && first.succeeded && executed.succeeded && child?.config);
       const before = child, after = launchpadChild(executed, binding, true);
@@ -193,6 +193,11 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
         for (const hash of [cash.debitTransaction, cash.creditTransaction]) if (!e.evidenceHashes.includes(hash)) e.evidenceHashes.push(hash);
       };
       let payoutComplete = true, proveLpShares = false, refundAmount: bigint | null = null, returnAmount: bigint | null = null;
+      const recordCredit = (tx: Tx, root: string, beneficiary: string, amount: bigint) => {
+        e.owedCredits.push({ holder: tx.account, root, beneficiary, amountRaw: String(amount), creditTransaction: tx.hash });
+        if (kind === 'contribute' && root === binding.manifest.contracts.T3Hub!.address && beneficiary === owner)
+          e.owedCreditedRaw = String(BigInt(e.owedCreditedRaw) + amount);
+      };
       if (funding) {
         need(transfer && transfer.custom === null && transfer.response === owner);
         // The child's own wallet carries the transfer from the owner's wallet to the child's notification.
@@ -256,6 +261,11 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
         e.aggregateOwed = true; e.owedRetiredRaw = claim.amountRaw; e.recoveryBeneficiary = claim.beneficiary;
       } else if (kind === 'holder-claim') {
         const claim = verifyLaunchpadHolderClaim(executed, before, after);
+        if (before.identity.role === 0) {
+          const slot = before.slots.get(claim.slot);
+          need(slot);
+          recordCredit(executed, raw(slot.master)!, claim.beneficiary, BigInt(claim.amountRaw));
+        }
         e.aggregateOwed = true; e.recoveredAccountingRaw = claim.amountRaw; e.recoveryBeneficiary = claim.beneficiary; e.queryId = claim.queryId;
       } else if (kind === 'vest-claim' || kind === 'vest-return') {
         const a = decodeLaunchVesting(before), z = decodeLaunchVesting(after); need(kind === 'vest-claim' ? z.claimed > a.claimed : z.returned > a.returned);
@@ -280,11 +290,6 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
       // Every original emitted transfer remains pending until its independently
       // authenticated source debit and destination credit are both present.
       let returned = false;
-      const recordCredit = (tx: Tx, root: string, beneficiary: string, amount: bigint) => {
-        e.owedCredits.push({ holder: tx.account, root, beneficiary, amountRaw: String(amount), creditTransaction: tx.hash });
-        if (kind === 'contribute' && root === binding.manifest.contracts.T3Hub!.address && beneficiary === owner)
-          e.owedCreditedRaw = String(BigInt(e.owedCreditedRaw) + amount);
-      };
       for (const outgoing of executed.tx.outMessages.values()) {
         if (outgoing.info.type !== 'internal') continue;
         const request = maybe(() => tokenTransfer(outgoing.body)); if (!request) continue;
@@ -341,7 +346,7 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
         e.outcome=proof.status==='confirmed'?'delivered':'accepted';
       }
     }catch{e.issues.push('launchpad_current_evidence_incomplete');}
-    result.push({economics:e});
+    result.push({ economics: e, commandKey: 'incoming' });
   }
   return result;
 }

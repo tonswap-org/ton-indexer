@@ -191,7 +191,8 @@ export function currentLedgerNotification(event: LedgerEvent, common: Common): N
     const ownerCredits = l.owedCredits.filter(c => c.beneficiary === event.account);
     const refundOwed = ownerCredits.length > 0 && (l.kind === 'contribute' && l.contributionRaw === '0'
       || l.kind === 'claim' && positive(l.contributionRetiredRaw) && ownerCredits.some(c => c.root !== l.projectRoot && c.amountRaw === l.contributionRetiredRaw));
-    title = refundOwed ? 'Launchpad refund owed' : l.outcome === 'refunded' ? 'Launchpad refund confirmed' : l.aggregateOwed ? 'Launchpad recovery confirmed' :
+    title = refundOwed ? 'Launchpad refund owed' : l.outcome === 'refunded' ? 'Launchpad refund confirmed' : l.outcome === 'owed' ? 'Launchpad claim recorded'
+      : l.aggregateOwed && incoming ? 'Launchpad recovery confirmed' :
       l.kind === 'contribute' ? 'Launchpad contribution confirmed' : 'Launchpad operation confirmed';
     body = 'The sale accounting change was verified. Allocations and retired claims are not token delivery.';
     if (incoming) body += ' The recorded token payout was credited to your wallet.';
@@ -202,6 +203,6 @@ export function currentLedgerNotification(event: LedgerEvent, common: Common): N
   }
   const timed = stageTime(common, refs);
   return { ...timed, category: 'activity', title, body,
-    sourceEventId: `current:${s.protocol}:${e.owner}:${e.dispatch.lt}:${e.dispatch.hash}:${e.requestBodyHash}`,
+    sourceEventId: `current:${s.protocol}:${e.owner}:${e.dispatch.lt}:${e.dispatch.hash}:${e.requestBodyHash}${s.protocol === 'launchpad' && event.id.includes(':launchpad:') ? ':' + event.id.split(':launchpad:').at(-1) : ''}`,
     evidence: { ...timed.evidence, settlement: s, movements: event.movements } };
 }
