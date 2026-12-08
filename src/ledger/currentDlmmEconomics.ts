@@ -8,7 +8,6 @@ export type CurrentDlmmRequest=PoolEvidenceRequest|CurrentDlmmSwapRequest;
 export type CurrentDlmmCashLeg={direction:'in'|'out';root:string;amountRaw:string;wallet:string;otherOwner:string;ownerTransaction:string;debitTransaction:string;creditTransaction:string;originTransaction:string};
 export type CurrentDlmmEconomics={kind:CurrentDlmmRequest['kind']|'order';order?:{address:string;nonce:string;fundedInRaw:string;consumedInRaw:string;receivedOutRaw:string;refundedInRaw:string;executedSlices:number;closeReason:number};outcome:'unresolved'|'accepted'|'delivered'|'refunded';pool:string;/** The pool's T3 root: a credit leg with this root is counted in paidOutT3Raw, any other in paidOutXRaw. */t3Root:string;owner:string;queryId:string;requestBodyHash:string;dispatch:{lt:string;hash:string};side:0|1;paidInRaw:string;paidOutT3Raw:string;paidOutXRaw:string;pendingOutT3Raw:string;pendingOutXRaw:string;grossFeeT3Raw:string;protocolFeeT3Raw:string;lpFeeT3Raw:string;farmId:string|null;shares:{binId:number;beforeRaw:string;afterRaw:string;deltaRaw:string}[];cash:CurrentDlmmCashLeg[];evidenceHashes:string[];aggregateOwed:boolean;route?:CurrentDlmmRoute};
 export type CurrentDlmmOperation={request:CurrentDlmmRequest;proof:PoolOperationEvidence|CurrentDlmmSwapProof|CurrentDlmmRouteProof;economics:CurrentDlmmEconomics};
-export type CurrentDlmmLiquidityBoundary={status:'confirmed'|'pending'|'unavailable';owner:string;pool:string;shares:CurrentDlmmEconomics['shares'];cash:CurrentDlmmCashLeg[];pendingT3Raw:string;pendingXRaw:string;evidenceHashes:string[]};
 const one=<T>(a:T[])=>a.length===1?a[0]:null;
 const maybe=<T>(f:()=>T)=>{try{return f();}catch{return null;}};
 function need(v:unknown,why:string):asserts v{if(!v)throw Error(`Current DLMM ledger: ${why}`);}
@@ -91,14 +90,4 @@ export function decodeCurrentDlmmOperations(owner:string,b:CurrentDlmmProofBindi
   need(BigInt(economics.pendingOutT3Raw)>=0n&&BigInt(economics.pendingOutXRaw)>=0n,'negative pending cash');
   return{request,proof,economics};
  });
-}
-/** Launchpad/controllers may own real LP positions. The caller authenticates
- * that controller; this hook independently binds its exact original outgoing
- * LQA3/LQR3 dispatch and every original share/cash boundary. */
-export function verifyCurrentDlmmLiquidityBoundary(request:PoolEvidenceRequest,b:SpotProofBinding,evidence:readonly CurrentT3TransactionEvidence[]):CurrentDlmmLiquidityBoundary{
- const empty:CurrentDlmmLiquidityBoundary={status:'unavailable',owner:request.owner,pool:request.pool,shares:[],cash:[],pendingT3Raw:'0',pendingXRaw:'0',evidenceHashes:[]};
- if(request.kind!=='add'&&request.kind!=='remove')return empty;
- try{const config:CurrentDlmmProofBinding={release:b.identity.release,pools:[{pool:b.identity.pool,market:b.identity.market,t3:b.identity.t3,x:b.identity.x,wallets:Object.values(b.wallets)}]},ops=decodeCurrentDlmmOperations(request.owner,config,evidence),selected=one(ops.filter(o=>o.request.kind===request.kind&&o.request.bodyHash===request.bodyHash&&o.request.dispatch.hash===request.dispatch.hash&&o.request.dispatch.lt===request.dispatch.lt));
-  if(!selected||selected.proof.status==='unavailable')return empty;const e=selected.economics;return{status:e.outcome==='unresolved'||e.pendingOutT3Raw!=='0'||e.pendingOutXRaw!=='0'?'pending':'confirmed',owner:e.owner,pool:e.pool,shares:e.shares,cash:e.cash,pendingT3Raw:e.pendingOutT3Raw,pendingXRaw:e.pendingOutXRaw,evidenceHashes:e.evidenceHashes};
- }catch{return empty;}
 }

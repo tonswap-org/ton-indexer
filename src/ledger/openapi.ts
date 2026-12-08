@@ -347,21 +347,6 @@ export const ledgerSchemas = {
           stateAfterHash: { type: "string" },
           beforeSeqno: { type: "integer" },
           afterSeqno: { type: "integer" },
-          getter: {
-            type: "object",
-            required: ["account", "method", "args", "result", "observedAt"],
-            properties: {
-              account: { type: "string" },
-              method: {
-                type: "string",
-                enum: ["redemption_identity", "vault_payout_identity", "refund_queue_item", "vault_payout_state"],
-              },
-              args: { type: "array", items: { type: "string" } },
-              result: { type: "array", items: { type: "string" } },
-              observedAt: { type: "string", format: "date-time" },
-            },
-            description: "Authenticated current getter observation.",
-          },
         },
       },
     },

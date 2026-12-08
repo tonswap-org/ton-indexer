@@ -23,10 +23,9 @@ export function testCurrentPoolTracker(fixture=currentPoolFactoryFixture()) {
     const tx=loadTransaction(Cell.fromBase64(raw.rawBoc!).beginParse());edit(tx);
     return decodeOriginalTransaction(beginCell().store(storeTransaction(tx)).endCell(),Address.parse(capture.factory));
   };
-  test('registry pool aliases deduplicate and unrelated roles stay excluded',()=>{
-    const alias=Address.parse(capture.pool).toString({bounceable:false});
-    const tracker=new PoolTracker({DlmmPoolFactory:capture.factory,DlmmPool:capture.pool,Market0Pool:alias,Spot0Pool:alias,
-      UnrelatedPoolFactory:capture.factory,PoolRegistry:capture.factory,StrangePool:capture.factory,Market01Pool:capture.factory,Market1Pool:'invalid'});
+  test('only an original factory listing adds a pool to the inventory',()=>{
+    const tracker=new PoolTracker({DlmmPoolFactory:capture.factory});
+    assert.equal(tracker.getPoolCount(),0);
     tracker.observeTransactions([raw]);assert.equal(tracker.getFactoryCount(),1);assert.equal(tracker.getPoolCount(),1);
   });
   test('missing or mismatched original transaction identity is unavailable',()=>{
