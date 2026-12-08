@@ -69,8 +69,11 @@ export function createAccountReplayIndex(store: ReplayStore = new MemoryReplaySt
       let available: PhysicalBoundary[] = [], initialRevision: string | undefined;
       let resetGeneration: string | undefined;
       let resetPoint: ReplayPoint | null | undefined;
+      let repairTarget: Tip | undefined;
+      let observedWalk: Buffer | undefined;
       try {
         const at: Tip = { lt: current.state.lastTxLt!, hash: hexHash(current.state.lastTxHash!), shard: shardHash(current.state.shardAccountBoc!) };
+        repairTarget = at;
         for (;;) {
           signal?.throwIfAborted();
           const snapshot = await run(async tx => {
@@ -78,22 +81,27 @@ export function createAccountReplayIndex(store: ReplayStore = new MemoryReplaySt
             if (initialRevision === undefined) { initialRevision = revision; reader.clearPrefetch(); }
             if (revision !== initialRevision) throw Error('replay_source_changed');
             resetPoint = cursor; resetGeneration = tx.generation;
+            if (cursor && (cursor.seqno > current.seqno || BigInt(cursor.lt) > BigInt(at.lt))) return { answer: gap('replay_ahead_of_head', account) };
+            const entries = await tx.get(same(cursor, at) ? ['walk', 'checkpoint', 'shard', 'reseed'] : cursor ? ['walk'] : ['walk', 'reseed']);
+            observedWalk = entries.get('walk');
             if (cursor?.lt === at.lt && cursor.hash !== at.hash) throw Error('account_history_fork');
-            if (cursor && BigInt(cursor.lt) > BigInt(at.lt)) return { answer: gap('replay_ahead_of_head', account) };
             if (same(cursor, at)) {
-              if (cursor!.seqno > current.seqno) return { answer: gap('replay_ahead_of_head', account) };
-              const meta = await tx.get(['checkpoint', 'shard']);
-              if (meta.get('shard')?.toString() !== at.shard || !meta.has('checkpoint')) throw Error('account_boundary_mismatch');
+              if (entries.get('shard')?.toString() !== at.shard || !entries.has('checkpoint')) throw Error('account_boundary_mismatch');
               const page = new ReplayPage(tx), replay = make();
-              await replay.open(page, meta.get('checkpoint'));
+              await replay.open(page, entries.get('checkpoint'));
               if (!same(replay.last, cursor)) throw Error('replay_cursor_mismatch');
               const value = await select(replay);
               signal?.throwIfAborted();
+              const pending = entries.get('reseed');
+              if (pending) {
+                const target = readReplayJson<Tip>(pending);
+                if (BigInt(at.lt) > BigInt(target.lt) || same(at, target) && at.shard === target.shard)
+                  await tx.write(new Map([['reseed', null]]));
+              }
               return { answer: { replay: (value ?? true) as T extends void ? true : T } };
             }
-            const entries = await tx.get(cursor ? ['walk'] : ['walk', 'reseed']);
             if (entries.get('reseed')?.toString() === 'blocked') return { answer: gap('replay_reseed_blocked', account) };
-            const progress = entries.get('walk');
+            const progress = observedWalk;
             const walk = progress && readReplayJson<Walk>(progress);
             // Finish an older authenticated work target before extending to a newer one.
             // Otherwise a busy account can change tip on every poll and starve bootstrap.
@@ -184,15 +192,18 @@ export function createAccountReplayIndex(store: ReplayStore = new MemoryReplaySt
         }
       } catch (error) {
         signal?.throwIfAborted();
-        if (error instanceof Error && ['account_history_fork', 'account_boundary_mismatch', 'replay_cursor_mismatch', 'replay_segment_missing'].includes(error.message)) {
+        if (repairTarget && error instanceof Error && ['account_history_fork', 'account_boundary_mismatch', 'replay_cursor_mismatch', 'replay_segment_missing'].includes(error.message)) {
+          const target = repairTarget;
           const reason = await run(async tx => {
             if (tx.generation !== resetGeneration || resetPoint === undefined || !same(tx.cursor, resetPoint) || tx.sourceRevision !== initialRevision)
               return 'replay_history_unavailable';
-            // Allow one repair from originals per source revision and decoder. A second
-            // inconsistency retires this generation and fences its continuations too.
-            const alreadyRetried = (await tx.get(['reseed'])).has('reseed');
+            const state = await tx.get(['reseed', 'walk']), walk = state.get('walk');
+            if (walk ? !observedWalk?.equals(walk) : observedWalk !== undefined) return 'replay_history_unavailable';
+            // Allow another repair only after a successful selection through the
+            // failed target. Concurrent polls at an older tip cannot rearm it.
+            const alreadyRetried = state.has('reseed');
             await tx.reset();
-            await tx.write(new Map([['reseed', Buffer.from(alreadyRetried ? 'blocked' : 'retry')]]));
+            await tx.write(new Map([['reseed', alreadyRetried ? Buffer.from('blocked') : replayJson(target)]]));
             return alreadyRetried ? 'replay_reseed_blocked' : 'replay_reseed_pending';
           });
           return gap(reason, account);

@@ -43,6 +43,12 @@ export async function persistentBoundaryMismatch() {
     corrupt = false;
     await replaceOriginal(database.pool, ns, f.hub);
     assert((await read()).replay, 'corrected original evidence starts an independent replay');
+    for (let incident = 0; incident < 2; incident++) {
+      corrupt = true;
+      assert.equal((await read()).gaps?.[0]?.code, 'replay_reseed_pending', 'a later independent mismatch can be repaired');
+      corrupt = false;
+      assert((await read()).replay, 'a successful repair reaches the originally requested head');
+    }
   } finally { await database.close(); }
 }
 if (require.main === module) persistentBoundaryMismatch().catch(error => { console.error(error); process.exitCode = 1; });
