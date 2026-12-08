@@ -47,7 +47,7 @@ async function main() {
   }) } } as unknown as WalletIdentityStore;
   const refresh = createRefreshDependency({ network: 'testnet', store, source, opcodes: loadOpcodes(),
     maxPagesPerAccount: 20, resolveIdentity: async () => null, logger: createLogger('silent') });
-  const builder = new LedgerGraphBuilder('testnet', source, store, roots, undefined, identities, refresh);
+  const builder = new LedgerGraphBuilder('testnet', source, store, identities, refresh, { jettonRoots: roots });
   assert(await store.withAccountLock('testnet', owner, async () => {
     const graph = await builder.build(owner, owner, cycle);
     for (const wallet of wallets) assert.equal(graph.chains.get(wallet)?.atBoundary, true);
