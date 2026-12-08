@@ -4,6 +4,8 @@ import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import Fastify from 'fastify';
 import { loadConfig } from '../config';
+import { mainnetHostProblem } from '../config/mainnetValues';
+import { mainnetHostCases } from './mainnet-host-cases';
 import { renderProxyTemplate, PROXY_TEMPLATE_VARIABLES } from '../config/proxyTemplate';
 import { parseRuntimeReleaseManifest } from '../config/runtimeManifest';
 import { buildRuntimeManifestBundle } from '../config/releaseManifest';
@@ -13,14 +15,14 @@ import type { IndexerService } from '../indexerService';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 
 // Mainnet (global id -239) has no default for a value that differs between networks. Every value below is a shape:
-// reserved `.invalid` hosts and documentation addresses, never a deployment value.
+// documentation hosts and documentation addresses, never a deployment value.
 const root = resolve(__dirname, '../..');
 const key = Buffer.alloc(32, 7).toString('base64');
 const mainnetEnv: Record<string, string> = {
   TON_NETWORK: 'mainnet', INDEXER_MODE: 'production',
   LITESERVER_POOL_MAINNET: `192.0.2.10:30310:${key}`,
-  CORS_ALLOW_ORIGINS: 'https://app.mainnet.invalid',
-  INDEXER_DATABASE_URL: 'postgresql://indexer@db.mainnet.invalid/tonswap',
+  CORS_ALLOW_ORIGINS: 'https://app.mainnet.example',
+  INDEXER_DATABASE_URL: 'postgresql://indexer@db.mainnet.example/tonswap',
   INDEXER_EDGE_KEY: 'synthetic-edge-key-for-the-config-test-only-000',
 };
 const touched = ['TON_NETWORK', 'INDEXER_MODE', 'LITESERVER_POOL_MAINNET', 'LITESERVER_POOL_TESTNET', 'LITESERVER_POOL_LOCALNET',
@@ -37,16 +39,16 @@ const withEnv = <T>(env: Record<string, string | undefined>, run: () => T): T =>
 const refuses = (env: Record<string, string | undefined>, sentence: RegExp, label: string) =>
   withEnv(env, () => assert.throws(loadConfig, sentence, label));
 /** Public origins of the shapes a deployment uses (apex, app/api, words containing "test", IPFS CID label, punycode, port). */
-const PUBLIC_ORIGIN_SHAPES = ['https://mainnet.invalid', 'https://app.mainnet.invalid', 'https://api.mainnet.invalid',
-  'https://attestation.mainnet.invalid', 'https://latest.mainnet.invalid', 'https://contest.mainnet.invalid', 'https://testing.mainnet.invalid',
-  'https://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi.ipfs.gateway.mainnet.invalid',
-  'https://xn--80ak6aa92e.mainnet.invalid', 'https://app.mainnet.invalid.', 'https://app.mainnet.invalid:8443', 'https://203.0.113.7'];
+const PUBLIC_ORIGIN_SHAPES = ['https://mainnet.example', 'https://app.mainnet.example', 'https://api.mainnet.example',
+  'https://attestation.mainnet.example', 'https://latest.mainnet.example', 'https://contest.mainnet.example', 'https://testing.mainnet.example',
+  'https://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi.ipfs.gateway.mainnet.example',
+  'https://xn--80ak6aa92e.mainnet.example', 'https://app.mainnet.example.', 'https://app.mainnet.example:8443', 'https://203.0.113.7'];
 
 function configRefusals() {
   const loaded = withEnv(mainnetEnv, loadConfig);
   assert.equal(loaded.network, 'mainnet'); assert.equal(loaded.mode, 'production');
   assert.equal(loaded.liteserverPool, mainnetEnv.LITESERVER_POOL_MAINNET);
-  assert.deepEqual(loaded.corsAllowOrigins, ['https://app.mainnet.invalid']);
+  assert.deepEqual(loaded.corsAllowOrigins, ['https://app.mainnet.example']);
   assert.equal(loaded.corsAllowOrigin, '', 'mainnet never falls back to a wildcard or single configured origin');
   assert.equal(loaded.databaseUrl, mainnetEnv.INDEXER_DATABASE_URL);
 
@@ -67,38 +69,38 @@ function configRefusals() {
   refuses({ ...mainnetEnv, CORS_ALLOW_ORIGINS: ' , ' }, origins, 'origins blank');
   for (const [entry, problem] of [
     ['*', /must be an https origin/],
-    ['http://app.mainnet.invalid', /must be an https origin/],
-    ['https://app.mainnet.invalid/', /must be a bare origin/],
-    ['https://app.mainnet.invalid/swap', /must be a bare origin/],
-    ['https://test.tonswap.org', /must not name a local, test or testnet host \(test\.tonswap\.org\)/],
-    ['https://testnet.app.invalid', /must not name a local, test or testnet host/],
-    ['https://localhost:5173', /must not name a local, test or testnet host \(localhost\)/],
-    ['https://127.0.0.1', /must not name a local, test or testnet host/],
-    ['https://[::1]:8443', /must not name a local, test or testnet host/],
+    ['http://app.mainnet.example', /must be an https origin/],
+    ['https://app.mainnet.example/', /must be a bare origin/],
+    ['https://app.mainnet.example/swap', /must be a bare origin/],
+    ['https://test.tonswap.org', /must name a public mainnet host \(test\.tonswap\.org\)/],
+    ['https://testnet.app.invalid', /must name a public mainnet host/],
+    ['https://localhost:5173', /must name a public mainnet host \(localhost\)/],
+    ['https://127.0.0.1', /must name a public mainnet host/],
+    ['https://[::1]:8443', /must name a public mainnet host/],
     // A fully qualified loopback name, private, shared and link-local literals and IPv4-mapped loopback are local too.
-    ['https://localhost.', /must not name a local, test or testnet host \(localhost\)/],
-    ['https://app.localhost.', /must not name a local, test or testnet host \(app\.localhost\)/],
-    ['https://10.0.0.1', /must not name a local, test or testnet host \(10\.0\.0\.1\)/],
-    ['https://192.168.1.10', /must not name a local, test or testnet host \(192\.168\.1\.10\)/],
-    ['https://172.16.4.2', /must not name a local, test or testnet host \(172\.16\.4\.2\)/],
-    ['https://100.64.0.1', /must not name a local, test or testnet host \(100\.64\.0\.1\)/],
-    ['https://169.254.1.1', /must not name a local, test or testnet host \(169\.254\.1\.1\)/],
-    ['https://[fd00::1]', /must not name a local, test or testnet host \(fd00::1\)/],
-    ['https://[fe80::1]', /must not name a local, test or testnet host \(fe80::1\)/],
-    ['https://[::ffff:7f00:1]', /must not name a local, test or testnet host \(::ffff:7f00:1\)/],
+    ['https://localhost.', /must name a public mainnet host \(localhost\)/],
+    ['https://app.localhost.', /must name a public mainnet host \(app\.localhost\)/],
+    ['https://10.0.0.1', /must name a public mainnet host \(10\.0\.0\.1\)/],
+    ['https://192.168.1.10', /must name a public mainnet host \(192\.168\.1\.10\)/],
+    ['https://172.16.4.2', /must name a public mainnet host \(172\.16\.4\.2\)/],
+    ['https://100.64.0.1', /must name a public mainnet host \(100\.64\.0\.1\)/],
+    ['https://169.254.1.1', /must name a public mainnet host \(169\.254\.1\.1\)/],
+    ['https://[fd00::1]', /must name a public mainnet host \(fd00::1\)/],
+    ['https://[fe80::1]', /must name a public mainnet host \(fe80::1\)/],
+    ['https://[::ffff:7f00:1]', /must name a public mainnet host \(::ffff:7f00:1\)/],
     // Browsers send origins lower-case and without the default port, so other spellings would never match.
-    ['https://App.mainnet.invalid', /must be a bare origin as browsers send it \(https:\/\/app\.mainnet\.invalid\)/],
-    ['https://app.mainnet.invalid:443', /must be a bare origin as browsers send it \(https:\/\/app\.mainnet\.invalid\)/],
+    ['https://App.mainnet.example', /must be a bare origin as browsers send it \(https:\/\/app\.mainnet\.example\)/],
+    ['https://app.mainnet.example:443', /must be a bare origin as browsers send it \(https:\/\/app\.mainnet\.example\)/],
   ] as const) {
     const sentence = new RegExp(`^Error: CORS_ALLOW_ORIGINS entry ${JSON.stringify(entry).replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')} ${problem.source}.* when TON_NETWORK=mainnet\\.$`);
-    refuses({ ...mainnetEnv, CORS_ALLOW_ORIGINS: `https://app.mainnet.invalid,${entry}` }, sentence, `origin ${entry}`);
+    refuses({ ...mainnetEnv, CORS_ALLOW_ORIGINS: `https://app.mainnet.example,${entry}` }, sentence, `origin ${entry}`);
   }
   // Shapes a real deployment can use are admitted: the rule reads whole labels, not letters inside a longer word.
   for (const origin of PUBLIC_ORIGIN_SHAPES) {
     const admitted = withEnv({ ...mainnetEnv, CORS_ALLOW_ORIGINS: origin }, loadConfig);
     assert.deepEqual(admitted.corsAllowOrigins, [origin], `origin ${origin} is a public mainnet origin`);
   }
-  for (const single of ['*', 'reflect', 'https://app.mainnet.invalid'])
+  for (const single of ['*', 'reflect', 'https://app.mainnet.example'])
     refuses({ ...mainnetEnv, CORS_ALLOW_ORIGIN: single },
       /^Error: CORS_ALLOW_ORIGIN must not be set when TON_NETWORK=mainnet; list the exact browser origins in CORS_ALLOW_ORIGINS\.$/, `single ${single}`);
   const proxyOnly = withEnv({ ...mainnetEnv, CORS_ALLOW_ORIGINS: undefined, CORS_ENABLED: 'false' }, loadConfig);
@@ -126,8 +128,8 @@ function configRefusals() {
 }
 
 function manifestRefusals() {
-  const services = { indexer: 'https://indexer.mainnet.invalid/api/indexer', tonRpc: 'https://rpc.mainnet.invalid/jsonRPC',
-    platform: 'https://indexer.mainnet.invalid/api/platform' };
+  const services = { indexer: 'https://indexer.mainnet.example/api/indexer', tonRpc: 'https://rpc.mainnet.example/jsonRPC',
+    platform: 'https://indexer.mainnet.example/api/platform' };
   const base = runtimeManifestFixture();
   const { TestnetFaucet: _faucet, ...contracts } = base.contracts;
   const mainnet = (overrides: Record<string, unknown> = {}) => runtimeManifestFixture({ network: 'ton:mainnet', globalId: -239,
@@ -136,7 +138,7 @@ function manifestRefusals() {
   assert.throws(() => parseRuntimeReleaseManifest(mainnet({ contracts: base.contracts }), 'mainnet'),
     /^Error: Release manifest for ton:mainnet must not name a TestnetFaucet contract\.$/);
   // Plain http on a public host is already invalid on every network; on mainnet loopback http and test hosts are too.
-  assert.throws(() => parseRuntimeReleaseManifest(mainnet({ services: { ...services, indexer: 'http://indexer.mainnet.invalid/api/indexer' } }), 'mainnet'),
+  assert.throws(() => parseRuntimeReleaseManifest(mainnet({ services: { ...services, indexer: 'http://indexer.mainnet.example/api/indexer' } }), 'mainnet'),
     /^Error: Release manifest is invalid: services/);
   for (const [name, value] of [['indexer', 'http://127.0.0.1:8081/api/indexer'],
     ['tonRpc', 'https://testnet.toncenter.com/api/v2/jsonRPC'], ['platform', 'https://test.tonswap.org/api/platform'],
@@ -160,8 +162,8 @@ async function faucetRoutesAbsentOnMainnet() {
   for (const network of ['testnet', 'mainnet'] as const) {
     const manifest = network === 'mainnet'
       ? runtimeManifestFixture({ network: 'ton:mainnet', globalId: -239, releaseId: `mainnet-unit-${'b'.repeat(12)}`,
-        services: { indexer: 'https://indexer.mainnet.invalid/api/indexer', tonRpc: 'https://rpc.mainnet.invalid/jsonRPC',
-          platform: 'https://indexer.mainnet.invalid/api/platform' } })
+        services: { indexer: 'https://indexer.mainnet.example/api/indexer', tonRpc: 'https://rpc.mainnet.example/jsonRPC',
+          platform: 'https://indexer.mainnet.example/api/platform' } })
       : runtimeManifestFixture();
     const bundle = buildRuntimeManifestBundle(manifest), app = Fastify();
     registerRoutes(app, { network }, {} as IndexerService, undefined, undefined, undefined, undefined, bundle.contracts, bundle.metadata,
@@ -207,17 +209,17 @@ function proxyTemplate() {
   assert.doesNotMatch(template, /tonswap\.org|https?:\/\/[a-z0-9.-]+\.[a-z]{2,}/i, 'the template names no deployment origin');
   assert.deepEqual([...new Set([...template.matchAll(/\{\{([A-Z_]+)\}\}/g)].map(match => match[1]))].sort(), [...PROXY_TEMPLATE_VARIABLES].sort());
   const values = { PUBLIC_MOUNT: '/api/indexer', LISTEN: '127.0.0.1:8443', BACKEND: '127.0.0.1:8787', ERROR_ROOT: '/srv/tonswap/proxy-error',
-    ALLOW_ORIGIN: 'https://app.mainnet.invalid' };
+    ALLOW_ORIGIN: 'https://app.mainnet.example' };
   const rendered = renderProxyTemplate(template, values, 'mainnet');
   assert.doesNotMatch(rendered, /\{\{/);
-  assert.match(rendered, /"https:\/\/app\.mainnet\.invalid" "https:\/\/app\.mainnet\.invalid";/);
+  assert.match(rendered, /"https:\/\/app\.mainnet\.example" "https:\/\/app\.mainnet\.example";/);
   assert.throws(() => renderProxyTemplate(template, { ...values, ALLOW_ORIGIN: undefined as unknown as string }, 'mainnet'),
     /^Error: ALLOW_ORIGIN must be set to the exact https browser origin of the web app before the proxy template is rendered\.$/);
-  for (const origin of ['*', 'http://app.mainnet.invalid', 'https://app.mainnet.invalid/', 'https://app.mainnet.invalid" "x'])
+  for (const origin of ['*', 'http://app.mainnet.example', 'https://app.mainnet.example/', 'https://app.mainnet.example" "x'])
     assert.throws(() => renderProxyTemplate(template, { ...values, ALLOW_ORIGIN: origin }, 'testnet'), /^Error: ALLOW_ORIGIN /, origin);
   for (const origin of ['https://test.tonswap.org', 'https://localhost:5173', 'https://localhost.', 'https://10.0.0.1', 'https://[fd00::1]'])
     assert.throws(() => renderProxyTemplate(template, { ...values, ALLOW_ORIGIN: origin }, 'mainnet'),
-      /^Error: ALLOW_ORIGIN must not name a local, test or testnet host .* for mainnet\.$/, origin);
+      /^Error: ALLOW_ORIGIN must name a public mainnet host .* for mainnet\.$/, origin);
   for (const origin of PUBLIC_ORIGIN_SHAPES)
     assert.match(renderProxyTemplate(template, { ...values, ALLOW_ORIGIN: origin }, 'mainnet'), new RegExp(`"${origin.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}"`), origin);
   assert.match(renderProxyTemplate(template, { ...values, ALLOW_ORIGIN: 'https://test.tonswap.org' }, 'testnet'), /"https:\/\/test\.tonswap\.org"/);
@@ -242,6 +244,9 @@ function startRefusalIsOneSentence() {
 }
 
 async function main() {
+  for (const [result, hosts] of Object.entries(mainnetHostCases)) {
+    for (const host of hosts) assert.equal(mainnetHostProblem(new URL(`https://${host}`).hostname) === undefined, result === 'accept', host);
+  }
   configRefusals();
   startRefusalIsOneSentence();
   manifestRefusals();

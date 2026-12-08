@@ -20,9 +20,9 @@ const runtime = runtimeManifestFixture({ services: { indexer: 'https://test.tons
 const metadata: RegistryMetadata = { runtime, releaseId: runtime.releaseId, manifestHash: runtime.manifestHash, registryHash: '' };
 const schema = releaseDatabaseSchema(runtime.manifestHash);
 const route = '/api/indexer/v1/ledger/readiness';
-// The form of a mainnet release (global id -239). The hosts are reserved `.invalid` names: a shape, never a value.
-const mainnetServices = { indexer: 'https://indexer.mainnet.invalid/api/indexer', tonRpc: 'https://rpc.mainnet.invalid/jsonRPC',
-  platform: 'https://indexer.mainnet.invalid/api/platform' };
+// The form of a mainnet release (global id -239). The hosts use the documentation .example domain: a shape, never a value.
+const mainnetServices = { indexer: 'https://indexer.mainnet.example/api/indexer', tonRpc: 'https://rpc.mainnet.example/jsonRPC',
+  platform: 'https://indexer.mainnet.example/api/platform' };
 const mainnetRuntime = runtimeManifestFixture({ network: 'ton:mainnet', globalId: -239, releaseId: `mainnet-unit-${'b'.repeat(12)}`,
   services: mainnetServices });
 const mainnetMetadata: RegistryMetadata = { runtime: mainnetRuntime, releaseId: mainnetRuntime.releaseId,
@@ -122,7 +122,7 @@ async function main() {
     const mainnetBody = mainnetOk.json();
     assert.deepEqual({ ...mainnetBody, checkedAt: undefined }, {
       schema: 'tonswap-native-ledger-readiness-v1', ecosystem: 'ton', network: 'mainnet', chainId: 'ton:mainnet',
-      serviceId: 'indexer.mainnet.invalid/api/indexer', publicBaseUrl: mainnetServices.indexer,
+      serviceId: 'indexer.mainnet.example/api/indexer', publicBaseUrl: mainnetServices.indexer,
       release: { releaseId: mainnetRuntime.releaseId, manifestHash: mainnetRuntime.manifestHash },
       build: { sha256: build.identity.sha256, sqlSha256: build.identity.sqlSha256 },
       database: { schema: mainnetSchema, manifestHash: mainnetRuntime.manifestHash }, checkedAt: undefined,
@@ -157,8 +157,8 @@ async function main() {
       refuses(mainnetBody, mainnetRuntime, { ...identity, sqlSha256: 'e'.repeat(64) });
       refuses({ ...mainnetBody, database: { ...mainnetBody.database, schema } }, mainnetRuntime);
       refuses({ ...mainnetBody, database: { ...mainnetBody.database, manifestHash: runtime.manifestHash } }, mainnetRuntime);
-      refuses(mainnetBody, { ...mainnetRuntime, services: { ...mainnetServices, indexer: 'https://other.mainnet.invalid/api/indexer' } });
-      refuses({ ...mainnetBody, serviceId: 'other.mainnet.invalid/api/indexer' }, mainnetRuntime);
+      refuses(mainnetBody, { ...mainnetRuntime, services: { ...mainnetServices, indexer: 'https://other.mainnet.example/api/indexer' } });
+      refuses({ ...mainnetBody, serviceId: 'other.mainnet.example/api/indexer' }, mainnetRuntime);
       refuses({ ...mainnetBody, checkedAt: new Date(Date.now() - 120_000).toISOString() }, mainnetRuntime);
       console.log('Contracts readiness cross-check passed: testnet and mainnet answers accepted; network, release, build, database, URL and staleness mismatches refused.');
     }

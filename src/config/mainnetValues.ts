@@ -10,18 +10,19 @@ for (const [network, prefix] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0',
 for (const [network, prefix] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10]] as const)
   NON_PUBLIC_ADDRESSES.addSubnet(network, prefix, 'ipv6');
 
-/**
- * Values that differ between networks have no default on TON mainnet (global id -239). These rules refuse the
- * development and testnet shapes of such values; they never supply one. The host rule is the contracts release
- * tool's (`deploy/mainnetReady.ts`): no loopback or local name and no `test`/`testnet` label; it also refuses a
- * private or link-local address literal and reads a fully qualified name (trailing dot) as the name itself.
- */
+// Retired endpoints refused by the contracts release planner.
+const RETIRED_HOSTS = new Set(['208.83.1.62', '207.254.29.218']);
+
+/** Match the host policy in the contracts release planner (deploy/mainnetReady.ts). */
 export function mainnetHostProblem(hostname: string): string | undefined {
-  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '');
-  const family = isIP(host);
-  const local = host === 'localhost' || host.endsWith('.localhost')
-    || (family !== 0 && NON_PUBLIC_ADDRESSES.check(host, family === 4 ? 'ipv4' : 'ipv6'));
-  if (local || host.split('.').some(label => /^test(net)?$/.test(label))) return `must not name a local, test or testnet host (${host})`;
+  const host = hostname.toLowerCase().replace(/\.$/, '');
+  const address = host.startsWith('[') ? host.slice(1, -1) : host;
+  const family = isIP(address);
+  const labels = host.split('.');
+  const local = family ? NON_PUBLIC_ADDRESSES.check(address, family === 4 ? 'ipv4' : 'ipv6')
+    : labels.length < 2 || labels.includes('') || /(?:^|\.)(?:localhost|localdomain|local|invalid|internal|home\.arpa)$/.test(host);
+  if (local || RETIRED_HOSTS.has(host) || labels.some(label => label === 'test' || label === 'testnet'))
+    return `must name a public mainnet host (${address})`;
   return undefined;
 }
 

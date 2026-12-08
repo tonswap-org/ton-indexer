@@ -37,16 +37,20 @@ for (const [network, prefix] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0',
   ['172.16.0.0', 12], ['192.168.0.0', 16]] as const) NON_PUBLIC_ADDRESSES.addSubnet(network, prefix, 'ipv4');
 for (const [network, prefix] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10]] as const)
   NON_PUBLIC_ADDRESSES.addSubnet(network, prefix, 'ipv6');
-/**
- * No loopback or local name and no `test`/`testnet` label (the contracts' mainnetReady host rule), no private or
- * link-local address literal, and a fully qualified name (trailing dot) read as the name itself.
- */
+// Retired endpoints refused by the contracts release planner.
+const RETIRED_HOSTS = new Set(['208.83.1.62', '207.254.29.218']);
+
+/** Match the host policy in the contracts release planner (deploy/mainnetReady.ts). */
 function mainnetHostProblem(hostname: string): string | undefined {
-  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '');
-  const family = isIP(host);
-  const local = host === 'localhost' || host.endsWith('.localhost')
-    || (family !== 0 && NON_PUBLIC_ADDRESSES.check(host, family === 4 ? 'ipv4' : 'ipv6'));
-  return local || host.split('.').some(label => /^test(net)?$/.test(label)) ? `must not name a local, test or testnet host (${host})` : undefined;
+  const host = hostname.toLowerCase().replace(/\.$/, '');
+  const address = host.startsWith('[') ? host.slice(1, -1) : host;
+  const family = isIP(address);
+  const labels = host.split('.');
+  const local = family ? NON_PUBLIC_ADDRESSES.check(address, family === 4 ? 'ipv4' : 'ipv6')
+    : labels.length < 2 || labels.includes('') || /(?:^|\.)(?:localhost|localdomain|local|invalid|internal|home\.arpa)$/.test(host);
+  if (local || RETIRED_HOSTS.has(host) || labels.some(label => label === 'test' || label === 'testnet'))
+    return `must name a public mainnet host (${address})`;
+  return undefined;
 }
 /** TON mainnet starts only with explicit public values. Each refusal names the setting to supply. */
 function assertMainnetEnvironment(env: NodeJS.ProcessEnv) {
@@ -137,6 +141,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       throw new Error('INDEXER_RELEASE_MANIFEST must name the mainnet release manifest when NETWORKS includes mainnet.');
     if (servesMainnet && config.indexerUrls.mainnet !== release.indexerUrl)
       throw new Error(`INDEXER_URL_MAINNET must be the mainnet release indexer (${release.indexerUrl}) when NETWORKS includes mainnet.`);
+    if (servesMainnet) {
+      const problem = mainnetHostProblem(new URL(release.indexerUrl).hostname);
+      if (problem) throw new Error(`INDEXER_URL_MAINNET ${problem} when NETWORKS includes mainnet.`);
+    }
     if (!networks.includes(release.network) || suppliedIndexers.some(({ network, endpoint }) =>
       network !== release.network || endpoint !== release.indexerUrl)) {
       throw new Error('INDEXER_RELEASE_MANIFEST must match the configured network and INDEXER_URL release endpoint.');
