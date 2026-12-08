@@ -252,6 +252,30 @@ async function main() {
     }) });
     assert.equal((await brokenSocket(socketAccount, cycle)).errorCode, 'source_unavailable');
     assert.equal((await store.account('testnet', socketAccount)).error_code, 'source_unavailable');
+    for (const error of [
+      Object.assign(Error('connection refused'), { code: 'ECONNREFUSED' }),
+      Object.assign(Error('connection reset'), { code: 'ECONNRESET' }),
+      Object.assign(Error('connection timed out'), { code: 'ETIMEDOUT' }),
+      Error('Connection terminated unexpectedly'), Error('timeout exceeded when trying to connect'),
+    ]) {
+      for (const where of ['connect', 'poolQuery', 'checkedOutQuery']) {
+        const failingPool: LedgerSqlPool = {
+          ...pool,
+          query: where === 'poolQuery' ? async () => { throw error; } : pool.query,
+          connect: async () => {
+            if (where === 'connect') throw error;
+            if (where === 'checkedOutQuery') return { query: async () => { throw error; } };
+            return pool.connect();
+          },
+        };
+        const failed = await createRefreshDependency({ ...deps, store: new PostgresLedgerStore(failingPool) })(socketAccount, cycle);
+        assert.equal(failed.errorCode, 'ledger_storage_unavailable', where + ': ' + error.message);
+      }
+      const chainFailure = new Error(error.message, { cause: new Error(error.message) });
+      Object.assign(chainFailure, { code: (error as NodeJS.ErrnoException).code });
+      const failed = await createRefreshDependency({ ...deps, source: fakeChainSource({ getAccountState: async () => { throw chainFailure; } }) })(socketAccount, cycle);
+      assert.equal(failed.errorCode, 'source_unavailable');
+    }
     console.log('chain refresh: exact boundary, deferred old head, 25 independent allowances, source failure, shared flights, foreign locks, schema key, open owner and monotonic heads passed');
   } finally { await db.close(); }
   if (process.env.INDEXER_TEST_DATABASE_URL) await nativeLocks(process.env.INDEXER_TEST_DATABASE_URL);

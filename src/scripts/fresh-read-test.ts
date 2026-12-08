@@ -76,19 +76,18 @@ async function liteCases() {
   }
 }
 
-/** Round trips of a current batch: the head, then every call at once up to the batch concurrency. The
- * 13-call DEX price batch is two round trips deep. Each round answers every query outstanding then. */
-async function batchRoundTrips() {
+/** At a pinned head the application can run 16 calls, subject to capacity on the available peer connections. */
+async function batchRoundTrips(peerCount: number) {
   const shard = proofBlock(80, currentTime), master = proofMasterchain(101, currentTime, shard);
   const outstanding: Array<() => void> = [];
-  const engine = new FakeLiteEngine(async request => {
+  const engineFactory = () => new FakeLiteEngine(async request => {
     await new Promise<void>(release => outstanding.push(release));
     if (request.kind === 'liteServer.getMasterchainInfoExt') return masterAnswer(master);
     if (request.kind === 'liteServer.getAccountState') return { id: request.id, shardblk: shard.id, state: Buffer.alloc(0), proof: shard.proof, shardProof: master.proof };
     return { id: request.id, shardblk: shard.id, exitCode: 0, result: serializeTuple([]).toBoc() };
   });
   const source = createLiteChainSource({ network: 'testnet', logger,
-    peers: [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }], engineFactory: () => engine });
+    peers: Array.from({ length: peerCount }, (_, i) => ({ host: '127.0.0.1', port: i + 1, publicKey: Buffer.alloc(32, i) })), engineFactory });
   try {
     for (const size of [13, FRESH_READ_CONCURRENCY + 1]) {
       const batch: FreshReadCall[] = Array.from({ length: size }, (_, index) => index % 4 === 0 ? { kind: 'account', address: `0:${(index + 1).toString(16).padStart(64, '0')}` }
@@ -103,8 +102,10 @@ async function batchRoundTrips() {
         if (round.length) { rounds.push(round.length); round.forEach(release => release()); }
       }
       assert.equal((await reading).results.length, size);
-      const expected = size === 13 ? [1, 13] : [FRESH_READ_CONCURRENCY, 1];
-      assert.deepEqual(size === 13 ? rounds : rounds.slice(-2), expected, `a ${size}-call batch is answered in rounds of ${expected.join(' then ')} queries`);
+      const width = Math.min(FRESH_READ_CONCURRENCY, 4 * peerCount);
+      const waves = Array.from({ length: Math.ceil(size / width) }, (_, i) => Math.min(width, size - i * width));
+      if (size === 13) assert.deepEqual(rounds, [1, ...waves], 'the first wave authenticates the head');
+      else assert.deepEqual(rounds, rounds[0] === 1 ? [1, ...waves] : waves, 'the head can be reused within its freshness window');
     }
   } finally { await source.close(); }
 }
@@ -165,7 +166,7 @@ async function routeCases() {
 }
 
 async function main() {
-  await liteCases(); await batchRoundTrips(); await serviceCases(); await routeCases();
+  await liteCases(); await batchRoundTrips(1); await batchRoundTrips(4); await serviceCases(); await routeCases();
   console.log('fresh same-head account/getter reads ok');
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });

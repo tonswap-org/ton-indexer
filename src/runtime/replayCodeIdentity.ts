@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { builtinModules } from 'node:module';
-import { dirname, join, posix, resolve } from 'node:path';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { builtinModules, createRequire } from 'node:module';
+import { dirname, join, posix, relative, resolve, sep } from 'node:path';
 import { runningLedgerBuild } from '../ledger/buildIdentity';
 
 /** Compiled modules that decide what a stored replay holds: the replay engine
@@ -16,24 +16,44 @@ export const REPLAY_CODE_ROOTS = Object.freeze([
 ]);
 const sha = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 
-function installedVersion(root: string, name: string) {
-  for (let directory = root; ; directory = dirname(directory)) {
-    const file = join(directory, 'node_modules', name, 'package.json');
-    if (existsSync(file)) {
-      const manifest = JSON.parse(readFileSync(file, 'utf8'));
-      if (manifest.name !== name || typeof manifest.version !== 'string') throw Error('Replay dependency manifest is malformed: ' + name);
-      return manifest.version as string;
+/** Follow the installed runtime graph from each importer. Nested versions, optional
+ * and peer packages can differ between installations with identical direct versions. */
+function installedPackages(root: string) {
+  const packages = new Map<string, string>();
+  const resolutions = new Map<string, string | null>();
+  const key = (file: string) => relative(root, file).split(sep).join('/');
+  function visit(importer: string, name: string, optional = false) {
+    const edge = JSON.stringify([key(importer), name]);
+    if (resolutions.has(edge)) return;
+    const search = createRequire(importer).resolve.paths(name) ?? [];
+    const installed = search.map(dir => join(dir, name, 'package.json')).find(path => existsSync(path));
+    if (!installed) {
+      if (!optional) throw Error('Replay dependency is not installed: ' + name);
+      resolutions.set(edge, null);
+      return;
     }
-    if (dirname(directory) === directory) throw Error('Replay dependency is not installed: ' + name);
+    const file = realpathSync(installed), id = key(dirname(file));
+    resolutions.set(edge, id);
+    if (packages.has(id)) return;
+    const pkg = JSON.parse(readFileSync(file, 'utf8'));
+    if (typeof pkg.name !== 'string' || typeof pkg.version !== 'string') throw Error('Malformed replay dependency: ' + name);
+    packages.set(id, pkg.name + '@' + pkg.version);
+    const dependencies = { ...pkg.peerDependencies, ...pkg.dependencies, ...pkg.optionalDependencies };
+    for (const dependency of Object.keys(dependencies)) {
+      const optionalPeer = !Object.hasOwn(pkg.dependencies ?? {}, dependency) && pkg.peerDependenciesMeta?.[dependency]?.optional === true;
+      visit(file, dependency, optionalPeer || Object.hasOwn(pkg.optionalDependencies ?? {}, dependency));
+    }
   }
+  return { visit, packages, resolutions };
 }
 
 /** Identity of the compiled code a stored replay depends on: the authenticated
- * hash of every module reachable from the roots, and the installed version of
- * every package they require. A deploy that changes none of them keeps the
+ * hash of every module reachable from the roots, and
+ * the installed runtime dependency graph they resolve. A deploy that changes none of them keeps the
  * stored derived state; any change to them starts an empty generation. */
 export function replayCodeIdentity(root: string, files: Readonly<Record<string, string>>, roots: readonly string[] = REPLAY_CODE_ROOTS) {
-  const code = new Map<string, string>(), packages = new Map<string, string>(), queue = [...roots];
+  const code = new Map<string, string>(), queue = [...roots];
+  const { visit, packages, resolutions } = installedPackages(root);
   while (queue.length) {
     const file = queue.pop()!;
     if (code.has(file)) continue;
@@ -50,12 +70,12 @@ export function replayCodeIdentity(root: string, files: Readonly<Record<string, 
         queue.push(target);
       } else if (!spec.startsWith('node:') && !builtinModules.includes(spec)) {
         const name = spec.split('/').slice(0, spec.startsWith('@') ? 2 : 1).join('/');
-        if (!packages.has(name)) packages.set(name, installedVersion(root, name));
+        visit(join(root, file), name);
       }
     }
   }
   const sorted = <V>(map: Map<string, V>) => [...map].sort(([a], [b]) => a < b ? -1 : 1);
-  return { sha256: sha(JSON.stringify({ code: sorted(code), packages: sorted(packages) })), modules: [...code.keys()].sort(), packages: Object.fromEntries(sorted(packages)) };
+  return { sha256: sha(JSON.stringify({ code: sorted(code), packages: sorted(packages), resolutions: sorted(resolutions) })), modules: [...code.keys()].sort(), packages: Object.fromEntries(sorted(packages)) };
 }
 
 let running: string | undefined;

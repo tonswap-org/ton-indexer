@@ -10,9 +10,13 @@ import { AbortableLitePeer, answeredUnavailable, BoundedLiteEngine, BoundedLiteQ
   UnusableLiteAnswer } from '../data/boundedLiteEngine';
 import { ChainReadError } from '../data/dataSource';
 import { FakeLiteEngine } from './support/fakeLiteEngine';
+import { liteEngineSchedulingTests } from './lite-engine-scheduling-test';
+import { exactReadAdmissionTest } from './lite-client-source-census-test';
 
 const method: TLFunction<{}, number> = { encodeRequest: (_req, writer) => { writer.writeInt32(1); }, decodeResponse: reader => reader.readInt32() };
 async function main() {
+  await liteEngineSchedulingTests();
+  await exactReadAdmissionTest();
   // Exercise the installed ADNL client's socket path, exclusively on loopback.
   let accept!: () => void;
   const accepted = new Promise<void>(resolve => { accept = resolve; });
@@ -107,20 +111,6 @@ async function main() {
     assert.equal(hanging.requests.length, 1, 'abort cannot start another attempt');
   } finally { aborting.close(); }
 
-  const primary = new FakeLiteEngine(async () => new Promise(() => {}));
-  const secondary = new FakeLiteEngine(async () => new Promise(() => {}));
-  const limited = new BoundedLiteEngine([primary, secondary]);
-  const controller = new AbortController();
-  try {
-    const calls = Array.from({ length: 12 }, () => limited.query(method, {}, { signal: controller.signal }));
-    const settled = Promise.allSettled(calls);
-    await delay(900);
-    assert.equal(primary.requests.length, 12);
-    assert.equal(secondary.requests.length, 8, 'global hedge count is bounded across independent requests');
-    controller.abort(); await settled; await delay(0);
-    assert.equal(primary.active + secondary.active, 0);
-  } finally { controller.abort(); limited.close(); }
-
   const staleAnswer = new FakeLiteEngine(async () => 5);
   const usableAnswer = new FakeLiteEngine(async () => 6);
   const choosy = new BoundedLiteEngine([staleAnswer, usableAnswer]);
@@ -190,8 +180,9 @@ async function main() {
     const unreachable = await census.withOptions({ peer: 2 }, () => census.query(method, {})).then(() => undefined, (caught: unknown) => caught);
     assert.ok(unreachable instanceof BoundedLiteQueryError && !answeredUnavailable(unreachable)
       && unreachable.attempts.every(attempt => attempt.endpointIndex === 2), 'a transport failure stays that peer\'s');
-    assert.ok(performance.now() - started < 1_000, 'a benched asked peer ends the query instead of waiting for the deadline');
-    assert.deepEqual(own.map(peer => peer.requests.length), [1, 1, 2]);
+    assert.ok(performance.now() - started < 1_000, 'a failed targeted probe completes without retries');
+    assert.deepEqual(own.map(peer => peer.requests.length), [1, 1, 1]);
+    assert.equal(census.health()[2].failures, 0);
   } finally { census.close(); }
 
   const uncertain = new FakeLiteEngine(async () => { throw new Error('connection lost after write'); });

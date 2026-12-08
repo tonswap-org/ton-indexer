@@ -1,4 +1,4 @@
-import type { LedgerSqlClient, LedgerSqlPool } from '../ledger/store';
+import { ledgerTransaction, type LedgerSqlClient, type LedgerSqlPool } from '../ledger/store';
 import { runningReplayCode } from './replayCodeIdentity';
 import { checkReplayAdvance, checkReplayKey, checkReplayPage, type ReplayCursor, type ReplayStore, type ReplayTransaction } from './replayStore';
 
@@ -71,10 +71,8 @@ export class PostgresReplayStore implements ReplayStore {
 
   sourceRevision(account: string) { return this.revision(this.pool, account, false); }
 
-  async transaction<T>(scope: string, account: string, version: string, fn: (tx: ReplayTransaction) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
+  transaction<T>(scope: string, account: string, version: string, fn: (tx: ReplayTransaction) => Promise<T>): Promise<T> {
+    return ledgerTransaction(this.pool, async client => {
       // Take locks in source-table, source-revision, replay-head order. TRUNCATE
       // must not enter between verifying the revision and updating its FK.
       await client.query('LOCK TABLE current_transaction_evidence IN ACCESS SHARE MODE');
@@ -157,11 +155,7 @@ export class PostgresReplayStore implements ReplayStore {
       }); } catch (error) { await settle(); throw error; }
       // A statement still running when the callback returned was not awaited: its failure would make COMMIT a silent rollback.
       if (await settle()) throw Error('Replay transaction statements must finish before its callback returns');
-      await client.query('COMMIT');
       return result;
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally { client.release?.(); }
+    });
   }
 }

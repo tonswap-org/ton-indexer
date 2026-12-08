@@ -77,16 +77,19 @@ type Lane = { engine: BoundedLiteEngine; client: LiteClient };
 const liteBlock = (head: ChainHead): LiteBlockId => ({ workchain: head.workchain, shard: head.shard, seqno: head.seqno,
   rootHash: Buffer.from(head.rootHashHex, 'hex'), fileHash: Buffer.from(head.fileHashHex, 'hex') });
 
-/** The lite-server answers of a failed bounded query, newest first; none when no peer answered. */
-const liteAnswers = (error: unknown): LiteServerAnswerError[] => {
+const boundedFailure = (error: unknown): BoundedLiteQueryError | undefined => {
   for (let current = error, depth = 0; current && depth < 8; current = (current as { cause?: unknown }).cause, depth++) {
-    if (current instanceof BoundedLiteQueryError) return current.attempts.map(attempt => attempt.cause)
-      .filter((cause): cause is LiteServerAnswerError => cause instanceof LiteServerAnswerError).reverse();
+    if (current instanceof BoundedLiteQueryError) return current;
   }
-  return [];
 };
-const someLiteAnswer = (error: unknown) => liteAnswers(error).length > 0;
-const liteAnswer = (error: unknown): LiteServerAnswerError | undefined => liteAnswers(error)[0];
+/** The most recent lite-server answer, if any peer answered. */
+const liteAnswer = (failure: BoundedLiteQueryError | undefined): LiteServerAnswerError | undefined => {
+  if (!failure) return;
+  for (let i = failure.attempts.length - 1; i >= 0; i--) {
+    const cause = failure.attempts[i].cause;
+    if (cause instanceof LiteServerAnswerError) return cause;
+  }
+};
 /** One getTransactions answer as original rows: the cursor transaction first, then its linked predecessors. */
 function transactionPage(answer: { ids: readonly { workchain: number }[]; transactions: Buffer }, account: Address, lt: string, hash: string): RawTransaction[] {
   const cells = Cell.fromBoc(answer.transactions);
@@ -98,9 +101,8 @@ function transactionPage(answer: { ids: readonly { workchain: number }[]; transa
   return assertOriginalTransactionPage(page, account, { lt: BigInt(lt).toString(), hash: Buffer.from(hash, 'base64').toString('base64') });
 }
 
-/** At most this many exact-transaction censuses run at once per source: each peer then carries at most this many
- * census queries beside the workers' own. */
-export const MAX_CONCURRENT_CENSUSES = 4;
+/** Bounds public exact reads from their first peer attempt through any absence census. */
+const MAX_CONCURRENT_EXACT_READS = 4;
 
 export function createLiteChainSource(options: SourceOptions): LiteClientDataSource { return new LiteClientDataSource(options); }
 
@@ -112,8 +114,7 @@ export class LiteClientDataSource implements ChainSource {
   private closed = false;
   private readonly heads: HeadTracker;
   private readonly flights = new Map<string, Flight>();
-  /** Exact-transaction censuses in flight (transactionCensus). */
-  private censuses = 0;
+  private exactReads = 0;
   private readonly logger: Logger;
   constructor(private readonly options: SourceOptions) {
     if (!options.peers.length) throw new Error('No liteserver endpoints configured');
@@ -523,23 +524,21 @@ export class LiteClientDataSource implements ChainSource {
   }
 
   async getTransactions(address: string, limit: number, lt?: string, hash?: string, options: { signal?: AbortSignal; definiteAbsence?: boolean } = {}): Promise<RawTransaction[]> {
+    const censusEligible = options.definiteAbsence === true && !!lt && !!hash;
+    if (censusEligible) {
+      if (this.exactReads >= MAX_CONCURRENT_EXACT_READS) throw new ChainReadError('upstream_unavailable');
+      this.exactReads++;
+    }
     try {
       return await this.scope({ ...options, archive: !!lt && !!hash }, signal => this.readTransactions(address, limit, lt, hash, signal));
     } catch (error) {
       // Only a read that some lite server answered, rather than one no peer could serve, can turn out not held.
-      if (!options.definiteAbsence || !lt || !hash || !someLiteAnswer(error)) throw error;
-      // A census asks every configured peer (up to 2N lite queries) for one public request, on the lane the workers
-      // use. The rate limiter counts requests, not lite queries, so concurrent censuses are bounded here; a read
-      // past the bound keeps its own failure (503, as before item 7).
-      if (this.censuses >= MAX_CONCURRENT_CENSUSES) throw error;
-      this.censuses++;
-      let census: Awaited<ReturnType<LiteClientDataSource['transactionCensus']>>;
-      try { census = await this.transactionCensus(address, limit, lt, hash, options.signal); }
-      finally { this.censuses--; }
+      if (!censusEligible || !liteAnswer(boundedFailure(error))) throw error;
+      const census = await this.transactionCensus(address, limit, lt, hash, options.signal);
       if (census === 'not_held') throw new TransactionNotHeldError({ lt, hash });
       if (census) return census;
       throw error;
-    }
+    } finally { if (censusEligible) this.exactReads--; }
   }
   private async readTransactions(address: string, limit: number, lt: string | undefined, hash: string | undefined, signal: AbortSignal): Promise<RawTransaction[]> {
     const parsed = Address.parse(address);
@@ -571,7 +570,8 @@ export class LiteClientDataSource implements ChainSource {
    *   (startLt <= lt < endLt). Otherwise it is unknown.
    * - any other answer ("lt not in db" or "block not found" from a pruned or lagging peer, a timeout answer, a
    *   malformed or empty page): unknown.
-   * - no answer within the census budget (transport failure, timeout, peer not ready or benched): unreachable.
+   * - an unsent probe refused by local admission or left waiting for a wire slot: unknown.
+   * - transport failure, wire timeout, peer not ready or benched: unreachable.
    * The chain does not hold the id when every peer that answered answered absent and at least two servers (distinct
    * public keys) did. So one lying server cannot make an id not held, even listed twice, one pruned or lagging peer
    * keeps it unavailable, and an unreachable peer is left out. A held transaction is answered not held only when every
@@ -583,7 +583,7 @@ export class LiteClientDataSource implements ChainSource {
     const controller = new AbortController();
     const cancelTimer = afterIo(3_000, () => controller.abort(new ChainReadError('upstream_timeout')));
     const signal = AbortSignal.any([controller.signal, ...(outer ? [outer] : [])]);
-    const ask = <T>(peer: number, run: () => Promise<T>) => engine.withOptions({ signal, peer, archive: false }, run);
+    const ask = <T>(peer: number, run: () => Promise<T>) => engine.withOptions({ signal, peer }, run);
     // getTransactions searches by the account's 64-bit prefix (extract_addr_prefix) and lookupBlock by the shard it is
     // given; both search shard prefixes of at most 60 bits (shard_prefix), so the account's 60-bit shard, a valid shard
     // id, makes lookupBlock the same search.
@@ -592,7 +592,9 @@ export class LiteClientDataSource implements ChainSource {
       let answer: Awaited<ReturnType<LiteClient['getAccountTransactions']>>;
       try { answer = await ask(peer, () => client.getAccountTransactions(account, lt, hashBytes, limit)); }
       catch (error) {
-        const refusal = liteAnswer(error);
+        const failure = boundedFailure(error);
+        if (failure?.capacityLimited) return 'unknown';
+        const refusal = liteAnswer(failure);
         if (!refusal) return 'unreachable';
         if (refusal.message === 'transaction hash mismatch') return 'absent';
         if (refusal.message !== 'cannot locate transaction in block with specified logical time') return 'unknown';

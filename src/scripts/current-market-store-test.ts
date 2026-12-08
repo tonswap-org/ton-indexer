@@ -6,6 +6,7 @@ import { PostgresMarketStore, MarketCursorError, MarketPublicationConflict, mark
 import type { CurrentDlmmMarketProjection } from '../ledger/currentDlmmMarketTypes';
 import type { LedgerSqlClient, LedgerSqlPool } from '../ledger/store';
 import { currentDlmmOrderOriginals, currentDlmmMarketOriginals } from './support/currentDlmmFixture';
+import { droppingPool } from './support/droppedConnection';
 import { currentDlmmMarketFixture } from './support/currentDlmmMarketFixture';
 
 type Projection = CurrentDlmmMarketProjection;
@@ -103,6 +104,12 @@ export async function runCurrentMarketStoreSuite(pool:LedgerSqlPool,label:string
   const count=(await pool.query('SELECT count(*)::int AS n FROM market_generations')).rows[0].n;
   await assert.rejects(()=>new PostgresMarketStore<Projection>(injected, 'dlmm-market-ledger-v2').publish(changed(q,'rollback'),dupes[0].generation),/injected/);
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM market_generations')).rows[0].n,count);assert.equal((await store.current(network,address))!.generation,dupes[0].generation);
+  const dropped = droppingPool(pool);
+  dropped.control.at = /INSERT INTO market_observations/;
+  const disconnected = new PostgresMarketStore<Projection>(dropped.pool, 'dlmm-market-ledger-v2');
+  await assert.rejects(disconnected.publish(changed(q, 'dropped'), dupes[0].generation), error => error === dropped.control.thrown);
+  assert.equal(dropped.control.released.at(-1), true);
+  assert.equal((await store.current(network, address))!.generation, dupes[0].generation);
   const incomplete=changed(p,'missing-original');incomplete.observations=[];for(const c of incomplete.candidates){c.status='unresolved';c.observationId=null;c.proof=null;c.issues=['missing-original'];}
   const inc=await store.publish(incomplete,dupes[0].generation),empty=await store.page(network,address);assert.equal(empty.observations.length,0);assert.equal(empty.coverage!.historyComplete,false);assert.deepEqual(empty.coverage!.candidateCounts,{settled:0,refunded:0,unresolved:3});
   const metadata=(await pool.query('SELECT metadata FROM market_generations WHERE generation=$1',[inc.generation])).rows[0].metadata;

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fork } from 'node:child_process';
@@ -8,6 +8,9 @@ import { PGlite } from '@electric-sql/pglite';
 import { Pool } from 'pg';
 import type { LedgerSqlPool } from '../ledger/store';
 import { embeddedReplayPool } from './support/embeddedReplayPool';
+import { droppingPool } from './support/droppedConnection';
+import { persistentBoundaryMismatch } from './account-replay-boundary-test';
+import { abandonedWalk } from './account-replay-abandoned-walk-test';
 import { t3OperationFixture } from './current-t3-operation-evidence-test';
 import { bindOrderRelease } from '../orders/discovery';
 import { verifiedOrderTransaction } from '../orders/evidence';
@@ -128,6 +131,63 @@ async function sqlOperations(pool: LedgerSqlPool) {
   await assert.rejects(leaked.get(['root']), /has ended/);
 }
 
+/** A connection lost inside a replay transaction, at each kind of statement: the caller sees the failure that ended
+ * the transaction, never the dead connection's failing ROLLBACK, the client is destroyed rather than reused, and the
+ * committed state is untouched. */
+async function droppedConnections(base: LedgerSqlPool) {
+  const { pool, control } = droppingPool(base), store = new PostgresReplayStore(pool, manifest);
+  const before = await state(store);
+  for (const at of [/^BEGIN$/, /^LOCK TABLE/, /FROM current_account_replays WHERE/, /INSERT INTO current_account_replay_entries/,
+    /^UPDATE current_account_replays r SET last_lt/, /^COMMIT$/]) {
+    control.at = at;
+    const failure = await store.transaction(scope, account, version, async tx => {
+      await tx.write(values('root', 'dropped'));
+      await tx.advance(cursor(Number(tx.cursor!.lt) + 1));
+    }).then(() => undefined, (error: unknown) => error);
+    assert(control.thrown, 'the connection was dropped at ' + at);
+    assert.equal(failure, control.thrown, 'the error that ended the transaction reaches the caller (dropped at ' + at + ')');
+    assert.equal(control.released.at(-1), true, 'a connection whose ROLLBACK failed is destroyed (dropped at ' + at + ')');
+    control.thrown = undefined;
+    assert.deepEqual(await state(store), before, 'nothing of the dropped transaction is committed (dropped at ' + at + ')');
+    assert.notEqual(control.released.at(-1), true, 'a healthy connection goes back to the pool');
+  }
+}
+
+/** The same against a real server: another session terminates the backend of a replay transaction while one of its
+ * statements waits on a lock that session holds. pg reports 57P01 for that statement and an uncoded error for the
+ * ROLLBACK after it. */
+async function killedNativeStatement(url: string) {
+  const pool = new Pool({ connectionString: url, max: 2 });
+  // One session holds the lock while another observes and terminates the blocked writer.
+  const admin = new Pool({ connectionString: url, max: 2 });
+  // A dead connection makes pg emit 'error' on its client (and on the pool once idle); without listeners Node exits.
+  pool.on('error', () => undefined); pool.on('connect', client => client.on('error', () => undefined));
+  try {
+    const store = new PostgresReplayStore(pool as unknown as LedgerSqlPool, manifest), before = await state(store);
+    const id = await generation(store), holder = await admin.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query("INSERT INTO current_account_replay_entries(replay_id,key,value) VALUES($1,'root','\\x00')", [id]);
+      const holderPid = (await holder.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+      const write = store.transaction(scope, account, version, async tx => { await tx.write(values('root', 'killed')); })
+        .then(() => undefined, (error: unknown) => error);
+      let waiting: number | undefined;
+      for (let i = 0; i < 400 && waiting === undefined; i++) {
+        waiting = (await admin.query('SELECT pid FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))', [holderPid])).rows[0]?.pid;
+        if (waiting === undefined) await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      assert(waiting !== undefined, 'a statement of the replay transaction waits on the held lock');
+      assert.equal((await admin.query('SELECT pg_terminate_backend($1) AS terminated', [waiting])).rows[0].terminated, true);
+      const failure = await write as { code?: string; message?: string };
+      assert.equal(failure?.code, '57P01', 'the terminated statement\'s own error reaches the caller, not the ROLLBACK\'s: ' + failure?.message);
+    } finally {
+      try { await holder.query('ROLLBACK'); }
+      finally { holder.release(true); }
+    }
+    assert.deepEqual(await state(store), before, 'the next transaction runs on a new connection and sees the committed state');
+  } finally { await pool.end(); await admin.end(); }
+}
+
 async function numericBoundaryRanges(pool: LedgerSqlPool) {
   const fixture = t3OperationFixture(), release = bindOrderRelease(fixture.manifest), store = new PostgresOrderStore(pool, release);
   const owner = fixture.rows[0].evidence.account;
@@ -184,8 +244,16 @@ async function messageProbes(pool: LedgerSqlPool, fixture: ReturnType<typeof t3O
     const info = loadCommonMessageInfo(incoming.beginParse()), origin = emitted.get(canonicalPhysicalMessage(incoming).hash().toString('hex'));
     if (info.type !== 'internal' || !origin) continue;
     const received = verifiedOrderTransaction(receiver.evidence).tx.lt, sent = verifiedOrderTransaction(origin.evidence).tx.lt;
-    assert.equal(id(await reader.consumer(receiver.evidence.account, incoming, origin)), id(receiver), 'retained consumer of a message created at ' + info.createdLt);
-    assert.equal(id(await reader.sender(origin.evidence.account, receiver)), id(origin), 'retained sender of a message created at ' + info.createdLt);
+    const consumer = await reader.consumer(receiver.evidence.account, incoming, origin);
+    const sender = await reader.sender(origin.evidence.account, receiver);
+    assert.equal(id(consumer), id(receiver), 'retained consumer of a message created at ' + info.createdLt);
+    assert.equal(id(sender), id(origin), 'retained sender of a message created at ' + info.createdLt);
+    for (const [probe, lt] of [[consumer, received], [sender, sent]] as const) {
+      const exact = await reader.exact(probe.evidence.account, String(lt), id(probe));
+      // Compare a digest to keep large original BOCs out of assertion diagnostics.
+      assert.equal(createHash('sha256').update(JSON.stringify(probe.evidence)).digest('hex'),
+        createHash('sha256').update(JSON.stringify(exact.evidence)).digest('hex'), 'probe and exact evidence bytes');
+    }
     probes++;
     if (new Set([sent, info.createdLt, received].map(v => String(v).length)).size > 1) crossing++;
   }
@@ -231,7 +299,7 @@ async function embeddedTests() {
     let db = new PGlite(directory);
     await db.exec(sql); await db.exec(sql);
     let pool = embeddedReplayPool(db);
-    await sqlOperations(pool); await numericBoundaryRanges(pool); await pool.end();
+    await sqlOperations(pool); await droppedConnections(pool); await numericBoundaryRanges(pool); await pool.end();
     const writer = fork(__filename, ['--child-writer', directory], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
     const closed = once(writer, 'exit');
     try {
@@ -257,7 +325,9 @@ async function main() {
   await operations(mem); const old = await generation(mem); mem.invalidate(account);
   assert.deepEqual(await state(mem), [null, undefined]); assert.notEqual(await generation(mem), old);
   await embeddedTests();
-  console.log('Memory and embedded PostgreSQL passed replay atomicity, forked-writer SIGKILL/disk reopen, cursor/source binding, version isolation, re-ingestion invalidation and ordered byte reads.');
+  await persistentBoundaryMismatch();
+  await abandonedWalk();
+  console.log('Memory and embedded PostgreSQL passed replay atomicity, dropped connections, forked-writer SIGKILL/disk reopen, cursor/source binding, version isolation, re-ingestion invalidation and ordered byte reads.');
   const url = process.env.INDEXER_TEST_DATABASE_URL;
   if (!url) { console.log('Native PostgreSQL independent connections skipped (INDEXER_TEST_DATABASE_URL absent).'); return; }
   const conn = new URL(url);
@@ -271,7 +341,8 @@ async function main() {
     try {
       await pool.query(sql); await sqlOperations(pool); await numericBoundaryRanges(pool);
       await killedNativeWriter(conn.toString(), pool);
-      console.log('Native PostgreSQL independent replay transactions, racing writers, original replacement, SIGKILL between derived writes and cursor, and TRUNCATE passed.');
+      await killedNativeStatement(conn.toString());
+      console.log('Native PostgreSQL independent replay transactions, racing writers, original replacement, SIGKILL between derived writes and cursor, TRUNCATE and a terminated backend passed.');
     } finally { await pool.end(); }
   } finally {
     try { if (created) await admin.query('DROP SCHEMA ' + schema + ' CASCADE'); }

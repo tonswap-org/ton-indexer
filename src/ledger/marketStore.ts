@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { Network } from '../models';
 import type { LedgerEvidenceRef } from './types';
-import { releaseLedgerLock, type LedgerSqlPool } from './store';
+import { ledgerTransaction, withLedgerSchemaLock, type LedgerSqlPool } from './store';
 import type { MarketDependency, MarketCandidate } from './marketTypes';
 
 export class MarketCursorError extends Error {}
@@ -103,9 +103,7 @@ export class PostgresMarketStore<P extends StoredMarketProjection = StoredMarket
   }
   private requireSchema(schema: unknown) { if(schema!==this.schema) invalid('stored/publication schema differs from admitted schema'); }
   async initialize() {
-    const client=await this.pool.connect();
-    try { await client.query("SELECT pg_advisory_lock(hashtextextended('tonswap:ledger:schema',0))"); await client.query(readFileSync(resolve(__dirname,'../../sql/ledger.sql'),'utf8')); }
-    finally { await releaseLedgerLock(client, 'tonswap:ledger:schema'); }
+    await withLedgerSchemaLock(this.pool, client => client.query(readFileSync(resolve(__dirname,'../../sql/ledger.sql'),'utf8')));
   }
   async current(network: Network,pool: string): Promise<MarketGeneration|null> {
     queryContext(network,pool,{});
@@ -117,9 +115,7 @@ export class PostgresMarketStore<P extends StoredMarketProjection = StoredMarket
     this.requireSchema(input?.schema);
     const projection=canonicalProjection(input), fingerprint=marketProjectionFingerprint(projection),{network,pool}=projection.binding;
     if(expectedCurrentGeneration!==null && !UUID.test(expectedCurrentGeneration)) throw new MarketPublicationConflict('Invalid expected market generation');
-    const client=await this.pool.connect();
-    try {
-      await client.query('BEGIN');
+    return ledgerTransaction(this.pool, async client => {
       await client.query('INSERT INTO market_heads(network,pool) VALUES($1,$2) ON CONFLICT DO NOTHING',[network,pool]);
       const head=(await client.query('SELECT current_generation FROM market_heads WHERE network=$1 AND pool=$2 FOR UPDATE',[network,pool])).rows[0];
       if(head.current_generation!==null) {
@@ -127,7 +123,7 @@ export class PostgresMarketStore<P extends StoredMarketProjection = StoredMarket
         this.requireSchema(priorHead?.schema);
       }
       const prior=(await client.query("SELECT generation,fingerprint,published_at,metadata->>'schema' AS schema FROM market_generations WHERE network=$1 AND pool=$2 AND fingerprint=$3",[network,pool,fingerprint])).rows[0];
-      if(prior) { this.requireSchema(prior.schema); await client.query('COMMIT'); return {generation:prior.generation,fingerprint:prior.fingerprint,publishedAt:new Date(prior.published_at).toISOString(),reused:true}; }
+      if(prior) { this.requireSchema(prior.schema); return {generation:prior.generation,fingerprint:prior.fingerprint,publishedAt:new Date(prior.published_at).toISOString(),reused:true}; }
       if(head.current_generation!==expectedCurrentGeneration) throw new MarketPublicationConflict('Market generation changed during projection');
       const generation=randomUUID();
       const {observations,candidates,...rest}=projection;
@@ -136,9 +132,9 @@ export class PostgresMarketStore<P extends StoredMarketProjection = StoredMarket
       const row=(await client.query(`INSERT INTO market_generations(generation,network,pool,fingerprint,metadata) VALUES($1,$2,$3,$4,$5::jsonb) RETURNING published_at`,[generation,network,pool,fingerprint,JSON.stringify(metadata)])).rows[0];
       for(const c of projection.candidates) await client.query(`INSERT INTO market_candidates(generation,candidate_id,execution_utime,candidate) VALUES($1,$2,$3,$4::jsonb)`,[generation,c.id,c.acceptance.utime,JSON.stringify(c)]);
       for(const o of projection.observations) await client.query(`INSERT INTO market_observations(generation,observation_id,execution_utime,observation) VALUES($1,$2,$3,$4::jsonb)`,[generation,o.id,o.executionUtime,JSON.stringify(o)]);
-      await client.query('UPDATE market_heads SET current_generation=$3 WHERE network=$1 AND pool=$2',[network,pool,generation]); await client.query('COMMIT');
+      await client.query('UPDATE market_heads SET current_generation=$3 WHERE network=$1 AND pool=$2',[network,pool,generation]);
       return {generation,fingerprint,publishedAt:new Date(row.published_at).toISOString(),reused:false};
-    } catch(error) { await client.query('ROLLBACK'); throw error; } finally { client.release?.(); }
+    });
   }
   async page(network:Network,pool:string,query:MarketQuery={}):Promise<MarketPage<P>> {
     const page=await this.records('observations',network,pool,query);
