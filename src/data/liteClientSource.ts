@@ -77,16 +77,19 @@ type Lane = { engine: BoundedLiteEngine; client: LiteClient };
 const liteBlock = (head: ChainHead): LiteBlockId => ({ workchain: head.workchain, shard: head.shard, seqno: head.seqno,
   rootHash: Buffer.from(head.rootHashHex, 'hex'), fileHash: Buffer.from(head.fileHashHex, 'hex') });
 
-/** The lite-server answers of a failed bounded query, newest first; none when no peer answered. */
-const liteAnswers = (error: unknown): LiteServerAnswerError[] => {
+const boundedFailure = (error: unknown): BoundedLiteQueryError | undefined => {
   for (let current = error, depth = 0; current && depth < 8; current = (current as { cause?: unknown }).cause, depth++) {
-    if (current instanceof BoundedLiteQueryError) return current.attempts.map(attempt => attempt.cause)
-      .filter((cause): cause is LiteServerAnswerError => cause instanceof LiteServerAnswerError).reverse();
+    if (current instanceof BoundedLiteQueryError) return current;
   }
-  return [];
 };
-const someLiteAnswer = (error: unknown) => liteAnswers(error).length > 0;
-const liteAnswer = (error: unknown): LiteServerAnswerError | undefined => liteAnswers(error)[0];
+/** The most recent lite-server answer, if any peer answered. */
+const liteAnswer = (failure: BoundedLiteQueryError | undefined): LiteServerAnswerError | undefined => {
+  if (!failure) return;
+  for (let i = failure.attempts.length - 1; i >= 0; i--) {
+    const cause = failure.attempts[i].cause;
+    if (cause instanceof LiteServerAnswerError) return cause;
+  }
+};
 /** One getTransactions answer as original rows: the cursor transaction first, then its linked predecessors. */
 function transactionPage(answer: { ids: readonly { workchain: number }[]; transactions: Buffer }, account: Address, lt: string, hash: string): RawTransaction[] {
   const cells = Cell.fromBoc(answer.transactions);
@@ -530,7 +533,7 @@ export class LiteClientDataSource implements ChainSource {
       return await this.scope({ ...options, archive: !!lt && !!hash }, signal => this.readTransactions(address, limit, lt, hash, signal));
     } catch (error) {
       // Only a read that some lite server answered, rather than one no peer could serve, can turn out not held.
-      if (!censusEligible || !someLiteAnswer(error)) throw error;
+      if (!censusEligible || !liteAnswer(boundedFailure(error))) throw error;
       const census = await this.transactionCensus(address, limit, lt, hash, options.signal);
       if (census === 'not_held') throw new TransactionNotHeldError({ lt, hash });
       if (census) return census;
@@ -567,7 +570,8 @@ export class LiteClientDataSource implements ChainSource {
    *   (startLt <= lt < endLt). Otherwise it is unknown.
    * - any other answer ("lt not in db" or "block not found" from a pruned or lagging peer, a timeout answer, a
    *   malformed or empty page): unknown.
-   * - no answer within the census budget (transport failure, timeout, peer not ready or benched): unreachable.
+   * - an unsent probe refused by local admission or left waiting for a wire slot: unknown.
+   * - transport failure, wire timeout, peer not ready or benched: unreachable.
    * The chain does not hold the id when every peer that answered answered absent and at least two servers (distinct
    * public keys) did. So one lying server cannot make an id not held, even listed twice, one pruned or lagging peer
    * keeps it unavailable, and an unreachable peer is left out. A held transaction is answered not held only when every
@@ -588,7 +592,9 @@ export class LiteClientDataSource implements ChainSource {
       let answer: Awaited<ReturnType<LiteClient['getAccountTransactions']>>;
       try { answer = await ask(peer, () => client.getAccountTransactions(account, lt, hashBytes, limit)); }
       catch (error) {
-        const refusal = liteAnswer(error);
+        const failure = boundedFailure(error);
+        if (failure?.capacityLimited) return 'unknown';
+        const refusal = liteAnswer(failure);
         if (!refusal) return 'unreachable';
         if (refusal.message === 'transaction hash mismatch') return 'absent';
         if (refusal.message !== 'cannot locate transaction in block with specified logical time') return 'unknown';

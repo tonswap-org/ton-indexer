@@ -18,7 +18,9 @@ const hedgeCancelled = new Error('Redundant liteserver hedge cancelled');
 
 export class BoundedLiteQueryError extends Error {
   readonly attempts: readonly Readonly<{ endpointIndex: number; cause: unknown }>[];
-  constructor(attempts: readonly Readonly<{ endpointIndex: number; cause: unknown }>[], readonly timedOut = false) {
+  /** capacityLimited identifies a targeted probe that local admission prevented from reaching the wire. */
+  constructor(attempts: readonly Readonly<{ endpointIndex: number; cause: unknown }>[], readonly timedOut = false,
+    readonly capacityLimited = false) {
     super(`Liteserver query failed after ${attempts.length} attempts`, { cause: attempts.at(-1)?.cause });
     this.name = 'BoundedLiteQueryError';
     this.attempts = Object.freeze(attempts.map(attempt => Object.freeze({ ...attempt })));
@@ -356,8 +358,8 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
         const first = available.find(index => this.peers[index].active < MAX_ACTIVE_PER_PEER);
         if (first === undefined) {
           if (!available.length && (answered.size || attempts || performance.now() - started >= 250)) break;
-          if (this.waiting.size >= MAX_WAITING_PER_ENGINE) break;
           waitedForCapacity ||= available.length > 0;
+          if (this.waiting.size >= MAX_WAITING_PER_ENGINE) break;
           await this.waitForPeer(signal, !available.length, scannedAt);
           continue;
         }
@@ -390,6 +392,11 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
       for (const controller of controllers) controller.abort(hedgeCancelled);
     }
     if (this.closed) throw new Error('Engine is closed');
+    // A census can expire in our queue before this peer ever sees its probe.
+    // Carry that fact even when the enclosing census supplied the deadline.
+    if (targeted && attempts === 0 && waitedForCapacity) {
+      throw new BoundedLiteQueryError([], signal.aborted || deadline - performance.now() < 1, true);
+    }
     if (args.signal?.aborted) throw args.signal.reason ?? cancelled();
     throw new BoundedLiteQueryError(failures, timedOut || (attempts > 0 || waitedForCapacity)
       && (deadlineController.signal.aborted || deadline - performance.now() < 1));
