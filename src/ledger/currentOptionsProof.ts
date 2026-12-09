@@ -1,8 +1,9 @@
-import { Address, Cell, Dictionary, beginCell, contractAddress } from '@ton/core';
+import { debtAccountAddress, debtAccountCode, readDebtAccount } from '../runtime/debtAccount';
+import { Address, Cell, Dictionary, beginCell } from '@ton/core';
 import { decodeOptionVault, decodeOptionFactory, decodeOptionChild, optionChildAddress, type NativeOptionIntent } from './currentOptionsState';
 import { activeOrderAccount, orderCell as currentT3Cell, verifyOrderTransaction, type OrderTransactionEvidence as CurrentT3TransactionEvidence } from '../orders/evidence';
 import { canonicalPhysicalMessage } from '../runtime/physicalEvidence';
-import { readCurrentT3Wallet } from './currentT3State';
+import { currentT3WalletAddress, readCurrentRecordT3Wallet, readCurrentT3Wallet } from './currentT3State';
 import { t3Attempt, t3PathRoot } from './currentT3Wire';
 import { readOwedArchive, verifyOwedArchiveAppend } from '../runtime/currentOwedState';
 /** Current native business proof, independently checked from original account
@@ -24,6 +25,8 @@ export type OptionsBinding = {
     t3Root: Address;
     t3MasterHash: string;
     t3WalletHash: string;
+    walletRecordHash?: string;
+    debtAccountHash?: string;
 };
 const OPTION_OP = { EVENT: 0x4f564556, FUND: 0x4f564644, BUY: 0x4f564259, EXERCISE: 0x46455843, EARLY_EXERCISE: 0x4f464558 };
 const T3_OP = { T3_WALLET_DELIVERY: 0x5433444c, T3_WALLET_RETRY: 0x54335759 };
@@ -55,13 +58,7 @@ function cachedMessages(t: CurrentT3Transaction) { let value = messageHashes.get
 function verifyCurrentT3MessageLink(a: CurrentT3Transaction, b: CurrentT3Transaction) { if (b.tx.lt <= a.tx.lt)
     return false; const incoming = cachedMessages(b).incoming; return incoming !== null && cachedMessages(a).outgoing.has(incoming); }
 function walletState(c: Cell) { const s = readCurrentT3Wallet(c); return { ...s, owner: Address.parse(s.owner), master: Address.parse(s.master), proofCodeHash: BigInt('0x' + s.proofCodeHash), count: s.nextId }; }
-function walletInitialData(owner: Address, master: Address, proofCodeHash: bigint) {
-    let h = beginCell().storeUint(0, 8).endCell().hash();
-    for (let i = 0; i < 64; i++)
-        h = beginCell().storeUint(4, 8).storeBuffer(h).storeBuffer(h).endCell().hash();
-    return beginCell().storeRef(beginCell().storeAddress(owner).storeAddress(master).storeUint(proofCodeHash, 256)).storeCoins(0).storeUint(0, 65).storeBuffer(h).storeRef(beginCell().storeUint(0, 64).storeUint(0, 256).storeDict(null)).storeDict(null).storeUint(0, 256).storeUint(0, 256).endCell();
-}
-function walletAttempt(c: Cell) { const a = t3Attempt(c); return { ...a, owner: Address.parse(a.owner), recipient: Address.parse(a.recipient), details: { queryId: a.queryId, response: a.response ? Address.parse(a.response) : null, forwardValue: a.forwardValue, forwardPayload: a.forwardPayload, customPayload: a.customPayload } }; }
+function walletAttempt(c: Cell, recordWallet = false) { const a = t3Attempt(c, recordWallet); return { ...a, owner: Address.parse(a.owner), recipient: Address.parse(a.recipient), details: { queryId: a.queryId, response: a.response ? Address.parse(a.response) : null, forwardValue: a.forwardValue, forwardPayload: a.forwardPayload, customPayload: a.customPayload } }; }
 function attemptCell(a: ReturnType<typeof walletAttempt>) { return a.cell; }
 function walletRecord(c: Cell) { const s = c.beginParse(); check(!c.isExotic, 'wallet record'); const failed = s.loadBit(), cancelled = s.loadBit(), attempt = walletAttempt(s.loadRef()); s.endParse(); return { failed, cancelled, attempt }; }
 function walletWitness(c: Cell, id: bigint, p: Cell, root: bigint) { return t3PathRoot(id, c, p) === root; }
@@ -129,7 +126,7 @@ export function currentOptionsBindingFromManifest(m: import('../config/runtimeMa
     const f = pin('OptionFactory'), v = pin('OptionVault'), manager = pin('OptionSeriesManager'), hub = pin('T3Hub'), token = m.tokens.find(t => t.symbol === 'T3');
     check(token && token.root === hub.address.toRawString() && token.masterCodeHash === hub.hash && token.walletCodeHash === m.templates.T3Wallet, 'release T3 identity');
     return { network: m.network.slice(4) as NativeOptionEvidenceRequest['network'], releaseId: m.releaseId, manifestHash: m.manifestHash, walletCodeHash: token.walletCodeHash, proofCodeHash: m.templates.T3RecoveryProof,
-        options: { activityRelay: pin('FeeRouter').address, factory: f.address, factoryHash: f.hash, vault: v.address, vaultHash: v.hash, manager: manager.address, managerHash: manager.hash, governance: pin('Governance').address, feeSink: pin('FeeRouter').address, treasury: pin('Treasury').address, shoutHash: m.templates.ShoutOption, outperfHash: m.templates.OutperformanceOption, t3Root: hub.address, t3MasterHash: hub.hash, t3WalletHash: token.walletCodeHash } };
+        options: { activityRelay: pin('FeeRouter').address, factory: f.address, factoryHash: f.hash, vault: v.address, vaultHash: v.hash, manager: manager.address, managerHash: manager.hash, governance: pin('Governance').address, feeSink: pin('FeeRouter').address, treasury: pin('Treasury').address, shoutHash: m.templates.ShoutOption, outperfHash: m.templates.OutperformanceOption, t3Root: hub.address, t3MasterHash: hub.hash, t3WalletHash: token.walletCodeHash, walletRecordHash: m.templates.T3WalletRecord, debtAccountHash: m.templates.JettonOwedAccount } };
 }
 const raw = (a: Address | null | undefined) => a?.toRawString() ?? null;
 const hash = (c: Cell) => c.hash().toString('hex');
@@ -178,9 +175,11 @@ function balance(t: CurrentT3Transaction, b: NativeOptionProofBinding, owner: st
     const shard = after ? t.after : t.before;
     if (!shard.account || shard.account.storage.state.type === 'uninit')
         return 0n;
-    const a = currentT3ActiveState(shard, b.walletCodeHash), s = walletState(a.data);
-    check(a.splitDepth === null && s.owner.equals(address(owner)) && s.master.equals(b.options.t3Root) && s.proofCodeHash === BigInt('0x' + b.proofCodeHash), 'T3 wallet pin');
-    check(raw(contractAddress(0, { code: a.code, data: walletInitialData(address(owner), b.options.t3Root, s.proofCodeHash) })) === t.account, 'canonical T3 wallet');
+    const a = currentT3ActiveState(shard, b.walletCodeHash);
+    const recordWallet = Boolean(b.options.walletRecordHash);
+    const s = recordWallet ? readCurrentRecordT3Wallet(a.data) : readCurrentT3Wallet(a.data);
+    check(a.splitDepth === null && s.owner === owner && s.master === raw(b.options.t3Root) && s.proofCodeHash === b.proofCodeHash, 'T3 wallet pin');
+    check(currentT3WalletAddress(address(owner), b.options.t3Root, s.proofCodeHash, a.code, recordWallet) === t.account, 'canonical T3 wallet');
     return s.balance;
 }
 function delta(t: CurrentT3Transaction, b: NativeOptionProofBinding, owner: string, amount: bigint) {
@@ -191,7 +190,8 @@ function delivery(source: CurrentT3Transaction, target: CurrentT3Transaction, re
     check(verifyCurrentT3MessageLink(source, target), 'token message link');
     const s = input(target, source.account).body.beginParse();
     check(s.loadUint(32) === T3_OP.T3_WALLET_DELIVERY, 'current T3 delivery');
-    const a = walletAttempt(s.loadRef());
+    const a = walletAttempt(s.loadRef(), Boolean(b.options.walletRecordHash));
+    check(!b.options.walletRecordHash || a.sentAt === source.tx.now, 'original T3 send time');
     s.endParse();
     check(!a.burn && a.originLt === source.tx.lt && a.attempt === 0n && raw(a.owner) === from && raw(a.recipient) === to && a.amount === request.amount && a.details.queryId === request.query && raw(a.details.response) === request.response && a.details.forwardValue === request.forwardValue && a.details.customPayload === null && either(a.details.forwardPayload.beginParse()).equals(request.payload), 'exact T3 attempt');
     delta(source, b, from, -request.amount);
@@ -223,15 +223,43 @@ function effect(p: NativeOptionEvidenceRequest, t: CurrentT3Transaction, status:
 const OWED_CREDITED = 0x4a4f5743;
 type OwedBook = { total: bigint; count: number; entries: Dictionary<Address, bigint>; archive: Cell | null };
 function owedBook(state: ReturnType<typeof vaultState>): OwedBook | undefined {
+    check(state.debtJournal === null, 'legacy owed book required');
     return state.owed ? Dictionary.loadDirect(Dictionary.Keys.Uint(8), { serialize() { throw Error('read only'); }, parse(s) { const total = s.loadCoins(), count = s.loadUint(16), entries = s.loadDict(Dictionary.Keys.Address(), Dictionary.Values.BigVarUint(4)), archive = s.loadMaybeRef(); s.endParse(); return { total, count, entries, archive }; } }, state.owed).get(0) : undefined;
 }
-/** A credit-time refund the vault cannot afford to send is credited to the owner's owed balance instead (refundOrOwe
- * result 3, OP_OWED_CREDITED reason 4): no message leaves the vault, and the owed book gains exactly the amount, as a
- * direct entry or, with the direct book full, as an archive append. False when the vault logged no owed credit. */
-function owedRefund(t: CurrentT3Transaction, b: NativeOptionProofBinding, owner: string, amount: bigint) {
+function verifyIssuedOptionDebt(
+ t:CurrentT3Transaction, b:NativeOptionProofBinding, txs:CurrentT3Transaction[], log:Cell,
+ owner:string, amount:bigint, queryId:bigint,
+) {
+ const before=vaultState(t,b,false).debtJournal, after=vaultState(t,b).debtJournal;
+ check(before&&after&&b.options.debtAccountHash,'debt journal binding');
+ const id=before.nextId, key=b.options.vault, s=log.beginParse();
+ check(s.loadUint(32)===OWED_CREDITED&&s.loadUintBig(64)===id&&s.loadUint(8)===0
+   &&raw(s.loadAddress())===owner&&s.loadCoins()===amount&&s.loadUintBig(64)===queryId&&s.loadUint(8)===4,'refund issuance event');
+ s.endParse();
+ check(after.nextId===id+1n&&after.totals.get(0)===(before.totals.get(0)??0n)+amount,'vault debt issuance');
+ const holder=currentT3ActiveState(t.after,b.options.vaultHash);
+ const code=debtAccountCode(holder.code,b.options.debtAccountHash), account=debtAccountAddress(key,id,code);
+ const child=one(txs.filter(candidate=>candidate.account===raw(account)&&candidate.succeeded&&verifyCurrentT3MessageLink(t,candidate)));
+ if(!child)return null;
+ const msg=input(child,t.account).body.beginParse();
+ check(msg.loadUint(32)===0x4f574f50&&msg.loadUintBig(64)===id,'original debt opening');
+ const record=msg.loadRef();msg.endParse();
+ const active=currentT3ActiveState(child.after,b.options.debtAccountHash);
+ const {phase,debt}=readDebtAccount(active.data,key,id);
+ check(active.splitDepth===null&&phase===1&&debt&&debt.cell.equals(record)&&debt.slot===0&&debt.owner.equals(address(owner))
+   &&debt.amount===amount&&debt.queryId===queryId&&debt.forward>0n&&debt.payload.equals(Cell.EMPTY),'opened buyer refund');
+ const entry=beginCell().storeUint(id,64).storeUint(before.journal,256).storeMaybeRef(record).endCell();
+ check(after.journal===BigInt('0x'+hash(entry)),'vault issuance commitment');
+ return true;
+}
+function owedRefund(t: CurrentT3Transaction, b: NativeOptionProofBinding, owner: string, amount: bigint, queryId: bigint, txs: CurrentT3Transaction[]) {
     const logs = t.tx.outMessages.values().filter(m => m.info.type === 'external-out' && m.body.bits.length >= 32 && m.body.beginParse().preloadUint(32) === OWED_CREDITED);
     if (!logs.length)
         return false;
+    if (b.options.debtAccountHash) {
+        check(logs.length === 1, 'unique vault debt issuance');
+        return verifyIssuedOptionDebt(t, b, txs, logs[0].body, owner, amount, queryId);
+    }
     check(logs.length === 1 && !t.tx.outMessages.values().some(m => m.info.type === 'internal'), 'owed refund sends nothing');
     const s = logs[0].body.beginParse();
     check(s.loadUint(32) === OWED_CREDITED && s.loadUint(8) === 0 && raw(s.loadAddress()) === owner && s.loadCoins() === amount && s.loadUint(8) === 4, 'owed refund log');
@@ -267,6 +295,7 @@ function pay(event: ReturnType<typeof eventRows>[number], p: NativeOptionEvidenc
     const target = one(txs.filter(t => maybe(() => { delivery(source, t, request, b, p.vault, p.owner); return true; }) === true));
     if (target)
         return effect(p, target, status, event.e.amount, event.e.tokenId);
+    if (b.options.walletRecordHash) return { status: 'pending' } as const;
     // A retry preserves the original debit, identity and terms. Only the native
     // wallet's authenticated failed-record proof permits a new delivery attempt.
     delta(source, b, p.vault, -request.amount);
@@ -452,7 +481,9 @@ export function inspectNativeOptionEvidence(p: NativeOptionEvidenceRequest, b: N
             // the same T3 sent straight back from its wallet, or kept as the owner's owed balance.
             check(next.book.nextIntentId === prev.book.nextIntentId && next.book.intentCount === prev.book.intentCount && next.book.totals.intent === prev.book.totals.intent, 'credit-time refund');
             const amount = BigInt(p.amountRaw);
-            if (owedRefund(admitted, b, p.owner, amount))
+            const owed = owedRefund(admitted, b, p.owner, amount, BigInt(p.queryId), txs);
+            if (owed === null) return { status: 'pending' };
+            if (owed)
                 return { ...effect(p, admitted, 'refunded', amount), owed: true };
             const cash = pay({ t: admitted, e: { kind: 3, queryId: BigInt(p.queryId), seriesId, tokenId: 0n, intentId: 0n, amount, party: address(p.owner) } }, p, b, txs, 'refunded');
             return cash.status === 'pending' ? { ...effect(p, admitted, 'accepted', amount), stage: 'refund', ...('transferOrigins' in cash ? { transferOrigins: cash.transferOrigins } : {}) } : cash;

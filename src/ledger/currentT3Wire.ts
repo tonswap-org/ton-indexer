@@ -24,14 +24,16 @@ const parse = <T>(message: RawMessage | undefined, op: number, read: (s: ReturnT
         return null;
     }
 };
-export function t3Attempt(cell: Cell) {
-    const s = slice(cell), id = s.loadUintBig(64), originLt = s.loadUintBig(64), attempt = s.loadUintBig(64), t = slice(s.loadRef());
+export function t3Attempt(cell: Cell, recordWallet = false) {
+    const s = slice(cell), id = s.loadUintBig(64), originLt = s.loadUintBig(64), attempt = s.loadUintBig(64);
+    const sentAt = recordWallet ? s.loadUint(32) : undefined;
+    const t = slice(s.loadRef());
     s.endParse();
     const owner = t.loadAddress().toRawString(), recipient = t.loadAddress().toRawString(), burn = t.loadBit(), amount = t.loadCoins(), d = slice(t.loadRef());
     t.endParse();
     const queryId = d.loadUintBig(64), response = d.loadMaybeAddress()?.toRawString() ?? null, forwardValue = d.loadCoins(), forwardPayload = d.loadRef(), customPayload = d.loadMaybeRef();
     d.endParse();
-    return { cell, id, originLt, attempt, owner, recipient, burn, amount, queryId, response, forwardValue, forwardPayload, customPayload };
+    return { cell, id, originLt, attempt, ...(sentAt === undefined ? {} : {sentAt}), owner, recipient, burn, amount, queryId, response, forwardValue, forwardPayload, customPayload };
 }
 /** Transfer retries may redirect only the recipient; burn terms cannot change. */
 export function t3SameRequest(a: ReturnType<typeof t3Attempt>, b: ReturnType<typeof t3Attempt>) {

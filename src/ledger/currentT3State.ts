@@ -66,8 +66,23 @@ export function readCurrentT3Wallet(data: string | Cell) {
     s.endParse();
     return { dataHash: cell.hash().toString('hex'), owner, master, proofCodeHash, balance, nextId, root, failureCount, failureRoot, failureFrontier, frontier, protectedCredits, acceptedTransfers };
 }
-export function currentT3WalletAddress(owner: import('@ton/core').Address, master: import('@ton/core').Address, proofCodeHash: string, code: Cell) {
+export function readCurrentRecordT3Wallet(data: Cell) {
+    const state = ordinary(data);
+    const config = ordinary(state.loadRef());
+    const owner = config.loadAddress().toRawString(), master = config.loadAddress().toRawString();
+    const proofCodeHash = hash(config.loadUintBig(256));
+    config.endParse();
+    const balance = state.loadCoins(), nextId = state.loadUintBig(65);
+    const protectedCredits = state.loadUintBig(256), acceptedTransfers = state.loadUintBig(256);
+    state.endParse();
+    return { owner, master, proofCodeHash, balance, nextId, protectedCredits, acceptedTransfers };
+}
+export function currentT3WalletAddress(owner: import('@ton/core').Address, master: import('@ton/core').Address, proofCodeHash: string, code: Cell, recordWallet = false) {
     const config = beginCell().storeAddress(owner).storeAddress(master).storeUint(BigInt(`0x${proofCodeHash}`), 256).endCell();
+    if (recordWallet) {
+        const data = beginCell().storeRef(config).storeCoins(0).storeUint(0, 65).storeUint(0, 256).storeUint(0, 256).endCell();
+        return contractAddress(0, { code, data }).toRawString();
+    }
     let empty = beginCell().storeUint(0, 8).endCell().hash();
     for (let i = 0; i < 64; i++)
         empty = beginCell().storeUint(4, 8).storeBuffer(empty).storeBuffer(empty).endCell().hash();

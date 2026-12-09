@@ -193,13 +193,13 @@ export function decodeCurrentOptionsOperations(owner: string, b: NativeOptionPro
             const m = target.tx.inMessage;
             if (m?.info.type !== 'internal' || m.body.bits.length !== 32 || m.body.refs.length !== 1 || m.body.beginParse().preloadUint(32) !== 0x5433444c)
                 return;
-            const a = t3Attempt(m.body.refs[0]), sourceAddress = m.info.src.toRawString(), source = txs.find(t => t.account === sourceAddress && t.tx.lt === a.originLt);
-            need(source);
+            const a = t3Attempt(m.body.refs[0], Boolean(b.options.walletRecordHash)), sourceAddress = m.info.src.toRawString(), source = txs.find(t => t.account === sourceAddress && t.tx.lt === a.originLt);
+            need(source && (!b.options.walletRecordHash || a.sentAt === source.tx.now));
             const wallet = direction === 'in' ? target : source;
             result.cash.push({ direction, amountRaw: String(a.amount), ownerTransaction: wallet.hash, debitTransaction: source.hash, creditTransaction: target.hash, wallet: wallet.account, otherOwner: direction === 'in' ? a.owner : a.recipient });
         };
         if (request.kind === 'buy' || request.kind === 'fund') {
-            const credit = one(txs.filter(t => linked(first, t) && maybe(() => { const m = t.tx.inMessage; need(m?.info.type === 'internal' && m.body.beginParse().loadUint(32) === 0x5433444c); const a = t3Attempt(m.body.refs[0]); return a.owner === owner && a.recipient === request.vault && a.amount === BigInt(request.amountRaw); }) === true));
+            const credit = one(txs.filter(t => linked(first, t) && maybe(() => { const m = t.tx.inMessage; need(m?.info.type === 'internal' && m.body.beginParse().loadUint(32) === 0x5433444c); const a = t3Attempt(m.body.refs[0], Boolean(b.options.walletRecordHash)); return a.owner === owner && a.recipient === request.vault && a.amount === BigInt(request.amountRaw); }) === true));
             if (credit) {
                 credited(credit, 'out');
                 result.paidInRaw = request.amountRaw;
