@@ -6,7 +6,7 @@ import type { LedgerStateSnapshot } from './archive';
 import type { Node, ProjectionInput } from './project';
 import { canonicalLedgerHash, canonicalLedgerAddress } from './normalize';
 import { bodyCell } from './wire';
-import { readCurrentT3Hub, readCurrentRecordT3Wallet, readCurrentT3Wallet } from './currentT3State';
+import { readCurrentT3RecordState, readCurrentT3Hub, readCurrentRecordT3Wallet, readCurrentT3Wallet } from './currentT3State';
 import { t3Leaf, t3PathRoot, type t3Attempt, type t3Receipt } from './currentT3Wire';
 import type { LedgerT3RedemptionBinding } from './bindings';
 import { verifyOrderTransaction } from '../orders/evidence';
@@ -73,14 +73,6 @@ export async function currentT3Boundary(input: ProjectionInput, node: Node, code
         return null;
     }
 }
-function recordState(data: string) {
-    const s = replayCell(data).beginParse();
-    const state = { wallet: s.loadAddress().toRawString(), id: s.loadUintBig(64), phase: s.loadUint(2),
-        number: s.loadUintBig(64), originLt: s.loadUintBig(64), terms: s.loadUintBig(256),
-        walletCells: s.loadUint(16), walletBits: s.loadUint(32) };
-    s.endParse();
-    return state;
-}
 
 /** Authenticate the record that instructed this wallet to retry, including a holder-authorized redirect. */
 export async function currentT3RecordRetry(input: ProjectionInput, record: Node, wallet: Node,
@@ -89,7 +81,7 @@ export async function currentT3RecordRetry(input: ProjectionInput, record: Node,
         const boundary = await currentT3Boundary(input, record, recordHash);
         if (!boundary || attempt.sentAt !== record.raw.utime || BigInt(record.raw.lt) <= attempt.originLt)
             return false;
-        const before = recordState(boundary.before.state.dataBoc!), after = recordState(boundary.after.state.dataBoc!);
+        const before = readCurrentT3RecordState(boundary.before.state.dataBoc!), after = readCurrentT3RecordState(boundary.after.state.dataBoc!);
         const initial = beginCell().storeAddress(Address.parse(wallet.account)).storeUint(attempt.id,64).storeUint(0,2)
             .storeUint(0,64).storeUint(attempt.originLt,64).storeUint(0,256).storeUint(0,16).storeUint(0,32).endCell();
         if (contractAddress(0, {code: replayCell(boundary.before.state.codeBoc!), data: initial}).toRawString() !== record.account ||

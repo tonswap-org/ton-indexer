@@ -107,3 +107,12 @@ export function currentT3WalletAddress(owner: import('@ton/core').Address, maste
     const data = beginCell().storeRef(config).storeCoins(0).storeUint(0, 65).storeBuffer(empty).storeRef(beginCell().storeUint(0, 64).storeUint(0, 256).storeDict(null).endCell()).storeDict(null).storeUint(0, 256).storeUint(0, 256).endCell();
     return contractAddress(0, { code, data }).toRawString();
 }
+
+export function readCurrentT3RecordState(data: string) {
+    const s = replayCell(data).beginParse();
+    const state = { wallet: s.loadAddress().toRawString(), id: s.loadUintBig(64), phase: s.loadUint(2),
+        number: s.loadUintBig(64), originLt: s.loadUintBig(64), terms: s.loadUintBig(256),
+        walletCells: s.loadUint(16), walletBits: s.loadUint(32) };
+    s.endParse();
+    return state;
+}
