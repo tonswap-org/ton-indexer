@@ -9,7 +9,7 @@ export const RUNTIME_CONTRACT_ROLES = [
   'CoverVault', 'ParisianPolicyManager', 'CoverAutomationUpkeep',
   'GenesisDistributor', 'TSMinter', 'MerkleClaim', 'Remint', 'TestnetFaucet',
 ] as const;
-export const RUNTIME_TEMPLATES = ['T3Wallet', 'T3RecoveryProof', 'JettonV21Wallet', 'DlmmPool', 'SpotOrder', 'ShoutOption', 'OutperformanceOption', 'SaleFixed', 'SaleBonding', 'SaleAuction', 'VestingVault', 'LpVault', 'JettonV21Minter'] as const;
+export const RUNTIME_TEMPLATES = ['T3Wallet', 'T3WalletRecord', 'T3HubRecord', 'T3RecoveryProof', 'JettonOwedAccount', 'JettonV21Wallet', 'DlmmPool', 'SpotOrder', 'ShoutOption', 'OutperformanceOption', 'SaleFixed', 'SaleBonding', 'SaleAuction', 'VestingVault', 'LpVault', 'JettonV21Minter'] as const;
 
 export type RuntimeRole = typeof RUNTIME_CONTRACT_ROLES[number];
 export type RuntimeTemplate = typeof RUNTIME_TEMPLATES[number];

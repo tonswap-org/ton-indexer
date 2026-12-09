@@ -49,7 +49,7 @@ const roles = ['Governance', 'USDT', 'USDC', 'KUSD', 'T3Hub', 'Treasury', 'GasVa
   'DlmmPoolFactory', 'SwapCoordinator', 'SpotOrderFactory', 'EmissionsSplitter', 'ReferralRegistry', 'SaleFactory',
   'RiskVault', 'PerpsEngine', 'OptionVault', 'OptionFactory', 'OptionSeriesManager', 'CoverVault', 'ParisianPolicyManager',
   'CoverAutomationUpkeep', 'GenesisDistributor', 'TSMinter', 'MerkleClaim', 'Remint', 'TestnetFaucet'] as const;
-const templates = ['T3Wallet', 'T3RecoveryProof', 'JettonV21Wallet', 'DlmmPool', 'SpotOrder', 'ShoutOption',
+const templates = ['T3Wallet', 'T3WalletRecord', 'T3HubRecord', 'T3RecoveryProof', 'JettonOwedAccount', 'JettonV21Wallet', 'DlmmPool', 'SpotOrder', 'ShoutOption',
   'OutperformanceOption', 'SaleFixed', 'SaleBonding', 'SaleAuction', 'VestingVault', 'LpVault', 'JettonV21Minter'] as const;
 const uint = (bits: number, minimum = 0) => z.number().int().min(minimum).max(2 ** bits - 1);
 const atomic = z.string().regex(/^(0|[1-9][0-9]*)$/);
