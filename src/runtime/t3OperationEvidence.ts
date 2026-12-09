@@ -35,7 +35,7 @@ export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifes
   if (!binding) throw new T3EvidenceError(503, 'upstream_unavailable');
   const reader = createPhysicalEvidenceReader(source, store, head, { signal, newTransactions: limits.newTransactions });
   const hubState = await reader.current(binding.hub);
-  const creditRecordCode = request.kind === 'redeem' ? undefined : manifest.templates.T3HubRecord;
+  const creditRecordCode = manifest.templates.T3HubRecord;
   if (!hubState.codeBoc || !hubState.dataBoc || orderCell(hubState.codeBoc).hash().toString('hex') !== binding.hubCodeHash
     || (creditRecordCode ? readHubFields(hubState.dataBoc, true) : readCurrentT3Hub(hubState.dataBoc)).configHash !== binding.configHash) throw new T3EvidenceError(503, 'upstream_unavailable');
   const response: CurrentT3OperationEvidence = { schema: 'tonswap-t3-operation-evidence-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
