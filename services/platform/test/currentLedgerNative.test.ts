@@ -41,7 +41,7 @@ function optionsCapture(name: string) {
   const indexBytes = readFileSync(resolve(root, 'index.json')), index = JSON.parse(indexBytes.toString());
   assert.equal(sha(indexBytes), '32e3cd3b4d74811c7ef483e1dceae83ffc638f69df41bd5510f064d7388a1162');
   const snapshot = readCurrentCaptureManifest({ nativeRoot: resolve(build, 'source'), artifactRoot: resolve(build, 'artifacts'),
-    manifestPath: resolve(build, 'manifest.json'), expectedManifestSha256: '2f3c3e09e9c1bded955df276499e838f5f3eb67ff3bd3eb5e3f4f748b2a2ec03' });
+    manifestPath: resolve(build, 'manifest.json'), expectedManifestSha256: 'b424de7d9b48415db420a5944fe7b52fe020c42dd55a6c4a5e5adf7955b6dd30' });
   assertCurrentCaptureTargets(snapshot, Object.keys(snapshot.manifest.targets));
   assert.equal(index.manifestSha256, snapshot.sha256);
   const receiptBytes = readFileSync(resolve(root, 'producer-receipt.json')), receipt = JSON.parse(receiptBytes.toString());

@@ -35,10 +35,22 @@ const currentWalletClaims = object({ root: hash, count: uint, failureRoot: hash,
 const owedRequest = { network:{enum:['mainnet','testnet','localnet']},releaseId:{type:'string'},manifestHash:hash,owner:address,holder:address,slot:{type:'integer',minimum:0,maximum:255} };
 const originalBoundary = object({account:address,transactionBoc:{type:'string'},beforeShardAccountBoc:{type:'string'},afterShardAccountBoc:{type:'string'}});
 export const currentReleaseSchemas = {
-  CurrentOwedRequest: object(owedRequest),
-  CurrentOwedOperationRequest: object({...owedRequest,kind:{enum:['direct','archive']},queryId:uint,amountRaw:uint,bodyBoc:{type:'string',maxLength:131072},bodyHash:hash,valueNano:uint,dispatch:object({lt:uint,hash,valueNano:uint})}),
-  OwedEvidenceResponse: object({schema:{const:'tonswap-owed-evidence-v1'},...identity,request:object({owner:address,holder:address,slot:owedRequest.slot}),coverage:object({complete:{const:true},gaps:{type:'array',maxItems:0}}),holder:object({address,shardAccountBoc:{type:'string'}}),tokenRoot:address,holderWallet:address,ownerWallet:address,directRaw:uint,minimumNano:uint,archiveMinimumNano:uint,archive:object({count:uint,root:hash,total:uint,records:{type:'array',maxItems:32,items:object({id:uint,owner:address,amountRaw:uint,proofBoc:{type:'string'},appendTransaction:originalBoundary})}})}),
-  OwedOperationEvidenceResponse: object({...productEvidence('tonswap-owed-operation-evidence-v1',['direct','archive']).properties,request:object({kind:{enum:['direct','archive']},owner:address,holder:address,slot:owedRequest.slot,bodyHash:hash})}),
+  CurrentOwedRequest: { ...object(owedRequest), properties: { ...owedRequest, cursor: uint } },
+  CurrentOwedOperationRequest: { oneOf: [object({...owedRequest,kind:{enum:['direct','archive']},queryId:uint,amountRaw:uint,bodyBoc:{type:'string',maxLength:131072},bodyHash:hash,valueNano:uint,dispatch:object({lt:uint,hash,valueNano:uint})}),object({...owedRequest,kind:{const:'account'},debtId:uint,queryId:uint,amountRaw:uint,bodyBoc:{type:'string',maxLength:131072},bodyHash:hash,valueNano:uint,dispatch:object({lt:uint,hash,valueNano:uint})})] },
+  OwedEvidenceResponse: { oneOf: [
+    { $ref: '#/components/schemas/OwedArchiveEvidenceResponse' },
+    { $ref: '#/components/schemas/OwedAccountEvidenceResponse' }
+  ] },
+  OwedAccountEvidenceResponse: object({
+    schema:{const:'tonswap-owed-accounts-v1'}, ...identity, request:object({owner:address,holder:address,slot:owedRequest.slot}),
+    start:uint,end:uint,nextId:uint,journal:hash,totalRaw:uint,tokenRoot:address,holderWallet:address,ownerWallet:address,
+    entries:{type:'array',maxItems:14,items:{oneOf:[
+      object({id:uint,address,status:{const:'unavailable'}}),
+      object({id:uint,address,status:{enum:['open','claimed']},debtBoc:{type:'string'}}),
+    ]}},
+  }),
+  OwedArchiveEvidenceResponse: object({schema:{const:'tonswap-owed-evidence-v1'},...identity,request:object({owner:address,holder:address,slot:owedRequest.slot}),coverage:object({complete:{const:true},gaps:{type:'array',maxItems:0}}),holder:object({address,shardAccountBoc:{type:'string'}}),tokenRoot:address,holderWallet:address,ownerWallet:address,directRaw:uint,minimumNano:uint,archiveMinimumNano:uint,archive:object({count:uint,root:hash,total:uint,records:{type:'array',maxItems:32,items:object({id:uint,owner:address,amountRaw:uint,proofBoc:{type:'string'},appendTransaction:originalBoundary})}})}),
+  OwedOperationEvidenceResponse: object({...productEvidence('tonswap-owed-operation-evidence-v1',['direct','archive']).properties,request:{oneOf:[object({kind:{enum:['direct','archive']},owner:address,holder:address,slot:owedRequest.slot,bodyHash:hash}),object({kind:{const:'account'},debtId:uint,owner:address,holder:address,slot:owedRequest.slot,bodyHash:hash})]}}),
   OwedWalletClaimEvidenceResponse: object({schema:{const:'tonswap-owed-wallet-claim-evidence-v1'},...identity,request:object({kind:{enum:['direct','archive']},owner:address,holder:address,slot:owedRequest.slot,bodyHash:hash}),coverage:object({complete:{type:'boolean'},gaps:{type:'array',maxItems:256,items:gap}}),wallet:pinnedAccount,claims:currentWalletClaims}),
   CurrentPerpsEvidenceRequest: object({...productRequestIdentity,kind:{enum:['open','increase','addMargin','removeMargin','close','funding']},engine:address,riskVault:address,marketId:{type:'integer',minimum:1,maximum:4},queryId:uint,gen:nullable(uint),depositRaw:uint,sourceWallet:nullable(address)}),
   PerpsExecutionEvidenceResponse: productEvidence('tonswap-perps-execution-evidence-v1',['open','close']),
@@ -274,7 +286,7 @@ export const currentReleasePaths = {
     summary:'Discover current owed and archived tokens for a pinned holder',
     description:'Read-only. Native current holder storage authenticates the direct book and archive roots; canonical master getters bind holder/owner wallets. Every archive append/consume is reconstructed from complete original history with immutable checkpoints (64 new boundaries per 8-second slice, 10000 history rows). No partial-ready answers or getter-only owner labels. At most32 owner archive candidates/8MiB response, shared20-second live gate, exact release header, no-store and retryable503 on incomplete history.',
     requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentOwedRequest'}}}},
-    responses:{200:response('OwedEvidenceResponse','Authenticated current book and original archive witnesses'),400:error('Invalid exact holder request'),409:error('Release mismatch'),413:error('Request exceeds192KiB'),503:error('Original history incomplete or current identity unavailable')},
+    responses:{200:response('OwedEvidenceResponse','Authenticated debt accounts or legacy archive witnesses'),400:error('Invalid exact holder request'),409:error('Release mismatch'),413:error('Request exceeds192KiB'),503:error('Original history incomplete or current identity unavailable')},
   } },
   '/api/indexer/v1/owed/operation-evidence': { post: {
     summary:'Read original owed-token claim and physical delivery evidence',

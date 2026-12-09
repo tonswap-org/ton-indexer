@@ -21,6 +21,16 @@ async function run(){
     if(kind==='archive'){assert.throws(()=>readOwedOperationRequest({...p,amountRaw:'18'},manifest),ProductEvidenceError);count++;}
     const body=beginCell().storeSlice(Cell.fromBase64(p.bodyBoc).beginParse()).storeBit(false).endCell();assert.throws(()=>readOwedOperationRequest({...p,bodyBoc:body.toBoc().toString('base64'),bodyHash:body.hash().toString('hex')},manifest),ProductEvidenceError);count++;
   }
+  const claim = beginCell().storeUint(0x4f57434c,32).storeAddress(Address.parse(owner)).endCell();
+  const accountRequest = {...fixture('direct'),kind:'account',debtId:'0',bodyBoc:claim.toBoc().toString('base64'),bodyHash:claim.hash().toString('hex')};
+  for (const debtId of ['0','1','18446744073709551615']) {
+    assert.equal(readOwedOperationRequest({...accountRequest,debtId},manifest).request.debtId,debtId); count++;
+  }
+  const wrongOwner = beginCell().storeUint(0x4f57434c,32).storeAddress(Address.parse(runtimeAddress(901))).endCell();
+  for (const change of [{debtId:undefined},{debtId:'18446744073709551616'},{debtId:'01'},{kind:'direct'},
+    {bodyBoc:wrongOwner.toBoc().toString('base64'),bodyHash:wrongOwner.hash().toString('hex')}]) {
+    assert.throws(()=>readOwedOperationRequest({...accountRequest,...change},manifest),ProductEvidenceError); count++;
+  }
   const bundle=buildRuntimeManifestBundle(manifest),app=Fastify();let calls=0,unavailable=false;
   const collect=async(_p:any,signal?:AbortSignal)=>{calls++;assert(signal);if(unavailable)throw new ProductEvidenceError(503,'upstream_unavailable');return{coverage:{complete:false,gaps:[]}} as any;};
   registerRoutes(app,{network:'testnet'},{} as IndexerService,undefined,undefined,undefined,undefined,bundle.contracts,bundle.metadata,{source:{} as any,orders:{page:async()=>{throw Error();},owedEvidence:collect,owedOperationEvidence:collect,owedWalletClaimEvidence:collect}});

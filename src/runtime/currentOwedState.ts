@@ -34,7 +34,7 @@ const slotCodec={serialize:onlyRead,parse(q:Slice){const out={master:addr(q),wal
 const bookCodec={serialize:onlyRead,parse(q:Slice){const total=q.loadCoins(),count=q.loadUint(16),entries=q.loadDict(Dictionary.Keys.Address(),Dictionary.Values.BigVarUint(4)),archive=readOwedArchive(q.loadMaybeRef());q.endParse();let sum=archive.total;
   owedCheck(count===entries.size&&count<=1024);for(const[owner,amount]of entries){owedCheck(owner.workChain===0&&amount>0n&&amount<1n<<120n);sum+=amount;}
   owedCheck(sum===total&&total<1n<<120n);return{total,count,entries,archive};}};
-export function readCurrentOwedState(data:Cell,role:OwedRole,manifest:OwedManifest,holder:string){
+export function readHolderLedger(data:Cell,role:OwedRole,manifest:OwedManifest,holder:string){
   const q=s(data),expected=(name:string)=>{const value=manifest.contracts[name]?.address;owedCheck(value);return value;},peer=(r:Slice,name:string)=>owedCheck(addr(r)===expected(name));
   let ledger:Cell,kind:'plain'|'managed'|'coordinator'|'pool'='managed';
   if(role==='Governance'){
@@ -57,12 +57,54 @@ export function readCurrentOwedState(data:Cell,role:OwedRole,manifest:OwedManife
   }else{
     owedCheck(role==='EmissionsSplitter');const peers=s(q.loadRef());peer(peers,'Governance');peer(peers,'Treasury');peer(peers,'GasVault');peers.endParse();ledger=q.loadRef();q.loadRef();q.loadRef();const claim=q.loadMaybeAddress();owedCheck(!claim||claim.toRawString()===expected('MerkleClaim'));q.loadCoins();q.loadCoins();q.loadUint(32);q.loadUint(32);q.loadCoins();q.loadCoins();kind='plain';
   }
-  q.endParse();const l=s(ledger),slots=l.loadDict(Dictionary.Keys.Uint(8),slotCodec),owed=l.loadDict(Dictionary.Keys.Uint(8),bookCodec);
-  if(kind==='pool'){l.loadUintBig(256);l.loadMaybeRef();l.loadMaybeRef();}else if(kind!=='plain')l.loadMaybeRef();l.endParse();
-  owedCheck(slots.size<=16&&[...owed.keys()].every(k=>slots.has(k)));
-  for(const[,slot]of slots)owedCheck(manifest.tokens.some(t=>t.root===slot.master));
-  if(role==='SwapCoordinator'&&slots.size)owedCheck(slots.size===1&&slots.get(0)?.master===expected('T3Hub'));
-  return{slots,owed};
+  q.endParse();
+  const l = s(ledger);
+  const slots = l.loadDict(Dictionary.Keys.Uint(8), slotCodec);
+  const owedRoot = l.loadMaybeRef();
+  owedCheck(slots.size <= 16);
+  for (const [, slot] of slots) owedCheck(manifest.tokens.some(t => t.root === slot.master));
+  if (role === 'SwapCoordinator' && slots.size) {
+    owedCheck(slots.size === 1 && slots.get(0)?.master === expected('T3Hub'));
+  }
+
+  // A pool additionally stores its busy bitmap and two optional dictionaries. Managed
+  // holders append one optional recovery dictionary. These suffixes also occur in V1.
+  const suffixBits = kind === 'pool' ? 258 : kind === 'plain' ? 0 : 1;
+  const accountLedger = l.remainingBits === suffixBits + 64 + 256;
+  owedCheck(accountLedger || l.remainingBits === suffixBits);
+  const nextId = accountLedger ? l.loadUintBig(64) : 0n;
+  const journal = accountLedger ? l.loadUintBig(256) : 0n;
+  if (kind === 'pool') {
+    l.loadUintBig(256);
+    l.loadMaybeRef();
+    l.loadMaybeRef();
+  } else if (kind !== 'plain') {
+    l.loadMaybeRef();
+  }
+  l.endParse();
+
+  if (accountLedger) {
+    const totals = Dictionary.loadDirect(Dictionary.Keys.Uint(8), {
+      serialize: onlyRead,
+      parse(value: Slice) {
+        const amount = value.loadCoins();
+        value.endParse();
+        return amount;
+      },
+    }, owedRoot);
+    for (const [slot] of totals) owedCheck(slots.has(slot));
+    if (!nextId) owedCheck(journal === 0n && !totals.size);
+    return { format: 'accounts' as const, slots, totals, nextId, journal };
+  }
+  const owed = Dictionary.loadDirect(Dictionary.Keys.Uint(8), bookCodec, owedRoot);
+  for (const [slot] of owed) owedCheck(slots.has(slot));
+  return { format: 'archive' as const, slots, owed };
+}
+
+export function readCurrentOwedState(data: Cell, role: OwedRole, manifest: OwedManifest, holder: string) {
+  const state = readHolderLedger(data, role, manifest, holder);
+  owedCheck(state.format === 'archive');
+  return { slots: state.slots, owed: state.owed };
 }
 /** Verify one native append from the authenticated previous frontier. */
 export function verifyOwedArchiveAppend(before:OwedArchiveState,after:OwedArchiveState,holder:string,slot:number,owner:string,amount:bigint){

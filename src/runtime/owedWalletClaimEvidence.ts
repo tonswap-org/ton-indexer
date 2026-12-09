@@ -29,7 +29,9 @@ const unavailable = () => new ProductEvidenceError(503, 'upstream_unavailable');
  * nor a successful retry is evidence that the owner received tokens. */
 export async function collectOwedWalletClaimEvidence(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore,
   parsed: ReturnType<typeof readOwedWalletClaimRequest>, signal?: AbortSignal): Promise<CurrentOwedWalletClaimEvidence> {
-  const p = parsed.request, c = await readOwedEvidenceContext(manifest, source, p, signal), limits = OWED_WALLET_CLAIM_LIMITS;
+  const p = parsed.request;
+  if (p.kind === 'account') throw unavailable();
+  const c = await readOwedEvidenceContext(manifest, source, p, signal), limits = OWED_WALLET_CLAIM_LIMITS;
   const hub = manifest.contracts.T3Hub;
   if (!hub || c.token.root !== hub.address || c.token.masterCodeHash !== hub.codeHash || c.token.walletCodeHash !== manifest.templates.T3Wallet) throw unavailable();
   const binding = { hub: hub.address, walletCodeHash: manifest.templates.T3Wallet, proofCodeHash: manifest.templates.T3RecoveryProof };
