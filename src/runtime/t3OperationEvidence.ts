@@ -5,7 +5,8 @@ import { assertFreshHeadTime } from '../data/freshHead';
 import { createJettonWalletReader } from '../data/jettonWallet';
 import { deriveT3RedemptionBinding } from '../ledger/runtimeT3Binding';
 import { CurrentT3ReceiptReplay, type CurrentT3ReceiptCandidate } from '../ledger/currentT3Receipts';
-import { readCurrentT3Hub } from '../ledger/currentT3State';
+import { readCurrentT3Hub, readHubFields } from '../ledger/currentT3State';
+import { matchPairCreditOpening, findRecordPairActions, type PairCreditOpening } from './t3PairRecordEvidence';
 import { orderCell, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { createPhysicalEvidenceReader, PhysicalLookupGap, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
 import { accountReplays } from './accountReplayIndex';
@@ -36,8 +37,9 @@ export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifes
   if (!binding) throw new T3EvidenceError(503, 'upstream_unavailable');
   const reader = createPhysicalEvidenceReader(source, store, head, { signal, newTransactions: limits.newTransactions });
   const hubState = await reader.current(binding.hub);
+  const pairRecordCode = request.kind === 'pair' ? manifest.templates.T3HubRecord : undefined;
   if (!hubState.codeBoc || !hubState.dataBoc || orderCell(hubState.codeBoc).hash().toString('hex') !== binding.hubCodeHash
-    || readCurrentT3Hub(hubState.dataBoc).configHash !== binding.configHash) throw new T3EvidenceError(503, 'upstream_unavailable');
+    || (pairRecordCode ? readHubFields(hubState.dataBoc, true) : readCurrentT3Hub(hubState.dataBoc)).configHash !== binding.configHash) throw new T3EvidenceError(503, 'upstream_unavailable');
   const response: CurrentT3OperationEvidence = { schema: 'tonswap-t3-operation-evidence-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
     asOf: { masterchainSeqno: head.seqno, unixTime: head.utime, blockRootHash: head.rootHashHex },
     request: { kind: request.kind, owner: request.owner, bodyHash: request.bodyHash }, coverage: { complete: false, gaps: [] },
@@ -60,8 +62,9 @@ export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifes
     if (selectedWallet.wallet !== sourceAddress) throw new T3EvidenceError(400, 'bad_request');
   }
   const current = { seqno: head.seqno, state: hubState };
-  const scope = `t3-receipts|${binding.hub}|${binding.hubCodeHash}|${binding.configHash}`, index = accountReplays(store);
-  const indexed = await index.at(scope, binding.hub,
+  const scope = `t3-receipts|${binding.hub}|${binding.hubCodeHash}|${binding.configHash}`;
+  const index = pairRecordCode ? undefined : accountReplays(store);
+  const indexed = await index?.at(scope, binding.hub,
     () => new CurrentT3ReceiptReplay(binding), reader, current, async replay => {
       replay.settle(current);
       const candidates: CurrentT3ReceiptCandidate[] = [];
@@ -75,10 +78,10 @@ export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifes
       return { receipts, emitters, generation: replay.generation, through: replay.last!.lt,
         overflow: candidates.length > limits.receiptCandidates };
     }, signal);
-  if (!indexed.replay) { gaps.push(...indexed.gaps); return finish(); }
-  const replay = indexed.replay;
-  if (replay.overflow) gaps.push({ code: 'receipt_candidate_limit', account: binding.hub });
-  response.receipts = replay.receipts;
+  if (indexed && !indexed.replay) { gaps.push(...indexed.gaps); return finish(); }
+  const replay = indexed?.replay;
+  if (replay?.overflow) gaps.push({ code: 'receipt_candidate_limit', account: binding.hub });
+  if (replay) response.receipts = replay.receipts;
   const pending: PhysicalBoundary[] = [], selected = new Map<string, PhysicalBoundary>(), origins: PhysicalBoundary[] = [];
   for (const { request: deposit, body } of deposits) {
     const sourceAddress = deposit.kind !== 'redeem' ? deposit.sourceWallet : deposit.wallet;
@@ -112,46 +115,71 @@ export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifes
     }
   }
   const enqueued = new Set(pending.map(identity));
-  for (const [i, candidate] of response.receipts.entries()) {
-    // Emitters are immutable. Pin both the generation and the upper LT so an
-    // extension during the operation cannot add a future emitter to this head.
-    let after: string | null = null, found = false;
-    do {
-      signal?.throwIfAborted();
-      const batch: Awaited<ReturnType<typeof CurrentT3ReceiptReplay.emitters>> = after === null ? replay.emitters[i]
-        : await index.readView(scope, binding.hub, replay.generation,
-          page => CurrentT3ReceiptReplay.emitters(page, candidate.slot, BigInt(candidate.key), after, replay.through)).catch(() => {
-            signal?.throwIfAborted(); throw new T3EvidenceError(503, 'upstream_unavailable');
-          });
-      for (const { lt, hash } of batch.selected) {
-        found = true;
-        try {
-          const row = await reader.exact(binding.hub, lt, hash), id = identity(row);
-          // The first distinct excess row triggers the existing FIFO limit.
-          // Later original lookups can still contribute their usual gaps.
-          if (!enqueued.has(id) && !selected.has(id) && enqueued.size <= limits.relatedTransactions) { enqueued.add(id); pending.push(row); }
-        } catch (error) { if (signal?.aborted) throw error; gaps.push({ code: 'receipt_transaction_unavailable', account: binding.hub, lt }); }
-      }
-      after = batch.after;
-    } while (after);
-    if (!found) gaps.push({ code: 'receipt_transaction_unavailable', account: binding.hub });
+  if (replay && index) {
+    for (const [i, candidate] of response.receipts.entries()) {
+      // Emitters are immutable. Pin both the generation and the upper LT so an
+      // extension during the operation cannot add a future emitter to this head.
+      let after: string | null = null, found = false;
+      do {
+        signal?.throwIfAborted();
+        const batch: Awaited<ReturnType<typeof CurrentT3ReceiptReplay.emitters>> = after === null ? replay.emitters[i]
+          : await index.readView(scope, binding.hub, replay.generation,
+            page => CurrentT3ReceiptReplay.emitters(page, candidate.slot, BigInt(candidate.key), after, replay.through)).catch(() => {
+              signal?.throwIfAborted(); throw new T3EvidenceError(503, 'upstream_unavailable');
+            });
+        for (const { lt, hash } of batch.selected) {
+          found = true;
+          try {
+            const row = await reader.exact(binding.hub, lt, hash), id = identity(row);
+            // The first distinct excess row triggers the existing FIFO limit.
+            // Later original lookups can still contribute their usual gaps.
+            if (!enqueued.has(id) && !selected.has(id) && enqueued.size <= limits.relatedTransactions) { enqueued.add(id); pending.push(row); }
+          } catch (error) { if (signal?.aborted) throw error; gaps.push({ code: 'receipt_transaction_unavailable', account: binding.hub, lt }); }
+        }
+        after = batch.after;
+      } while (after);
+      if (!found) gaps.push({ code: 'receipt_transaction_unavailable', account: binding.hub });
+    }
   }
-  while (pending.length) {
-    signal?.throwIfAborted(); const boundary = pending.shift()!, id = identity(boundary); if (selected.has(id)) continue;
-    if (selected.size >= limits.relatedTransactions) { gaps.push({ code: 'related_transaction_limit', account: boundary.evidence.account }); break; }
-    selected.set(id, boundary);
-    for (const raw of verifyOrderTransaction(boundary.evidence).outgoing.values()) {
-      const message = loadMessage(raw.beginParse()); if (message.info.type !== 'internal') continue;
-      const account = message.info.dest.toRawString();
-      if (message.info.dest.workChain !== 0) { gaps.push({ code: 'related_workchain_unavailable', account }); continue; }
-      // Every account, shared or the person's own, is reached at the block that holds the message.
-      try { pending.push(await reader.consumer(account, raw, boundary)); }
-      catch (error) {
-        if (signal?.aborted) throw error;
-        gaps.push(error instanceof PhysicalLookupGap ? { code: error.code, account, lt: message.info.createdLt.toString() }
-          : { code: 'related_account_unavailable', account });
+  const openings = new Map<number, PairCreditOpening>();
+  const collectPending = async () => {
+    while (pending.length) {
+      signal?.throwIfAborted(); const boundary = pending.shift()!, id = identity(boundary); if (selected.has(id)) continue;
+      if (selected.size >= limits.relatedTransactions) { gaps.push({ code: 'related_transaction_limit', account: boundary.evidence.account }); break; }
+      selected.set(id, boundary);
+      for (const raw of verifyOrderTransaction(boundary.evidence).outgoing.values()) {
+        const message = loadMessage(raw.beginParse()); if (message.info.type !== 'internal') continue;
+        const account = message.info.dest.toRawString();
+        if (message.info.dest.workChain !== 0) { gaps.push({ code: 'related_workchain_unavailable', account }); continue; }
+        // Every account, shared or the person's own, is reached at the block that holds the message.
+        try {
+          const child = await reader.consumer(account, raw, boundary);
+          pending.push(child);
+          if (pairRecordCode) {
+            const opening = matchPairCreditOpening(child, boundary, binding, pairRecordCode, deposits);
+            if (opening && !openings.has(opening.slot)) openings.set(opening.slot, opening);
+          }
+        }
+        catch (error) {
+          if (signal?.aborted) throw error;
+          gaps.push(error instanceof PhysicalLookupGap ? { code: error.code, account, lt: message.info.createdLt.toString() }
+            : { code: 'related_account_unavailable', account });
+        }
       }
     }
+  };
+  await collectPending();
+  if (openings.size === 2 && selected.size < limits.relatedTransactions) {
+    const actions = await findRecordPairActions(reader, openings, request.owner, limits.relatedTransactions - selected.size, gaps, signal);
+    for (const { owner, action } of actions) {
+      if (selected.size >= limits.relatedTransactions) {
+        gaps.push({ code: 'related_transaction_limit', account: owner.evidence.account });
+        break;
+      }
+      selected.set(identity(owner), owner);
+      pending.push(action);
+    }
+    await collectPending();
   }
   response.transactions = [...selected.values()].sort((a, b) => a.evidence.account.localeCompare(b.evidence.account)
     || (verifyOrderTransaction(a.evidence).tx.lt < verifyOrderTransaction(b.evidence).tx.lt ? -1 : 1)).map(row => row.evidence);
