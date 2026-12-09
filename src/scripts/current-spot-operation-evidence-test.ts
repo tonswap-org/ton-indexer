@@ -180,9 +180,10 @@ async function main() {
   const capturePath = process.argv[2], ordersPath = process.argv[3], outputPath = process.argv[4];
   assert(capturePath && isAbsolute(capturePath) && ordersPath && isAbsolute(ordersPath), 'Supply absolute direct capture JSON and retained G14 orders directory');
   const captureBytes = readFileSync(capturePath), capture = JSON.parse(captureBytes.toString());
-  // Artifacts are named relative to this repository's fixtures directory (the capture build's artifacts).
+  const fixtureRoot = process.env.TONSWAP_SPOT_ARTIFACT_FIXTURE_DIR ?? join(__dirname, 'fixtures');
+  assert(isAbsolute(fixtureRoot), 'Supply an absolute artifact fixture directory');
   for (const artifact of Object.values(capture.artifacts) as any[]) {
-    const bytes = readFileSync(isAbsolute(artifact.file) ? artifact.file : join(__dirname, 'fixtures', artifact.file));
+    const bytes = readFileSync(isAbsolute(artifact.file) ? artifact.file : join(fixtureRoot, artifact.file));
     assert.equal(hash(bytes), artifact.sha256); assert.equal(digest(Cell.fromBoc(bytes)[0]), artifact.codeHash);
   }
   const exported: unknown[] = [], originalNow = Date.now; let canonicalLinks = 0, differentOriginalEncodings = 0;
@@ -192,6 +193,8 @@ async function main() {
         'Pending native capture extension: each case needs original currentAccounts [{address, shardAccountBoc}], including both masters and all four wallets. Never reconstruct missing envelopes.');
       const rows = c.transactions as OrderTransactionEvidence[]; rows.forEach(verifyOrderTransaction);
       const manifest = scopedSpotEvidenceManifest(c.pool.address, c.pool.dataBoc, c.tokens);
+      bindOrderCaptureTemplates(manifest, capture.artifacts);
+      manifest.manifestHash = hashReleaseManifest(manifest);
       assert.equal(manifest.tokens[0].masterCodeHash, capture.artifacts.T3Hub.codeHash, 'the swaps run against the release T3Hub');
       const a = spotEvidenceFixtureAdapter(manifest, c.currentAccounts, rows, c.now, c.getters); Date.now = () => c.now * 1000;
       const origin = rows.find(row => { const m = verifyOrderTransaction(row).tx.inMessage; return row.account === c.wallets.owner[c.side]

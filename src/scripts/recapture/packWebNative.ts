@@ -325,6 +325,7 @@ export function spotPhysical(spotRun: string, fixtures: string) {
   const cases = SPOT_CASES.map(file => {
     const { capture: c } = output(completion, spotRun, file), side = c.request.side as 0 | 1, identity = c.binding.identity, w = c.binding.wallets;
     assert.equal(file, `spot-${side}-${c.refund ? 'refund' : 'success'}-${c.config}.json`, `${file}: request side, outcome and profile`);
+    assert.equal(identity.release.source.build, build.buildHash, `${file}: producer and artifact build`);
     const latest = new Map<string, { lt: bigint; shardAccountBoc: string }>();
     for (const row of c.completeTransactions as { account: string; transactionBoc: string; afterShardAccountBoc: string }[]) {
       const lt = loadTransaction(Cell.fromBase64(row.transactionBoc).beginParse()).lt;
@@ -337,6 +338,7 @@ export function spotPhysical(spotRun: string, fixtures: string) {
     for (const address of required) assert(latest.has(address), `${file}: current ${address}`);
     const pool = loadShardAccount(Cell.fromBase64(latest.get(c.request.pool)!.shardAccountBoc).beginParse()).account!.storage.state;
     assert(pool.type === 'active' && pool.state.code && pool.state.data, `${file}: active pool`);
+    assert.equal(pool.state.code.hash().toString('hex'), build.targets.DlmmPool.codeHash, `${file}: original pool code`);
     const transfer = decodeJettonTransfer(c.request.bodyBoc), swap = transfer?.forwardPayload && decodeSwap(transfer.forwardPayload);
     assert(swap, `${file}: the request carries SWP3`);
     const token = (t: any, symbol: string) => ({ symbol, root: t.root, decimals: t.decimals, masterCodeHash: t.masterCodeHash, walletCodeHash: t.walletCodeHash });
@@ -349,9 +351,10 @@ export function spotPhysical(spotRun: string, fixtures: string) {
       tokens: [token(identity.t3, 'T3'), token(identity.x, 'X')], market: { ...market, xMaster: identity.x.root }, wallets,
       minimum: swap.minOut.toString(), expectedOutput: c.expectedOutput, transactions: c.transactions };
   });
+  const children = ['T3WalletRecord', 'T3HubRecord', 'JettonOwedAccount'].filter(name => build.targets[name]);
   return { schema: 'tonswap-direct-spot-physical-sandbox-v1',
     qualification: 'Release pool, T3Hub and wallets of the web spot producer (tests/wire/parity.spot.test.ts) in the sandbox; complete original boundaries for each requested swap; synthetic consensus labels and getter answers from original storage. No claim of public release or full account history.',
-    nativeTransactions, artifacts: Object.fromEntries(SPOT_ARTIFACTS.map(target => {
+    nativeTransactions, artifacts: Object.fromEntries([...SPOT_ARTIFACTS, ...children].map(target => {
       const file = `current-capture-build/artifacts/${target}.boc`, bytes = readFileSync(join(fixtures, file));
       assert.equal(Cell.fromBoc(bytes)[0].hash().toString('hex'), build.targets[target].codeHash, `${target}: capture build artifact`);
       return [target, { file, sha256: sha256(bytes), codeHash: build.targets[target].codeHash }];
