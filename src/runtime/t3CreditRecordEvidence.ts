@@ -29,7 +29,7 @@ export function matchCreditRecordOpening(boundary: PhysicalBoundary, parent: Phy
     || notification.info.src.toRawString() !== route?.vault || notification.info.createdLt - 1n !== key
     || notification.body.isExotic || notification.body.bits.length < 32
     || notification.body.beginParse().loadUint(32) !== 0x7362d09c) return;
-  const side = deposits.find(({ request }) => (request.kind === 'pair' || request.kind === 'swap') && request.input === slot && request.dispatch);
+  const side = deposits.find(({ request }) => request.kind !== 'redeem' && request.input === slot && request.dispatch);
   if (!side) return;
   const state = row.after.account?.storage.state;
   if (state?.type !== 'active' || !state.state.code || state.state.code.hash().toString('hex') !== codeHash) return;
