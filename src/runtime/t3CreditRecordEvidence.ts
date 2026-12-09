@@ -1,4 +1,4 @@
-import { Address, beginCell, contractAddress } from '@ton/core';
+import { Address, beginCell, Cell, contractAddress } from '@ton/core';
 import type { LedgerT3RedemptionBinding } from '../ledger/bindings';
 import { verifyOrderTransaction } from '../orders/evidence';
 import type { createPhysicalEvidenceReader, PhysicalBoundary, PhysicalGap } from './physicalEvidence';
@@ -6,13 +6,14 @@ import type { t3DepositRequests } from './t3OperationRequest';
 
 const OPEN_CREDIT = 0x5433594f;
 const PAIR_CREDITS = 0x54335950;
+const REFUND_CREDIT = 0x54335944;
 const CREDIT_LEG = 4;
 
-export type PairCreditOpening = { slot: number; key: bigint; boundary: PhysicalBoundary };
+export type CreditRecordOpening = { slot: number; key: bigint; boundary: PhysicalBoundary };
 
 /** Only a successful opening reached from the original deposit can select a child history. */
-export function matchPairCreditOpening(boundary: PhysicalBoundary, parent: PhysicalBoundary, binding: LedgerT3RedemptionBinding, codeHash: string,
-  deposits: ReturnType<typeof t3DepositRequests>): PairCreditOpening | undefined {
+export function matchCreditRecordOpening(boundary: PhysicalBoundary, parent: PhysicalBoundary, binding: LedgerT3RedemptionBinding, codeHash: string,
+  deposits: ReturnType<typeof t3DepositRequests>): CreditRecordOpening | undefined {
   if (parent.evidence.account !== binding.hub) return;
   const row = verifyOrderTransaction(boundary.evidence);
   const message = row.tx.inMessage;
@@ -28,7 +29,7 @@ export function matchPairCreditOpening(boundary: PhysicalBoundary, parent: Physi
     || notification.info.src.toRawString() !== route?.vault || notification.info.createdLt - 1n !== key
     || notification.body.isExotic || notification.body.bits.length < 32
     || notification.body.beginParse().loadUint(32) !== 0x7362d09c) return;
-  const side = deposits.find(({ request }) => request.kind === 'pair' && request.input === slot && request.dispatch);
+  const side = deposits.find(({ request }) => (request.kind === 'pair' || request.kind === 'swap') && request.input === slot && request.dispatch);
   if (!side) return;
   const state = row.after.account?.storage.state;
   if (state?.type !== 'active' || !state.state.code || state.state.code.hash().toString('hex') !== codeHash) return;
@@ -41,31 +42,47 @@ export function matchPairCreditOpening(boundary: PhysicalBoundary, parent: Physi
   if (credit.equals(expected)) return { slot, key, boundary };
 }
 
-/** Follow later owner commands only on the two authenticated credits. Verify the exact
- * original sender message before tracing settlement, even if the owner's wallet is busy. */
-export async function findRecordPairActions(reader: ReturnType<typeof createPhysicalEvidenceReader>,
-  openings: ReadonlyMap<number, PairCreditOpening>, owner: string, limit: number, gaps: PhysicalGap[], signal?: AbortSignal) {
+/** A refund carries exactly one recipient. A pair command names the other original credit. */
+function matchesCreditAction(body: Cell, partnerKey: bigint | undefined): boolean {
+  if (body.isExotic || body.bits.length < 32 || body.refs.length) return false;
+  const payload = body.beginParse();
+  const op = payload.loadUint(32);
+  if (op === PAIR_CREDITS) {
+    return partnerKey !== undefined && payload.remainingBits === 64 && payload.loadUintBig(64) === partnerKey;
+  }
+  if (op !== REFUND_CREDIT) return false;
+  try {
+    const recipient = payload.loadAddress();
+    payload.endParse();
+    return beginCell().storeUint(REFUND_CREDIT, 32).storeAddress(recipient).endCell().equals(body);
+  } catch {
+    return false;
+  }
+}
+
+/** Follow owner commands on the original credit accounts. Verify the sender's outgoing
+ * message before gathering settlement, including refunds of a single unpaired deposit. */
+export async function findRecordCreditActions(reader: ReturnType<typeof createPhysicalEvidenceReader>,
+  openings: ReadonlyMap<number, CreditRecordOpening>, owner: string, limit: number, gaps: PhysicalGap[], signal?: AbortSignal) {
   const actions: { owner: PhysicalBoundary; action: PhysicalBoundary }[] = [];
   let remaining = limit;
   for (const opening of openings.values()) {
     const account = opening.boundary.evidence.account;
     const partner = openings.get(1 - opening.slot);
-    if (!partner) continue;
     const openHash = verifyOrderTransaction(opening.boundary.evidence).hash;
-    const pair = beginCell().storeUint(PAIR_CREDITS, 32).storeUint(partner.key, 64).endCell();
     try {
       const history = await reader.history(account, await reader.current(account), remaining,
         row => verifyOrderTransaction(row.evidence).hash === openHash);
       remaining -= history.rows.length;
       gaps.push(...history.gaps);
       if (!history.rows.some(row => verifyOrderTransaction(row.evidence).hash === openHash)) {
-        gaps.push({ code: 'pair_credit_history_unavailable', account });
+        gaps.push({ code: 'credit_record_history_unavailable', account });
         continue;
       }
       for (const action of history.rows) {
         const message = verifyOrderTransaction(action.evidence).tx.inMessage;
         if (message?.info.type !== 'internal' || message.info.bounced
-          || message.info.src.toRawString() !== owner || !message.body.equals(pair)) continue;
+          || message.info.src.toRawString() !== owner || !matchesCreditAction(message.body, partner?.key)) continue;
         try {
           actions.push({ owner: await reader.sender(owner, action), action });
         } catch {
@@ -75,7 +92,7 @@ export async function findRecordPairActions(reader: ReturnType<typeof createPhys
       }
     } catch {
       signal?.throwIfAborted();
-      gaps.push({ code: 'pair_credit_history_unavailable', account });
+      gaps.push({ code: 'credit_record_history_unavailable', account });
     }
   }
   return actions;

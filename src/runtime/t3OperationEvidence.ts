@@ -6,7 +6,7 @@ import { createJettonWalletReader } from '../data/jettonWallet';
 import { deriveT3RedemptionBinding } from '../ledger/runtimeT3Binding';
 import { CurrentT3ReceiptReplay, type CurrentT3ReceiptCandidate } from '../ledger/currentT3Receipts';
 import { readCurrentT3Hub, readHubFields } from '../ledger/currentT3State';
-import { matchPairCreditOpening, findRecordPairActions, type PairCreditOpening } from './t3PairRecordEvidence';
+import { matchCreditRecordOpening, findRecordCreditActions, type CreditRecordOpening } from './t3CreditRecordEvidence';
 import { orderCell, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { createPhysicalEvidenceReader, PhysicalLookupGap, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
 import { accountReplays } from './accountReplayIndex';
@@ -22,12 +22,10 @@ export type CurrentT3OperationEvidence = { schema: 'tonswap-t3-operation-evidenc
 const identity = (boundary: PhysicalBoundary) => {
   const row = verifyOrderTransaction(boundary.evidence); return `${boundary.evidence.account}:${row.tx.lt}:${row.hash}`;
 };
-/** Membership candidates and original physical boundaries only. This service
- * never converts receipt status, counters or logs into a cash conclusion. Receipt
- * witnesses come from the hub's replay kept for this store, which a request extends
- * by the hub's transactions since the previous request; the request's own source-wallet
- * transaction is the exact dispatch the web names, and every other row is reached
- * from the operation's own messages at the block that holds them. */
+/** Return the original messages and account transitions for the named wallet dispatches.
+ * Earlier hubs provide membership witnesses through the stored receipt replay. On a
+ * record-account hub the deposit opens its own credit account, whose bounded history
+ * identifies later owner commands and their settlement messages. */
 export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore,
   parsed: ReturnType<typeof readT3OperationRequest>, signal?: AbortSignal): Promise<CurrentT3OperationEvidence> {
   const { request } = parsed, deposits = t3DepositRequests(parsed), limits = T3_EVIDENCE_LIMITS;
@@ -37,9 +35,9 @@ export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifes
   if (!binding) throw new T3EvidenceError(503, 'upstream_unavailable');
   const reader = createPhysicalEvidenceReader(source, store, head, { signal, newTransactions: limits.newTransactions });
   const hubState = await reader.current(binding.hub);
-  const pairRecordCode = request.kind === 'pair' ? manifest.templates.T3HubRecord : undefined;
+  const creditRecordCode = request.kind === 'pair' || request.kind === 'swap' ? manifest.templates.T3HubRecord : undefined;
   if (!hubState.codeBoc || !hubState.dataBoc || orderCell(hubState.codeBoc).hash().toString('hex') !== binding.hubCodeHash
-    || (pairRecordCode ? readHubFields(hubState.dataBoc, true) : readCurrentT3Hub(hubState.dataBoc)).configHash !== binding.configHash) throw new T3EvidenceError(503, 'upstream_unavailable');
+    || (creditRecordCode ? readHubFields(hubState.dataBoc, true) : readCurrentT3Hub(hubState.dataBoc)).configHash !== binding.configHash) throw new T3EvidenceError(503, 'upstream_unavailable');
   const response: CurrentT3OperationEvidence = { schema: 'tonswap-t3-operation-evidence-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
     asOf: { masterchainSeqno: head.seqno, unixTime: head.utime, blockRootHash: head.rootHashHex },
     request: { kind: request.kind, owner: request.owner, bodyHash: request.bodyHash }, coverage: { complete: false, gaps: [] },
@@ -63,7 +61,7 @@ export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifes
   }
   const current = { seqno: head.seqno, state: hubState };
   const scope = `t3-receipts|${binding.hub}|${binding.hubCodeHash}|${binding.configHash}`;
-  const index = pairRecordCode ? undefined : accountReplays(store);
+  const index = creditRecordCode ? undefined : accountReplays(store);
   const indexed = await index?.at(scope, binding.hub,
     () => new CurrentT3ReceiptReplay(binding), reader, current, async replay => {
       replay.settle(current);
@@ -141,7 +139,7 @@ export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifes
       if (!found) gaps.push({ code: 'receipt_transaction_unavailable', account: binding.hub });
     }
   }
-  const openings = new Map<number, PairCreditOpening>();
+  const openings = new Map<number, CreditRecordOpening>();
   const collectPending = async () => {
     while (pending.length) {
       signal?.throwIfAborted(); const boundary = pending.shift()!, id = identity(boundary); if (selected.has(id)) continue;
@@ -155,8 +153,8 @@ export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifes
         try {
           const child = await reader.consumer(account, raw, boundary);
           pending.push(child);
-          if (pairRecordCode) {
-            const opening = matchPairCreditOpening(child, boundary, binding, pairRecordCode, deposits);
+          if (creditRecordCode) {
+            const opening = matchCreditRecordOpening(child, boundary, binding, creditRecordCode, deposits);
             if (opening && !openings.has(opening.slot)) openings.set(opening.slot, opening);
           }
         }
@@ -169,8 +167,8 @@ export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifes
     }
   };
   await collectPending();
-  if (openings.size === 2 && selected.size < limits.relatedTransactions) {
-    const actions = await findRecordPairActions(reader, openings, request.owner, limits.relatedTransactions - selected.size, gaps, signal);
+  if (openings.size > 0 && selected.size < limits.relatedTransactions) {
+    const actions = await findRecordCreditActions(reader, openings, request.owner, limits.relatedTransactions - selected.size, gaps, signal);
     for (const { owner, action } of actions) {
       if (selected.size >= limits.relatedTransactions) {
         gaps.push({ code: 'related_transaction_limit', account: owner.evidence.account });
