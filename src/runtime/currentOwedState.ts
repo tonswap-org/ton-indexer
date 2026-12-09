@@ -3,7 +3,7 @@ import { Address, beginCell, Cell, Dictionary, type Slice } from '@ton/core';
 /** Current native holders only. A caller must authenticate the code/address
  * before using this layout; getters cannot select or substitute a layout. */
 export const OWED_ROLES = ['Governance','MerkleClaim','SwapCoordinator','PerpsEngine','RiskVault','OptionVault','FeeRouter','BuybackExecutor','EmissionsSplitter','CoverVault'] as const;
-export type OwedRole = typeof OWED_ROLES[number] | 'DlmmPool';
+export type OwedRole = typeof OWED_ROLES[number] | 'DlmmPool' | 'LaunchpadSale';
 export type OwedManifest = { contracts: Partial<Record<string,{address:string;codeHash:string}>>; templates: {DlmmPool:string};
   tokens: readonly {root:string;masterCodeHash:string;walletCodeHash:string;symbol:string;decimals:number}[];
   spotMarkets: readonly {pool:string;symbol:string;binSpacing:number;feePips:number;xDecimals:number}[] };
@@ -15,10 +15,22 @@ const onlyRead=()=>{throw fail();};
 // Release-bound holders end with their activity relay (platform_activity.tolk platform_activity_peer,
 // governance_activity.tolk governance_relay): a tonswap-release-v2 deployment binds it to its FeeRouter.
 const activityRelay=(r:Slice,manifest:OwedManifest)=>owedCheck(addr(r)===manifest.contracts.FeeRouter?.address);
+type VerifiedSale = { address:string; codeHash:string; identityHash:string; project:string };
+const verifiedSales = new WeakMap<OwedManifest,VerifiedSale>();
+
+/** Bind the factory-authenticated sale to one resolved copy of its release. */
+export function withOwedSale<T extends OwedManifest>(manifest:T, sale:VerifiedSale):T {
+  const resolved = {...manifest};
+  verifiedSales.set(resolved, sale);
+  return resolved;
+}
+
 export function owedHolderPin(manifest:OwedManifest,holder:string,allowPublicPoolCandidate=false):{role:OwedRole;codeHash:string} {
   owedCheck(/^0:[0-9a-f]{64}$/.test(holder)&&!/^0:0+$/.test(holder)&&Address.parse(holder).toRawString()===holder);
   const matches=OWED_ROLES.filter(role=>manifest.contracts[role]?.address===holder);
   if(matches.length===1)return{role:matches[0],codeHash:manifest.contracts[matches[0]]!.codeHash};
+  const sale=verifiedSales.get(manifest);
+  if(matches.length===0&&sale?.address===holder)return {role:'LaunchpadSale',codeHash:sale.codeHash};
   owedCheck(matches.length===0&&(allowPublicPoolCandidate||manifest.spotMarkets.some(m=>m.pool===holder)));return{role:'DlmmPool',codeHash:manifest.templates.DlmmPool};
 }
 export type OwedArchiveState={count:bigint;root:bigint;total:bigint;frontier:Map<number,bigint>};
@@ -57,6 +69,11 @@ export function readHolderLedger(data:Cell,role:OwedRole,manifest:OwedManifest,h
     if(q.loadBit()){peer(q,'MerkleClaim');q.loadUintBig(120);q.loadUintBig(120);}q.loadMaybeRef();q.loadUint(16);q.loadRef();q.loadRef();kind='plain';
   }else if(role==='MerkleClaim'){
     q.loadRef();peer(q,'Governance');const a=s(q.loadRef());ledger=a.loadRef();a.loadRef();peer(a,'Treasury');a.endParse();q.loadMaybeRef();q.loadMaybeRef();q.loadUintBig(120);q.loadUintBig(120);kind='plain';
+  }else if(role==='LaunchpadSale'){
+    const sale = verifiedSales.get(manifest);
+    owedCheck(sale?.address===holder && q.loadRef().hash().toString('hex')===sale.identityHash && q.loadMaybeRef());
+    ledger=q.loadRef();
+    q.loadRef();
   }else if(role==='DlmmPool'){
     const market=manifest.spotMarkets.find(m=>m.pool===holder);owedCheck(market);q.loadUint(8);owedCheck(q.loadUint(16)===market.binSpacing&&q.loadUint(32)===market.feePips&&q.loadUint(8)===market.xDecimals);q.loadInt(32);q.loadCoins();q.loadUint(16);q.loadUint(16);q.loadUint(8);ledger=q.loadRef();q.loadRef();q.loadRef();const cold=s(q.loadRef());peer(cold,'DlmmPoolFactory');peer(cold,'FeeRouter');peer(cold,'Treasury');cold.loadMaybeRef();cold.loadRef();cold.endParse();kind='pool';
   }else if(role==='SwapCoordinator'||role==='CoverVault'){
@@ -78,6 +95,9 @@ export function readHolderLedger(data:Cell,role:OwedRole,manifest:OwedManifest,h
   const owedRoot = l.loadMaybeRef();
   owedCheck(slots.size <= 16);
   for (const [, slot] of slots) owedCheck(manifest.tokens.some(t => t.root === slot.master));
+  if (role === 'LaunchpadSale') {
+    owedCheck(slots.size===2 && slots.get(0)?.master===expected('T3Hub') && slots.get(1)?.master===verifiedSales.get(manifest)?.project);
+  }
   if (role === 'SwapCoordinator' && slots.size) {
     owedCheck(slots.size === 1 && slots.get(0)?.master === expected('T3Hub'));
   }
@@ -86,7 +106,7 @@ export function readHolderLedger(data:Cell,role:OwedRole,manifest:OwedManifest,h
   // holders append one optional recovery dictionary. These suffixes also occur in V1.
   const suffixBits = kind === 'pool' ? 258 : kind === 'plain' ? 0 : 1;
   const accountLedger = l.remainingBits === suffixBits + 64 + 256;
-  owedCheck(accountLedger || l.remainingBits === suffixBits);
+  owedCheck(accountLedger || (role !== 'LaunchpadSale' && l.remainingBits === suffixBits));
   const debt = accountLedger ? readDebtJournal(l, owedRoot, slots) : null;
   if (kind === 'pool') {
     l.loadUintBig(256);

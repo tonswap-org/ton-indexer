@@ -7,8 +7,9 @@ import { activeOrderAccount, orderShard, verifyOrderTransaction } from '../order
 import { orderHash } from '../orders/discovery';
 import { createPhysicalEvidenceReader, type PhysicalEvidenceStore } from './physicalEvidence';
 import { currentOwedArchive, OWED_ARCHIVE_LIMITS, type ArchiveState, type CurrentLaunchpadOwedArchiveEvidence } from './launchpadOwedArchiveEvidence';
+import { launchAddress, readLaunchChild, readLaunchFactory, readLaunchpadProjectToken, readLaunchSaleConfig } from './launchpadEvidenceState';
 import { publicPoolIdentity } from './poolOperationEvidence';
-import { emptyOwedArchive, owedHolderPin, readCurrentOwedState, readHolderLedger } from './currentOwedState';
+import { emptyOwedArchive, withOwedSale, owedHolderPin, readCurrentOwedState, readHolderLedger } from './currentOwedState';
 import { productAddress, productCell, productDispatch, productUint, ProductEvidenceError, requireProduct,
   collectProductPhysicalGraph, boundProductResponse, type ProductDispatch } from './productEvidence';
 import { DEBT_PAGE_SIZE, debtAccountAddress, debtAccountCode, readDebtAccount } from './debtAccount';
@@ -47,9 +48,32 @@ export function readOwedOperationRequest(value:unknown,manifest:RuntimeReleaseMa
   }catch(error){if(error instanceof ProductEvidenceError)throw error;throw new ProductEvidenceError(400,'bad_request');}
 }
 async function readOwedHolder(manifest:RuntimeReleaseManifest,source:ChainSource,request:OwedRequest,signal?:AbortSignal){
-  check(`ton:${source.network}`===manifest.network);const head=await source.head({signal});assertFreshHeadTime(head.utime);const pin=owedHolderPin(manifest,request.holder,true),account=await source.getAccountState(request.holder,{at:head,signal});
-  check(account.shardAccountBoc);const shard=orderShard(account.shardAccountBoc,request.holder).shard,data=activeOrderAccount(shard,pin.codeHash).data;
-  let identityManifest=manifest;if(pin.role==='DlmmPool'&&!manifest.spotMarkets.some(m=>m.pool===request.holder)){const p=await publicPoolIdentity(manifest,source,head,request.holder,data,signal);identityManifest={...p.identityManifest,spotMarkets:[...p.identityManifest.spotMarkets,p.market]};}
+  check(`ton:${source.network}`===manifest.network);const head=await source.head({signal});assertFreshHeadTime(head.utime);const account=await source.getAccountState(request.holder,{at:head,signal});
+  check(account.shardAccountBoc);
+  const shard=orderShard(account.shardAccountBoc,request.holder).shard, native=shard.account?.storage.state;
+  check(native?.type==='active' && native.state.code);
+  const hash=native.state.code.hash().toString('hex');
+  const saleTemplates=[manifest.templates.SaleFixed,manifest.templates.SaleBonding,manifest.templates.SaleAuction];
+  let identityManifest=manifest, pin=owedHolderPin(manifest,request.holder,true);
+  const isSale=pin.role==='DlmmPool' && !manifest.spotMarkets.some(m=>m.pool===request.holder) && manifest.templates.JettonOwedAccount && saleTemplates.includes(hash);
+  const {data}=activeOrderAccount(shard,isSale?hash:pin.codeHash);
+  if(isSale){
+    const factory=manifest.contracts.SaleFactory, sale=readLaunchChild(data);
+    check(factory && sale.id.role===0 && sale.debtJournal && sale.config && sale.id.factory===factory.address && hash===saleTemplates[sale.id.model]);
+    const factoryAccount=await source.getAccountState(factory.address,{at:head,signal});
+    check(factoryAccount.shardAccountBoc);
+    const factoryState=activeOrderAccount(orderShard(factoryAccount.shardAccountBoc,factory.address).shard,factory.codeHash);
+    const code=readLaunchFactory(factoryState.data,manifest).codes.get(sale.id.model);
+    check(code && launchAddress(sale.id,code,true)===request.holder);
+    const config=readLaunchSaleConfig(sale.config), project=config.terms.project;
+    check(config.fee===manifest.contracts.FeeRouter?.address && sale.slots.size===2 && sale.slots.get(0)?.master===manifest.contracts.T3Hub?.address && sale.slots.get(1)?.master===project);
+    const known=manifest.tokens.find(t=>t.root===project);
+    const token=known??await readLaunchpadProjectToken(manifest,source,project,head,signal);
+    check(token.decimals===config.terms.decimals);
+    const tokens=known?manifest.tokens:[...manifest.tokens,{...token,symbol:project}];
+    identityManifest=withOwedSale({...manifest,tokens},{address:request.holder,codeHash:hash,identityHash:data.beginParse().loadRef().hash().toString('hex'),project});
+    pin=owedHolderPin(identityManifest,request.holder);
+  }else if(pin.role==='DlmmPool'&&!manifest.spotMarkets.some(m=>m.pool===request.holder)){const p=await publicPoolIdentity(manifest,source,head,request.holder,data,signal);identityManifest={...p.identityManifest,spotMarkets:[...p.identityManifest.spotMarkets,p.market]};}
   const state=readHolderLedger(data,pin.role,identityManifest,request.holder),slot=state.slots.get(request.slot);
   check(slot?.wallet);const token=identityManifest.tokens.find(t=>t.root===slot.master);check(token);
   const wallets=createJettonWalletReader({source,tokens:[{master:token.root,masterCodeHash:token.masterCodeHash,walletCodeHash:token.walletCodeHash}]}),[holderWallet,ownerWallet]=await Promise.all([wallets.identity(token.root,request.holder,{at:head,signal}),wallets.identity(token.root,request.owner,{at:head,signal})]);
@@ -157,6 +181,8 @@ export async function collectOwedOperationEvidence(manifest:RuntimeReleaseManife
   // to its current head; rows before the dispatch are read for that proof only and never returned.
   for(const address of [c.holderWallet.wallet,c.ownerWallet.wallet]){const state=await reader.current(address);if(orderShard(state.shardAccountBoc!,address).shard.account?.storage.state.type==='frozen')historyOnlyAccounts.push(address);}
   const graph=await collectProductPhysicalGraph(source,store,c.head,{answerBytes:EVIDENCE_ANSWER_BYTES,owner:p.owner,target,body:parsed.body,dispatch:p.dispatch,pins,reader,historyOnlyAccounts,historyLimit:historyOnlyAccounts.length?10000:256,
+    v21Wallets:c.token.masterCodeHash===manifest.templates.JettonV21Minter && c.token.walletCodeHash===manifest.templates.JettonV21Wallet
+      ?new Set([c.holderWallet.wallet,c.ownerWallet.wallet]):undefined,
     products:[...new Set([target,p.holder,c.holderWallet.wallet])],includeAccounts:historyOnlyAccounts.includes(c.ownerWallet.wallet)?[]:[c.ownerWallet.wallet],allowFrozenPins:new Set([c.holderWallet.wallet,c.ownerWallet.wallet])},signal);
   for (const row of graph.transactions) if (row.account === p.holder) {
     const tx = verifyOrderTransaction(row);

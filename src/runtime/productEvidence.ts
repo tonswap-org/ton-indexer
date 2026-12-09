@@ -61,7 +61,7 @@ export type ProductPhysicalGraph = { coverage: { complete: boolean; gaps: Physic
  * its first transaction or at any transaction whose original before-state is active
  * (the one that froze it, or an earlier one): every state after that boundary is
  * accounted for, and the account's earlier history is not needed. */
-export function verifyFrozenProductHistory(rows: readonly Pick<PhysicalBoundary, 'evidence'>[], current: ShardAccount, pin: string) {
+export function verifyFrozenProductHistory(rows: readonly Pick<PhysicalBoundary, 'evidence'>[], current: ShardAccount, pin: string, splitDepth?: 8) {
   const sorted = rows.map(row => ({ evidence: row.evidence, ...verifyOrderTransaction(row.evidence) })).sort((a,b) => a.tx.lt < b.tx.lt ? -1 : 1);
   const unavailable = () => { throw new ProductEvidenceError(503,'upstream_unavailable'); };
   if (!sorted.length || current.account?.storage.state.type !== 'frozen') return unavailable();
@@ -77,7 +77,7 @@ export function verifyFrozenProductHistory(rows: readonly Pick<PhysicalBoundary,
   let commitment: bigint | null = null;
   for (let index=0; index<sorted.length; index++) for (const [side,shard] of [sorted[index].before,sorted[index].after].entries()) {
     const state = shard.account?.storage.state;
-    if (state?.type === 'active') { activeOrderAccount(shard,pin); commitment=BigInt('0x'+beginCell().store(storeStateInit(state.state)).endCell().hash().toString('hex')); }
+    if (state?.type === 'active') { activeOrderAccount(shard,pin,splitDepth); commitment=BigInt('0x'+beginCell().store(storeStateInit(state.state)).endCell().hash().toString('hex')); }
     else if (state?.type === 'frozen') { if (commitment === null || state.stateHash !== commitment) throw new ProductEvidenceError(503,'upstream_unavailable'); }
     else if (!fromFirst || index !== 0 || side !== 0 || shard.lastTransactionLt !== 0n) throw new ProductEvidenceError(503,'upstream_unavailable');
   }
@@ -106,12 +106,15 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
     /** Set when the rows are returned: collection stops with evidence_too_large as soon as the selected rows alone
      * exceed this many JSON bytes, since reading on cannot make the answer fit. */
     answerBytes?: number;
+    /** Canonical wallets derived from release-pinned v2.1 minter and wallet code, with split depth 8. */
+    v21Wallets?: ReadonlySet<string>;
     onCausal?: (row: PhysicalBoundary) => void; allowFrozenPins?: ReadonlySet<string> }, signal?: AbortSignal): Promise<ProductPhysicalGraph> {
   const limits = PRODUCT_EVIDENCE_LIMITS, reader = input.reader ?? createPhysicalEvidenceReader(source, store, head, { signal, newTransactions: limits.newTransactions });
   const gaps: PhysicalGap[] = [], histories = new Map<string, PhysicalBoundary[]>(), selected = new Map<string, PhysicalBoundary>();
   const historyLimit=input.historyLimit??limits.history;
   if(!Number.isSafeInteger(historyLimit)||historyLimit<1||historyLimit>10000||historyLimit>limits.history&&!input.historyOnlyAccounts?.length)throw new ProductEvidenceError(503,'upstream_unavailable');
   const fullHistory=(account:string)=>!!input.historyOnlyAccounts?.includes(account);
+  const splitDepth = (account:string) => input.v21Wallets?.has(account) ? 8 as const : undefined;
   let remaining = historyLimit - 1, edges = 0, rowBytes = 0;
   const checked = new Map<PhysicalBoundary, ReturnType<typeof verifyOrderTransaction>>();
   const tx = (row: PhysicalBoundary) => { let result = checked.get(row); if (!result) { result = verifyOrderTransaction(row.evidence); checked.set(row, result); } return result; };
@@ -135,7 +138,7 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
       const state = await reader.current(account), pin = input.pins.get(account);
       const currentShard = orderShard(state.shardAccountBoc!, account).shard;
       const frozen = currentShard.account?.storage.state.type === 'frozen' && input.allowFrozenPins?.has(account) && fullHistory(account);
-      if (pin && !frozen) activeOrderAccount(currentShard, pin);
+      if (pin && !frozen) activeOrderAccount(currentShard, pin, splitDepth(account));
       // An included owner account only needs its uninterrupted current-to-dispatch
       // interval. A frozen pinned account is read back past the dispatch to a
       // transaction whose original before-state is active (normally the one that
@@ -144,9 +147,9 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
       const result = await reader.history(account, state, remaining, !fullHistory(account) ? beforeDispatch
         : frozen ? row => beforeDispatch(row) && tx(row).before.account?.storage.state.type === 'active' : undefined); remaining -= result.rows.length;
       gaps.push(...result.gaps); if (!result.complete) gaps.push({ code: 'complete_history_unavailable', account });
-      if (pin && frozen) { if (!result.complete) throw new ProductEvidenceError(503, 'upstream_unavailable'); verifyFrozenProductHistory(result.rows, currentShard, pin); }
+      if (pin && frozen) { if (!result.complete) throw new ProductEvidenceError(503, 'upstream_unavailable'); verifyFrozenProductHistory(result.rows, currentShard, pin, splitDepth(account)); }
       if (pin) for (const row of result.rows) for (const shard of [tx(row).before, tx(row).after]) {
-        if (shard.account?.storage.state.type === 'active') activeOrderAccount(shard, pin);
+        if (shard.account?.storage.state.type === 'active') activeOrderAccount(shard, pin, splitDepth(account));
       }
       histories.set(account, result.rows); return result.rows;
     } catch (error) { if (signal?.aborted) throw error; gaps.push({ code: 'current_or_historical_account_unavailable', account }); return []; }
@@ -176,7 +179,7 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
   const read = new Set([...(input.includeAccounts ?? []), ...(input.historyOnlyAccounts ?? [])]);
   const pinned = (row: PhysicalBoundary) => {
     const pin = input.pins.get(row.evidence.account);
-    if (pin) for (const shard of [tx(row).before, tx(row).after]) if (shard.account?.storage.state.type === 'active') activeOrderAccount(shard, pin);
+    if (pin) for (const shard of [tx(row).before, tx(row).after]) if (shard.account?.storage.state.type === 'active') activeOrderAccount(shard, pin, splitDepth(row.evidence.account));
     return row;
   };
   /** The transaction of `account` that consumed `raw`, emitted by `row`. Accounts whose history this request

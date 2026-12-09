@@ -79,10 +79,10 @@ export function adoptVerifiedOrderTransaction(from: OrderTransactionEvidence, to
   if (memo && memo.fields.every((value, index) => value === fields[index])) verifiedEvidence.set(to, { fields, checked: memo.checked });
 }
 
-export function activeOrderAccount(shard: ReturnType<typeof orderShard>['shard'], codeHash: string) {
+export function activeOrderAccount(shard: ReturnType<typeof orderShard>['shard'], codeHash: string, splitDepth?: 8) {
   requireOrder(shard.account?.storage.state.type === 'active', 'active account required');
   const state = shard.account.storage.state.state;
   requireOrder(state.code && state.data && digest(state.code) === codeHash, 'current code pin mismatch');
-  requireOrder(state.splitDepth === undefined && state.special === undefined && (!state.libraries || state.libraries.size === 0), 'unexpected account profile');
+  requireOrder(state.splitDepth === splitDepth && state.special === undefined && (!state.libraries || state.libraries.size === 0), 'unexpected account profile');
   return { code: state.code, data: state.data };
 }
