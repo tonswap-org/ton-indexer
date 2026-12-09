@@ -194,7 +194,16 @@ export function decodeCurrentOptionsOperations(owner: string, b: NativeOptionPro
             if (m?.info.type !== 'internal' || m.body.bits.length !== 32 || m.body.refs.length !== 1 || m.body.beginParse().preloadUint(32) !== 0x5433444c)
                 return;
             const a = t3Attempt(m.body.refs[0], Boolean(b.options.walletRecordHash)), sourceAddress = m.info.src.toRawString(), source = txs.find(t => t.account === sourceAddress && t.tx.lt === a.originLt);
-            need(source && (!b.options.walletRecordHash || a.sentAt === source.tx.now));
+            need(source && source.succeeded);
+            if (b.options.walletRecordHash) {
+                const first = one(source.tx.outMessages.values().filter(message => message.info.type === 'internal' &&
+                    message.body.bits.length === 32 && message.body.refs.length === 1 &&
+                    message.body.beginParse().preloadUint(32) === 0x5433444c));
+                need(first);
+                const debit = t3Attempt(first.body.refs[0], true);
+                need(debit.id === a.id && debit.originLt === source.tx.lt && debit.attempt === 0n && debit.sentAt === source.tx.now &&
+                    first.body.refs[0].refs[0].equals(m.body.refs[0].refs[0]));
+            }
             const wallet = direction === 'in' ? target : source;
             result.cash.push({ direction, amountRaw: String(a.amount), ownerTransaction: wallet.hash, debitTransaction: source.hash, creditTransaction: target.hash, wallet: wallet.account, otherOwner: direction === 'in' ? a.owner : a.recipient });
         };

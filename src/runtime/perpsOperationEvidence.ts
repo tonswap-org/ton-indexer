@@ -1,5 +1,6 @@
+import { productRecoveryChild } from '../ledger/currentRecoveryPayments';
 import { collectProductExecutionGraph } from './productExecutionEvidence';
-import { currentPerpsBindingFromManifest, inspectNativePerpsEvidence, perpsRecoveryChild } from '../ledger/currentPerpsProof';
+import { currentPerpsBindingFromManifest, inspectNativePerpsEvidence } from '../ledger/currentPerpsProof';
 import { beginCell, type Cell } from '@ton/core';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainSource } from '../data/dataSource';
@@ -97,7 +98,7 @@ export async function collectPerpsOperationEvidence(manifest: RuntimeReleaseMani
     onCausal(row) {
       const tx = verifyOrderTransaction(row.evidence);
       if (!tx.succeeded) return;
-      const child = perpsRecoveryChild(tx.tx.inMessage, [p.engine, p.riskVault], c.wallets.map(w => w.address),
+      const child = productRecoveryChild(tx.tx.inMessage, [p.engine, p.riskVault], c.wallets.map(w => w.address),
         manifest.templates.JettonOwedAccount, manifest.templates.T3WalletRecord);
       if (child && !c.pins.has(child.account)) {
         activeOrderAccount(tx.after, child.codeHash);

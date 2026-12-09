@@ -1,9 +1,10 @@
+import { productRecoveryChild } from '../ledger/currentRecoveryPayments';
 import { TupleReader, beginCell, type Cell, type Slice } from '@ton/core';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainHead, ChainSource } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
 import { createJettonWalletReader } from '../data/jettonWallet';
-import { activeOrderAccount, orderShard } from '../orders/evidence';
+import { activeOrderAccount, orderShard, verifyOrderTransaction } from '../orders/evidence';
 import type { PhysicalEvidenceStore } from './physicalEvidence';
 import { ProductEvidenceError, requireProduct, productUint, productAddress, productCell, productDispatch,
   collectProductPhysicalGraph, boundProductResponse, type ProductDispatch, type ProductPhysicalGraph } from './productEvidence';
@@ -113,15 +114,27 @@ export async function readOptionsEvidenceContext(manifest: RuntimeReleaseManifes
   const ownerWallet = await walletReader.identity(token.root, request.owner, { at: head, signal });
   const vaultWallet = await walletReader.identity(token.root, request.vault, { at: head, signal });
   if (request.sourceWallet !== null && request.sourceWallet !== ownerWallet.wallet) throw new ProductEvidenceError(400, 'bad_request');
-  return { head, pins, ownerWallet, vaultWallet, products: [request.factory, request.vault, ...(child ? [child] : []), vaultWallet.wallet], includeAccounts: [ownerWallet.wallet] };
+  return { head, pins, ownerWallet, vaultWallet, token, products: [request.factory, request.vault, ...(child ? [child] : []), vaultWallet.wallet], includeAccounts: [ownerWallet.wallet] };
 }
 export async function collectOptionsOperationEvidence(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore,
   parsed: ReturnType<typeof readOptionsOperationRequest>, signal?: AbortSignal): Promise<CurrentOptionsOperationEvidence> {
-  const { request } = parsed, { head, pins, products, includeAccounts } = await readOptionsEvidenceContext(manifest, source, parsed, signal);
+  const { request } = parsed, { head, pins, products, includeAccounts, ownerWallet, vaultWallet, token } = await readOptionsEvidenceContext(manifest, source, parsed, signal);
   // Wallet execution and any subsequent failure are physical facts even when
   // their latest account is frozen. Client decoders enforce each wallet ABI.
   const graph = await collectProductPhysicalGraph(source, store, head, { answerBytes: EVIDENCE_ANSWER_BYTES, owner: request.owner, target: parsed.target,
-    body: parsed.body, dispatch: request.dispatch, pins, products, includeAccounts }, signal);
+    body: parsed.body, dispatch: request.dispatch, pins, products, includeAccounts, t3WalletCodeHash: token.walletCodeHash,
+    t3WalletRecordHash: manifest.templates.T3WalletRecord,
+    onCausal(row) {
+      const tx = verifyOrderTransaction(row.evidence);
+      if (!tx.succeeded) return;
+      const child = productRecoveryChild(tx.tx.inMessage, [request.vault], [vaultWallet.wallet, ownerWallet.wallet],
+        manifest.templates.JettonOwedAccount, manifest.templates.T3WalletRecord, request.owner);
+      if (child && !pins.has(child.account)) {
+        activeOrderAccount(tx.after, child.codeHash);
+        pins.set(child.account, child.codeHash);
+        products.push(child.account);
+      }
+    } }, signal);
   assertFreshHeadTime(head.utime); signal?.throwIfAborted();
   return boundProductResponse<CurrentOptionsOperationEvidence>({ schema:'tonswap-options-operation-evidence-v1', releaseId:manifest.releaseId, manifestHash:manifest.manifestHash,
     asOf:{masterchainSeqno:head.seqno,unixTime:head.utime,blockRootHash:head.rootHashHex}, request:{kind:request.kind,owner:request.owner,bodyHash:request.bodyHash}, ...graph });

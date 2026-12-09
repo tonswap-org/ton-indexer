@@ -2,7 +2,7 @@ import { debtAccountAddress, debtAccountCode, readDebtAccount } from '../runtime
 import { Address, Cell, Dictionary, beginCell } from '@ton/core';
 import { decodeOptionVault, decodeOptionFactory, decodeOptionChild, optionChildAddress, type NativeOptionIntent } from './currentOptionsState';
 import { activeOrderAccount, orderCell as currentT3Cell, verifyOrderTransaction, type OrderTransactionEvidence as CurrentT3TransactionEvidence } from '../orders/evidence';
-import { canonicalPhysicalMessage } from '../runtime/physicalEvidence';
+import { decodeSpotTokenTransfer as decodeTransfer, findIssuedPayment, findRecordPayment, verifyCurrentT3MessageLink } from './currentRecoveryPayments';
 import { currentT3WalletAddress, readCurrentRecordT3Wallet, readCurrentT3Wallet } from './currentT3State';
 import { t3Attempt, t3PathRoot } from './currentT3Wire';
 import { readOwedArchive, verifyOwedArchiveAppend } from '../runtime/currentOwedState';
@@ -47,22 +47,11 @@ export function verifyCurrentOptionTransaction(e: CurrentT3TransactionEvidence) 
 const verifyCurrentT3Transaction = verifyCurrentOptionTransaction;
 type CurrentT3Transaction = ReturnType<typeof verifyCurrentT3Transaction>;
 function currentT3ActiveState(s: CurrentT3Transaction['after'], pin: string) { return { ...activeOrderAccount(s, pin), splitDepth: null }; }
-const messageHashes = new WeakMap<object, {
-    incoming: string | null;
-    outgoing: Set<string>;
-}>();
-function cachedMessages(t: CurrentT3Transaction) { let value = messageHashes.get(t); if (!value) {
-    value = { incoming: t.incoming ? canonicalPhysicalMessage(t.incoming).hash().toString('hex') : null, outgoing: new Set(t.outgoing.values().map(c => canonicalPhysicalMessage(c).hash().toString('hex'))) };
-    messageHashes.set(t, value);
-} return value; }
-function verifyCurrentT3MessageLink(a: CurrentT3Transaction, b: CurrentT3Transaction) { if (b.tx.lt <= a.tx.lt)
-    return false; const incoming = cachedMessages(b).incoming; return incoming !== null && cachedMessages(a).outgoing.has(incoming); }
 function walletState(c: Cell) { const s = readCurrentT3Wallet(c); return { ...s, owner: Address.parse(s.owner), master: Address.parse(s.master), proofCodeHash: BigInt('0x' + s.proofCodeHash), count: s.nextId }; }
 function walletAttempt(c: Cell, recordWallet = false) { const a = t3Attempt(c, recordWallet); return { ...a, owner: Address.parse(a.owner), recipient: Address.parse(a.recipient), details: { queryId: a.queryId, response: a.response ? Address.parse(a.response) : null, forwardValue: a.forwardValue, forwardPayload: a.forwardPayload, customPayload: a.customPayload } }; }
 function attemptCell(a: ReturnType<typeof walletAttempt>) { return a.cell; }
 function walletRecord(c: Cell) { const s = c.beginParse(); check(!c.isExotic, 'wallet record'); const failed = s.loadBit(), cancelled = s.loadBit(), attempt = walletAttempt(s.loadRef()); s.endParse(); return { failed, cancelled, attempt }; }
 function walletWitness(c: Cell, id: bigint, p: Cell, root: bigint) { return t3PathRoot(id, c, p) === root; }
-function decodeTransfer(c: Cell) { check(!c.isExotic, 'transfer body'); const s = c.beginParse(); check(s.loadUint(32) === 0x0f8a7ea5, 'TEP74 transfer'); const query = s.loadUintBig(64), amount = s.loadCoins(), owner = s.loadAddress().toRawString(), response = s.loadMaybeAddress()?.toRawString() ?? null, custom = s.loadMaybeRef(), forwardValue = s.loadCoins(), payload = either(s); return { query, amount, owner, response, custom, forwardValue, payload }; }
 export type NativeOptionDispatch = {
     lt: string;
     hash: string;
@@ -284,7 +273,7 @@ function pay(event: ReturnType<typeof eventRows>[number], p: NativeOptionEvidenc
         return effect(p, event.t, status, 0n, event.e.tokenId);
     const wallet = raw(vaultState(event.t, b).slots.get(0)?.wallet);
     check(wallet, 'vault T3 wallet');
-    const sources = txs.filter(t => t.account === wallet && t.succeeded && verifyCurrentT3MessageLink(event.t, t)).filter(t => maybe(() => {
+    const sources = txs.filter(t => t.account === wallet && verifyCurrentT3MessageLink(event.t, t)).filter(t => maybe(() => {
         const req = decodeTransfer(input(t, p.vault).body);
         return req.query === event.e.queryId && req.amount === event.e.amount && req.owner === p.owner && req.response === p.owner && req.custom === null && req.forwardValue === 0n && (p.kind === 'owed' ? req.payload.equals(beginCell().storeUint(0x4a434c52, 32).endCell()) : req.payload.bits.length === 0 && req.payload.refs.length === 0);
     }) === true);
@@ -292,18 +281,28 @@ function pay(event: ReturnType<typeof eventRows>[number], p: NativeOptionEvidenc
     if (!source)
         return { status: 'pending' } as const;
     const request = decodeTransfer(input(source, p.vault).body);
+    if (!source.succeeded) {
+        if (!b.options.debtAccountHash) return {status:'pending'} as const;
+        const paid=findIssuedPayment(source,request,p.vault,p.owner,txs,b.options.vaultHash,b.options.debtAccountHash,(t,after)=>{
+            const state=vaultState(t,b,after).debtJournal;check(state,'individual vault debt journal');return state;
+        },(debit,transfer)=>one(txs.filter(credit=>maybe(()=>{delivery(debit,credit,transfer,b,p.vault,p.owner);return true;})===true)));
+        return paid?effect(p,paid.credited,status,event.e.amount,event.e.tokenId):{status:'pending'} as const;
+    }
     const target = one(txs.filter(t => maybe(() => { delivery(source, t, request, b, p.vault, p.owner); return true; }) === true));
     if (target)
         return effect(p, target, status, event.e.amount, event.e.tokenId);
-    if (b.options.walletRecordHash) return { status: 'pending' } as const;
     // A retry preserves the original debit, identity and terms. Only the native
     // wallet's authenticated failed-record proof permits a new delivery attempt.
     delta(source, b, p.vault, -request.amount);
     const outgoing = one(source.tx.outMessages.values().filter(m => m.info.type === 'internal' && m.body.bits.length >= 32 && m.body.beginParse().preloadUint(32) === T3_OP.T3_WALLET_DELIVERY));
     if (!outgoing)
         return { status: 'pending' } as const;
-    const initial = walletAttempt(outgoing.body.refs[0]);
+    const first = outgoing.body.refs[0], initial = walletAttempt(first,Boolean(b.options.walletRecordHash));
     check(initial.originLt === source.tx.lt && initial.attempt === 0n && !initial.burn && raw(initial.owner) === p.vault && raw(initial.recipient) === p.owner && initial.amount === request.amount && initial.details.queryId === request.query && raw(initial.details.response) === request.response && initial.details.forwardValue === request.forwardValue && initial.details.customPayload === null && either(initial.details.forwardPayload.beginParse()).equals(request.payload), 'original recovery attempt');
+    if (b.options.walletRecordHash) {
+        const credited=findRecordPayment(source,first,b.options.walletRecordHash,txs,(t,owner,amount)=>delta(t,b,owner,amount));
+        return credited?effect(p,credited,status,event.e.amount,event.e.tokenId):{status:'pending' as const,transferOrigins:[{wallet:source.account,transactionHash:source.hash,lt:source.tx.lt.toString(),attemptBoc:first.toBoc().toString('base64')}]};
+    }
     const initialTerms = attemptCell(initial).refs[0];
     const retried = txs.filter(t => t.account === source.account && t.succeeded && t.tx.lt > source.tx.lt).flatMap(retry => {
         const recipient = maybe(() => {

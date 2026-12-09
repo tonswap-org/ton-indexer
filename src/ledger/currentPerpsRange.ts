@@ -1,9 +1,9 @@
-import { Cell, loadTransaction } from '@ton/core';
+import { recoveryChildrenInHistory } from './currentRecoveryPayments';
 import type { ChainHead, ChainSource, AccountStateResponse, RawTransaction } from '../data/dataSource';
 import { createJettonWalletReader } from '../data/jettonWallet';
 import { activeOrderAccount, orderShard, verifyOrderTransaction } from '../orders/evidence';
 import { verifyFrozenProductHistory } from '../runtime/productEvidence';
-import { readBoundCurrentPerpsEngine, decodeNativePerpsRiskState, perpsRecoveryChild, type NativePerpsProofBinding } from './currentPerpsProof';
+import { readBoundCurrentPerpsEngine, decodeNativePerpsRiskState, type NativePerpsProofBinding } from './currentPerpsProof';
 import { readT3HubIdentity, readCurrentRecordT3Wallet, readCurrentT3Wallet } from './currentT3State';
 import { canonicalLedgerHash } from './normalize';
 import { projectOwnerLedger, type LedgerChain, type ProjectionInput } from './project';
@@ -36,16 +36,7 @@ export async function collectCurrentPerpsRange(input:{network:Network;owner:stri
  if (p.debtAccountHash || p.walletRecordHash) {
   const issuers = [engine, risk], children = new Set<string>();
   for (const issuer of [...issuers, ...selected]) {
-   for (const raw of chains.get(issuer)!.transactions) {
-    if (!raw.rawBoc) throw Error('perps_range_original_state_unavailable');
-    const cell = Cell.fromBase64(raw.rawBoc);
-    if (cell.hash().toString('base64') !== canonicalLedgerHash(raw.hash)) throw Error('perps_range_chain_unverified');
-    const tx = loadTransaction(cell.beginParse());
-    for (const message of tx.outMessages.values()) {
-     const child = perpsRecoveryChild(message, issuers, selected, p.debtAccountHash, p.walletRecordHash, owner);
-     if (child && message.info.type === 'internal' && message.info.src.toRawString() === issuer) children.add(child.account);
-    }
-   }
+   for (const child of recoveryChildrenInHistory(issuer, chains.get(issuer)!.transactions, issuers, selected, owner, p.debtAccountHash, p.walletRecordHash)) children.add(child);
   }
   for (const child of children) {
    if (chains.has(child)) throw Error('perps_range_account_identity_conflict');

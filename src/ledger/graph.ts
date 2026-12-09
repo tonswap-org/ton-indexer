@@ -1,3 +1,4 @@
+import { recoveryChildrenInHistory } from './currentRecoveryPayments';
 import { decodeOrderFactoryData } from '../orders/state';
 import { currentOrderWalletAbsent } from './currentDlmmOrderAbsence';
 import { currentDlmmOrderCandidate } from './currentDlmmOrderDiscovery';
@@ -403,8 +404,17 @@ export class LedgerGraphBuilder {
           || !v.treasury.equals(o.treasury) || v.slots.size !== 1 || !v.slots.get(0)?.master.equals(o.t3Root)) throw Error('Current Options peer identity mismatch');
         await load(o.factory.toRawString(), 'counterparty'); await load(o.vault.toRawString(), 'counterparty');
         const vaultWallet = await discoverWallet(o.t3Root.toRawString(), o.vault.toRawString(), 'counterparty', 'option_current_wallet_identity_unresolved');
-        if (!vaultWallet || !v.slots.get(0)?.wallet?.equals(Address.parse(vaultWallet.wallet!))) throw Error('Current Options vault wallet mismatch');
-        await ownerWallet(o.t3Root.toRawString());
+        if (!vaultWallet.wallet || !v.slots.get(0)?.wallet?.equals(Address.parse(vaultWallet.wallet!))) throw Error('Current Options vault wallet mismatch');
+        const ownerToken = await ownerWallet(o.t3Root.toRawString());
+        if (o.debtAccountHash || o.walletRecordHash) {
+          const issuers = [o.vault.toRawString()], tokenWallets = [vaultWallet.wallet, ...(ownerToken.wallet ? [ownerToken.wallet] : [])];
+          for (const issuer of [...issuers, ...tokenWallets]) {
+            const chain = chains.get(issuer);
+            if (!chain) throw Error('Current Options history unavailable');
+            for (const child of recoveryChildrenInHistory(issuer, chain.transactions, issuers, tokenWallets, owner, o.debtAccountHash, o.walletRecordHash))
+              await load(child, 'counterparty');
+          }
+        }
         const ids = new Set<bigint>();
         for (const [id, series] of f.series) if (series.writer.toRawString() === owner || [...series.positions.values()].some(p => p.buyer.toRawString() === owner)) ids.add(id);
         for (const intent of v.book.intents.values()) if (intent.owner.toRawString() === owner) ids.add(intent.seriesId);
