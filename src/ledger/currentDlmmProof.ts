@@ -1,3 +1,4 @@
+import { findRecordPayment } from './currentRecoveryPayments';
 import { Address, beginCell, Cell, Dictionary, type Slice } from '@ton/core';
 import { decodeNativeLiqAdd, decodeNativeLiqRemove, decodeNativeFarm, poolBinValue, POOL_OP, readCurrentDlmmPool, type NativePoolPosition } from './currentDlmmState';
 import {decodeSpotTokenTransfer,verifySpotMessageLink,verifySpotPoolBoundary,verifySpotTokenDelivery,verifySpotWalletDelta,currentT3Cell,currentT3ActiveState,verifyCurrentT3Transaction,readT3WalletStorage,readT3WalletRecord,t3WalletAttemptFromCell,t3WalletAttemptToCell,verifyT3Witness,T3_OP,type SpotProofBinding,type CurrentT3Transaction,type CurrentT3TransactionEvidence} from './currentDlmmPhysical';
@@ -15,8 +16,8 @@ function requireProof(v:unknown,why:string):asserts v{if(!v)throw Error(`Current
 const exact=(v:unknown,keys:string[]):v is Record<string,any>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 function input(t:CurrentT3Transaction,source?:string){const m=t.tx.inMessage;requireProof(m?.info.type==='internal'&&!m.info.bounced&&(!source||raw(m.info.src)===source),'input');return m;}
 function either(s:Slice){if(s.loadBit()){const c=s.loadRef();s.endParse();return c;}return beginCell().storeSlice(s).endCell();}
-export function nativePoolBook(data:Cell,owner:string,pool:string){const s=readCurrentDlmmPool(data,pool);return{...s,positions:s.positions.get(owner)??new Map<number,NativePoolPosition>()};}
-function books(t:CurrentT3Transaction,b:PoolProofBinding,owner:string){verifySpotPoolBoundary(t,b);const pin=b.identity.release.templates.DlmmPool;return{before:nativePoolBook(currentT3ActiveState(t.before,pin).data,owner,b.identity.pool),after:nativePoolBook(currentT3ActiveState(t.after,pin).data,owner,b.identity.pool)};}
+export function nativePoolBook(data:Cell,owner:string,pool:string,accountLedger=false){const s=readCurrentDlmmPool(data,pool,accountLedger);return{...s,positions:s.positions.get(owner)??new Map<number,NativePoolPosition>()};}
+function books(t:CurrentT3Transaction,b:PoolProofBinding,owner:string){verifySpotPoolBoundary(t,b);const pin=b.identity.release.templates.DlmmPool;return{before:nativePoolBook(currentT3ActiveState(t.before,pin).data,owner,b.identity.pool,!!b.identity.release.templates.JettonOwedAccount),after:nativePoolBook(currentT3ActiveState(t.after,pin).data,owner,b.identity.pool,!!b.identity.release.templates.JettonOwedAccount)};}
 function effect(p:PoolEvidenceRequest,t:CurrentT3Transaction,status:PoolOperationEffect['status'],amount:bigint):PoolOperationEffect{return{status,bodyHash:p.bodyHash,transactionHash:t.hash,lt:t.tx.lt.toString(),utime:t.tx.now,amountRaw:amount.toString()};}
 function payout(p:PoolEvidenceRequest,t:CurrentT3Transaction,b:PoolProofBinding,txs:CurrentT3Transaction[],amount:bigint,kind:number,status:'delivered'|'refunded'):PoolOperationEvidence{
  if(amount===0n)return effect(p,t,status,0n);const from=b.wallets.poolPay,to=b.wallets.pay;
@@ -29,8 +30,20 @@ function payout(p:PoolEvidenceRequest,t:CurrentT3Transaction,b:PoolProofBinding,
  verifySpotWalletDelta(source,from,-amount,b);
  const outgoing=one(source.tx.outMessages.values().filter(m=>m.info.type==='internal'&&!m.info.bounced&&m.info.dest.toRawString()===to.address&&m.body.bits.length>=32&&m.body.beginParse().preloadUint(32)===T3_OP.T3_WALLET_DELIVERY));
  if(!outgoing)return{status:'pending'};
- const body=outgoing.body.beginParse();body.loadUint(32);const initial=t3WalletAttemptFromCell(body.loadRef());body.endParse();
+ const body=outgoing.body.beginParse();body.loadUint(32);const cell=body.loadRef();body.endParse();
+ const recordHash=b.identity.release.templates.T3WalletRecord;
+ const initial=t3WalletAttemptFromCell(cell,!!recordHash);
+ requireProof(!recordHash || initial.sentAt===source.tx.now,'original debit time');
  requireProof(initial.originLt===source.tx.lt&&initial.attempt===0n&&!initial.burn&&raw(initial.owner)===p.pool&&raw(initial.recipient)===p.owner&&initial.amount===amount&&initial.details.queryId===req.query&&raw(initial.details.response)===req.response&&initial.details.forwardValue===req.forwardValue&&initial.details.customPayload===null&&either(initial.details.forwardPayload.beginParse()).equals(req.payload),'original recovery attempt');
+ if(recordHash){
+  const recovered=findRecordPayment(source,cell,recordHash,txs,(tx,owner,delta)=>{
+   const wallet=delta===0n?from:to;
+   requireProof(owner===wallet.owner && tx.account===wallet.address,'recovery wallet identity');
+   verifySpotWalletDelta(tx as CurrentT3Transaction,wallet,delta,b);
+  });
+  return recovered?{...effect(p,recovered,status,amount),recoveredT3Raw:amount.toString()}:{status:'pending',
+   transferOrigins:[{wallet:source.account,transactionHash:source.hash,lt:source.tx.lt.toString(),attemptBoc:cell.toBoc().toString('base64')}]};
+ }
  const terms=t3WalletAttemptToCell(initial).refs[0],walletHash=b.identity.release.templates.T3Wallet;
  const retried=txs.filter(t=>t.account===source.account&&t.succeeded&&t.tx.lt>source.tx.lt).flatMap(retry=>{
   const recovered=maybe(()=>{

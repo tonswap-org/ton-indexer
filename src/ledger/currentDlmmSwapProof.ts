@@ -20,7 +20,7 @@ export function currentDlmmSwapExecution(txs:CurrentT3Transaction[],credit:Curre
  * reserves by exactly the input, the output and the protocol fee; a refund moves
  * nothing. Returns whether the pool refunded. */
 export function verifyCurrentDlmmSwapState(pool:CurrentT3Transaction,event:SwapEvent,side:0|1,amount:bigint,minOut:bigint,b:SpotProofBinding){
- const before=readCurrentDlmmPool(currentT3ActiveState(pool.before,b.identity.release.templates.DlmmPool).data,b.identity.pool),after=readCurrentDlmmPool(currentT3ActiveState(pool.after,b.identity.release.templates.DlmmPool).data,b.identity.pool),refund=event.status!==SwapStatus.EXECUTED;
+ const before=readCurrentDlmmPool(currentT3ActiveState(pool.before,b.identity.release.templates.DlmmPool).data,b.identity.pool,!!b.identity.release.templates.JettonOwedAccount),after=readCurrentDlmmPool(currentT3ActiveState(pool.after,b.identity.release.templates.DlmmPool).data,b.identity.pool,!!b.identity.release.templates.JettonOwedAccount),refund=event.status!==SwapStatus.EXECUTED;
  if(!refund){need(event.reason===0&&event.amountOut>=minOut&&event.grossFeeT3>=event.protocolFeeT3&&after.protocolFeesT3-before.protocolFeesT3===event.protocolFeeT3,'fees');need(after.reserveT-before.reserveT===(side===0?amount-event.protocolFeeT3:-event.amountOut-event.protocolFeeT3)&&after.reserveX-before.reserveX===(side===0?-event.amountOut:amount),'reserve conservation');}
  else need(event.reason!==0&&event.amountOut===0n&&after.reserveT===before.reserveT&&after.reserveX===before.reserveX&&after.protocolFeesT3===before.protocolFeesT3,'atomic refund');
  return refund;

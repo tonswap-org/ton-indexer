@@ -12,7 +12,7 @@ const one=<T>(a:T[])=>a.length===1?a[0]:null;
 const maybe=<T>(f:()=>T)=>{try{return f();}catch{return null;}};
 function need(v:unknown,why:string):asserts v{if(!v)throw Error(`Current DLMM ledger: ${why}`);}
 function originalInput(t:Tx,owner?:string){const m=t.tx.inMessage;need(m?.info.type==='internal'&&!m.info.bounced&&(!owner||m.info.src.toRawString()===owner),'input');return m;}
-const state=(t:Tx,b:SpotProofBinding,after=false)=>readCurrentDlmmPool(currentT3ActiveState(after?t.after:t.before,b.identity.release.templates.DlmmPool).data,b.identity.pool);
+const state=(t:Tx,b:SpotProofBinding,after=false)=>readCurrentDlmmPool(currentT3ActiveState(after?t.after:t.before,b.identity.release.templates.DlmmPool).data,b.identity.pool,!!b.identity.release.templates.JettonOwedAccount);
 function infer(origin:Tx,m:Tx['tx']['outMessages'] extends never?never:ReturnType<Tx['tx']['outMessages']['values']>[number],b:CurrentDlmmProofBinding,txs:Tx[]):CurrentDlmmRequest|null{try{
  if(!origin.succeeded||m.info.type!=='internal'||m.info.bounced||m.body.isExotic||m.body.bits.length<32)return null;
  const owner=origin.account,target=m.info.dest.toRawString(),first=one(txs.filter(t=>t.account===target&&verifySpotMessageLink(origin,t)));if(!first)return null;

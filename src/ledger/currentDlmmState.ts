@@ -1,3 +1,4 @@
+import { readDebtJournal } from '../runtime/currentOwedState';
 import { Address, beginCell, Builder, Cell, Dictionary, Slice, type DictionaryValue } from '@ton/core';
 import { validJettonWalletProfile } from '../config/runtimeManifest';
 /** Fresh native DLMM layout only. Original state is independent of current getters. */
@@ -68,10 +69,13 @@ export function decodeObsRing(cell:Cell){
  o.endParse();
  return{count,curValue,curHealthy,history,markCount,pending,marks,policy};
 }
-export function readCurrentDlmmPool(data:Cell,pool:string){
+export function readCurrentDlmmPool(data:Cell,pool:string,accountLedger=false){
  const s=dlmmOrdinary(data), flags=s.loadUint(8),binSpacing=s.loadUint(16),feePips=s.loadUint(32),xDecimals=s.loadUint(8),activeBin=s.loadInt(32),protocolFeesT3=s.loadCoins(),binCount=s.loadUint(16),positionCount=s.loadUint(16),campaignCount=s.loadUint(8);
  const jet=dlmmOrdinary(s.loadRef()),amm=dlmmOrdinary(s.loadRef()),oracle=s.loadRef(),cold=dlmmOrdinary(s.loadRef());s.endParse();
- const slots=jet.loadDict(Dictionary.Keys.Uint(8),slotCodec),owed=jet.loadDict(Dictionary.Keys.Uint(8),owedCodec),busy=jet.loadUintBig(256),sweeps=jet.loadDict(Dictionary.Keys.Uint(8),inlineCellCodec),recoveryCell=jet.loadMaybeRef();jet.endParse();
+ const slots=jet.loadDict(Dictionary.Keys.Uint(8),slotCodec), owedRoot=jet.loadMaybeRef();
+ const debt=accountLedger?readDebtJournal(jet,owedRoot,slots):null;
+ const owed=Dictionary.loadDirect(Dictionary.Keys.Uint(8),owedCodec,accountLedger?null:owedRoot);
+ const busy=jet.loadUintBig(256),sweeps=jet.loadDict(Dictionary.Keys.Uint(8),inlineCellCodec),recoveryCell=jet.loadMaybeRef();jet.endParse();
  const reserveT=amm.loadCoins(),reserveX=amm.loadCoins(),bins=amm.loadDict(Dictionary.Keys.Int(32),poolBinValue);amm.endParse();
  const factory=cold.loadAddress().toRawString(),feeSink=cold.loadAddress().toRawString(),treasury=cold.loadAddress().toRawString(),buckets=cold.loadDict(Dictionary.Keys.BigUint(128),bucketCodec),farm=dlmmOrdinary(cold.loadRef());cold.endParse();
  const nextId=farm.loadUintBig(64),escrowT=farm.loadCoins(),escrowX=farm.loadCoins(),farms=farm.loadDict(Dictionary.Keys.BigUint(64),inlineCellCodec);farm.endParse();
@@ -82,7 +86,7 @@ export function readCurrentDlmmPool(data:Cell,pool:string){
  for(const[id,c]of farms)if(id===0n||id>=nextId||!decodeNativeFarm(id,c))throw fail('campaign');
  const recovery=recoveryCell?(()=>{const r=dlmmOrdinary(recoveryCell);return done(r,{dispatched:r.loadUintBig(256),handled:r.loadUintBig(256),pending:r.loadCoins(),tree:r.loadMaybeRef(),restored:r.loadUintBig(256)});})():null;
  const oracleState=decodeObsRing(oracle);
- return{flags,binSpacing,feePips,xDecimals,activeBin,protocolFeesT3,slots,owed,busy,sweeps,recovery,reserveT,reserveX,bins,factory,feeSink,treasury,positions,nextId,escrowT,escrowX,farms,oracle:oracleState};
+ return{flags,binSpacing,feePips,xDecimals,activeBin,protocolFeesT3,slots,owed,debt,busy,sweeps,recovery,reserveT,reserveX,bins,factory,feeSink,treasury,positions,nextId,escrowT,escrowX,farms,oracle:oracleState};
 }
 export const POOL_OP={add:0x4c514133,remove:0x4c515233,outcome:0x4c514f33,event:0x4c514533,farmCreate:0x464d4333,farmAction:0x464d4133,farmEvent:0x464d4533,payout:0x50504f33,create:0x50435233} as const;
 export type NativePoolBin={t:bigint;x:bigint;shares:bigint;pq:bigint};

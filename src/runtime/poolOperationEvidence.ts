@@ -1,3 +1,5 @@
+import { productRecoveryChild } from '../ledger/currentRecoveryPayments';
+import type { PhysicalBoundary } from './physicalEvidence';
 import { Address, Dictionary, TupleReader, beginCell, type Cell, type Slice } from '@ton/core';
 import { validJettonWalletProfile, type JettonWalletBudget, type RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainHead, ChainSource } from '../data/dataSource';
@@ -141,6 +143,23 @@ function verifyHistoricalPoolIdentity(graph: ProductPhysicalGraph, manifest: Run
   }
 }
 
+function poolRecoveryAccounts(manifest: RuntimeReleaseManifest, context: Awaited<ReturnType<typeof readPoolEvidenceContext>>) {
+  const wallets = [...context.ownerWallets, ...context.poolWallets].filter(w=>w.root===context.t3.root).map(w=>w.wallet);
+  return {
+    t3WalletCodeHash: context.t3.walletCodeHash,
+    t3WalletRecordHash: manifest.templates.T3WalletRecord,
+    onCausal(row: PhysicalBoundary) {
+      const tx = verifyOrderTransaction(row.evidence);
+      if (!tx.succeeded) return;
+      const child = productRecoveryChild(tx.tx.inMessage, [], wallets, undefined, manifest.templates.T3WalletRecord);
+      if (!child || context.pins.has(child.account)) return;
+      activeOrderAccount(tx.after,child.codeHash);
+      context.pins.set(child.account,child.codeHash);
+      context.products.push(child.account);
+    },
+  };
+}
+
 export type CurrentPoolExecutionEvidence = Omit<CurrentPoolOperationEvidence, 'schema'> & { schema: 'tonswap-pool-execution-evidence-v1' };
 
 export async function collectPoolExecutionEvidence(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore,
@@ -168,7 +187,7 @@ export async function collectPoolExecutionEvidence(manifest: RuntimeReleaseManif
 
 export async function collectPoolOperationEvidence(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore, parsed: ReturnType<typeof readPoolOperationRequest>, signal?: AbortSignal): Promise<CurrentPoolOperationEvidence> {
   const {request}=parsed,context=await readPoolEvidenceContext(manifest,source,parsed,signal),{head,pins,products,includeAccounts}=context;
-  const graph=await collectProductPhysicalGraph(source,store,head,{answerBytes:EVIDENCE_ANSWER_BYTES,activity:{manifest,sources:[request.pool]},owner:request.owner,target:parsed.target,body:parsed.body,dispatch:request.dispatch,pins,products,includeAccounts},signal);
+  const graph=await collectProductPhysicalGraph(source,store,head,{answerBytes:EVIDENCE_ANSWER_BYTES,activity:{manifest,sources:[request.pool]},owner:request.owner,target:parsed.target,body:parsed.body,dispatch:request.dispatch,pins,products,includeAccounts,...poolRecoveryAccounts(manifest,context)},signal);
   verifyHistoricalPoolIdentity(graph, manifest, context);
   signal?.throwIfAborted();assertFreshHeadTime(head.utime);
   return boundProductResponse<CurrentPoolOperationEvidence>({schema:'tonswap-pool-operation-evidence-v1',releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,asOf:{masterchainSeqno:head.seqno,unixTime:head.utime,blockRootHash:head.rootHashHex},request:{kind:request.kind,owner:request.owner,bodyHash:request.bodyHash},...graph});
