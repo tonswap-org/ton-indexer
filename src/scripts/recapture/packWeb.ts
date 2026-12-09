@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
+import { brotliCompressSync, brotliDecompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { Cell, loadTransaction } from '@ton/core';
 import { sha256 } from './pool';
 import { orderShard } from '../../orders/evidence';
@@ -85,13 +85,19 @@ export function capturedWalletClaim(exports: (stage: string) => string) {
 }
 
 /** The TWAP families the web producer order-physical writes, and the indexer collector exports over them the web reads. */
-export const TWAP_FAMILIES = { physical: 'collector', permissionless: 'permissionless-collector', 'recovery-gaps': 'controls-collector',
-  'recovery-native': 'recovery-operation-collector', 'firstleg-recovery-native': 'firstleg-recovery-operation-collector' } as const;
+export function twapFamilies(recordWallet: boolean) {
+  const refund = recordWallet ? 'record-refund-recovery' : 'recovery';
+  const firstLeg = recordWallet ? 'record-firstleg-recovery' : 'firstleg-recovery';
+  return {
+    settlement: { physical: 'collector', permissionless: 'permissionless-collector', 'recovery-gaps': 'controls-collector',
+      [refund + '-native']: refund + '-operation-collector', [firstLeg + '-native']: firstLeg + '-operation-collector' },
+    claims: { [refund + '-native']: refund + '-claims-collector', [firstLeg + '-native']: firstLeg + '-claims-collector' },
+  };
+}
 /** Families only the indexer's settlement collector reads in the re-capture (kept in the run, never packed into the web).
  * pool-claim: slice payouts parked as the pool's owed debt, then claimed by the owner. How an order card counts such an
  * output is an open owner decision (p2-wp3 I7), so no web fixture or test carries it until that decision lands. */
 export const TWAP_INDEXER_FAMILIES = { 'pool-claim': 'pool-claim-collector' } as const;
-export const TWAP_CLAIMS = { 'recovery-native': 'recovery-claims-collector', 'firstleg-recovery-native': 'firstleg-recovery-claims-collector' } as const;
 
 /** `producerCommit` names the web commit a producer ran from (run.json). */
 type WebPack = { web: string; producerCommit: (name: string) => string; runs: (name: string) => string; root: string; fixtures: string; manifest: { buildHash: string; targets: Record<string, { codeHash: string }> } };
@@ -297,18 +303,33 @@ export function packWeb(o: WebPack) {
   // TWAP settlement: the web producer's families (tests/wire/nativeTwapPhysical.native.test.ts) and the indexer's
   // settlement and wallet-claim collector exports over them, each stored brotli-compressed as <name>.json.br;
   // tests/helpers/orderCorpus.ts pins the length and digest of every uncompressed original.
-  const twap = join(o.runs('order-physical'), 'captures'), originals: [string, string][] = [
-    ...Object.keys(TWAP_FAMILIES).map(family => [family, join(twap, `${family}.json`)] as [string, string]),
-    ...[...Object.values(TWAP_FAMILIES), ...Object.values(TWAP_CLAIMS)].map(name => [name, join(o.root, 'collectors', 'twap', `${name}.json`)] as [string, string])];
-  for (const file of readdirSync(w('fresh-order')).filter(file => /\.json(\.br)?$/.test(file))) rmSync(w(`fresh-order/${file}`));
+  const twap = join(o.runs('order-physical'), 'captures');
+  const families = twapFamilies(!!o.manifest.targets.T3WalletRecord);
+  const originals: [string, string][] = [
+    ...Object.keys(families.settlement).map(family => [family, join(twap, `${family}.json`)] as [string, string]),
+    ...[...Object.values(families.settlement), ...Object.values(families.claims)].map(name => [name, join(o.root, 'collectors', 'twap', `${name}.json`)] as [string, string])];
+  if (o.manifest.targets.T3WalletRecord) {
+    originals.push(['record-recovery-claims-collector',join(o.root,'collectors','twap','record-recovery-claims-collector.json')]);
+  }
+  // Keep previously pinned captures consumed by archived-wallet tests. Only files in this run
+  // acquire a new digest. Verify each inherited pin against its existing compressed original.
+  const renewed = new Set(originals.map(([name]) => name));
+  const loader = readFileSync(join(o.web,'tests/helpers/orderCorpus.ts'),'utf8');
   const pins: string[] = [];
+  for (const match of loader.matchAll(/^  "([a-z-]+)": \[(\d+), '([0-9a-f]{64})'\],$/gm)) {
+    const [, name, length, digest] = match;
+    if (renewed.has(name)) continue;
+    const retained = brotliDecompressSync(readFileSync(w(`fresh-order/${name}.json.br`)));
+    assert(retained.length === Number(length) && sha256(retained) === digest, 'Invalid archived order capture ' + name);
+    pins.push(match[0]);
+  }
   for (const [name, source] of originals.sort(([a], [b]) => a.localeCompare(b))) {
     const bytes = readFileSync(source);
     writeFileSync(w(`fresh-order/${name}.json.br`), brotliCompressSync(bytes, { params: { [zlib.BROTLI_PARAM_QUALITY]: 11, [zlib.BROTLI_PARAM_SIZE_HINT]: bytes.length } }));
     pins.push(`  ${JSON.stringify(name)}: [${bytes.length}, '${sha256(bytes)}'],`);
   }
-  repinWeb(o.web, 'tests/helpers/orderCorpus.ts', /const originals = \{\n(?:  "[a-z-]+": \[\d+, '[0-9a-f]{64}'\],\n)+\} as const;/, `const originals = {\n${pins.join('\n')}\n} as const;`);
-  out.twap = Object.fromEntries(Object.keys(TWAP_FAMILIES).map(family => [family, JSON.parse(readFileSync(join(twap, `${family}.json`), 'utf8')).cases.length]));
+  repinWeb(o.web, 'tests/helpers/orderCorpus.ts', /const originals = \{\n(?:  "[a-z-]+": \[\d+, '[0-9a-f]{64}'\],\n)+\} as const;/, `const originals = {\n${pins.sort().join('\n')}\n} as const;`);
+  out.twap = Object.fromEntries(Object.keys(families.settlement).map(family => [family, JSON.parse(readFileSync(join(twap, `${family}.json`), 'utf8')).cases.length]));
   // Pools: the indexer's pooled pool-operation export, and the final-head reads of the six withdrawal retry captures.
   copy(f('current-dlmm-native/pool-operations.json.gz'), w('fresh-pools/wallet-claims-collector.json.gz'));
   const retry = join(o.root, 'web', 'pool-retry'); rmSync(retry, { recursive: true, force: true }); mkdirSync(retry, { recursive: true });

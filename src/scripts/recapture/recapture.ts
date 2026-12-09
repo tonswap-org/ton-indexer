@@ -57,7 +57,7 @@ import { packOrderExpired } from './packOrderExpired';
 import { packOrderRecovery } from './packOrderRecovery';
 import { packPoolFactory } from './packPoolFactory';
 import { packGovernance, packProtocol, packRouteRefund } from './packProtocol';
-import { T3_RECOVERY_STAGES, TWAP_CLAIMS, TWAP_FAMILIES, TWAP_INDEXER_FAMILIES, packWeb, t3RecoveryStageLt } from './packWeb';
+import { T3_RECOVERY_STAGES, twapFamilies, TWAP_INDEXER_FAMILIES, packWeb, t3RecoveryStageLt } from './packWeb';
 import { optionsWalletClaimInputs, spotPhysical } from './packWebNative';
 import { SCRIPTS, repin, repinArchiveLoader, repinCount, repinDigest, repinLiteral, repinTests } from './pins';
 import { sha256 } from './pool';
@@ -515,15 +515,22 @@ async function main() {
         await collector('T3 collector case-02', output, tsx('current-t3-operation-evidence-test.ts', join(root, 'contracts', 't3Recovery'), output, '--case=case-02.json'));
       } },
       // Settlement and wallet-claim evidence the indexer collects over each TWAP family (the web's collector fixtures).
-      'twap-collectors': { after: ['localnet-manifest', 'order-physical'], work: async () => {
+      'twap-collectors': { after: ['localnet-manifest', 'order-physical', 'order-recovery'], work: async () => {
         const captures = join(runs('order-physical'), 'captures'), c = (name: string) => join(root, 'collectors', 'twap', `${name}.json`), build = { TONSWAP_CONTRACT_BUILD_DIR: join(contracts, 'build') };
         mkdirSync(join(root, 'collectors', 'twap'), { recursive: true });
+        const { targets } = JSON.parse(readFileSync(join(build.TONSWAP_CONTRACT_BUILD_DIR,'manifest.json'),'utf8'));
+        const families = twapFamilies(!!targets.T3WalletRecord);
+        if (targets.T3WalletRecord) {
+          const out = c('record-recovery-claims-collector');
+          await collector('TWAP record wallet-claim collector', out,
+            tsx('current-order-wallet-claim-evidence-test.ts','--records',join(runs('order-recovery'),'captures'),out), build);
+        }
         // A failed-delivery family's settlement is collectable only once the frozen recipient is restored: its recovered cases.
         const selected = (family: string) => family.endsWith('recovery-native') ? [JSON.parse(readFileSync(join(captures, `${family}.json`), 'utf8')).cases
           .flatMap((x: { scenario: string }, i: number) => x.scenario.endsWith('-recovered') ? [i] : []).join(',')] : [];
-        for (const [family, out] of Object.entries({ ...TWAP_FAMILIES, ...TWAP_INDEXER_FAMILIES }))
+        for (const [family, out] of Object.entries({ ...families.settlement, ...TWAP_INDEXER_FAMILIES }))
           await collector(`TWAP settlement collector ${family}`, c(out), tsx('current-order-settlement-evidence-test.ts', join(captures, `${family}.json`), c(out), ...selected(family)), build);
-        for (const [family, out] of Object.entries(TWAP_CLAIMS))
+        for (const [family, out] of Object.entries(families.claims))
           await collector(`TWAP wallet-claim collector ${family}`, c(out), tsx('current-order-wallet-claim-evidence-test.ts', join(captures, `${family}.json`), c(out)), build);
       } },
       // The web's Launchpad wallet-claim corpus pools three indexer collector exports over the Launchpad captures.

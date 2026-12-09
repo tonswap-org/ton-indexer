@@ -9,7 +9,7 @@ import { boundaryState } from '../runtime/physicalEvidence';
 import { collectSpotOperationEvidence, spotEvidenceTransactions } from '../runtime/spotOperationEvidence';
 import { readSpotOperationRequest, type CurrentOrderSettlementSpotRequest } from '../runtime/spotOperationRequest';
 import { verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
-import { originalOrderCreations, scopedSpotEvidenceManifest, spotEvidenceFixtureAdapter } from './current-spot-operation-evidence-test';
+import { bindOrderCaptureTemplates, originalOrderCreations, scopedSpotEvidenceManifest, spotEvidenceFixtureAdapter } from './current-spot-operation-evidence-test';
 
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 async function main() {
@@ -28,6 +28,7 @@ async function main() {
       if (selected && !selected.includes(index)) continue;
       const rows = c.transactions as OrderTransactionEvidence[]; rows.forEach(verifyOrderTransaction);
       const manifest = scopedSpotEvidenceManifest(c.pool.address, c.pool.dataBoc, c.tokens);
+      bindOrderCaptureTemplates(manifest, build.targets);
       const currentFactory = c.currentAccounts.find((row: any) => row.address === c.factory);
       const currentOrder = c.currentAccounts.find((row: any) => row.address === c.order);
       const factoryState = boundaryState(c.factory, currentFactory.shardAccountBoc, 1).state;

@@ -159,6 +159,14 @@ function latestAccounts(rows: OrderTransactionEvidence[]): CurrentAccount[] {
   for (const row of rows) if (!latest.has(row.account) || verifyOrderTransaction(latest.get(row.account)!).tx.lt < verifyOrderTransaction(row).tx.lt) latest.set(row.account, row);
   return [...latest].map(([address, row]) => ({ address, shardAccountBoc: row.afterShardAccountBoc }));
 }
+// A stored capture is decoded using the wallet and debt formats of its producing build.
+export function bindOrderCaptureTemplates(manifest: RuntimeReleaseManifest, targets: Record<string,{codeHash:string}>) {
+  for (const name of ['T3Wallet', 'T3RecoveryProof', 'DlmmPool', 'T3WalletRecord', 'T3HubRecord', 'JettonOwedAccount'] as const) {
+    if (targets[name]) manifest.templates[name] = targets[name].codeHash;
+    else delete manifest.templates[name];
+  }
+}
+
 export function scopedSpotEvidenceManifest(pool: string, originalData: string, tokens: RuntimeReleaseManifest['tokens'], patches: Partial<RuntimeReleaseManifest> = {}) {
   const base = runtimeManifestFixture(), p = poolObservation(orderCell(originalData)), t3 = tokens.find(t => t.symbol === 'T3')!;
   const manifest = { ...base, network: 'ton:localnet' as const, releaseId: 'synthetic-native-spot-collector', tokens,

@@ -1,3 +1,4 @@
+import { productRecoveryChild } from '../ledger/currentRecoveryPayments';
 import { orderCreationKey, readOrderInit } from '../orders/factoryQueue';
 import { Address, Cell, beginCell, contractAddress, loadMessage, storeStateInit } from '@ton/core';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
@@ -289,6 +290,21 @@ export async function collectSpotOperationEvidence(manifest: RuntimeReleaseManif
     }
     const allowed = new Set([request.owner, request.factory, request.order, request.pool, request.inputRoot,
       ...Object.values(settlement.wallets)]);
+    const recordHash = manifest.templates.T3WalletRecord;
+    if (recordHash && request.inputRoot === manifest.contracts.T3Hub?.address) {
+      for (const row of inputHistory) {
+        const tx = checked(row);
+        if (!tx.succeeded) continue;
+        for (const message of tx.tx.outMessages.values()) {
+          const record = productRecoveryChild(message, [], [settlement.wallets.orderPay], undefined, recordHash, request.order);
+          if (!record) continue;
+          activeOrderAccount(tx.before, manifest.templates.T3Wallet);
+          activeOrderAccount(tx.after, manifest.templates.T3Wallet);
+          allowed.add(record.account);
+          if (allowed.size > limits.accounts) throw unavailable();
+        }
+      }
+    }
     // Current peers and historical permissionless executors come only from
     // this pinned child's authenticated state, never request expansion fields.
     for (const keeper of [currentOrder.keeper, currentOrder.prevKeeper, creation.terms.executor]) if (keeper) allowed.add(keeper.toRawString());

@@ -12,7 +12,7 @@ import { readOrderWalletClaimRequest, collectOrderWalletClaimEvidence } from '..
 import type { CurrentOrderSettlementSpotRequest } from '../runtime/spotOperationRequest';
 import { verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { t3Attempt, t3PathRoot } from '../ledger/currentT3Wire';
-import { originalOrderCreations, scopedSpotEvidenceManifest, spotEvidenceFixtureAdapter } from './current-spot-operation-evidence-test';
+import { bindOrderCaptureTemplates, originalOrderCreations, scopedSpotEvidenceManifest, spotEvidenceFixtureAdapter } from './current-spot-operation-evidence-test';
 
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 async function checkAccountClaims(folder:string, output?:string) {
@@ -67,12 +67,7 @@ async function main() {
     for (const [index, c] of capture.cases.entries() as IterableIterator<[number, any]>) {
       const rows = c.transactions as OrderTransactionEvidence[]; rows.forEach(verifyOrderTransaction);
       const manifest = scopedSpotEvidenceManifest(c.pool.address, c.pool.dataBoc, c.tokens);
-      // Use the artifacts of the producing release when replaying an archived wallet.
-      for (const name of ['T3Wallet', 'T3RecoveryProof', 'DlmmPool', 'T3WalletRecord', 'T3HubRecord', 'JettonOwedAccount'] as const) {
-        const target = build.targets[name];
-        if (target) manifest.templates[name] = target.codeHash;
-        else delete manifest.templates[name];
-      }
+      bindOrderCaptureTemplates(manifest,build.targets);
       const factory = c.currentAccounts.find((r: any) => r.address === c.factory), order = c.currentAccounts.find((r: any) => r.address === c.order);
       manifest.contracts.SpotOrderFactory = { address: c.factory, codeHash: Cell.fromBase64(boundaryState(c.factory, factory.shardAccountBoc, 1).state.codeBoc!).hash().toString('hex') };
       manifest.templates.SpotOrder = Cell.fromBase64(boundaryState(c.order, order.shardAccountBoc, 1).state.codeBoc!).hash().toString('hex');
@@ -93,29 +88,42 @@ async function main() {
         return !state.codeBoc || !Cell.fromBase64(state.codeBoc).isExotic;
       }), rows, c.now, c.getters);
       const response = await collectOrderWalletClaimEvidence(manifest, a.source, a.store, parsed);
-      assert('records' in response.claims);
       assert.equal(response.coverage.complete, true, `${index} ${c.scenario}: ${JSON.stringify(response.coverage)}`);
       assert.equal(response.order.address, c.order); assert.equal(response.wallet.address, c.wallets.orderPay);
       assert.deepEqual(response.request, { kind: 'order-settlement', owner: c.owner, order: c.order, nonce: c.nonce,
         termsHash: request.termsHash, fundingBodyHash: c.funding.bodyHash });
       assert.deepEqual(response.asOf, { masterchainSeqno: 1, unixTime: c.now, blockRootHash: '1'.repeat(64) });
-      assert(response.claims.records.length <= 32 && response.claims.failures.length <= 32 && Buffer.byteLength(JSON.stringify(response)) <= 8 * 1024 * 1024);
-      for (const record of response.claims.records) {
-        const original = verifyOrderTransaction(record.transferTransaction);
-        assert.equal(record.transferTransaction.account, c.wallets.orderPay); assert.equal(String(original.tx.lt), record.originLt);
-        assert(!record.burn && record.owner === c.order);
-        assert.equal(t3PathRoot(BigInt(record.id), Cell.fromBase64(record.recordBoc), Cell.fromBase64(record.proofBoc)).toString(16).padStart(64, '0'), response.claims.root);
-        const attempt = t3Attempt(Cell.fromBase64(record.recordBoc).refs[0]);
-        assert(record.failed || response.claims.failures.some(f => f.attemptHash === attempt.cell.hash().toString('hex')));
-        selectedClaims++;
+      const claimCount = (claims: typeof response.claims) => 'accounts' in claims ? claims.accounts.length : claims.records.length;
+      const count = claimCount(response.claims);
+      assert(count <= 32 && Buffer.byteLength(JSON.stringify(response)) <= 8 * 1024 * 1024);
+      if ('accounts' in response.claims) {
+        assert(manifest.templates.T3WalletRecord);
+        for (const row of response.claims.accounts) {
+          assert.equal(row.account, c.recovery.account);
+          assert.equal(row.attemptBoc, c.recovery.attemptBoc);
+          assert(verifyOrderTransaction(row.transferTransaction).succeeded && verifyOrderTransaction(row.orderTransaction).succeeded);
+          assert.equal(row.transferTransaction.account, c.wallets.orderPay);
+          assert.equal(row.orderTransaction.account, c.order);
+          selectedClaims++;
+        }
+      } else {
+        assert(response.claims.failures.length <= 32);
+        for (const record of response.claims.records) {
+          const original = verifyOrderTransaction(record.transferTransaction);
+          assert.equal(record.transferTransaction.account, c.wallets.orderPay); assert.equal(String(original.tx.lt), record.originLt);
+          assert(!record.burn && record.owner === c.order);
+          assert.equal(t3PathRoot(BigInt(record.id), Cell.fromBase64(record.recordBoc), Cell.fromBase64(record.proofBoc)).toString(16).padStart(64, '0'), response.claims.root);
+          const attempt = t3Attempt(Cell.fromBase64(record.recordBoc).refs[0]);
+          assert(record.failed || response.claims.failures.some(f => f.attemptHash === attempt.cell.hash().toString('hex')));
+          selectedClaims++;
+        }
       }
-      if (c.expectedClaimCount !== undefined) assert.equal(response.claims.records.length, c.expectedClaimCount);
-      else if (!String(c.scenario).includes('recovery')) assert.equal(response.claims.records.length, 0, 'successful transfers do not become recovery candidates');
+      if (c.expectedClaimCount !== undefined) assert.equal(count, c.expectedClaimCount);
+      else if (!String(c.scenario).includes('recovery')) assert.equal(count, 0, 'successful transfers do not become recovery candidates');
       for (const missingAccount of [c.order, c.wallets.orderPay, c.factory]) {
         a.control.missingAccount = missingAccount;
         const missing = await collectOrderWalletClaimEvidence(manifest, a.source, a.store, parsed);
-        assert('records' in missing.claims);
-        assert.equal(missing.coverage.complete, false, missingAccount); assert.equal(missing.claims.records.length, 0);
+        assert.equal(missing.coverage.complete, false, missingAccount); assert.equal(claimCount(missing.claims), 0);
       }
       a.control.missingAccount = c.wallets.ownerReceive ?? c.wallets.owner?.[1];
       assert.equal((await collectOrderWalletClaimEvidence(manifest, a.source, a.store, parsed)).coverage.complete, true,
@@ -123,16 +131,14 @@ async function main() {
       a.control.missingAccount = '';
       const changed = readOrderWalletClaimRequest({ ...request, funding: { ...request.funding!, hash: '0'.repeat(64) } }, manifest);
       const wrongFunding = await collectOrderWalletClaimEvidence(manifest, a.source, a.store, changed);
-      assert('records' in wrongFunding.claims);
       assert(!wrongFunding.coverage.complete && wrongFunding.coverage.gaps.some(g => g.code === 'original_funding_dispatch_unobserved'));
-      assert.equal(wrongFunding.claims.records.length, 0);
+      assert.equal(claimCount(wrongFunding.claims), 0);
       const unfunded = await collectOrderWalletClaimEvidence(manifest, a.source, a.store, readOrderWalletClaimRequest({ ...request, funding: null }, manifest));
-      assert('records' in unfunded.claims);
-      assert(!unfunded.coverage.complete && unfunded.claims.records.length === 0);
+      assert(!unfunded.coverage.complete && claimCount(unfunded.claims) === 0);
       const before = a.control.reads; await collectOrderWalletClaimEvidence(manifest, a.source, a.store, parsed); assert(a.control.reads > before);
       await assert.rejects(collectOrderWalletClaimEvidence(manifest, a.source, a.store, parsed, AbortSignal.abort()), { name: 'AbortError' });
       exported.push({ index, scenario: c.scenario, request, manifest, response });
-      console.log(index, c.scenario, 'records', response.claims.records.length, 'failures', response.claims.failures.length);
+      console.log(index, c.scenario, 'claims', count);
     }
     assert(tested > 0);
     if (output) { assert(isAbsolute(output)); writeFileSync(output, JSON.stringify({ schema: 'tonswap-order-wallet-claim-collector-test-v1',
