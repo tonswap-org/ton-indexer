@@ -1,7 +1,7 @@
 import { Cell } from '@ton/core';
 import { boundaryState, boundaryTransaction } from '../../runtime/physicalEvidence';
 import { verifyOrderTransaction, type OrderTransactionEvidence } from '../../orders/evidence';
-import { readCurrentT3Hub, readCurrentT3Wallet } from '../../ledger/currentT3State';
+import { readT3HubIdentity, readCurrentRecordT3Wallet, readCurrentT3Wallet } from '../../ledger/currentT3State';
 import { canonicalLedgerHash } from '../../ledger/normalize';
 import type { LedgerStateSnapshot } from '../../ledger/archive';
 import type { LedgerT3RedemptionBinding } from '../../ledger/bindings';
@@ -44,7 +44,7 @@ export function currentPerpsProjectionFixture(c: {
         const active = activeWallet(account);
         if (active?.type !== 'active' || !active.state.code || !active.state.data || active.state.code.hash().toString('hex') !== c.binding.perps.t3WalletHash)
             continue;
-        const state = readCurrentT3Wallet(active.state.data);
+        const state = c.binding.perps.walletRecordHash ? readCurrentRecordT3Wallet(active.state.data) : readCurrentT3Wallet(active.state.data);
         assert.equal(state.master, c.binding.perps.t3Root.toRawString());
         wallets.set(account, { kind: 'jetton', id: `localnet:jetton:${state.master}`, master: state.master, owner: state.owner, wallet: account, decimals: 9, symbol: 'T3' });
         if (state.owner === c.request.owner)
@@ -58,8 +58,8 @@ export function currentPerpsProjectionFixture(c: {
     const hub = c.binding.perps.t3Root.toRawString(), active = code(hub);
     assert(active?.type === 'active' && active.state.data && active.state.code);
     assert.equal(active.state.code.hash().toString('hex'), c.binding.perps.t3MasterHash);
-    const state = readCurrentT3Hub(active.state.data);
-    const binding: LedgerT3RedemptionBinding = { network: 'localnet', hub, root: hub, governance: state.governance, hubCodeHash: c.binding.perps.t3MasterHash, walletCodeHash: c.binding.perps.t3WalletHash, proofCodeHash: c.binding.proofCodeHash, configHash: state.configHash, immutableConfigHash: state.immutableConfigHash, activity: state.activity, reserveRoutes: [] };
+    const state = readT3HubIdentity(active.state.data, Boolean(c.binding.perps.walletRecordHash));
+    const binding: LedgerT3RedemptionBinding = { network: 'localnet', hub, root: hub, governance: state.governance, hubCodeHash: c.binding.perps.t3MasterHash, ...(c.binding.perps.walletRecordHash ? {walletRecordHash:c.binding.perps.walletRecordHash} : {}), walletCodeHash: c.binding.perps.t3WalletHash, proofCodeHash: c.binding.proofCodeHash, configHash: state.configHash, immutableConfigHash: state.immutableConfigHash, activity: state.activity, reserveRoutes: [] };
     // Reserve routes are not used to prove these T3-to-T3 physical transfers. The
     // fixture deliberately admits no reserve-wallet or reserve-master decoder.
     const config = { address: hub, root: hub, codeHash: binding.hubCodeHash, redemptionBinding: binding, reserveRoots: [], vaults: [] };

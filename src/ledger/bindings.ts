@@ -4,7 +4,7 @@ import { canonicalLedgerAddress } from './normalize';
 
 export type LedgerT3RedemptionBinding = {
   network: Network; hub: string; root: string; governance: string;
-  hubCodeHash: string; walletCodeHash: string; proofCodeHash: string; configHash: string;
+  hubCodeHash: string; walletRecordHash?: string; walletCodeHash: string; proofCodeHash: string; configHash: string;
   /** The current config without its write-once activity relay, and that relay (null while unbound). */
   immutableConfigHash: string; activity: string | null;
   reserveRoutes: Array<{ slot: number; root: string; vault: string; masterCodeHash: string; walletCodeHash: string; decimals: number; walletStorage: 'stablecoin' | 'jetton-v21';
@@ -30,6 +30,10 @@ export function validatePerpsCodeHash(value: unknown): string {
 export function validateT3RedemptionBinding(value: unknown, network: Network): LedgerT3RedemptionBinding {
   const keys=['network','hub','root','governance','hubCodeHash','walletCodeHash','proofCodeHash','configHash','immutableConfigHash','activity','reserveRoutes'];
   const fail=()=>Error('T3 binding requires the exact current hub/master, immutable config and per-reserve wallet pins.');
+  if (value && typeof value === 'object' && 'walletRecordHash' in value) {
+    if (!hash(value.walletRecordHash)) throw fail();
+    keys.push('walletRecordHash');
+  }
   if(!objectWithKeys(value,keys)||value.network!==network||!address(value.hub)||value.root!==value.hub||!address(value.governance)||
     !['hubCodeHash','walletCodeHash','proofCodeHash','configHash','immutableConfigHash'].every(k=>hash(value[k]))||(value.activity!==null&&!address(value.activity))||!Array.isArray(value.reserveRoutes)||value.reserveRoutes.length!==3) throw fail();
   const roots=new Set(),vaults=new Set();

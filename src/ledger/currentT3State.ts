@@ -1,3 +1,4 @@
+import { readDebtJournal } from '../runtime/currentOwedState';
 import { replayCell } from '../data/replayCell';
 import { beginCell, Cell, Dictionary, contractAddress, type Slice } from '@ton/core';
 import { validJettonWalletProfile, type JettonWalletBudget } from '../config/runtimeManifest';
@@ -27,11 +28,11 @@ const slotValue = readOnly<CurrentT3Slot>(s => {
         throw Error('Invalid reserve wallet profile');
     return v;
 });
-export function readCurrentT3Hub(data: string | Cell) {
+export function readHubFields(data: string | Cell, recordHub: boolean) {
     const cell = typeof data === 'string' ? replayCell(data) : data, s = ordinary(cell);
-    const configCell = s.loadRef(), ledgerCell = s.loadRef(), economyCell = s.loadRef(), treesCell = s.loadRef();
+    const configCell = s.loadRef(), ledgerCell = s.loadRef(), economyCell = s.loadRef(), treesCell = recordHub ? null : s.loadRef();
     s.endParse();
-    const c = ordinary(configCell), governance = c.loadAddress().toRawString(), proofCodeHash = hash(c.loadUintBig(256)), amp = c.loadUint(16), rentBits = c.loadUint(32), rentCells = c.loadUint(32), walletCode = c.loadRef(), metadata = c.loadRef();
+    const c = ordinary(configCell), governance = c.loadAddress().toRawString(), proofCodeHash = hash(c.loadUintBig(256)), amp = c.loadUint(16), rentBits = c.loadUint(32), rentCells = c.loadUint(32), walletCode = c.loadRef(), recordCode = recordHub ? c.loadRef() : null, metadata = c.loadRef();
     const policies = c.loadDict(Dictionary.Keys.Uint(8), readOnly(p => { const v = { scale: p.loadUint(32), codeHash: hash(p.loadUintBig(256)), lockExit: p.loadUint(16), balanceExit: p.loadUint(16) }; p.endParse(); return v; }));
     // Everything before the write-once activity relay is immutable for the hub's lifetime.
     const fixed = beginCell().storeBits(configCell.bits.substring(0, configCell.bits.length - c.remainingBits));
@@ -41,20 +42,36 @@ export function readCurrentT3Hub(data: string | Cell) {
     const activity = c.loadMaybeAddress();
     c.endParse();
     if (activity && activity.workChain !== 0) throw Error('Invalid T3 activity relay');
-    if (walletCode.isExotic || metadata.isExotic || amp < 100 || amp > 250 || policies.size !== 3 || [0, 1, 2].some(i => !policies.has(i)))
+    if (walletCode.isExotic || recordCode?.isExotic || metadata.isExotic || amp < 100 || amp > 250 || policies.size !== 3 || [0, 1, 2].some(i => !policies.has(i)))
         throw Error('Invalid T3 config');
     const l = ordinary(ledgerCell), slots = l.loadDict(Dictionary.Keys.Uint(8), slotValue);
     // Owed books are preserved by their exact Cell commitment; settlement never treats a book entry as a transfer.
-    const owed = l.loadDict(Dictionary.Keys.Uint(8), readOnly(p => p.asCell()));
+    const owedRoot = l.loadMaybeRef();
+    const debtJournal = recordHub ? readDebtJournal(l, owedRoot, slots) : null;
     l.endParse();
     const e = ordinary(economyCell), backing = [e.loadCoins(), e.loadCoins(), e.loadCoins()], pendingSlice = ordinary(e.loadRef()), pending = [pendingSlice.loadUintBig(256), pendingSlice.loadUintBig(256), pendingSlice.loadUintBig(256)];
     pendingSlice.endParse();
     const supply = e.loadCoins(), feeBps = e.loadUint(16), admitted = e.loadUint(3), frozen = e.loadUint(3), withdrawalsOnly = e.loadBit(), cl = ordinary(e.loadRef()), clears = [cl.loadUintBig(64), cl.loadUintBig(64), cl.loadUintBig(64)];
     cl.endParse();
     e.endParse();
+    return { treesCell, owedRoot, debtJournal, recordCodeHash: recordCode?.hash().toString('hex') ?? null, dataHash: cell.hash().toString('hex'), configHash: configCell.hash().toString('hex'), immutableConfigHash, activity: activity?.toRawString() ?? null, governance, proofCodeHash, amp, rentBits, rentCells, walletCode, walletCodeHash: walletCode.hash().toString('hex'), policies, slots, backing, pending, supply, feeBps, admitted, frozen, withdrawalsOnly, clears };
+}
+
+/** Product bindings authenticate hub bytecode before selecting its storage layout. */
+export function readT3HubIdentity(data: string | Cell, recordHub: boolean) {
+    const fields = readHubFields(data, recordHub);
+    return { governance: fields.governance, activity: fields.activity, configHash: fields.configHash,
+        immutableConfigHash: fields.immutableConfigHash, proofCodeHash: fields.proofCodeHash,
+        walletCodeHash: fields.walletCodeHash, recordCodeHash: fields.recordCodeHash };
+}
+
+export function readCurrentT3Hub(data: string | Cell) {
+    const { treesCell, owedRoot, ...fields } = readHubFields(data, false);
+    if (!treesCell) throw Error('Missing T3 receipt trees');
+    const owed = Dictionary.loadDirect(Dictionary.Keys.Uint(8), readOnly(p => p.asCell()), owedRoot);
     const t = ordinary(treesCell), trees = Array.from({ length: 4 }, () => { const v = ordinary(t.loadRef()), root = v.loadUintBig(256), initialized = v.loadBit(), lastKey = v.loadUintBig(64), lastLeaf = v.loadUintBig(256), frontier = v.loadMaybeRef(); v.endParse(); return { root, initialized, lastKey, lastLeaf, frontier }; });
     t.endParse();
-    return { dataHash: cell.hash().toString('hex'), configHash: configCell.hash().toString('hex'), immutableConfigHash, activity: activity?.toRawString() ?? null, governance, proofCodeHash, amp, rentBits, rentCells, walletCode, walletCodeHash: walletCode.hash().toString('hex'), policies, slots, owed, backing, pending, supply, feeBps, admitted, frozen, withdrawalsOnly, clears, trees };
+    return { ...fields, owed, trees };
 }
 export function readCurrentT3Wallet(data: string | Cell) {
     const cell = typeof data === 'string' ? replayCell(data) : data, s = ordinary(cell), c = ordinary(s.loadRef());
@@ -66,8 +83,9 @@ export function readCurrentT3Wallet(data: string | Cell) {
     s.endParse();
     return { dataHash: cell.hash().toString('hex'), owner, master, proofCodeHash, balance, nextId, root, failureCount, failureRoot, failureFrontier, frontier, protectedCredits, acceptedTransfers };
 }
-export function readCurrentRecordT3Wallet(data: Cell) {
-    const state = ordinary(data);
+export function readCurrentRecordT3Wallet(data: string | Cell) {
+    const cell = typeof data === 'string' ? replayCell(data) : data;
+    const state = ordinary(cell);
     const config = ordinary(state.loadRef());
     const owner = config.loadAddress().toRawString(), master = config.loadAddress().toRawString();
     const proofCodeHash = hash(config.loadUintBig(256));
@@ -75,7 +93,7 @@ export function readCurrentRecordT3Wallet(data: Cell) {
     const balance = state.loadCoins(), nextId = state.loadUintBig(65);
     const protectedCredits = state.loadUintBig(256), acceptedTransfers = state.loadUintBig(256);
     state.endParse();
-    return { owner, master, proofCodeHash, balance, nextId, protectedCredits, acceptedTransfers };
+    return { dataHash: cell.hash().toString('hex'), owner, master, proofCodeHash, balance, nextId, protectedCredits, acceptedTransfers };
 }
 export function currentT3WalletAddress(owner: import('@ton/core').Address, master: import('@ton/core').Address, proofCodeHash: string, code: Cell, recordWallet = false) {
     const config = beginCell().storeAddress(owner).storeAddress(master).storeUint(BigInt(`0x${proofCodeHash}`), 256).endCell();

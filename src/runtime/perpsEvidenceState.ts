@@ -1,3 +1,4 @@
+import { readDebtJournal } from './currentOwedState';
 import { Cell, Dictionary, type Slice } from '@ton/core';
 import { validJettonWalletProfile, type RuntimeReleaseManifest } from '../config/runtimeManifest';
 import { ProductEvidenceError } from './productEvidence';
@@ -14,9 +15,11 @@ function managed(cell: Cell, manifest: RuntimeReleaseManifest) {
     perpsCheck(validJettonWalletProfile(gas, gram.toString(), budget) && (!wallet || wallet.workChain === 0));
     return { master, wallet: wallet?.toRawString() ?? null, optional };
   }));
-  s.loadMaybeRef(); s.loadDict(Dictionary.Keys.Uint(8), Dictionary.Values.Cell()); s.endParse();
+  const owedRoot = s.loadMaybeRef();
+  const journal = s.remainingBits === 321 ? readDebtJournal(s, owedRoot, slots) : null;
+  s.loadDict(Dictionary.Keys.Uint(8), Dictionary.Values.Cell()); s.endParse();
   perpsCheck(slots.size === 1 && slots.get(0)?.master === manifest.contracts.T3Hub?.address && !slots.get(0)?.optional);
-  return slots.get(0)!;
+  return { slot: slots.get(0)!, journal };
 }
 /** Current PxStorage identity. Business position economics are proved separately
  * from these original transport boundaries, never by the current state alone. */
@@ -26,7 +29,9 @@ export function readCurrentPerpsEngine(data: Cell, manifest: RuntimeReleaseManif
   // PxPeers.launchPools: each member stores true, and the set is the release spot pools.
   const launchPools = p.loadDict(Dictionary.Keys.Address(), readonly(q => { const member = q.loadBit(); q.endParse(); perpsCheck(member); return member; })); p.endParse();
   const spotPools = new Set(manifest.spotMarkets.map(market => market.pool));
-  const slot = managed(s.loadRef(), manifest); slice(s.loadRef()); const b = slice(s.loadRef()); s.endParse();
+  const { slot, journal } = managed(s.loadRef(), manifest); slice(s.loadRef()); const b = slice(s.loadRef());
+  if (journal) s.loadUintBig(64);
+  s.endParse();
   perpsCheck(governance === manifest.contracts.Governance?.address && fee === manifest.contracts.FeeRouter?.address
     && risk === manifest.contracts.RiskVault?.address && treasury === manifest.contracts.Treasury?.address && bucket === 1
     && launchPools.size === spotPools.size && launchPools.keys().every(pool => spotPools.has(pool.toRawString())));
@@ -50,7 +55,7 @@ export function readCurrentPerpsEngine(data: Cell, manifest: RuntimeReleaseManif
   perpsCheck(cap <= 22500000000n); return { slot, pools };
 }
 export function readCurrentPerpsRiskVault(data: Cell, manifest: RuntimeReleaseManifest, current = false) {
-  const s = slice(data), governance = address(s); s.loadBit(); const treasury = address(s), slot = managed(s.loadRef(), manifest); slice(s.loadRef());
+  const s = slice(data), governance = address(s); s.loadBit(); const treasury = address(s), { slot } = managed(s.loadRef(), manifest); slice(s.loadRef());
   perpsCheck(governance === manifest.contracts.Governance?.address && treasury === manifest.contracts.Treasury?.address);
   const buckets = s.loadDict(Dictionary.Keys.Uint(16), readonly(q => {
     const controller = address(q), payoutHook = address(q); q.loadCoins(); const totals = slice(q.loadRef()); q.endParse();

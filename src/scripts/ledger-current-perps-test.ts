@@ -4,7 +4,7 @@ import { currentPerpsProjectionFixture,currentPerpsGraphFixture } from './suppor
 import { projectOwnerLedger } from '../ledger/project';
 import { verifyOrderTransaction } from '../orders/evidence';
 import { Address, beginCell, Cell } from '@ton/core';
-import type { NativePerpsProofBinding } from '../ledger/currentPerpsProof';
+import { matchesPerpsSettlementDelivery, type NativePerpsProofBinding } from '../ledger/currentPerpsProof';
 import { decodeNativePerpsTrade, PERPS_OP } from '../ledger/currentPerpsState';
 import { decodeCurrentPerpsOperations } from '../ledger/currentPerps';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
@@ -14,8 +14,21 @@ export function perpsCaptureBinding(c: any): NativePerpsProofBinding {
  const b={...c.binding};for(const key of ['engine','governance','feeSink','treasury','riskVault','t3Root','activityRelay'])if(b[key]!==undefined)b[key]=a(b[key]);
  b.markets=new Map(b.markets.map(([id,v]:[number,unknown])=>[id,a(v)]));
  if(!Array.isArray(b.launchPools))throw Error('Perps capture predates PxPeers.launchPools; capture it again from the current contracts');b.launchPools=b.launchPools.map(a);
- const m=runtimeManifestFixture();return{perps:b,network:c.request.network,releaseId:c.request.releaseId,manifestHash:c.request.manifestHash,riskVaultHash:m.contracts.RiskVault!.codeHash,proofCodeHash:m.templates.T3RecoveryProof};
+ const m=runtimeManifestFixture();return{perps:b,network:c.request.network,releaseId:c.request.releaseId,manifestHash:c.request.manifestHash,riskVaultHash:b.riskVaultHash ?? m.contracts.RiskVault!.codeHash,proofCodeHash:b.proofCodeHash ?? m.templates.T3RecoveryProof};
 }
+function checkSponsoredSettlementDelivery() {
+  const terms=beginCell().storeUint(0x52565354,32).storeUint(7,64).endCell();
+  const payer=beginCell().storeAddress(Address.parse('0:'+'11'.repeat(32))).endCell();
+  const envelope=(body:Cell, excess:Cell)=>beginCell().storeSlice(body.beginParse()).storeRef(excess).endCell();
+  assert(matchesPerpsSettlementDelivery(envelope(terms,payer), terms, true));
+  assert(matchesPerpsSettlementDelivery(terms, terms, false));
+  assert(!matchesPerpsSettlementDelivery(terms, terms, true));
+  assert(!matchesPerpsSettlementDelivery(envelope(terms,payer), terms, false));
+  assert(!matchesPerpsSettlementDelivery(envelope(terms,payer), Cell.EMPTY, true));
+  assert(!matchesPerpsSettlementDelivery(envelope(terms,Cell.EMPTY), terms, true));
+  assert(!matchesPerpsSettlementDelivery(envelope(terms,beginCell().storeSlice(payer.beginParse()).storeBit(false).endCell()), terms, true));
+}
+
 function checkOriginalPerpsCommand() {
   const queryId = (1n << 64n) - 1n;
   const header = () => beginCell().storeUint(PERPS_OP.close, 32).storeUint(queryId, 64).storeUint(1, 32)
@@ -34,6 +47,7 @@ function checkOriginalPerpsCommand() {
 
 async function main(){
  checkOriginalPerpsCommand();
+ checkSponsoredSettlementDelivery();
  const dir=process.argv[2];let checks=0;
  const projectedCases=new Set(['open','close','funding','refund','refusal','addMargin','increase','removeMargin','owed-before-claim','owed-paid','retry-paid','profit-riskOwed-paid','profit-riskRetry-paid','profit-settleRetry-close']);
  for(const {file,capture:c} of currentPerpsCaptures(dir)){

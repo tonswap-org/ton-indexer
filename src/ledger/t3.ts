@@ -7,7 +7,7 @@ import { bodyCell, tokenWire, NOTIFY, TRANSFER } from './wire';
 import type { LedgerT3RedemptionBinding } from './bindings';
 import { currentT3WalletAddress } from './currentT3State';
 import * as w from './currentT3Wire';
-import { currentT3HubBoundary, currentT3ReceiptCommitted, currentT3ReserveDelta, currentT3WalletDelta } from './currentT3Proof';
+import { currentT3HubBoundary, currentT3ReceiptCommitted, currentT3ReserveDelta, currentT3TransferDelta, currentT3WalletDelta } from './currentT3Proof';
 export type LedgerT3Hub = {
     address: string;
     root: string;
@@ -38,11 +38,12 @@ const ref = (n: Node): LedgerEvidenceRef => ({ account: n.account, lt: n.raw.lt,
 const distinct = (ns: Node[]) => [...new Map(ns.map(n => [n.id, n])).values()];
 const ok = (n: Node) => n.raw.success && n.raw.status !== 'failed' && !n.raw.inMessage?.bounced;
 const zero = () => ['0', '0', '0'];
-type T3WalletDebit = NonNullable<Awaited<ReturnType<typeof currentT3WalletDelta>>>;
+type T3WalletDebit = NonNullable<Awaited<ReturnType<typeof currentT3TransferDelta>>>;
 export async function decodeT3(input: ProjectionInput, nodes: Node[], flows: Flow[], receiptFor: (n: Node, i: number) => Node | null, attach: (a: Node, b: Node) => void) {
     const operations: T3LedgerOperation[] = [], usedFlows = new Set<string>(), credited = new Set<string>();
     for (const hub of input.t3Hubs?.values() ?? []) {
         const binding = hub.redemptionBinding;
+        const recordWallet = Boolean(binding.walletRecordHash);
         // The owner's T3 debit is the wallet transaction that dispatched the
         // original (attempt 0) transfer or burn. Like every token debit it names
         // that transaction's outgoing message index; every path records it alike.
@@ -58,14 +59,14 @@ export async function decodeT3(input: ProjectionInput, nodes: Node[], flows: Flo
             if (!source.event || !ok(source))
                 continue;
             for (const [index, message] of source.raw.outMessages.entries()) {
-                const attempt = w.t3Delivery(message) ?? w.t3Burn(message);
-                if (!attempt || attempt.owner !== input.owner || attempt.attempt !== 0n || attempt.originLt !== BigInt(source.raw.lt))
+                const attempt = w.t3DeliveryForWallet(message, recordWallet) ?? w.t3BurnForWallet(message, recordWallet);
+                if (!attempt || (recordWallet && attempt.sentAt !== source.raw.utime) || attempt.owner !== input.owner || attempt.attempt !== 0n || attempt.originLt !== BigInt(source.raw.lt))
                     continue;
-                const debit = await currentT3WalletDelta(input, source, binding, attempt.owner, -attempt.amount);
+                const debit = await currentT3TransferDelta(input, source, binding, attempt.owner, -attempt.amount);
                 if (!debit)
                     continue;
                 const code = Cell.fromBase64(debit.after.state.codeBoc!);
-                if (source.account !== currentT3WalletAddress(Address.parse(attempt.owner), Address.parse(hub.address), binding.proofCodeHash, code))
+                if (source.account !== currentT3WalletAddress(Address.parse(attempt.owner), Address.parse(hub.address), binding.proofCodeHash, code, recordWallet))
                     continue;
                 debitOwner(source, index, attempt, debit);
             }
@@ -274,27 +275,27 @@ export async function decodeT3(input: ProjectionInput, nodes: Node[], flows: Flo
         }
         for (const source of nodes)
             for (const [index, message] of source.raw.outMessages.entries()) {
-                const attempt = w.t3Delivery(message), recipient = receiptFor(source, index);
-                if (!attempt || attempt.burn || !recipient || !ok(source) || !ok(recipient) || (attempt.owner !== input.owner && attempt.recipient !== input.owner))
+                const attempt = w.t3DeliveryForWallet(message, recordWallet), recipient = receiptFor(source, index);
+                if (!attempt || (recordWallet && (attempt.sentAt !== source.raw.utime || attempt.attempt !== 0n)) || attempt.burn || !recipient || !ok(source) || !ok(recipient) || (attempt.owner !== input.owner && attempt.recipient !== input.owner))
                     continue;
-                const credit = await currentT3WalletDelta(input, recipient, binding, attempt.recipient, attempt.amount);
+                const credit = await currentT3TransferDelta(input, recipient, binding, attempt.recipient, attempt.amount);
                 if (!credit)
                     continue;
                 const code = Cell.fromBase64(credit.after.state.codeBoc!);
-                if (source.account !== currentT3WalletAddress(Address.parse(attempt.owner), Address.parse(hub.address), binding.proofCodeHash, code) || recipient.account !== currentT3WalletAddress(Address.parse(attempt.recipient), Address.parse(hub.address), binding.proofCodeHash, code))
+                if (source.account !== currentT3WalletAddress(Address.parse(attempt.owner), Address.parse(hub.address), binding.proofCodeHash, code, recordWallet) || recipient.account !== currentT3WalletAddress(Address.parse(attempt.recipient), Address.parse(hub.address), binding.proofCodeHash, code, recordWallet))
                     continue;
                 const original = nodes.find(n => n.account === source.account && n.raw.lt === String(attempt.originLt));
-                const initialIndex = original ? original.raw.outMessages.findIndex(m => { const a = w.t3Delivery(m); return a && a.id === attempt.id && a.originLt === attempt.originLt && a.attempt === 0n && w.t3SameRequest(a, attempt); }) : -1;
-                const debit = original && initialIndex >= 0 ? await currentT3WalletDelta(input, original, binding, attempt.owner, -attempt.amount) : null;
+                const initialIndex = original ? original.raw.outMessages.findIndex(m => { const a = w.t3DeliveryForWallet(m, recordWallet); return a && a.id === attempt.id && a.originLt === attempt.originLt && a.attempt === 0n && w.t3SameRequest(a, attempt); }) : -1;
+                const debit = original && initialIndex >= 0 ? await currentT3TransferDelta(input, original, binding, attempt.owner, -attempt.amount) : null;
                 if (!original || !debit)
                     continue;
-                if (attempt.attempt > 0n && !await currentT3WalletDelta(input, source, binding, attempt.owner, 0n))
+                if (attempt.attempt > 0n && !await currentT3TransferDelta(input, source, binding, attempt.owner, 0n))
                     continue;
                 const related = distinct([original, source, recipient]), refs = related.map(ref), anchor = attempt.owner === input.owner ? original : recipient;
                 if (!anchor.event)
                     continue;
                 if (attempt.owner === input.owner)
-                    debitOwner(original, initialIndex, w.t3Delivery(original.raw.outMessages[initialIndex])!, debit);
+                    debitOwner(original, initialIndex, w.t3DeliveryForWallet(original.raw.outMessages[initialIndex], recordWallet)!, debit);
                 // A credit is identified by its receiving wallet transaction; the
                 // sender's original and retry transactions are its provenance. A
                 // send to oneself dispatches and receives at the same wallet: there

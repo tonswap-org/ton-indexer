@@ -6,7 +6,7 @@ import type { LedgerStateSnapshot } from './archive';
 import type { Node, ProjectionInput } from './project';
 import { canonicalLedgerHash } from './normalize';
 import { bodyCell } from './wire';
-import { readCurrentT3Hub, readCurrentT3Wallet } from './currentT3State';
+import { readCurrentT3Hub, readCurrentRecordT3Wallet, readCurrentT3Wallet } from './currentT3State';
 import { t3Leaf, t3PathRoot, type t3Receipt } from './currentT3Wire';
 import type { LedgerT3RedemptionBinding } from './bindings';
 import { verifyOrderTransaction } from '../orders/evidence';
@@ -108,11 +108,20 @@ export async function currentT3HubBoundary(input: ProjectionInput, node: Node, b
     }
 }
 export async function currentT3WalletDelta(input: ProjectionInput, node: Node, binding: LedgerT3RedemptionBinding, owner: string, delta: bigint) {
+    return verifyWalletDelta(input, node, binding, owner, delta, readCurrentT3Wallet);
+}
+export function currentT3TransferDelta(input: ProjectionInput, node: Node, binding: LedgerT3RedemptionBinding, owner: string, delta: bigint) {
+    return verifyWalletDelta(input, node, binding, owner, delta, binding.walletRecordHash ? readCurrentRecordT3Wallet : readCurrentT3Wallet);
+}
+async function verifyWalletDelta<T extends {owner:string; master:string; proofCodeHash:string; balance:bigint; dataHash:string}>(
+    input: ProjectionInput, node: Node, binding: LedgerT3RedemptionBinding, owner:string, delta:bigint,
+    read: (data: string | Cell) => T,
+) {
     try {
         const boundary = await currentT3Boundary(input, node, binding.walletCodeHash, true, true);
         if (!boundary)
             return null;
-        const a = readCurrentT3Wallet(boundary.after.state.dataBoc!), b = boundary.before.state.dataBoc ? readCurrentT3Wallet(boundary.before.state.dataBoc) : boundary.frozenData ? readCurrentT3Wallet(boundary.frozenData) : null;
+        const a = read(boundary.after.state.dataBoc!), b = boundary.before.state.dataBoc ? read(boundary.before.state.dataBoc) : boundary.frozenData ? read(boundary.frozenData) : null;
         if (a.owner !== owner || a.master !== binding.hub || a.proofCodeHash !== binding.proofCodeHash || (b && (b.owner !== owner || b.master !== binding.hub || b.proofCodeHash !== binding.proofCodeHash)) || a.balance - (b?.balance ?? 0n) !== delta)
             return null;
         return { ...boundary, beforeState: b, afterState: a };

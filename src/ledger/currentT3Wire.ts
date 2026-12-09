@@ -39,8 +39,10 @@ export function t3Attempt(cell: Cell, recordWallet = false) {
 export function t3SameRequest(a: ReturnType<typeof t3Attempt>, b: ReturnType<typeof t3Attempt>) {
     return a.id === b.id && a.originLt === b.originLt && a.owner === b.owner && a.burn === b.burn && a.amount === b.amount && (!a.burn || a.recipient === b.recipient) && a.cell.refs[0].refs[0].equals(b.cell.refs[0].refs[0]);
 }
-export function t3Delivery(m?: RawMessage) { return parse(m, T3_WALLET_DELIVERY, s => t3Attempt(s.loadRef())); }
-export function t3Burn(m?: RawMessage) { return parse(m, T3_WALLET_BURN, s => t3Attempt(s.loadRef())); }
+export function t3Delivery(m?: RawMessage) { return t3DeliveryForWallet(m, false); }
+export function t3DeliveryForWallet(m: RawMessage | undefined, recordWallet: boolean) { return parse(m, T3_WALLET_DELIVERY, s => t3Attempt(s.loadRef(), recordWallet)); }
+export function t3Burn(m?: RawMessage) { return t3BurnForWallet(m, false); }
+export function t3BurnForWallet(m: RawMessage | undefined, recordWallet: boolean) { return parse(m, T3_WALLET_BURN, s => t3Attempt(s.loadRef(), recordWallet)); }
 export function t3Identity(c: Cell) { const s = slice(c), v = { domain: s.loadUint(2), slot: s.loadUint(2), key: s.loadUintBig(64), output: s.loadUint(2), attempt: s.loadUintBig(64) }; s.endParse(); return v; }
 export function t3Mint(m?: RawMessage) { return parse(m, T3_WALLET_MINT, s => { const queryId = s.loadUintBig(64), amount = s.loadCoins(), identity = t3Identity(s.loadRef()), response = s.loadMaybeAddress()?.toRawString() ?? null; return { queryId, amount, identity, response }; }); }
 export function t3PayoutIdentity(c: Cell) {
