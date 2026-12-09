@@ -74,7 +74,7 @@ export async function readLaunchpadEvidenceContext(manifest:RuntimeReleaseManife
   const factoryState=await source.getAccountState(p.factory,{at:head,signal});launchCheck(factoryState.shardAccountBoc);
   const factory=readLaunchFactory(activeOrderAccount(orderShard(factoryState.shardAccountBoc,p.factory).shard,manifest.contracts.SaleFactory!.codeHash).data,manifest);
   const id:LaunchIdentity={factory:p.factory,creator:p.creator,nonce:BigInt(p.nonce),model:p.model,role:0};
-  const children=[0,1,2].map(role=>{const slot=role===0?p.model:role+2;return{address:launchAddress({...id,role},factory.codes.get(slot)!),hash:factory.pins[slot],role};});
+  const children=[0,1,2].map(role=>{const slot=role===0?p.model:role+2;return{address:launchAddress({...id,role},factory.codes.get(slot)!,!!manifest.templates.JettonOwedAccount),hash:factory.pins[slot],role};});
   requireProduct(p.sale===children[0].address);
   const targetRole=children.find(c=>c.address===p.target)?.role;
   if(p.kind==='create')requireProduct(p.target===p.factory);
@@ -92,6 +92,7 @@ export async function readLaunchpadEvidenceContext(manifest:RuntimeReleaseManife
     const state=await source.getAccountState(c.address,{at:head,signal});
     if(state.accountState!=='active'){launchCheck(p.kind==='create'||c.role===2&&targetRole!==2);continue;}
     launchCheck(state.shardAccountBoc);const child=readLaunchChild(activeOrderAccount(orderShard(state.shardAccountBoc,c.address).shard,c.hash).data);
+    launchCheck((child.debtJournal !== null) === !!manifest.templates.JettonOwedAccount);
     launchCheck(child.id.factory===p.factory&&child.id.creator===p.creator&&child.id.nonce===BigInt(p.nonce)&&child.id.model===p.model&&child.id.role===c.role);loaded.set(c.role,child);products.push(c.address);
     if(c.role===0&&child.config){const sale=readLaunchSaleConfig(child.config);launchCheck(sale.fee===manifest.contracts.FeeRouter?.address&&sale.lp===children[1].address&&sale.vesting===(sale.terms.vesting?children[2].address:null));if(terms)launchCheck(terms.cell.equals(sale.terms.cell));terms=sale.terms;}
   }

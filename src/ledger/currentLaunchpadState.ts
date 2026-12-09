@@ -1,4 +1,5 @@
 import { Address, beginCell, Cell, contractAddress, Dictionary, type DictionaryValue, type Slice } from '@ton/core';
+import { readDebtJournal } from '../runtime/currentOwedState';
 import { validJettonWalletProfile } from '../config/runtimeManifest';
 /** Exact current native child storage. Economic proof separately authenticates
  * original account code and factory-derived identities. No old sale layouts. */
@@ -60,14 +61,16 @@ export function decodeLaunchTerms(c:Cell):NativeSaleTerms {
   return end(s,{projectMaster,lpRecipient,xDecimals,startTime,endTime,seedBin,caps,pricing,vesting:p?end(p,{beneficiary:addr(p),amount:p.loadCoins(),cliff:p.loadUint(32),duration:p.loadUint(32),period:p.loadUint(32)}):null});
 }
 export const launchCreateBody = (q:bigint,nonce:bigint,k:NativeSaleKind,terms:NativeSaleTerms) => query(LAUNCH_OP.CREATE,q).storeUint(nonce,64).storeUint(k,8).storeRef(launchTermsCell(terms)).endCell();
-export function launchInitialData(id:NativeSaleIdentity):Cell {
+export function launchInitialData(id:NativeSaleIdentity, individualDebts = false):Cell {
   const identity=beginCell().storeAddress(id.factory).storeAddress(id.creator).storeUint(id.nonce,64).storeUint(id.kind,8).storeUint(id.role,8).endCell();
   // sale_empty_book (no nominee), the empty LpBook and vest_empty_book (256-bit counters, no sweep state).
   const book=id.role===0?beginCell().storeUint(0,16).storeCoins(0).storeCoins(0).storeCoins(0).storeCoins(0).storeCoins(0).storeUint(0,16).storeDict(null).storeAddress(null).endCell()
     :id.role===1?beginCell().storeAddress(null).storeUint(0,64).storeCoins(0).storeCoins(0).endCell():beginCell().storeUint(0,256).storeUint(0,256).storeUint(0,256).storeUint(0,32).storeBit(false).storeMaybeRef(null).endCell();
-  return beginCell().storeRef(identity).storeMaybeRef(null).storeRef(beginCell().storeDict(null).storeDict(null).storeDict(null).endCell()).storeRef(book).endCell();
+  const ledger = beginCell().storeDict(null).storeDict(null);
+  if (individualDebts) ledger.storeUint(0, 64).storeUint(0, 256);
+  return beginCell().storeRef(identity).storeMaybeRef(null).storeRef(ledger.storeDict(null).endCell()).storeRef(book).endCell();
 }
-export const launchChildAddress = (id:NativeSaleIdentity,code:Cell) => contractAddress(0,{code,data:launchInitialData(id)});
+export const launchChildAddress = (id:NativeSaleIdentity,code:Cell,individualDebts = false) => contractAddress(0,{code,data:launchInitialData(id, individualDebts)});
 const codeCodec=codec(s=>end(s,{code:s.loadRef(),bits:s.loadUint(32),cells:s.loadUint(16)}));
 export function decodeLaunchFactory(c:Cell) {
   const s=ordinary(c),governance=addr(s),closed=s.loadBit(),p=ordinary(s.loadRef()),t3Master=addr(p),feeSink=addr(p),dlmmFactory=addr(p),profile=ordinary(p.loadRef());p.endParse();
@@ -85,8 +88,11 @@ export function decodeLaunchFactory(c:Cell) {
 const slotCodec=codec<FreshJettonSlot>(s=>{const slot=end(s,{master:addr(s),wallet:optionalAddr(s),walletGas:s.loadUint(32),walletGram:s.loadCoins(),optional:s.loadBit(),budget:decodeJettonWalletBudget(s.loadRef())});validateJettonWalletProfile(slot);return slot;});
 export function decodeLaunchChild(c:Cell) {
   const s=ordinary(c),i=ordinary(s.loadRef()),identity=end(i,{factory:addr(i),creator:addr(i),nonce:i.loadUintBig(64),kind:kind(i.loadUint(8)),role:role(i.loadUint(8))});
-  const config=s.loadMaybeRef(),m=ordinary(s.loadRef()),slots=m.loadDict(Dictionary.Keys.Uint(8),slotCodec),owed=m.loadMaybeRef(),recovery=m.loadDict(Dictionary.Keys.Uint(8),Dictionary.Values.Cell());m.endParse();
-  return end(s,{identity,config,slots,owed,recovery,book:s.loadRef()});
+  const config=s.loadMaybeRef(),m=ordinary(s.loadRef()),slots=m.loadDict(Dictionary.Keys.Uint(8),slotCodec),owedRoot=m.loadMaybeRef();
+  const debtJournal = m.remainingBits === 321 ? readDebtJournal(m, owedRoot, slots) : null;
+  const recovery = m.loadDict(Dictionary.Keys.Uint(8),Dictionary.Values.Cell());
+  m.endParse();
+  return end(s,{identity,config,slots,owed:debtJournal ? null : owedRoot,debtJournal,recovery,book:s.loadRef()});
 }
 export const launchEntryCodec=codec(s=>end(s,{paid:s.loadCoins(),tokens:s.loadCoins()}));
 export function decodeLaunchSale(child:ReturnType<typeof decodeLaunchChild>) {

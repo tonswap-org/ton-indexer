@@ -176,9 +176,9 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
       }
       const factory = txs.filter(t => t.account === binding.manifest.contracts.SaleFactory!.address && t.tx.lt < executed.tx.lt).at(-1);
       need(factory); const factoryState = launchpadFactory(factory, binding, true); e.evidenceHashes.push(factory.hash);
-      const sale = raw(launchChildAddress({ ...before.identity, role: 0 }, factoryState.codes.get(before.identity.kind)!.code));
-      const lp = raw(launchChildAddress({ ...before.identity, role: 1 }, factoryState.codes.get(3)!.code));
-      const vest = raw(launchChildAddress({ ...before.identity, role: 2 }, factoryState.codes.get(4)!.code));
+      const sale = raw(launchChildAddress({ ...before.identity, role: 0 }, factoryState.codes.get(before.identity.kind)!.code, before.debtJournal !== null));
+      const lp = raw(launchChildAddress({ ...before.identity, role: 1 }, factoryState.codes.get(3)!.code, before.debtJournal !== null));
+      const vest = raw(launchChildAddress({ ...before.identity, role: 2 }, factoryState.codes.get(4)!.code, before.debtJournal !== null));
       if (before.identity.role === 0) { const state = decodeLaunchSale(before); need(raw(state.lpVault) === lp && (!state.vestingVault || raw(state.vestingVault) === vest)); }
       else if (before.identity.role === 1) { const state = decodeLaunchLp(before); need(raw(state.sale) === sale && raw(state.dlmmFactory) === binding.manifest.contracts.DlmmPoolFactory!.address); }
       else need(raw(decodeLaunchVesting(before).sale) === sale);

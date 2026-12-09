@@ -3,7 +3,8 @@ import { Address, beginCell, Cell, Dictionary, loadMessage, type ShardAccount } 
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainSource, RawTransaction } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
-import { currentT3WalletAddress, readCurrentT3Wallet } from '../ledger/currentT3State';
+import { decodeLaunchChild } from '../ledger/currentLaunchpadState';
+import { currentT3WalletAddress, readCurrentRecordT3Wallet, readCurrentT3Wallet } from '../ledger/currentT3State';
 import { t3Attempt, t3PathRoot } from '../ledger/currentT3Wire';
 import { SparseT3Tree } from '../ledger/currentT3Receipts';
 import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
@@ -33,7 +34,7 @@ const ordinary = (c: Cell) => { check(!c.isExotic); return c.beginParse(); };
 const boc = (c: Cell) => c.toBoc().toString('base64');
 const raw = (a: Address) => a.toRawString();
 const one = <T>(rows: T[]) => { check(rows.length === 1); return rows[0]; };
-const attemptRead = (body: Cell) => { const s=ordinary(body); check(s.loadUint(32)===0x5433444c); const c=s.loadRef(); s.endParse(); return t3Attempt(c); };
+const attemptRead = (body: Cell, recordWallet: boolean) => { const s=ordinary(body); check(s.loadUint(32)===0x5433444c); const c=s.loadRef(); s.endParse(); return t3Attempt(c, recordWallet); };
 const notification = (a: ReturnType<typeof t3Attempt>) => beginCell().storeUint(0x7362d09c,32).storeUint(a.queryId,64).storeCoins(a.amount).storeAddress(Address.parse(a.owner)).storeSlice(a.forwardPayload.beginParse()).endCell();
 function transfer(c: Cell) {
   const s=ordinary(c); check(s.loadUint(32)===0x0f8a7ea5); const wire=s.loadUintBig(64),amount=s.loadCoins(),recipient=s.loadAddress(); s.loadAddress();
@@ -45,8 +46,7 @@ export function readHolderReceipt(c: Cell) {
   return {key,incoming,slot,amount,claimed,body};
 }
 export function readHolderRecoveryState(data: Cell) {
-  const s=ordinary(data); s.loadRef(); s.loadMaybeRef(); const m=ordinary(s.loadRef()); s.loadRef(); s.endParse();
-  m.loadMaybeRef(); m.loadMaybeRef(); const recovery=m.loadDict(Dictionary.Keys.Uint(8),Dictionary.Values.Cell()); m.endParse();
+  const { recovery } = decodeLaunchChild(data);
   const c=recovery.get(0); if(!c)return null; const r=ordinary(c); r.loadUintBig(256); r.loadUintBig(256); const pending=r.loadCoins(),tree=r.loadMaybeRef(); r.loadUintBig(256); r.endParse();
   if(!tree)return {pending,root:new SparseT3Tree().root,initialized:false,lastKey:0n};
   const t=ordinary(tree),root=t.loadUintBig(256),initialized=t.loadBit(),lastKey=t.loadUintBig(64); t.loadUintBig(256); t.loadMaybeRef(); t.endParse(); return {pending,root,initialized,lastKey};
@@ -60,9 +60,10 @@ type Verified = ReturnType<typeof verifyOrderTransaction> & {account:string};
 const linked = (a:Verified,b:Verified) => !!b.incoming&&a.tx.lt<b.tx.lt&&[...a.outgoing.values()].some(m=>canonicalPhysicalMessage(m).equals(canonicalPhysicalMessage(b.incoming!)));
 const failed = (t:Verified) => t.tx.description.type==='generic'&&t.tx.description.aborted;
 function currentWallet(shard: ShardAccount, holder: string, manifest: RuntimeReleaseManifest, address: string) {
-  const active=activeOrderAccount(shard,manifest.templates.T3Wallet),state=readCurrentT3Wallet(active.data);
+  const active=activeOrderAccount(shard,manifest.templates.T3Wallet),recordWallet=!!manifest.templates.T3WalletRecord;
+  const state=recordWallet ? readCurrentRecordT3Wallet(active.data) : readCurrentT3Wallet(active.data);
   check(state.owner===holder&&state.master===manifest.contracts.T3Hub!.address&&state.proofCodeHash===manifest.templates.T3RecoveryProof
-    &&currentT3WalletAddress(Address.parse(holder),Address.parse(state.master),state.proofCodeHash,active.code)===address); return state;
+    &&currentT3WalletAddress(Address.parse(holder),Address.parse(state.master),state.proofCodeHash,active.code,recordWallet)===address); return state;
 }
 const hexHash = (value: string) => Buffer.from(canonicalLedgerHash(value), 'base64').toString('hex');
 async function cooperate(index: number, signal?: AbortSignal) {
@@ -189,10 +190,10 @@ export async function collectLaunchpadHolderRecoveryEvidence(manifest:RuntimeRel
         const incoming=src.tx.inMessage;if(incoming?.info.type!=='internal'||incoming.info.bounced||incoming.body.bits.length<32)continue;
         const op=incoming.body.beginParse().preloadUint(32);let kind:'notification'|'failure',request:Cell,receiptBody:Cell,wire:bigint,amount:bigint,target:Verified;
         if(op===0x5433444c&&src.succeeded){
-          const a=attemptRead(incoming.body);if(a.burn||a.recipient!==child.address||a.forwardValue<=0n)continue;
+          const a=attemptRead(incoming.body, !!manifest.templates.T3WalletRecord);if(a.burn||a.recipient!==child.address||a.forwardValue<=0n)continue;
           check(!src.before.account||['active','uninit'].includes(src.before.account.storage.state.type));
           const after=currentWallet(src.after,child.address,manifest,wallet),before=src.before.account?.storage.state.type==='active'?currentWallet(src.before,child.address,manifest,wallet):null;
-          if(!before){check(incoming.init?.code&&incoming.init.data&&incoming.init.code.hash().toString('hex')===manifest.templates.T3Wallet);const initial=readCurrentT3Wallet(incoming.init.data);check(initial.owner===child.address&&initial.master===context.t3.root&&initial.proofCodeHash===manifest.templates.T3RecoveryProof&&initial.balance===0n&&initial.protectedCredits===0n);}
+          if(!before){check(incoming.init?.code&&incoming.init.data&&incoming.init.code.hash().toString('hex')===manifest.templates.T3Wallet);const initial=manifest.templates.T3WalletRecord ? readCurrentRecordT3Wallet(incoming.init.data) : readCurrentT3Wallet(incoming.init.data);check(initial.owner===child.address&&initial.master===context.t3.root&&initial.proofCodeHash===manifest.templates.T3RecoveryProof&&initial.balance===0n&&initial.protectedCredits===0n);}
           check(after.balance-(before?.balance??0n)===a.amount&&after.protectedCredits-(before?.protectedCredits??0n)===a.amount&&after.acceptedTransfers===(before?.acceptedTransfers??0n));
           receiptBody=notification(a);const targets=rows.filter(t=>linked(src,t)&&t.tx.inMessage?.body.equals(receiptBody));if(targets.length!==1||!failed(targets[0]))continue;
           target=targets[0];kind='notification';request=a.cell;wire=a.queryId;amount=a.amount;

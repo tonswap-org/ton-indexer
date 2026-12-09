@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Address, Cell, CellType, Dictionary, type Slice } from '@ton/core';
+import { readDebtJournal } from './currentOwedState';
 import { launchChildAddress, type NativeLaunchRole, type NativeSaleKind } from '../ledger/currentLaunchpadState';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainHead, ChainSource } from '../data/dataSource';
@@ -13,9 +14,9 @@ const slice=(c:Cell)=>{launchCheck(!c.isExotic);return c.beginParse();};
 const addr=(s:Slice)=>{const a=s.loadAddress();launchCheck(a.workChain===0);return a.toRawString();};
 export type LaunchIdentity={factory:string;creator:string;nonce:bigint;model:number;role:number};
 /** The canonical child address: the ledger's StateInit derivation, one implementation for both readers. */
-export const launchAddress=(id:LaunchIdentity,code:Cell)=>{
+export const launchAddress=(id:LaunchIdentity,code:Cell,individualDebts = false)=>{
   launchCheck([0,1,2].includes(id.model)&&[0,1,2].includes(id.role));
-  return launchChildAddress({factory:Address.parse(id.factory),creator:Address.parse(id.creator),nonce:id.nonce,kind:id.model as NativeSaleKind,role:id.role as NativeLaunchRole},code).toRawString();
+  return launchChildAddress({factory:Address.parse(id.factory),creator:Address.parse(id.creator),nonce:id.nonce,kind:id.model as NativeSaleKind,role:id.role as NativeLaunchRole},code,individualDebts).toRawString();
 };
 export function readLaunchFactory(data:Cell,manifest:RuntimeReleaseManifest){
   const s=slice(data),governance=addr(s);s.loadBit();const p=slice(s.loadRef()),master=addr(p),fee=addr(p),dlmm=addr(p),profile=slice(p.loadRef());p.endParse();
@@ -41,7 +42,9 @@ export function readLaunchChild(data:Cell){
   const s=slice(data),i=slice(s.loadRef()),id={factory:addr(i),creator:addr(i),nonce:i.loadUintBig(64),model:i.loadUint(8),role:i.loadUint(8)};i.endParse();
   launchCheck(id.model<=2&&id.role<=2);const config=s.loadMaybeRef(),managed=slice(s.loadRef());
   const slots=managed.loadDict(Dictionary.Keys.Uint(8),{serialize(){throw fail();},parse(q:Slice){const master=addr(q),wallet=q.loadMaybeAddress();launchCheck(!wallet||wallet.workChain===0);q.loadUint(32);q.loadCoins();const optional=q.loadBit();q.loadRef();q.endParse();return{master,wallet:wallet?.toRawString()??null,optional};}});
-  managed.loadMaybeRef();managed.loadDict(Dictionary.Keys.Uint(8),Dictionary.Values.Cell());managed.endParse();const book=s.loadRef();s.endParse();return{id,config,slots,book};
+  const owedRoot=managed.loadMaybeRef();
+  const debtJournal = managed.remainingBits === 321 ? readDebtJournal(managed, owedRoot, slots) : null;
+  managed.loadDict(Dictionary.Keys.Uint(8),Dictionary.Values.Cell());managed.endParse();const book=s.loadRef();s.endParse();return{id,config,slots,book,debtJournal};
 }
 /** The SaleBook's trailing nominee: the project wallet the master last named, null before nomination and after binding. */
 export function readLaunchSaleNominee(book:Cell){

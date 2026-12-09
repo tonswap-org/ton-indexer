@@ -37,9 +37,9 @@ export async function discoverCurrentLaunchpad(owner: string, candidates: readon
     const account = queue.shift()!; if (children.has(account)) continue;
     need(children.size < limit);
     const c = launchpadChildState(account, await read(account), binding); need(c.config);
-    const id = c.identity, sale = raw(launchChildAddress({ ...id, role: 0 }, f.codes.get(id.kind)!.code))!;
-    const lp = raw(launchChildAddress({ ...id, role: 1 }, f.codes.get(3)!.code))!;
-    const vest = raw(launchChildAddress({ ...id, role: 2 }, f.codes.get(4)!.code))!;
+    const id = c.identity, sale = raw(launchChildAddress({ ...id, role: 0 }, f.codes.get(id.kind)!.code, c.debtJournal !== null))!;
+    const lp = raw(launchChildAddress({ ...id, role: 1 }, f.codes.get(3)!.code, c.debtJournal !== null))!;
+    const vest = raw(launchChildAddress({ ...id, role: 2 }, f.codes.get(4)!.code, c.debtJournal !== null))!;
     const peers = new Set<string>([sale, lp]), beneficiaries = new Set<string>([owner, account, raw(id.creator)!, raw(f.feeSink)!]);
     if (id.role === 0) {
       const s = decodeLaunchSale(c); need(raw(s.lpVault) === lp && (!s.vestingVault || raw(s.vestingVault) === vest));

@@ -2,7 +2,7 @@ import { Address, beginCell, Cell, contractAddress, storeStateInit, storeMessage
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import { activeOrderAccount, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { canonicalPhysicalMessage } from '../runtime/physicalEvidence';
-import { readCurrentT3Wallet, currentT3WalletAddress } from './currentT3State';
+import { readCurrentRecordT3Wallet, readCurrentT3Wallet, currentT3WalletAddress } from './currentT3State';
 import { t3Attempt, t3PathRoot } from './currentT3Wire';
 import { decodeLaunchChild, decodeLaunchFactory, decodeLaunchSale, launchChildAddress } from './currentLaunchpadState';
 
@@ -79,7 +79,7 @@ export function launchpadChildState(account: string, shard: ShardAccount, bindin
   const child = decodeLaunchChild(state.state.data), id = child.identity, m = binding.manifest;
   const pins = [m.templates.SaleFixed, m.templates.SaleBonding, m.templates.SaleAuction, m.templates.LpVault, m.templates.VestingVault];
   const active = activeOrderAccount(shard, pins[id.role === 0 ? id.kind : id.role + 2]);
-  need(raw(id.factory) === m.contracts.SaleFactory!.address && raw(launchChildAddress(id, active.code)) === account);
+  need(raw(id.factory) === m.contracts.SaleFactory!.address && (child.debtJournal !== null) === !!m.templates.JettonOwedAccount && raw(launchChildAddress(id, active.code, !!m.templates.JettonOwedAccount)) === account);
   if (child.config) {
     need(child.slots.size === (id.role === 2 ? 1 : 2));
     if (id.role !== 2) need(raw(child.slots.get(0)?.master) === m.contracts.T3Hub!.address && child.slots.get(0)?.budget.creditProtection);
@@ -109,8 +109,9 @@ export function walletBalance(t: CurrentLaunchpadTransaction, token: LaunchpadTo
   let amount: bigint, expected: string;
   if (token.family === 't3') {
     need(active.splitDepth === undefined && token.root === binding.manifest.contracts.T3Hub!.address && token.walletCodeHash === binding.manifest.templates.T3Wallet);
-    const d = readCurrentT3Wallet(active.data); need(d.owner === owner && d.master === token.root && d.proofCodeHash === binding.manifest.templates.T3RecoveryProof);
-    amount = d.balance; expected = currentT3WalletAddress(Address.parse(owner), Address.parse(token.root), d.proofCodeHash, active.code);
+    const recordWallet = !!binding.manifest.templates.T3WalletRecord;
+    const d = recordWallet ? readCurrentRecordT3Wallet(active.data) : readCurrentT3Wallet(active.data); need(d.owner === owner && d.master === token.root && d.proofCodeHash === binding.manifest.templates.T3RecoveryProof);
+    amount = d.balance; expected = currentT3WalletAddress(Address.parse(owner), Address.parse(token.root), d.proofCodeHash, active.code, recordWallet);
   } else {
     const v21 = token.family === 'jetton-v21'; need(active.splitDepth === (v21 ? 8 : undefined));
     const s = active.data.beginParse(); if (!v21) s.loadUint(4); amount = s.loadCoins(); need(raw(s.loadAddress()) === owner && raw(s.loadAddress()) === token.root); s.endParse();
@@ -133,7 +134,9 @@ export function physicalTransfer(source: CurrentLaunchpadTransaction, token: Lau
     const r = tokenTransfer(incoming.body); walletDelta(source, token, owner, -r.amount, binding);
     const matches = txs.filter(target => maybe(() => {
       need(linked(source, target)); const m = target.tx.inMessage; need(m?.info.type === 'internal' && !m.info.bounced);
-      if (token.family === 't3') { const s = m.body.beginParse(); need(s.loadUint(32) === 0x5433444c); const a = t3Attempt(s.loadRef()); s.endParse();
+      if (token.family === 't3') { const s = m.body.beginParse(); need(s.loadUint(32) === 0x5433444c); const recordWallet = !!binding.manifest.templates.T3WalletRecord;
+        const a = t3Attempt(s.loadRef(), recordWallet); s.endParse();
+        need(!recordWallet || a.sentAt === source.tx.now);
         need(!a.burn && a.originLt === source.tx.lt && a.attempt === 0n && a.owner === owner && a.recipient === r.owner && a.amount === r.amount
           && a.queryId === r.queryId && a.response === r.response && a.forwardValue === r.forward && a.customPayload === null && r.custom === null && either(a.forwardPayload.beginParse()).equals(r.payload));
       } else { const a = tokenTransfer(m.body, true); need(a.owner === owner && a.amount === r.amount && a.queryId === r.queryId && a.response === r.response && a.forward === r.forward && a.payload.equals(r.payload)); }
