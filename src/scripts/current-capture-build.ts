@@ -25,6 +25,18 @@ const relative = (v: unknown): v is string => typeof v === 'string' && /^(?:[A-Z
 const sourcePath = (v: unknown): v is string => relative(v) && v.startsWith('contracts/') && v.endsWith('.tolk');
 const roleName = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z][A-Za-z0-9]*$/.test(v);
 const T3_WALLET_GEOMETRY = 'contracts/generated/t3_wallet_geometry.tolk';
+const embeddedAccountModules = [
+  { file: 'contracts/generated/t3_wallet_record.tolk', role: 'T3WalletRecord', getter: 't3_wallet_record_code', geometry: 'T3_RECORD_CODE' },
+  { file: 'contracts/generated/owed_account_code.tolk', role: 'JettonOwedAccount', getter: 'jetton_owed_account_code', geometry: 'JETTON_OWED_CODE' },
+] as const;
+
+/** Artifacts needed to reproduce the generated compiler inputs of one target. */
+export function generatedTargetDependencies(inputs: Record<string, string>): string[] {
+  const dependencies: string[] = Object.hasOwn(inputs, T3_WALLET_GEOMETRY) ? ['T3Wallet'] : [];
+  for (const { file, role } of embeddedAccountModules) if (Object.hasOwn(inputs, file)) dependencies.push(role);
+  return dependencies;
+}
+
 function exact(v: unknown, keys: string[], at: string): asserts v is Record<string, any> {
   assert(object(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k)), `${at}: invalid fields`);
 }
@@ -198,9 +210,16 @@ export function assertCurrentCaptureTargets(snapshot: CurrentCaptureSnapshot, ro
   while(pending.length) {
     const role=pending.shift()!;if(verified.has(role))continue;verified.add(role);
     assert(roleName(role)&&snapshot.manifest.targets[role],`${role}: unknown current target`);const target=snapshot.manifest.targets[role];
+    for (const module of embeddedAccountModules) {
+      if (!Object.hasOwn(target.inputs, module.file) || Object.hasOwn(virtual, module.file)) continue;
+      const boc = artifact(snapshot, module.role);
+      const { cells, bits } = snapshot.manifest.targets[module.role];
+      virtual[module.file] = `fun ${module.getter}(): cell asm "B{${boc.toString('hex')}} B>boc PUSHREF";\n`
+        + `const ${module.geometry}_CELLS = ${cells + 1};\nconst ${module.geometry}_BITS = ${bits};\n`;
+    }
     const closure=sourceClosure(snapshot,target.source,virtual);
     assert.deepEqual(closure,target.inputs,`${role}: current producer source closure differs`);artifact(snapshot,role);
-    if(Object.hasOwn(closure,T3_WALLET_GEOMETRY))pending.push('T3Wallet');
+    pending.push(...generatedTargetDependencies(closure));
   }
   // Stablecoin executable libraries are not compiler targets; authenticate their original bytes separately.
   for(const [file,expected] of Object.entries(snapshot.manifest.vendor)) {

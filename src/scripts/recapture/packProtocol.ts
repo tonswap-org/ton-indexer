@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { assertCurrentCaptureProducer, readCurrentCaptureManifest } from '../current-capture-build';
+import { assertCurrentCaptureProducer, generatedTargetDependencies, readCurrentCaptureManifest } from '../current-capture-build';
 import { sha256 } from './pool';
 import { json, resetFixture } from './packRun';
 import { repin } from './pins';
 
-const GEOMETRY = 'contracts/generated/t3_wallet_geometry.tolk', VENDORED = 'contracts/vendor/jetton-v2.1/PROVENANCE.json';
+const VENDORED = 'contracts/vendor/jetton-v2.1/PROVENANCE.json';
 
 /** One contracts `npm run capture -- <producer> <dir>` run: the capture directory and the `<dir>.log` next to it. */
 export function readCapture(runs: string, producer: string) {
@@ -29,7 +29,8 @@ export function writeSourceClosure(build: string, closure: string, roles: string
   const vendored = Object.keys(JSON.parse(readFileSync(join(build, 'source', VENDORED), 'utf8')).targets), pending = [...roles, ...vendored];
   while (pending.length) {
     const role = pending.shift()!; if (selected.has(role)) continue; selected.add(role);
-    assert(manifest.targets[role], role); if (Object.hasOwn(manifest.targets[role].inputs, GEOMETRY)) pending.push('T3Wallet');
+    assert(manifest.targets[role], role);
+    pending.push(...generatedTargetDependencies(manifest.targets[role].inputs));
   }
   const copy = (from: string, to: string) => { mkdirSync(dirname(to), { recursive: true }); copyFileSync(from, to); };
   copy(join(build, 'manifest.json'), join(closure, 'manifest.json'));
