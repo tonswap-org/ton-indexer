@@ -1,3 +1,4 @@
+import { debtAccountAddress, debtAccountCode, readDebtAccount } from './debtAccount';
 import { productRecoveryChild } from '../ledger/currentRecoveryPayments';
 import { orderCreationKey, readOrderInit } from '../orders/factoryQueue';
 import { Address, Cell, beginCell, contractAddress, loadMessage, storeStateInit } from '@ton/core';
@@ -350,6 +351,41 @@ export async function collectSpotOperationEvidence(manifest: RuntimeReleaseManif
         }).length === 1;
       } catch { return false; }
     };
+    // A pool-originated opening belongs to this order only when reached from its causal transactions.
+    // A later signed claim starts a new message chain on the same derived child.
+    const addPoolDebt = async (row:PhysicalBoundary, message:ReturnType<typeof loadMessage>) => {
+      const pin = manifest.templates.JettonOwedAccount;
+      if (!pin || row.evidence.account !== request.pool || !checked(row).succeeded) return;
+      const child = productRecoveryChild(message, [request.pool], [], pin);
+      if (!child || allowed.has(child.account)) return;
+      const holder = Address.parse(request.pool);
+      const opening = message.body.beginParse();
+      opening.skip(32);
+      const id = opening.loadUintBig(64), entry = opening.loadRef();
+      opening.endParse();
+      const record = entry.beginParse();
+      const slot = record.loadUint(8), owner = record.loadAddress().toRawString();
+      if (slot > 1 || owner !== (slot === creation.terms.sellIndex ? request.owner : creation.terms.recipient.toRawString())) return;
+      const poolState = activeOrderAccount(checked(row).after, manifest.templates.DlmmPool);
+      const code = debtAccountCode(poolState.code, pin);
+      if (debtAccountAddress(holder, id, code).toRawString() !== child.account) return;
+      allowed.add(child.account);
+      if (allowed.size > limits.accounts) throw unavailable();
+      const rows = await history(child.account);
+      for (const claim of rows) {
+        const tx = checked(claim), input = tx.tx.inMessage;
+        if (!tx.succeeded || tx.tx.lt <= checked(row).tx.lt || input?.info.type !== 'internal' || input.info.bounced
+            || input.body.isExotic || input.body.bits.length < 32 || input.body.beginParse().preloadUint(32) !== 0x4f57434c) continue;
+        const before = readDebtAccount(activeOrderAccount(tx.before, pin).data, holder, id);
+        const after = readDebtAccount(activeOrderAccount(tx.after, pin).data, holder, id);
+        if (before.phase !== 1 || after.phase !== 2 || !before.debt?.cell.equals(entry) || !after.debt?.cell.equals(entry)) continue;
+        const signer = input.info.src.toRawString();
+        const approval = await lookup(() => reader.sender(signer, claim), 'original_wallet_approval_unobserved', signer, String(tx.tx.lt));
+        if (approval && checked(approval).succeeded) authorities.set(rowId(approval), approval);
+        else if (approval) gaps.push({code:'original_wallet_approval_unobserved', account:signer, lt:String(tx.tx.lt)});
+        pending.push(claim);
+      }
+    };
     let edges = 0;
     while (pending.length) {
       signal?.throwIfAborted(); const row = pending.shift()!, id = rowId(row); if (chosen.has(id)) continue;
@@ -365,6 +401,7 @@ export async function collectSpotOperationEvidence(manifest: RuntimeReleaseManif
           && address === manifest.contracts.GasVault?.address && message.info.src.toRawString() === request.factory
           && !message.info.bounced && !message.info.bounce && !message.info.value.other?.size && !message.init
           && !message.body.isExotic && message.body.bits.length === 0 && message.body.refs.length === 0) continue;
+        if (!allowed.has(address)) await addPoolDebt(row, message);
         if (!allowed.has(address)) { gaps.push({ code: 'related_account_outside_operation', account: address }); continue; }
         if (absent.has(address)) {
           // Only a never-funded, zero-execution closed order may account for its

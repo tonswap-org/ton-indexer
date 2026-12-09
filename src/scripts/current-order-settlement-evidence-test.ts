@@ -52,6 +52,19 @@ async function main() {
       assert(responseRows.length <= 256 && response.accounts.length <= 16 && Buffer.byteLength(JSON.stringify(response)) <= 8 * 1024 * 1024);
       responseRows.forEach(verifyOrderTransaction);
       assert(response.absentAccounts.every(address => !response.accounts.some(row => row.address === address)));
+      if (c.scenario === 'pool-claim' && c.claimDispatches) {
+        assert.equal(c.claimDispatches.length, c.slices, 'one original claim per unpaid slice');
+        for (const claim of c.claimDispatches) {
+          assert(response.accounts.some(account => account.address === claim.destination), 'derived child state included');
+          assert(responseRows.some(row => row.account === claim.destination && verifyOrderTransaction(row).hash === claim.hash),
+            'original child claim included');
+        }
+        const claim = c.claimDispatches[0];
+        a.control.missingBoundary = `${claim.destination}:${claim.lt}:${claim.hash}`;
+        const withoutClaim = await collectSpotOperationEvidence(manifest, a.source, a.store, parsed);
+        assert(!withoutClaim.coverage.complete, 'a missing original claim must leave a gap on that child');
+        a.control.missingBoundary = '';
+      }
       if (c.scenario === 'unfunded-cancel') {
         assert.equal(request.funding, null);
         assert(response.absentAccounts.includes(c.wallets.orderPay));
