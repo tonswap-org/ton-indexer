@@ -1,8 +1,9 @@
+import { Cell, loadTransaction } from '@ton/core';
 import type { ChainHead, ChainSource, AccountStateResponse, RawTransaction } from '../data/dataSource';
 import { createJettonWalletReader } from '../data/jettonWallet';
 import { activeOrderAccount, orderShard, verifyOrderTransaction } from '../orders/evidence';
 import { verifyFrozenProductHistory } from '../runtime/productEvidence';
-import { readBoundCurrentPerpsEngine, decodeNativePerpsRiskState, type NativePerpsProofBinding } from './currentPerpsProof';
+import { readBoundCurrentPerpsEngine, decodeNativePerpsRiskState, perpsRecoveryChild, type NativePerpsProofBinding } from './currentPerpsProof';
 import { readT3HubIdentity, readCurrentRecordT3Wallet, readCurrentT3Wallet } from './currentT3State';
 import { canonicalLedgerHash } from './normalize';
 import { projectOwnerLedger, type LedgerChain, type ProjectionInput } from './project';
@@ -26,9 +27,31 @@ export async function collectCurrentPerpsRange(input:{network:Network;owner:stri
  const [ownerWallet,engineWallet,riskWallet]=selected,accounts=[owner,ownerWallet,engine,engineWallet],oraclePools=[...new Set([...engineState.book.markets.values()].map(m=>m.pool.toRawString()))],protocolPeers=[risk,riskWallet,root];
  if(new Set([...accounts,...oraclePools,...protocolPeers]).size!==accounts.length+oraclePools.length+protocolPeers.length)throw Error('perps_range_account_identity_conflict');
  const chains=new Map<string,LedgerChain&Capture&{headLt:string|null;headHash:string|null}>();
- for(const account of [...accounts,...oraclePools,...protocolPeers]){
+ const captureAccount = async(account:string) => {
   const state=await current(account),frozen=state.accountState==='frozen',captured=await input.capture(account,state,frozen?{fromUtime:0,toUtime:bounds.toUtime}:bounds);
   chains.set(account,{account,generation,role:account===owner?'owner':account===ownerWallet?'owned_jetton_wallet':'counterparty',historyComplete:false,verifiedRange:bounds,checkedAt:new Date(head.utime*1000).toISOString(),...captured,transactions:captured.transactions.filter(t=>t.utime>=bounds.fromUtime&&t.utime<bounds.toUtime),headLt:state.lastTxLt??null,headHash:state.lastTxHash?canonicalLedgerHash(state.lastTxHash):null});
+ }
+ for (const account of [...accounts, ...oraclePools, ...protocolPeers]) await captureAccount(account);
+ // Claims and retries can arrive from a sponsor. The issued child's original StateInit ties its range to the holder.
+ if (p.debtAccountHash || p.walletRecordHash) {
+  const issuers = [engine, risk], children = new Set<string>();
+  for (const issuer of [...issuers, ...selected]) {
+   for (const raw of chains.get(issuer)!.transactions) {
+    if (!raw.rawBoc) throw Error('perps_range_original_state_unavailable');
+    const cell = Cell.fromBase64(raw.rawBoc);
+    if (cell.hash().toString('base64') !== canonicalLedgerHash(raw.hash)) throw Error('perps_range_chain_unverified');
+    const tx = loadTransaction(cell.beginParse());
+    for (const message of tx.outMessages.values()) {
+     const child = perpsRecoveryChild(message, issuers, selected, p.debtAccountHash, p.walletRecordHash, owner);
+     if (child && message.info.type === 'internal' && message.info.src.toRawString() === issuer) children.add(child.account);
+    }
+   }
+  }
+  for (const child of children) {
+   if (chains.has(child)) throw Error('perps_range_account_identity_conflict');
+   await captureAccount(child);
+   protocolPeers.push(child);
+  }
  }
  const pinned=async(account:string,pin:string)=>{
   const shard=await original(account);if(shard.account?.storage.state.type==='active')return activeOrderAccount(shard,pin).data;

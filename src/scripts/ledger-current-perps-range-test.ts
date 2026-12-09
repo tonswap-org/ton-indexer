@@ -12,8 +12,8 @@ import { canonicalLedgerHash } from '../ledger/normalize';
 import type { ChainSource } from '../data/dataSource';
 async function main(){
  let checks=0;
- for(const {file,capture:c}of currentPerpsCaptures()){
-  if(!['open-default.json','profit-settleRetry-close-default.json','profit-riskRetry-paid-x6.json'].includes(file))continue;
+ for(const {file,capture:c}of currentPerpsCaptures(process.argv[2])){
+  if(!['open-default.json','profit-settleRetry-close-default.json','profit-riskRetry-paid-x6.json',...(process.argv[2]?['profit-riskOwed-paid-default.json']:[])].includes(file))continue;
   const binding=perpsCaptureBinding(c),input=currentPerpsProjectionFixture({...c,binding}),adapter=perpsOriginalAdapter(c);
   const source:ChainSource={...adapter.source,
    getAccountState:async(account,options)=>{if(account===adapter.control.missingAccount)throw Error('fixture account unavailable');return adapter.source.getAccountState(account,options);},
@@ -60,6 +60,6 @@ async function main(){
   adapter.control.missingAccount=c.request.riskVault;await assert.rejects(collect());checks++;
   console.log('Current Perps range',file,event.settlement!.status);
  }
- assert.equal(checks,6);console.log('Current Perps bounded range: native default/x6 original identity, physical payout, frozen history and unavailable-account checks passed.');
+ assert.equal(checks,process.argv[2]?8:6);console.log('Current Perps bounded range: native default/x6 original identity, physical payout, frozen history and unavailable-account checks passed.');
 }
 void main().catch(e=>{console.error(e);process.exitCode=1;});

@@ -101,6 +101,8 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
     /** The release's T3 wallet code hash. When set, a T3 wallet's retry of a delivery that a causal row sent is
      * followed like the original delivery (the rule is at the walk below). */
     t3WalletCodeHash?: string;
+    /** Current wallets accept a retry dispatch from their per-transfer record. */
+    t3WalletRecordHash?: string;
     /** Set when the rows are returned: collection stops with evidence_too_large as soon as the selected rows alone
      * exceed this many JSON bytes, since reading on cannot make the answer fit. */
     answerBytes?: number;
@@ -230,7 +232,7 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
     for (const raw of tx(row).outgoing.values()) {
       const message = loadMessage(raw.beginParse()); if (message.info.type !== 'internal' || message.body.isExotic) continue;
       const body = message.body.beginParse(); if (body.remainingBits < 32 || body.preloadUint(32) !== T3_WALLET_DELIVERY) continue;
-      try { body.skip(32); const attempt = t3Attempt(body.loadRef()); body.endParse(); sent.push({ attempt, to: message.info.dest.toRawString() }); }
+      try { body.skip(32); const attempt = t3Attempt(body.loadRef(), !!input.t3WalletRecordHash); body.endParse(); sent.push({ attempt, to: message.info.dest.toRawString() }); }
       catch { sent.push(null); }
     }
     const result = sent.length === 1 ? sent[0] : null; deliveries.set(row, result); return result;
@@ -241,7 +243,8 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
       || state.state.code?.hash().toString('hex') !== input.t3WalletCodeHash) return false;
     const message = loadMessage(incoming.beginParse());
     if (message.info.type !== 'internal' || message.info.bounced || message.body.isExotic || message.body.bits.length < 32
-      || message.body.beginParse().preloadUint(32) !== T3_WALLET_RETRY) return false;
+      || message.body.beginParse().preloadUint(32) !== (input.t3WalletRecordHash ? 0x54335750 : T3_WALLET_RETRY)) return false;
+    if (input.t3WalletRecordHash && input.pins.get(message.info.src.toRawString()) !== input.t3WalletRecordHash) return false;
     const resent = delivery(row); if (!resent || resent.attempt.attempt === 0n) return false;
     return causal.some(original => {
       const first = original.evidence.account === row.evidence.account && tx(original).tx.lt === resent.attempt.originLt

@@ -1,13 +1,13 @@
 import { replayCell } from '../data/replayCell';
 import { isDeepStrictEqual } from 'node:util';
-import { Address, Cell, beginCell, storeStateInit } from '@ton/core';
+import { Address, Cell, beginCell, contractAddress, storeStateInit } from '@ton/core';
 import { decodeOriginalTransaction } from '../data/transactionEvidence';
 import type { LedgerStateSnapshot } from './archive';
 import type { Node, ProjectionInput } from './project';
-import { canonicalLedgerHash } from './normalize';
+import { canonicalLedgerHash, canonicalLedgerAddress } from './normalize';
 import { bodyCell } from './wire';
 import { readCurrentT3Hub, readCurrentRecordT3Wallet, readCurrentT3Wallet } from './currentT3State';
-import { t3Leaf, t3PathRoot, type t3Receipt } from './currentT3Wire';
+import { t3Leaf, t3PathRoot, type t3Attempt, type t3Receipt } from './currentT3Wire';
 import type { LedgerT3RedemptionBinding } from './bindings';
 import { verifyOrderTransaction } from '../orders/evidence';
 export function authenticT3Node(node: Node) {
@@ -71,6 +71,53 @@ export async function currentT3Boundary(input: ProjectionInput, node: Node, code
     }
     catch {
         return null;
+    }
+}
+function recordState(data: string) {
+    const s = replayCell(data).beginParse();
+    const state = { wallet: s.loadAddress().toRawString(), id: s.loadUintBig(64), phase: s.loadUint(2),
+        number: s.loadUintBig(64), originLt: s.loadUintBig(64), terms: s.loadUintBig(256),
+        walletCells: s.loadUint(16), walletBits: s.loadUint(32) };
+    s.endParse();
+    return state;
+}
+
+/** Authenticate the record that instructed this wallet to retry, including a holder-authorized redirect. */
+export async function currentT3RecordRetry(input: ProjectionInput, record: Node, wallet: Node,
+    recordHash: string, attempt: ReturnType<typeof t3Attempt>) {
+    try {
+        const boundary = await currentT3Boundary(input, record, recordHash);
+        if (!boundary || attempt.sentAt !== record.raw.utime || BigInt(record.raw.lt) <= attempt.originLt)
+            return false;
+        const before = recordState(boundary.before.state.dataBoc!), after = recordState(boundary.after.state.dataBoc!);
+        const initial = beginCell().storeAddress(Address.parse(wallet.account)).storeUint(attempt.id,64).storeUint(0,2)
+            .storeUint(0,64).storeUint(attempt.originLt,64).storeUint(0,256).storeUint(0,16).storeUint(0,32).endCell();
+        if (contractAddress(0, {code: replayCell(boundary.before.state.codeBoc!), data: initial}).toRawString() !== record.account ||
+            before.wallet !== wallet.account || after.wallet !== wallet.account || before.id !== attempt.id || after.id !== attempt.id ||
+            before.originLt !== attempt.originLt || after.originLt !== attempt.originLt || before.phase !== 1 || after.phase !== 2 ||
+            before.number + 1n !== attempt.attempt || after.number !== attempt.attempt ||
+            before.walletCells !== after.walletCells || before.walletBits !== after.walletBits)
+            return false;
+        const command = bodyCell(record.raw.inMessage)!.beginParse();
+        if (command.loadUint(32) !== 0x54335852)
+            return false;
+        const oldTerms = command.loadRef(), recipient = command.loadAddress();
+        command.endParse();
+        const terms = oldTerms.beginParse(), owner = terms.loadAddress(), previousRecipient = terms.loadAddress();
+        if (owner.toRawString() !== attempt.owner || recipient.workChain !== 0 || recipient.toRawString() !== attempt.recipient ||
+            (!previousRecipient.equals(recipient) && (attempt.burn || !record.raw.inMessage?.source || canonicalLedgerAddress(record.raw.inMessage.source) !== attempt.owner)))
+            return false;
+        const newTerms = beginCell().storeAddress(owner).storeAddress(recipient).storeSlice(terms).endCell();
+        if (!newTerms.equals(attempt.cell.refs[0]) || before.terms !== BigInt('0x'+oldTerms.hash().toString('hex')) ||
+            after.terms !== BigInt('0x'+newTerms.hash().toString('hex')))
+            return false;
+        const dispatch = bodyCell(wallet.raw.inMessage)!.beginParse();
+        if (dispatch.loadUint(32) !== 0x54335750 || !dispatch.loadRef().equals(attempt.cell))
+            return false;
+        dispatch.endParse();
+        return true;
+    } catch {
+        return false;
     }
 }
 /** T3HubConfig is immutable except its write-once activity relay (`activity`, set by governance T3GV action 5 after

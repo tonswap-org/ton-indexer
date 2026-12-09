@@ -1,5 +1,5 @@
 import { collectProductExecutionGraph } from './productExecutionEvidence';
-import { currentPerpsBindingFromManifest, inspectNativePerpsEvidence } from '../ledger/currentPerpsProof';
+import { currentPerpsBindingFromManifest, inspectNativePerpsEvidence, perpsRecoveryChild } from '../ledger/currentPerpsProof';
 import { beginCell, type Cell } from '@ton/core';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainSource } from '../data/dataSource';
@@ -92,7 +92,20 @@ export async function collectPerpsOperationEvidence(manifest: RuntimeReleaseMani
   const p = parsed.request, c = await readPerpsEvidenceContext(manifest, source, store, parsed, signal);
   const graph = await collectProductPhysicalGraph(source, store, c.head, { answerBytes: EVIDENCE_ANSWER_BYTES, activity: { manifest, sources: [p.engine] }, owner: p.owner, target: p.sourceWallet ?? p.engine, body: parsed.body, dispatch: p.dispatch,
     pins: c.pins, products: c.products, continuity: c.continuity, includeAccounts: c.includeAccounts, historyOnlyAccounts: c.historyOnlyAccounts,
-    allowFrozenPins: c.allowFrozenPins, reader: c.reader }, signal);
+    t3WalletCodeHash: c.t3.walletCodeHash, t3WalletRecordHash: manifest.templates.T3WalletRecord,
+    allowFrozenPins: c.allowFrozenPins, reader: c.reader,
+    onCausal(row) {
+      const tx = verifyOrderTransaction(row.evidence);
+      if (!tx.succeeded) return;
+      const child = perpsRecoveryChild(tx.tx.inMessage, [p.engine, p.riskVault], c.wallets.map(w => w.address),
+        manifest.templates.JettonOwedAccount, manifest.templates.T3WalletRecord);
+      if (child && !c.pins.has(child.account)) {
+        activeOrderAccount(tx.after, child.codeHash);
+        c.pins.set(child.account, child.codeHash);
+        c.products.push(child.account);
+      }
+    },
+  }, signal);
   verifyPerpsEvidenceHistory(manifest, c, graph.transactions);
   assertFreshHeadTime(c.head.utime); signal?.throwIfAborted(); return boundProductResponse<CurrentPerpsOperationEvidence>({ schema: 'tonswap-perps-operation-evidence-v1',
     releaseId: manifest.releaseId, manifestHash: manifest.manifestHash, asOf: { masterchainSeqno: c.head.seqno, unixTime: c.head.utime, blockRootHash: c.head.rootHashHex },

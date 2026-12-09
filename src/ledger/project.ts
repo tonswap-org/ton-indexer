@@ -5,6 +5,7 @@ import { projectCurrentPerps, type CurrentPerpsLedgerOperation } from './current
 import { CURRENT_OPTIONS_USER_OPS } from './currentOptions';
 import { projectCurrentOptions, type CurrentOptionLedgerOperation } from './currentOptionsProjection';
 import { PERPS_OP } from "./currentPerpsState";
+import { decodeCurrentPerpsTransfer } from "./currentPerpsProof";
 import { decodeT3, type LedgerT3Hub, type T3LedgerOperation } from "./t3";
 import { CURRENT_T3_OPS, T3_MINT, T3_PAIR, T3_SWAP, T3_HUB_PAYOUT, T3_WALLET_DELIVERY, t3Attempt } from "./currentT3Wire";
 import { createHash } from "node:crypto";
@@ -130,8 +131,27 @@ const currentPerpsMessages = new Set<number>([
   0x52565447, 0x52565441, 0x52565354, 0x52565348, // RVTG / RVTA / RVST / RVSH
   0x434c4d4a, // independently verified aggregate owed claim
 ]);
-function knownCurrentPerpsMessage(message: RawMessage): boolean {
-  if (currentPerpsMessages.has(opcode(message)!)) return true;
+function perpsRecoveryMessage(message: RawMessage): boolean {
+  const cell = bodyCell(message);
+  if (!cell || cell.isExotic || cell.bits.length < 32) return false;
+  try {
+    const body = cell.beginParse();
+    switch (body.loadUint(32)) {
+      case 0x4f57434c: body.loadAddress(); break; // OwedClaim
+      case 0x4f574f50: body.loadUintBig(64); body.loadRef(); break; // OwedOpen
+      case 0x4f575059: body.loadUintBig(64); body.loadAddress(); body.loadRef(); break; // OwedPay
+      case 0x4f575044: body.loadUintBig(64); break; // OwedPaid
+      case 0x54335846: t3Attempt(body.loadRef(),true); body.loadUint(16); body.loadUint(32); break; // RecordFail
+      case 0x54335852: body.loadRef(); body.loadAddress(); break; // RecordRetry
+      case 0x54335750: t3Attempt(body.loadRef(),true); break; // WalletDispatch
+      default: return false;
+    }
+    body.endParse();
+    return true;
+  } catch { return false; }
+}
+function knownCurrentPerpsMessage(message: RawMessage, recordEvidence: boolean): boolean {
+  if (currentPerpsMessages.has(opcode(message)!) || (recordEvidence && perpsRecoveryMessage(message))) return true;
   // A failed delivery can be followed by a separately proved successful retry.
   // Recognize only its full current VM bounce, never a prefix or foreign body.
   try {
@@ -147,8 +167,10 @@ function knownCurrentPerpsMessage(message: RawMessage): boolean {
     s.loadUint(8); s.loadInt(32);
     if (s.loadBit()) { s.loadUint(32); s.loadUint(32); } s.endParse();
     const body = original.beginParse();
-    if (body.loadUint(32) !== T3_WALLET_DELIVERY) return false;
-    t3Attempt(body.loadRef()); body.endParse();
+    const originalOp = body.loadUint(32);
+    if (recordEvidence && originalOp === 0x0f8a7ea5) { decodeCurrentPerpsTransfer(original); return true; }
+    if (originalOp !== T3_WALLET_DELIVERY) return false;
+    t3Attempt(body.loadRef(), recordEvidence); body.endParse();
     return true;
   } catch { return false; }
 }
@@ -466,6 +488,8 @@ export async function projectOwnerLedger(
       event = first.event!;
     const groupOps = operations.filter((op) => find(op.anchor.id) === root);
     const hasToken = members.some((n) => touched.has(n.id));
+    const perpsEvidence = new Set(groupOps.filter(op => op.settlement?.currentPerps)
+      .flatMap(op => op.evidence.map(ref => `${ref.account}:${ref.lt}:${canonicalLedgerHash(ref.hash)}`)));
     const knownMessages = members.every((n) =>
       [n.raw.inMessage, ...n.raw.outMessages].every(
         (msg) =>
@@ -477,7 +501,7 @@ export async function projectOwnerLedger(
           (groupOps.some(op => op.kind === 'option_operation') &&
             (CURRENT_OPTIONS_USER_OPS.has(opcode(msg)!) || CURRENT_T3_OPS.has(opcode(msg)!) || (msg.bounced === true && opcode(msg) === 0xfffffffe))) ||
           (groupOps.some((op) => op.settlement?.currentPerps) &&
-            knownCurrentPerpsMessage(msg)) ||
+            knownCurrentPerpsMessage(msg, !!input.currentPerpsBinding?.perps.walletRecordHash && perpsEvidence.has(n.id))) ||
           (input.currentDlmmBinding !== undefined && groupOps.some((op) => op.settlement?.currentDlmm) &&
             currentDlmmMessage(msg, input.currentDlmmBinding)) ||
           (groupOps.some(

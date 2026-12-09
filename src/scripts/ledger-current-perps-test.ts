@@ -21,6 +21,8 @@ function checkSponsoredSettlementDelivery() {
   const payer=beginCell().storeAddress(Address.parse('0:'+'11'.repeat(32))).endCell();
   const envelope=(body:Cell, excess:Cell)=>beginCell().storeSlice(body.beginParse()).storeRef(excess).endCell();
   assert(matchesPerpsSettlementDelivery(envelope(terms,payer), terms, true));
+  const masterchainPayer=beginCell().storeAddress(Address.parse('-1:'+'22'.repeat(32))).endCell();
+  assert(matchesPerpsSettlementDelivery(envelope(terms,masterchainPayer), terms, true));
   assert(matchesPerpsSettlementDelivery(terms, terms, false));
   assert(!matchesPerpsSettlementDelivery(terms, terms, true));
   assert(!matchesPerpsSettlementDelivery(envelope(terms,payer), terms, false));
@@ -55,7 +57,7 @@ async function main(){
   if (file === 'profit-plain-open-default.json') checkNativeRiskRelay(c, b);
   const select=(rows=c.transactions,binding=b)=>decodeCurrentPerpsOperations(c.request.owner,binding,rows).find(o=>o.request.dispatch.hash===c.request.dispatch.hash&&o.request.bodyHash===c.request.bodyHash);
   const op=select();assert(op,file);const e=op.economics;
-  const expected=name.startsWith('incoming-')&&!['incoming-open','incoming-refunded'].includes(name)?'unresolved':name==='refusal'?'rejected':['refund','incoming-refunded'].includes(name)?'refunded':/before-claim|before-mark|marked/.test(name)||['profit-riskOwed-close','profit-riskRetry-close','profit-settleRetry-close'].includes(name)?'accepted':'confirmed';
+  const expected=name.startsWith('incoming-')&&!['incoming-open','incoming-refunded'].includes(name)?'unresolved':name==='refusal'?'rejected':['refund','incoming-refunded'].includes(name)?'refunded':/before-claim|before-mark|marked|failed-records/.test(name)||['profit-riskOwed-close','profit-riskRetry-close','profit-settleRetry-close'].includes(name)?'accepted':'confirmed';
   assert.equal(e.outcome,expected,`${file}: ${e.issue}`);
   if(e.kind==='open'&&e.outcome==='confirmed'){assert.equal(e.paidInRaw,'6000000000');assert.equal(e.feeRaw,'15000000');assert.equal(e.positionAfter!.entryNotionalRaw,'5000000000');assert.equal(e.positionAfter!.reservedRaw,'10000000000');assert.equal(e.positionAfter!.remainingEntitlementRaw,'5000000000');assert.equal(e.positionAfter!.marginRaw,'5985000000');}
   if(name==='addMargin'){assert.equal(e.paidInRaw,'1000000000');assert.equal(e.entryNotionalDeltaRaw,'0');assert.equal(e.positionBefore!.remainingEntitlementRaw,e.positionAfter!.remainingEntitlementRaw);}

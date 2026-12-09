@@ -7,7 +7,7 @@ import { bodyCell, tokenWire, NOTIFY, TRANSFER } from './wire';
 import type { LedgerT3RedemptionBinding } from './bindings';
 import { currentT3WalletAddress } from './currentT3State';
 import * as w from './currentT3Wire';
-import { currentT3HubBoundary, currentT3ReceiptCommitted, currentT3ReserveDelta, currentT3TransferDelta, currentT3WalletDelta } from './currentT3Proof';
+import { currentT3HubBoundary, currentT3ReceiptCommitted, currentT3RecordRetry, currentT3ReserveDelta, currentT3TransferDelta, currentT3WalletDelta } from './currentT3Proof';
 export type LedgerT3Hub = {
     address: string;
     root: string;
@@ -276,7 +276,7 @@ export async function decodeT3(input: ProjectionInput, nodes: Node[], flows: Flo
         for (const source of nodes)
             for (const [index, message] of source.raw.outMessages.entries()) {
                 const attempt = w.t3DeliveryForWallet(message, recordWallet), recipient = receiptFor(source, index);
-                if (!attempt || (recordWallet && (attempt.sentAt !== source.raw.utime || attempt.attempt !== 0n)) || attempt.burn || !recipient || !ok(source) || !ok(recipient) || (attempt.owner !== input.owner && attempt.recipient !== input.owner))
+                if (!attempt || (recordWallet && attempt.attempt === 0n && attempt.sentAt !== source.raw.utime) || attempt.burn || !recipient || !ok(source) || !ok(recipient) || (attempt.owner !== input.owner && attempt.recipient !== input.owner))
                     continue;
                 const credit = await currentT3TransferDelta(input, recipient, binding, attempt.recipient, attempt.amount);
                 if (!credit)
@@ -285,13 +285,21 @@ export async function decodeT3(input: ProjectionInput, nodes: Node[], flows: Flo
                 if (source.account !== currentT3WalletAddress(Address.parse(attempt.owner), Address.parse(hub.address), binding.proofCodeHash, code, recordWallet) || recipient.account !== currentT3WalletAddress(Address.parse(attempt.recipient), Address.parse(hub.address), binding.proofCodeHash, code, recordWallet))
                     continue;
                 const original = nodes.find(n => n.account === source.account && n.raw.lt === String(attempt.originLt));
-                const initialIndex = original ? original.raw.outMessages.findIndex(m => { const a = w.t3DeliveryForWallet(m, recordWallet); return a && a.id === attempt.id && a.originLt === attempt.originLt && a.attempt === 0n && w.t3SameRequest(a, attempt); }) : -1;
+                const initialIndex = original ? original.raw.outMessages.findIndex(m => { const a = w.t3DeliveryForWallet(m, recordWallet); return a && a.id === attempt.id && a.originLt === attempt.originLt && a.attempt === 0n && (!recordWallet || a.sentAt === original.raw.utime) && w.t3SameRequest(a, attempt); }) : -1;
                 const debit = original && initialIndex >= 0 ? await currentT3TransferDelta(input, original, binding, attempt.owner, -attempt.amount) : null;
                 if (!original || !debit)
                     continue;
                 if (attempt.attempt > 0n && !await currentT3TransferDelta(input, source, binding, attempt.owner, 0n))
                     continue;
-                const related = distinct([original, source, recipient]), refs = related.map(ref), anchor = attempt.owner === input.owner ? original : recipient;
+                let retryRecord: Node | undefined;
+                if (binding.walletRecordHash && attempt.attempt > 0n) {
+                    const recordAddress = addr(source.raw.inMessage?.source);
+                    retryRecord = nodes.find(n => n.account === recordAddress &&
+                        n.raw.outMessages.some((_, i) => receiptFor(n, i)?.id === source.id));
+                    if (!retryRecord || !await currentT3RecordRetry(input, retryRecord, source, binding.walletRecordHash, attempt))
+                        continue;
+                }
+                const related = distinct([original, ...(retryRecord ? [retryRecord] : []), source, recipient]), refs = related.map(ref), anchor = attempt.owner === input.owner ? original : recipient;
                 if (!anchor.event)
                     continue;
                 if (attempt.owner === input.owner)

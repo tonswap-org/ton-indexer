@@ -1,5 +1,6 @@
+import { debtAccountAddress, debtAccountCode, readDebtAccount } from '../runtime/debtAccount';
 import { readDebtJournal } from '../runtime/currentOwedState';
-import { Address, beginCell, Cell, Dictionary } from '@ton/core';
+import { Address, beginCell, Cell, Dictionary, contractAddress, type Message } from '@ton/core';
 import { currentPerpsSlotCodec, decodeNativePerpsState, decodeNativePerpsPosition, decodeNativePerpsPending, nativePerpsPositionKey, decodeNativePerpsTrade, perpsLaunchPoolsMatch, type PerpsBinding } from './currentPerpsState';
 import { activeOrderAccount, orderCell as currentT3Cell, verifyOrderTransaction, type OrderTransactionEvidence as CurrentT3TransactionEvidence } from '../orders/evidence';
 import { canonicalPhysicalMessage } from '../runtime/physicalEvidence';
@@ -93,6 +94,31 @@ function delivery(source:CurrentT3Transaction,target:CurrentT3Transaction,reques
  check(!b.perps.walletRecordHash || a.sentAt===source.tx.now,'original T3 send time');
  check(!a.burn&&a.originLt===source.tx.lt&&a.attempt===0n&&raw(a.owner)===from&&raw(a.recipient)===to&&a.amount===request.amount&&a.details.queryId===request.query&&raw(a.details.response)===request.response&&a.details.forwardValue===request.forwardValue&&a.details.customPayload===null&&either(a.details.forwardPayload.beginParse()).equals(request.payload),'exact delivery terms');delta(source,b,from,-request.amount);delta(target,b,to,request.amount);return target;
 }
+/** Identify a release-pinned recovery child from its original deployment message. */
+export function perpsRecoveryChild(message: Message | null | undefined, issuers: readonly string[],
+ wallets: readonly string[], debtHash?: string, recordHash?: string, owner?: string) {
+ if (message?.info.type !== 'internal' || message.info.bounced || !message.init?.code || !message.init.data ||
+     message.body.isExotic || message.body.bits.length < 32) return null;
+ const sender = message.info.src.toRawString(), opcode = message.body.beginParse().preloadUint(32);
+ const codeHash = opcode === 0x4f574f50 && issuers.includes(sender) ? debtHash
+   : opcode === 0x54335846 && wallets.includes(sender) ? recordHash : undefined;
+ if (!codeHash || message.init.code.hash().toString('hex') !== codeHash ||
+     !message.info.dest.equals(contractAddress(0, message.init))) return null;
+ if (owner) {
+  const body = message.body.beginParse();
+  body.skip(32);
+  if (opcode === 0x4f574f50) {
+   body.skip(64);
+   const debt = body.loadRef().beginParse();
+   debt.skip(8);
+   if (debt.loadAddress().toRawString() !== owner) return null;
+  } else {
+   const attempt = t3WalletAttemptFromCell(body.loadRef(), true);
+   if (raw(attempt.owner) !== owner && raw(attempt.recipient) !== owner) return null;
+  }
+ }
+ return {account: message.info.dest.toRawString(), codeHash};
+}
 function reached(first:CurrentT3Transaction,txs:CurrentT3Transaction[]){const seen=new Set([first.hash]);for(const t of [...txs].sort((a,b)=>a.tx.lt<b.tx.lt?-1:1))if(!seen.has(t.hash)&&txs.some(a=>seen.has(a.hash)&&a.tx.lt<t.tx.lt&&verifyCurrentT3MessageLink(a,t)))seen.add(t.hash);return seen;}
 export function decodeNativePerpsEvent(c:Cell){check(!c.isExotic,'ordinary event');const s=c.beginParse();check(s.loadUint(32)===0x50584556,'PX_EVENT');const e={kind:s.loadUint(8),reason:s.loadUint(16),owner:s.loadAddress(),marketId:s.loadUint(32),queryId:s.loadUintBig(64)},d=s.loadRef().beginParse();s.endParse();const detail={size:d.loadIntBig(128),fill:d.loadCoins(),marginDelta:d.loadIntBig(128),fee:d.loadCoins(),lpPayout:d.loadCoins(),unpaidLoss:d.loadCoins()};d.endParse();check(e.kind>=1&&e.kind<=11&&e.reason<=10,'event bounds');return{...e,...detail};}
 function effect(p:PerpsEvidenceRequest,t:CurrentT3Transaction,status:PerpsEffect['status'],amount:bigint,gen:bigint|null,reason:number|null):PerpsEffect{return{status,requestBodyHash:p.bodyHash,transactionHash:t.hash,amountRaw:amount.toString(),gen:gen&&gen>0n?gen.toString():null,reason};}
@@ -103,9 +129,54 @@ function payoutTarget(source:CurrentT3Transaction,request:ReturnType<typeof deco
  const direct=one(txs.filter(t=>maybe(()=>!!delivery(source,t,request,b,from,to))===true));if(direct){used?.add(direct.hash);return direct;}
  delta(source,b,from,-request.amount);
  const message=one(source.tx.outMessages.values().filter(m=>m.info.type==='internal'&&m.body.bits.length>=32&&m.body.beginParse().preloadUint(32)===T3_OP.T3_WALLET_DELIVERY));if(!message)return null;
- if (b.perps.walletRecordHash) return null;
- const original=t3WalletAttemptFromCell(message.body.refs[0]),terms=t3WalletAttemptToCell(original).refs[0];
+ const first = message.body.refs[0], terms = first.refs[0];
+ const original = t3WalletAttemptFromCell(first, !!b.perps.walletRecordHash);
  check(original.originLt===source.tx.lt&&original.attempt===0n&&!original.burn&&raw(original.owner)===from&&raw(original.recipient)===to&&original.amount===request.amount&&original.details.queryId===request.query&&raw(original.details.response)===request.response&&original.details.customPayload===null&&original.details.forwardValue===request.forwardValue&&either(original.details.forwardPayload.beginParse()).equals(request.payload),'original payout attempt');
+ if (b.perps.walletRecordHash) {
+  check(original.sentAt === source.tx.now, 'original record send time');
+  const results = txs.flatMap(retry => {
+   const target = maybe(() => {
+    const command = input(retry).body.beginParse();
+    check(retry.succeeded && retry.tx.lt > source.tx.lt && command.loadUint(32) === 0x54335852, 'record retry');
+    check(command.loadRef().equals(terms) && raw(command.loadAddress()) === to, 'original retry terms');
+    command.endParse();
+    const before = currentT3ActiveState(retry.before, b.perps.walletRecordHash!);
+    const after = currentT3ActiveState(retry.after, b.perps.walletRecordHash!);
+    const wallet = Address.parse(source.account);
+    const initial = beginCell().storeAddress(wallet).storeUint(original.id,64).storeUint(0,2)
+      .storeUint(0,64).storeUint(original.originLt,64).storeUint(0,256).storeUint(0,16).storeUint(0,32).endCell();
+    check(raw(contractAddress(0,{code:before.code,data:initial})) === retry.account, 'original record address');
+    const number = (data:Cell, phase:number) => {
+     const state = data.beginParse();
+     check(state.loadAddress().equals(wallet) && state.loadUintBig(64) === original.id && state.loadUint(2) === phase, 'record identity and phase');
+     const n = state.loadUintBig(64);
+     check(state.loadUintBig(64) === original.originLt && state.loadUintBig(256) === BigInt('0x'+terms.hash().toString('hex')), 'record terms commitment');
+     state.loadUint(16); state.loadUint(32); state.endParse();
+     return n;
+    };
+    const next = number(after.data,2);
+    check(number(before.data,1) + 1n === next, 'retry sequence');
+    const dispatch = one(txs.filter(t => t.account === source.account && t.succeeded && verifyCurrentT3MessageLink(retry,t)));
+    check(dispatch, 'retry wallet execution');
+    const body = input(dispatch,retry.account).body.beginParse();
+    check(body.loadUint(32) === 0x54335750,'record wallet dispatch');
+    const attempt = body.loadRef(); body.endParse();
+    const a = t3WalletAttemptFromCell(attempt,true);
+    check(a.id === original.id && a.originLt === original.originLt && a.attempt === next && a.sentAt === retry.tx.now && attempt.refs[0].equals(terms), 'dispatched successor');
+    delta(dispatch,b,from,0n);
+    const delivery = beginCell().storeUint(T3_OP.T3_WALLET_DELIVERY,32).storeRef(attempt).endCell();
+    const credited = one(txs.filter(t => maybe(() => {
+     check(verifyCurrentT3MessageLink(dispatch,t) && input(t,source.account).body.equals(delivery), 'retried wallet delivery');
+     delta(t,b,to,request.amount); return true;
+    }) === true));
+    if (!credited) return null;
+    used?.add(retry.hash); used?.add(dispatch.hash); used?.add(credited.hash);
+    return credited;
+   });
+   return target ? [target] : [];
+  });
+  return one(results);
+ }
  for(const t of txs){if(t.account!==source.account||t.tx.lt<=source.tx.lt)continue;const target=maybe(()=>{
   const s=input(t).body.beginParse();check(s.loadUint(32)===T3_OP.T3_WALLET_RETRY,'retry command');const record=s.loadRef(),proof=s.loadRef(),recipient=s.loadAddress();s.endParse();const r=readT3WalletRecord(record),a=r.attempt,w=readT3WalletStorage(currentT3ActiveState(t.before,b.perps.t3WalletHash).data);
   delta(t,b,from,0n);check(r.failed&&!r.cancelled&&a.id===original.id&&a.originLt===original.originLt&&t3WalletAttemptToCell(a).refs[0].equals(terms)&&raw(recipient)===to&&a.id<w.count&&verifyT3Witness(record,a.id,proof,w.root),'fixed retry witness');
@@ -137,19 +208,88 @@ function findOwedClaim(source:CurrentT3Transaction,request:ReturnType<typeof dec
  }
  return null;
 }
+/** Follow one bounced transfer into its individual debt, then require the physical owner credit. */
+function individualDebtPayment(
+ source:CurrentT3Transaction, request:ReturnType<typeof decodeSpotTokenTransfer>, b:NativePerpsProofBinding,
+ holder:string, owner:string, txs:CurrentT3Transaction[],used?:Set<string>
+) {
+ const who = Address.parse(holder);
+ const journal = (t:CurrentT3Transaction, after:boolean) => {
+  const state = holder===raw(b.perps.engine) ? currentPerpsEngineBoundary(t,b,after).ledger : currentPerpsRiskBoundary(t,b,after);
+  check(state.debtJournal,'individual debt ledger');
+  return state.debtJournal;
+ };
+ const commit = (id:bigint, head:bigint, entry:Cell|null) =>
+  BigInt('0x'+beginCell().storeUint(id,64).storeUint(head,256).storeMaybeRef(entry).endCell().hash().toString('hex'));
+ const bounce = one(txs.filter(t=>t.account===holder && t.succeeded && verifyCurrentT3MessageLink(source,t)
+  && t.tx.inMessage?.info.type==='internal' && t.tx.inMessage.info.bounced));
+ if (!bounce) return null;
+ const before=journal(bounce,false), after=journal(bounce,true), id=before.nextId;
+ const open = one(txs.filter(t=>t.succeeded && verifyCurrentT3MessageLink(bounce,t)
+  && maybe(()=>input(t,holder).body.beginParse().loadUint(32)===0x4f574f50)===true));
+ if(!open) return null;
+ const opening=input(open,holder), code=opening.init?.code;
+ if(!code) return null;
+ const codeHash=code.hash().toString('hex'), holderHash=holder===raw(b.perps.engine)?b.perps.engineHash:b.riskVaultHash;
+ if (b.perps.debtAccountHash) check(codeHash===b.perps.debtAccountHash,'release debt code');
+ const pinned=debtAccountCode(currentT3ActiveState(bounce.after,holderHash).code,codeHash);
+ check(raw(debtAccountAddress(who,id,pinned))===open.account,'issued debt address');
+ const message=opening.body.beginParse();message.loadUint(32);check(message.loadUintBig(64)===id,'issued debt id');
+ const entry=message.loadRef();message.endParse();
+ const state=(t:CurrentT3Transaction,after:boolean)=>readDebtAccount(currentT3ActiveState(after?t.after:t.before,codeHash).data,who,id);
+ const issued=state(open,true),debt=issued.debt;
+ const payload=request.payload.bits.length===32&&request.payload.refs.length===1&&request.payload.beginParse().preloadUint(32)===0x4a434c52
+  ? request.payload.refs[0] : request.payload;
+ check(issued.phase===1&&debt&&debt.cell.equals(entry)&&debt.slot===0&&raw(debt.owner)===owner
+  &&debt.amount===request.amount&&debt.queryId===request.query&&debt.forward>0n&&debt.forward>=request.forwardValue&&debt.payload.equals(payload),'original issued payout');
+ check(after.nextId===id+1n&&(after.totals.get(0)??0n)-(before.totals.get(0)??0n)===debt.amount
+  &&after.journal===commit(id,before.journal,entry),'issuance commitment');
+ const marker=beginCell().storeUint(0x4a434c52,32).storeRef(debt.payload).endCell();
+ for(const payment of txs) {
+  const credit=maybe(()=>{
+   check(payment.account===holder&&payment.succeeded,'debt holder payment');
+   const cmd=input(payment,open.account).body.beginParse();
+   check(cmd.loadUint(32)===0x4f575059&&cmd.loadUintBig(64)===id,'owed pay');
+   const response=cmd.loadAddress().toRawString();check(cmd.loadRef().equals(entry),'original debt entry');cmd.endParse();
+   const claim=one(txs.filter(t=>t.account===open.account&&t.succeeded&&t.tx.lt>open.tx.lt&&verifyCurrentT3MessageLink(t,payment)));
+   check(claim,'individual claim');
+   const openDebt=state(claim,false),claimedDebt=state(claim,true);
+   check(openDebt.phase===1&&claimedDebt.phase===2&&openDebt.debt?.cell.equals(entry)&&claimedDebt.debt?.cell.equals(entry),'individual claim transition');
+   const pre=journal(payment,false),post=journal(payment,true);
+   check(pre.nextId>id&&pre.nextId===post.nextId&&(pre.totals.get(0)??0n)-(post.totals.get(0)??0n)===debt.amount&&post.journal===commit(id,pre.journal,null),'debt payment journal');
+   const transfer=one(payment.tx.outMessages.values().filter(m=>m.info.type==='internal'&&!m.info.bounced&&raw(m.info.src)===holder&&raw(m.info.dest)===source.account&&maybe(()=>{
+    const q=decodeSpotTokenTransfer(m.body);
+    return q.owner===owner&&q.response===response&&q.query===debt.queryId&&q.amount===debt.amount&&q.custom===null&&q.forwardValue===debt.forward&&q.payload.equals(marker);
+   })===true));
+   check(transfer,'debt wallet transfer');
+   const debit=one(txs.filter(t=>t.account===source.account&&t.succeeded&&verifyCurrentT3MessageLink(payment,t)&&maybe(()=>input(t,holder).body.equals(transfer.body))===true));
+   check(debit,'debt wallet debit');
+   const credited=payoutTarget(debit,decodeSpotTokenTransfer(transfer.body),b,holder,owner,txs,used);
+   check(credited,'debt owner credit');
+   for (const t of [bounce,open,claim,payment,debit,credited]) used?.add(t.hash);
+   return {debit,credited};
+  });
+  if(credit)return credit;
+ }
+ return null;
+}
 function recoveredOwed(source:CurrentT3Transaction,request:ReturnType<typeof decodeSpotTokenTransfer>,b:NativePerpsProofBinding,holder:string,owner:string,txs:CurrentT3Transaction[],depth:number,used?:Set<string>):{delivered:boolean;cash:CurrentPerpsCashLeg[]}{
+ if (b.perps.walletRecordHash) {
+  const result=individualDebtPayment(source,request,b,holder,owner,txs,used);
+  return {delivered:!!result,cash:result?[currentPerpsCash(result.debit,result.credited,holder,owner,request.amount,owner)]:[]};
+ }
  if(depth>16)return {delivered:false,cash:[] as CurrentPerpsCashLeg[]};const claim=findOwedClaim(source,request,b,holder,owner,txs,used);if(!claim)return {delivered:false,cash:[] as CurrentPerpsCashLeg[]};const{t,wallet,before,query}=claim;const p=paid(t,wallet,holder,owner,query,beginCell().storeUint(0x4a434c52,32).endCell(),b,txs,depth+1,used);check(p.amount===before,'owed aggregate payout');return {delivered:p.delivered,cash:p.cash.map(leg=>({...leg,aggregateOwed:true}))};
 }
-function transfers(t:CurrentT3Transaction,wallet:string,from:string,to:string,query:bigint,marker:Cell){
- return t.tx.outMessages.values().flatMap(m=>{if(m.info.type!=='internal'||m.info.bounced||raw(m.info.dest)!==wallet||raw(m.info.src)!==from)return[];const q=maybe(()=>decodeSpotTokenTransfer(m.body));return q&&q.owner===to&&q.response===to&&q.query===query&&q.custom===null&&q.forwardValue===0n&&q.payload.equals(marker)?[{m,q}]:[];});
+function transfers(t:CurrentT3Transaction,wallet:string,from:string,to:string,query:bigint,marker:Cell,response=to){
+ return t.tx.outMessages.values().flatMap(m=>{if(m.info.type!=='internal'||m.info.bounced||raw(m.info.dest)!==wallet||raw(m.info.src)!==from)return[];const q=maybe(()=>decodeSpotTokenTransfer(m.body));return q&&q.owner===to&&q.response===response&&q.query===query&&q.custom===null&&q.forwardValue===0n&&q.payload.equals(marker)?[{m,q}]:[];});
 }
 export type CurrentPerpsCashLeg={direction:'in'|'out';amountRaw:string;ownerTransaction:string;debitTransaction:string;creditTransaction:string;wallet:string;otherOwner:string;aggregateOwed:boolean};
 export function currentPerpsCash(source:CurrentT3Transaction,target:CurrentT3Transaction,from:string,to:string,amount:bigint,owner:string):CurrentPerpsCashLeg {
  const direction=from===owner?'out':'in',wallet=direction==='out'?source:target;
  return{direction,amountRaw:amount.toString(),ownerTransaction:wallet.hash,debitTransaction:source.hash,creditTransaction:target.hash,wallet:wallet.account,otherOwner:direction==='out'?to:from,aggregateOwed:false};
 }
-function paid(t:CurrentT3Transaction,wallet:string,from:string,to:string,query:bigint,marker:Cell,b:NativePerpsProofBinding,txs:CurrentT3Transaction[],depth=0,used?:Set<string>):{amount:bigint;delivered:boolean;cash:CurrentPerpsCashLeg[]}{
- used?.add(t.hash);const commands=transfers(t,wallet,from,to,query,marker);check(commands.length<=1,'unique payment');if(!commands.length)return{amount:0n,delivered:true,cash:[]};const{m,q}=commands[0];
+function paid(t:CurrentT3Transaction,wallet:string,from:string,to:string,query:bigint,marker:Cell,b:NativePerpsProofBinding,txs:CurrentT3Transaction[],depth=0,used?:Set<string>,response=to):{amount:bigint;delivered:boolean;cash:CurrentPerpsCashLeg[]}{
+ used?.add(t.hash);const commands=transfers(t,wallet,from,to,query,marker,response);check(commands.length<=1,'unique payment');if(!commands.length)return{amount:0n,delivered:true,cash:[]};const{m,q}=commands[0];
  const source=one(txs.filter(s=>s.account===wallet&&verifyCurrentT3MessageLink(t,s)&&maybe(()=>input(s,from).body.equals(m.body))===true));
  if(!source)return{amount:q.amount,delivered:false,cash:[]};
  used?.add(source.hash);if(!source.succeeded)return{amount:q.amount,...recoveredOwed(source,q,b,from,to,txs,depth,used)};
@@ -165,9 +305,37 @@ export function matchesPerpsSettlementDelivery(body: Cell, terms: Cell, sponsore
  if (payerCell.isExotic || payerCell.bits.length !== 267 || payerCell.refs.length !== 0) return false;
  const payer = payerCell.beginParse();
  if (payer.preloadUint(3) !== 4) return false;
- const address = payer.loadAddress();
+ payer.loadAddress();
  payer.endParse();
- return address.workChain === 0;
+ return true;
+}
+
+/** A current RiskVault execution carries the refund recipient in its authenticated input. */
+export function provePerpsRiskPayment(
+ execution: CurrentT3Transaction, wallet: string, vault: string, owner: string,
+ binding: NativePerpsProofBinding, transactions: CurrentT3Transaction[], used?: Set<string>
+) {
+ const marker = beginCell().storeUint(0x4a434c52, 32);
+ let response = owner;
+ if (binding.perps.walletRecordHash) {
+  marker.storeRef(Cell.EMPTY);
+  const delivery = input(execution, raw(binding.perps.engine)!).body;
+  const payerCell = delivery.refs[0];
+  const payer = payerCell.beginParse().loadAddress();
+  if (payer.workChain === 0) {
+   response = payer.toRawString();
+  } else {
+   const box = one(execution.tx.outMessages.values().filter(message => {
+    const init = message.init;
+    return message.info.type === 'internal' && !message.info.bounced && raw(message.info.src) === vault
+     && init?.code && init.data?.equals(payerCell) && !init.libraries?.size
+     && init.special == null && init.splitDepth == null && message.info.dest.equals(contractAddress(0, init));
+   }));
+   // A zero-transfer settlement emits no change box. No outgoing Jetton transfer can match this sentinel.
+   response = box?.info.type === 'internal' ? box.info.dest.toRawString() : '';
+  }
+ }
+ return paid(execution, wallet, vault, owner, 0n, marker.endCell(), binding, transactions, 0, used, response);
 }
 function rvSettle(c:Cell){const s=c.beginParse();check(s.loadUint(32)===0x52565354,'RVST');const v={actionId:s.loadUintBig(64),bucket:s.loadUint(16),key:s.loadUintBig(256),payout:s.loadCoins(),notional:s.loadCoins(),reserved:s.loadCoins(),recipient:s.loadAddress()};s.endParse();return v;}
 export function inspectNativePerpsEvidence(p:PerpsEvidenceRequest,b:NativePerpsProofBinding,evidence:readonly CurrentT3TransactionEvidence[]):PerpsEvidence{
@@ -216,7 +384,7 @@ export function inspectNativePerpsEvidence(p:PerpsEvidenceRequest,b:NativePerpsP
   if(record){const r=settlement(record),command=rvSettle(r.body);check(r.marketId===p.marketId&&r.queryId===query&&r.gen===old.gen&&command.bucket===1&&command.key===key&&raw(command.recipient)===p.owner&&command.payout===e.lpPayout,'position settlement');lp=command.payout;
    const executions=txs.filter(v=>v.account===p.riskVault&&v.succeeded&&maybe(()=>matchesPerpsSettlementDelivery(input(v,p.engine).body,r.body,Boolean(b.perps.walletRecordHash)))===true).filter(v=>txs.some(sender=>sender.account===p.engine&&sender.succeeded&&verifyCurrentT3MessageLink(sender,v)&&(sender.hash===t.hash||maybe(()=>{const state=currentPerpsEngineBoundary(sender,b,false),saved=state.book.settlements.get(key);return !!saved&&saved.equals(record);})===true)));
    const rv=executions.sort((a,b)=>a.tx.lt<b.tx.lt?-1:1)[0];if(!rv)lpDelivered=false;else{currentPerpsRiskBoundary(rv,b,false);const rb=currentPerpsRiskBoundary(rv,b),lk=BigInt('0x'+beginCell().storeUint(1,16).storeUint(key,256).endCell().hash().toString('hex')),liability=rb.liabilities.get(lk),rvWallet=raw(rb.slots.get(0)?.wallet);check(liability&&liability.actionId===command.actionId&&liability.outcome===3&&rvWallet,'risk settlement accounting');
-    const payment=paid(rv,rvWallet,p.riskVault,p.owner,0n,beginCell().storeUint(0x4a434c52,32).endCell(),b,txs);check(payment.amount===liability.paid,'risk paid command');lpDelivered=liability.applied&&liability.paid===lp&&payment.delivered;
+    const payment=provePerpsRiskPayment(rv,rvWallet,p.riskVault,p.owner,b,txs);check(payment.amount===liability.paid,'risk paid command');lpDelivered=liability.applied&&liability.paid===lp&&payment.delivered;
    }
   }else check(e.lpPayout===0n,'no unbacked LP payout');
   return effect(p,t,local.delivered&&lpDelivered?'confirmed':'accepted',local.amount+lp,generation,null);
@@ -272,7 +440,7 @@ export function currentPerpsBindingFromManifest(m: import('../config/runtimeMani
  check(t && t.root===hub.address.toRawString() && t.masterCodeHash===hub.hash && t.walletCodeHash===m.templates.T3Wallet,'T3 manifest identity');
  return {network:m.network.slice(4),releaseId:m.releaseId,manifestHash:m.manifestHash,riskVaultHash:r.hash,proofCodeHash:m.templates.T3RecoveryProof,
   perps:{activityRelay:pin('FeeRouter').address,engine:e.address,engineHash:e.hash,governance:pin('Governance').address,feeSink:pin('FeeRouter').address,treasury:pin('Treasury').address,riskVault:r.address,
-   t3Root:hub.address,t3MasterHash:hub.hash,t3WalletHash:t.walletCodeHash,walletRecordHash:m.templates.T3WalletRecord,poolHash:m.templates.DlmmPool,markets:new Map(m.perpsMarkets.map(p=>[p.marketId,Address.parse(p.pool)])),launchPools:m.spotMarkets.map(s=>Address.parse(s.pool))}};
+   t3Root:hub.address,t3MasterHash:hub.hash,t3WalletHash:t.walletCodeHash,walletRecordHash:m.templates.T3WalletRecord,debtAccountHash:m.templates.JettonOwedAccount,poolHash:m.templates.DlmmPool,markets:new Map(m.perpsMarkets.map(p=>[p.marketId,Address.parse(p.pool)])),launchPools:m.spotMarkets.map(s=>Address.parse(s.pool))}};
 }
 
 export { paid as proveCurrentPerpsPayment, payoutTarget as currentPerpsPayoutTarget, decodeSpotTokenTransfer as decodeCurrentPerpsTransfer, verifyCurrentT3MessageLink as currentPerpsMessageLink, reached as currentPerpsDescendants, settlement as currentPerpsSettlement, rvSettle as currentPerpsRiskSettlement };
