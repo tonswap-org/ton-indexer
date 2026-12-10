@@ -246,6 +246,9 @@ export async function packWeb(o: WebPack) {
   out.spotSignedV5 = packWebSpotSignedV5(o, o.producerCommit('spot-signed-v5'));
   out.chainDegraded = packWebChainDegraded(o);
   out.prices = packWebPrices(o);
+  // The tax corpora (packWebTax.ts), in their own process: they read through indexer loaders this run re-pinned. The
+  // market swap's tax case is added to them after.
+  out.tax = JSON.parse(execFileSync(join(__dirname, '../../../node_modules/.bin/tsx'), [join(__dirname, 'packWebTax.ts'), o.web, o.root], { encoding: 'utf8' }).trim().split('\n').at(-1)!);
   out.taxMarket = await packWebTaxMarket(o);
   out.release = packWebRelease(o);
   out.faucet = packWebFaucet(o);
