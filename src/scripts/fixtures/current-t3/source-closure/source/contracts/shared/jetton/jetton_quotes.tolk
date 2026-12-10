@@ -99,7 +99,7 @@ fun jetton_owed_open_forward(payloadBits: int, payloadCells: int): coins {
     return calculateForwardFee(BASECHAIN, JETTON_OWED_CODE_BITS + OWED_OPEN_BITS + OWED_DEBT_BITS + payloadBits, JETTON_OWED_CODE_CELLS + 3 + payloadCells);
 }
 
-// The rent a debt account is opened with, for a debt whose payload has this size: the larger of five years' rent
+// The full rent of a debt account, for a debt whose payload has this size: the larger of five years' rent
 // (active that long, frozen only when the due passes the freeze limit after it) and 100 years' rent less the delete
 // limit (deleted no sooner). The second binds only for large payloads: above about 150 payload cells at today's
 // prices, about 25 at six times them.
@@ -109,15 +109,49 @@ fun jetton_owed_rent(payloadBits: int, payloadCells: int): coins {
     return owed_storage_rent(bits, cells);
 }
 
-// The initial message funds the opening compute and the account's rent. Recovery is separately
-// sponsored: the holder already committed the entitlement before sending this message.
-fun jetton_owed_account_value(payloadBits: int, payloadCells: int): coins {
-    return calculateGasFee(BASECHAIN, OWED_OPEN_GAS) + jetton_owed_rent(payloadBits, payloadCells);
+// Five years' rent of the same account: the term every debt account is opened with at least.
+fun jetton_owed_term_rent(payloadBits: int, payloadCells: int): coins {
+    val bits = JETTON_OWED_CODE_BITS + OWED_ACCOUNT_DATA_BITS + OWED_DEBT_BITS + payloadBits;
+    val cells = JETTON_OWED_CODE_CELLS + 2 + payloadCells;
+    return calculateStorageFee(BASECHAIN, JETTON_WALLET_RENT_SECONDS, bits, cells);
 }
 
+// The rent an opening sends: the full rent when the value at hand covers it, exactly the value at hand below that,
+// and never less than the five-year term. A holder spends its own balance on a debt only to keep that term, so an
+// entitlement is never lost for lack of rent, and never on the longer durability of someone else's debt. OwedFund
+// tops an account up later.
+fun jetton_owed_opening_rent(term: int, full: int, atHand: int): int {
+    return max(term, min(full, atHand));
+}
+
+// Gas a handler may still spend after measuring the value at hand for an opening: the opening itself, the excess
+// and the handler's own bookkeeping and save.
+const JETTON_OWED_TAIL_GAS = 40000
+
+// The value at hand for an opening in a handler that returns the rest of `value` in one excess: `value` less the
+// handler's gas so far, JETTON_OWED_TAIL_GAS more and that excess's forward.
+fun jetton_owed_at_hand(value: int): int {
+    return value - calculateGasFee(BASECHAIN, getGasConsumedAtTheMoment() + JETTON_OWED_TAIL_GAS) - calculateForwardFee(BASECHAIN, 0, 0);
+}
+
+// The external OwedCredited log of an opening.
+fun jetton_owed_log_fee(): coins {
+    return calculateForwardFee(BASECHAIN, 32 + 64 + 8 + 267 + 124 + 64 + 8, 0);
+}
+
+// What OwedOpen carries: the opening compute and the rent, given the value at hand for the opening. The holder
+// pays the forward and the log separately; they come out of the value at hand first.
+fun jetton_owed_account_value(payloadBits: int, payloadCells: int, atHand: int): coins {
+    val gas = calculateGasFee(BASECHAIN, OWED_OPEN_GAS);
+    val rent = jetton_owed_opening_rent(jetton_owed_term_rent(payloadBits, payloadCells), jetton_owed_rent(payloadBits, payloadCells),
+        atHand - gas - jetton_owed_open_forward(payloadBits, payloadCells) - jetton_owed_log_fee());
+    return gas + rent;
+}
+
+// The full opening, which quotes collect: with it at hand an opening sends the full rent.
 fun jetton_owed_open_value(payloadBits: int, payloadCells: int): coins {
-    return jetton_owed_account_value(payloadBits, payloadCells) + jetton_owed_open_forward(payloadBits, payloadCells)
-        + calculateForwardFee(BASECHAIN, 32 + 64 + 8 + 267 + 124 + 64 + 8, 0);
+    return calculateGasFee(BASECHAIN, OWED_OPEN_GAS) + jetton_owed_rent(payloadBits, payloadCells)
+        + jetton_owed_open_forward(payloadBits, payloadCells) + jetton_owed_log_fee();
 }
 
 fun jetton_notify_value(): coins {

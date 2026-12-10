@@ -6,7 +6,7 @@ import "../shared/oracle/verdict";
 import "./option_limits";
 import "../shared/platform_activity";
 
-const OPTION_FACTORY_GAS = 120000;
+const OPTION_FACTORY_GAS = 121000;
 // One due step: a bounded position scan, its queries and the index update. Three payouts keep a full step
 // under GasVault's 1 GRAM row value at every qualified fee profile, including forward prices x256.
 const OPTION_DUE_GAS = 150000;

@@ -253,6 +253,9 @@ fun onInternalMessage(in: InMessage){
         var s=in.body;s.loadUint(32);val q=s.loadUint(64);s.assertEnd();var target:address?=null;
         if(b.execId>=1 && q==(ORDER_EXEC_DOMAIN | b.execId)){target=peers.keeper;}
         else if(b.execId>=2 && q==(ORDER_EXEC_DOMAIN | (b.execId-1))){target=peers.prevKeeper;}
+        // A closed order keeps only its reserve: other returned value, such as a record's unused storage allowance
+        // after the owner's T3 recovery, goes on to the owner. The owner's own excess stays, so nothing can ping-pong.
+        else if(b.state==ORDER_CLOSED && in.senderAddress!=st.owner){target=st.owner;}
         if(target!=null){order_pass(target!,in.valueCoins,in.body.toCell());}return;
     }
     if(op==OP_ORDER_POKE){order_poke(mutate st,mutate b,in.senderAddress,in.valueCoins,in.body);return;}

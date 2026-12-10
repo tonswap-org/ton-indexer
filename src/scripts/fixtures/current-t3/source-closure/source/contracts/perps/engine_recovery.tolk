@@ -43,7 +43,7 @@ fun px_source_failure(mutate s: PxStorage, mutate ledger: JettonLedger,
         if (fees) { book.feesAccrued += command.amount; } else { book.lossPending += command.amount; }
         s.book = book.toCell(); jetton_bounce_excess(command.excessTo, command.queryId, value, 0);
     } else {
-        assert (ledger.owedFailure(0, command.destination, command, 3)) throw ERR_JETTON_RECOVERY;
+        assert (ledger.owedFailure(0, command.destination, command, 3, jetton_owed_at_hand(value))) throw ERR_JETTON_RECOVERY;
         jetton_bounce_excess(command.excessTo, command.queryId, value, 0);
     }
 }
@@ -71,7 +71,7 @@ fun px_recovery_claim(sender: address, value: coins, body: slice) {
         // No trade or margin addition committed; never execute it at later terms.
         val credit = jetton_parse_notification(item.slot, item.body.beginParse());
         assert (credit != null && !credit!.claimReceipt && credit!.amount == item.amount) throw ERR_JETTON_RECOVERY;
-        assert (ledger.owedCredit(item.slot, credit!.from, item.amount, credit!.queryId, 0, null, 4)) throw ERR_JETTON_RECOVERY;
+        assert (ledger.owedCredit(item.slot, credit!.from, item.amount, credit!.queryId, 0, null, 4, jetton_owed_at_hand(value))) throw ERR_JETTON_RECOVERY;
         jetton_bounce_excess(sender, credit!.queryId, value, 0);
     } else {
         val command = jetton_source_failure(item.body);

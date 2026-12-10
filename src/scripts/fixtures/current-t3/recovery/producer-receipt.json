@@ -3,19 +3,19 @@
   "producer": "t3Recovery",
   "suite": "tests/system/T3RecoveryCapture.spec.ts",
   "tests": 6,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/recapture-3/contracts/t3Recovery",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/recapture-0a3606f3/contracts/t3Recovery",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "98f77ddfcd778619296362f52bb23fc5ad08f0a59ef40aa4f362006ddd0338bb",
+  "logSha256": "6e018c251f35386c98b5eb583f3e4b4aa0b69f8838cbe90a6e02f40a5f9b7f52",
   "build": {
     "file": "build-binding.json",
-    "sha256": "66bffd9a5095b8cd19b535c74a2b3a59028b763bc1d521cb24bfb78aa859a2cf",
-    "manifestSha256": "8a1cd22f36ffb5f754d09a4d2ec25971b6f5b4ba045c1ee99baa55c1265de0d0",
-    "buildHash": "bfae80bc7108292631909b7e68e7d228457e813d47d06c843524cf9a82d10565"
+    "sha256": "7a0f22bfdbb0fc001189c9303c6f08b5928f822c22710b930b0f78cf29344ea5",
+    "manifestSha256": "a663e5e4fe14cecb47a128b64c87111683744f97e9b2b7f9e0926a0153599317",
+    "buildHash": "0a3606f3a124783fa3231ea1cc7c63430e7be3c24e6d68db1871c93def31f041"
   },
   "compiled": {
     "T3Hub": {
@@ -55,7 +55,7 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "66bffd9a5095b8cd19b535c74a2b3a59028b763bc1d521cb24bfb78aa859a2cf",
+    "build-binding.json": "7a0f22bfdbb0fc001189c9303c6f08b5928f822c22710b930b0f78cf29344ea5",
     "case-01.json": "f60d81437c29b586d18ca08b024577fa98ad7d41ccd76617d2a0278cd52f3bf8",
     "case-02.json": "768a429707567836f8bb8b1788cb09bf31b61645c90805882485447e8f939c37",
     "case-03.json": "5d3ddd7c7963a1575b4c6c61623415ef5ca632a7ad6585821af0d3b2fd4c60b3",

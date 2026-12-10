@@ -201,7 +201,8 @@ fun px_sweep_commit(s0: PxStorage, b0: PxBook, ledger0: JettonLedger, peers: PxP
     plan.payout = 0;
     px_close_commit(mutate b, peers, ledger, key, echo.owner, echo.payer, echo.marketId, queryId, old, plan, 0);
     // Reason 6 is this event's kind: a liquidation remainder.
-    if (owed > 0) { assert (ledger.owedCredit(0, echo.owner, owed, queryId, 0, null, 6)) throw ERR_JETTON_DEST; s.setLedger(ledger); }
+    // The commit's funding check set the full opening aside.
+    if (owed > 0) { assert (ledger.owedCredit(0, echo.owner, owed, queryId, 0, null, 6, jetton_owed_open_value(0, 1))) throw ERR_JETTON_DEST; s.setLedger(ledger); }
     s.book = b.toCell(); s.save(); px_reserve(value, 0);
     plan.payout = owed; px_event(6, 0, echo.owner, echo.marketId, queryId, plan, old); px_return(echo.payer);
 }

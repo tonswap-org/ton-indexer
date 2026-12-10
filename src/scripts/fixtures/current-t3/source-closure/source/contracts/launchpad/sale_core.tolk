@@ -150,9 +150,9 @@ fun sale_recovery_claim(sender:address,value:coins,body:slice){
     var queryId:uint64;var opened:bool;
     if(item.incoming){val credit=jetton_parse_notification(item.slot,item.body.beginParse());assert(credit!=null&&credit!.amount==item.amount&&!credit!.claimReceipt) throw ERR_JETTON_RECOVERY;
         var owner=credit!.from;queryId=credit!.queryId;val wrapped=credit!.payloadOk?swap_result_try_parse(credit!.payload):null;if(wrapped!=null&&wrapped.status==SWAP_EXECUTED){owner=wrapped.origin;}
-        opened=ledger.owedCredit(item.slot,owner,item.amount,queryId,0,null,4);}
+        opened=ledger.owedCredit(item.slot,owner,item.amount,queryId,0,null,4,jetton_owed_at_hand(value));}
     else{val command=jetton_source_failure(item.body);assert(command.amount==item.amount) throw ERR_JETTON_RECOVERY;queryId=command.queryId;
-        opened=ledger.owedFailure(item.slot,command.destination,command,3);}
+        opened=ledger.owedFailure(item.slot,command.destination,command,3,jetton_owed_at_hand(value));}
     assert(opened) throw ERR_JETTON_RECOVERY;managed.ledger=ledger;st.jetton=managed.toCell();st.save();jetton_bounce_excess(sender,queryId,value,0);
 }
 fun onInternalMessage(in:InMessage){

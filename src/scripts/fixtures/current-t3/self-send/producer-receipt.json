@@ -3,19 +3,19 @@
   "producer": "t3SelfSend",
   "suite": "tests/system/T3SelfSendCapture.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/recapture-3/contracts/t3SelfSend",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/recapture-0a3606f3/contracts/t3SelfSend",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "9b477608991f1efbbff56426d5e9a5df83405dc3da3cf7899d89e9cc1b16f3ba",
+  "logSha256": "950ae21dd7a7ec119195664ab04e469d34009da9694cdc63a2d4d72e1dc104dc",
   "build": {
     "file": "build-binding.json",
-    "sha256": "6bee81ae7e807413cce4d5b3ca30e443be3d2948f9c7e53481fc6a46afbec2a8",
-    "manifestSha256": "8a1cd22f36ffb5f754d09a4d2ec25971b6f5b4ba045c1ee99baa55c1265de0d0",
-    "buildHash": "bfae80bc7108292631909b7e68e7d228457e813d47d06c843524cf9a82d10565"
+    "sha256": "f0d118e4adc2491ee1bf5d27e87cd30bb3b5fa6aef595af10038300ef5657a23",
+    "manifestSha256": "a663e5e4fe14cecb47a128b64c87111683744f97e9b2b7f9e0926a0153599317",
+    "buildHash": "0a3606f3a124783fa3231ea1cc7c63430e7be3c24e6d68db1871c93def31f041"
   },
   "compiled": {
     "T3Hub": {
@@ -41,7 +41,7 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "6bee81ae7e807413cce4d5b3ca30e443be3d2948f9c7e53481fc6a46afbec2a8",
+    "build-binding.json": "f0d118e4adc2491ee1bf5d27e87cd30bb3b5fa6aef595af10038300ef5657a23",
     "case-01.json": "6b750836164f4401126d37f3bc4136d93880a29474e513ed58913b9287f5f4ea",
     "case-02.json": "9392f081498ba282a5eb341947525ef62f58b60ae79414001b58f5a3184dcf5e",
     "compiler/T3Hub.boc": "50660bbb711749bffda7fe5f757085856e6372147590a19ade203cd4ea2100ce",
