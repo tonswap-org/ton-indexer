@@ -10,7 +10,7 @@
  * 2. Producers: every web and contracts capture suite runs once against that build through producer-runner.py (or the
  *    contracts' own `npm run capture`, in two chains: the protocol producers and `orders`; governance, `hub`, `t3Recovery`,
  *    `t3SelfSend` and `routeRefund`), with the indexer collectors the holder, pool, Launchpad wallet-claim, Launchpad archive, TWAP,
- *    T3 wallet-claim, owed wallet-claim and spot corpora need in between; a suite that fails runs again from a clean directory.
+ *    T3 wallet-claim, owed wallet-claim, spot and faucet corpora need in between; a suite that fails runs again from a clean directory.
  *    contract-layouts-native-test.ts --refresh (after packing, step 4) rewrites the storage cells the contracts' own code writes. The contracts
  *    checkout must contain the `t3Recovery` producer (tests/system/T3RecoveryCapture.spec.ts), the `t3SelfSend`
  *    producer (tests/system/T3SelfSendCapture.spec.ts) and the `routeRefund` producer (tests/dex/RouteRefundCapture.spec.ts).
@@ -35,7 +35,7 @@
  * make every indexer collector export and getter probe again with this indexer checkout, then 3-5; for a change in the
  * indexer's collectors. The contracts commit and capture build must be the run's; the web checkout may have moved, and
  * the packed fixtures keep naming the web commit the producers ran from. A collector export a producer read
- * (holder-proof reads the holder collector's) stays as recorded; the export this checkout makes is written beside it as
+ * (holder-proof reads the holder collector's, faucet-proof the faucet direct-recovery collector's) stays as recorded; the export this checkout makes is written beside it as
  * <name>.recollected.json and the log says whether it differs, in which case that family needs a new run),
  * RECAPTURE_RERECORD=<producer>[,<producer>...] (a re-collection in which the named web producers record again from the
  * web checkout as it is now: for a change in those producers. run.json keeps the commit the other producers ran from and
@@ -58,6 +58,7 @@ import { packOrderRecovery } from './packOrderRecovery';
 import { packPoolFactory } from './packPoolFactory';
 import { packGovernance, packProtocol, packRouteRefund } from './packProtocol';
 import { twapFamilies, TWAP_INDEXER_FAMILIES, packWeb } from './packWeb';
+import { FAUCET_COLLECTORS, FAUCET_WORLDS } from './packWebFaucet';
 import { spotPhysical } from './packWebNative';
 import { SCRIPTS, repin, repinArchiveLoader, repinCount, repinDigest, repinLiteral, repinTests } from './pins';
 import { sha256 } from './pool';
@@ -134,6 +135,13 @@ const SPECS: Record<string, Spec> = {
   'holder-capture': { tests: ['tests/wire/launchpadHolderCapture.wire.test.ts'], env: { TONSWAP_LAUNCHPAD_HOLDER_CAPTURE_DIR: 'captures' }, lockSchema: 'launchpad-ledger-source-lock-v1', receiptSchema: 'launchpad-ledger-native-run-v1', log: 'producer.log' },
   'holder-proof': { tests: ['tests/wire/launchpadHolderProof.native.test.ts'], env: { TONSWAP_HOLDER_PROOF_OUTPUT: 'captures' },
     inputs: { TONSWAP_LAUNCHPAD_HOLDER_COLLECTOR: join(root, 'collectors/holder-collector.json') }, lockSchema: 'launchpad-ledger-source-lock-v1', receiptSchema: 'launchpad-ledger-native-run-v1', log: 'producer.log' },
+  // The web's faucet corpora (tests/fixtures/fresh-faucet): the claim, certified-recovery and direct-recovery worlds and the
+  // certified world's recovery quotes; then the staged T3 proof over the direct world's unrecorded failures, which reads
+  // that capture and the recovery collector's export over it (like holder-proof, after the faucet collectors).
+  faucet: { tests: ['tests/wire/currentFaucet.native.test.ts'], env: { TONSWAP_FAUCET_CAPTURE_DIR: 'captures' }, lockSchema: 'current-faucet-source-lock-v1', receiptSchema: 'current-faucet-native-run-v1', log: 'native.log' },
+  'faucet-proof': { tests: ['tests/wire/parity.t3-proof-session.test.ts'], env: { TONSWAP_T3_PROOF_OUTPUT: 'captures' },
+    inputs: { TONSWAP_FAUCET_DIRECT_CAPTURE: join(runs('faucet'), 'captures/direct-recovery.json'), TONSWAP_FAUCET_DIRECT_COLLECTOR: join(root, `collectors/${FAUCET_COLLECTORS['direct-recovery']}.json`) },
+    lockSchema: 'current-faucet-source-lock-v1', receiptSchema: 'current-faucet-native-run-v1', log: 'native.log' },
   owed: { tests: ['tests/wire/currentOwedRecovery.native.test.ts'], env: { TONSWAP_OWED_CAPTURE_DIR: 'captures' }, lockSchema: 'current-owed-source-lock-v1', receiptSchema: 'current-owed-native-run-v1', log: 'native.log' },
   route: { tests: ['tests/wire/currentSpotRoute.native.test.ts'], env: { TONSWAP_ROUTE_NATIVE_OUTPUT: 'captures' }, lockSchema: 'current-route-source-lock-v1', receiptSchema: 'current-route-native-run-v1', log: 'native.log' },
   // The basket's record-account flows: a two-reserve pair through its credit records, a direct swap, a single-reserve
@@ -440,7 +448,9 @@ const WEB = ['currentOrderExpiredRecovery', 'currentOrderHistory', 'currentT3Bas
   'evidenceReview2.clock', 'nativeTwapPhysicalEvidence', 'nativeTwapPhysicalReads', 'nativeTwapRecoveryClaimReads', 'nativeTwapRecoveryClaims', 'poolWalletClaims',
   'poolWalletRecoveryActions', 'poolWalletRecoveryPlan', 'releaseT3RedemptionAuthorization', 't3Redemption', 't3RedemptionSettlement', 't3RedemptionStore',
   'uiT3RedemptionOutcome', 'launchpadCreationState', 'launchpadContractLayouts', 'launchpadHolderRecovery',
-  'launchpadHolderProofSession', 'launchpadHolderProofStore'].map(name => `tests/${name}.test.ts`);
+  'launchpadHolderProofSession', 'launchpadHolderProofStore', 'faucetEvidence', 'faucetStore', 'testnetFaucet', 'testnetFaucetEvidence', 'uiTestnetFaucet',
+  'evidenceTooLargeFaucet', 'evidenceReview2.expansion', 'faucetRecovery', 'faucetRecoveryStore', 'faucetProofOutcome', 'faucetProofStore', 't3ProofSession',
+  'launchpadHolderProofOutcome', 'fullStackCurrentReleaseChainState'].map(name => `tests/${name}.test.ts`);
 
 async function consumers() {
   const lines: string[] = [];
@@ -482,7 +492,7 @@ async function main() {
       // in turn, listed first so they take their slots before the web producers (slots go to tasks in this order).
       'contracts-protocol': { work: async () => { for (const n of [...PROTOCOL, ORDERS]) await contractsCapture(n); } },
       'contracts-governance-t3': { work: async () => { for (const n of [GOVERNANCE, ...T3, ROUTE_REFUND]) await contractsCapture(n); } },
-      ...Object.fromEntries(Object.keys(SPECS).filter(n => !['holder-proof'].includes(n)).map(n => [n, { work: () => producer(n) }])),
+      ...Object.fromEntries(Object.keys(SPECS).filter(n => !['holder-proof', 'faucet-proof'].includes(n)).map(n => [n, { work: () => producer(n) }])),
       // Every indexer collector builds its manifests on the localnet manifest text (fixtures/runtimeManifest.ts
       // runtimeManifestFixture), so the owed producer's sandbox release replaces that text before any collector runs.
       'localnet-manifest': { after: ['owed'], work: async () => localnetManifest() },
@@ -495,6 +505,16 @@ async function main() {
       // web's fresh-launchpad/holder-empty-collector).
       'holder-empty-collector': { after: ['localnet-manifest', 'launchpad'], work: () => collector('holder empty collector', join(root, 'collectors/holder-empty-collector.json'),
         tsx('current-launchpad-holder-native-test.ts', join(runs('launchpad'), 'complete'), join(root, 'collectors/holder-empty-collector.json'), join(runs('launchpad'), 'captures'))) },
+      // The faucet collectors over the faucet producer's worlds (the web's fresh-faucet collector exports), then the faucet
+      // proof stage over the direct world and its recovery export.
+      'faucet-collectors': { after: ['localnet-manifest', 'faucet'], work: async () => {
+        const captures = join(runs('faucet'), 'captures'), c = (name: string) => join(root, 'collectors', `${name}.json`);
+        for (const world of FAUCET_WORLDS) await collector(`faucet ${world} collector`, c(FAUCET_COLLECTORS[world]),
+          tsx(world === 'claim' ? 'current-faucet-operation-evidence-test.ts' : 'current-faucet-recovery-evidence-test.ts', join(captures, `${world}.json`), c(FAUCET_COLLECTORS[world])));
+        await collector('faucet proof session collector', c(FAUCET_COLLECTORS['proof-session']),
+          tsx('t3-proof-session-capture-test.ts', join(captures, 'direct-recovery.json'), c(FAUCET_COLLECTORS['proof-session'])));
+      } },
+      'faucet-proof': { after: ['faucet-collectors'], work: () => producer('faucet-proof') },
       // Settlement and wallet-claim evidence the indexer collects over each TWAP family (the web's collector fixtures).
       'twap-collectors': { after: ['localnet-manifest', 'order-physical', 'order-recovery'], work: async () => {
         const captures = join(runs('order-physical'), 'captures'), c = (name: string) => join(root, 'collectors', 'twap', `${name}.json`), build = { TONSWAP_CONTRACT_BUILD_DIR: join(contracts, 'build') };
