@@ -54,7 +54,8 @@ function coordinatorIdentity(data: Cell, manifest: RuntimeReleaseManifest, walle
   if (s.loadAddress().toRawString() !== manifest.contracts.Governance?.address
     || s.loadAddress().toRawString() !== manifest.contracts.Treasury?.address) throw unavailable();
   const fixed = s.loadRef().beginParse(); s.loadRef(); s.endParse();
-  const slots = fixed.loadDict(Dictionary.Keys.Uint(8), slotCodec); fixed.loadMaybeRef(); fixed.loadMaybeRef(); fixed.endParse();
+  // CoordinatorLedger: the JettonLedger (slots, owed totals, next debt id, journal), then the recovery map.
+  const slots = fixed.loadDict(Dictionary.Keys.Uint(8), slotCodec); fixed.loadMaybeRef(); fixed.loadUintBig(64); fixed.loadUintBig(256); fixed.loadMaybeRef(); fixed.endParse();
   const slot = slots.get(0);
   if (slots.size !== 1 || !slot || slot.master !== manifest.contracts.T3Hub?.address || slot.wallet !== wallet || slot.optional) throw unavailable();
 }
