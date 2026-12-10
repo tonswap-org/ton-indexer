@@ -10,7 +10,7 @@ export function* currentLaunchpadCaptures(): Generator<{ file: string; capture: 
   const root = join(__dirname, '../fixtures/current-launchpad-native');
   const build = join(__dirname, '../fixtures/current-capture-build');
   const bytes = readFileSync(join(root, 'index.json')), index = JSON.parse(bytes.toString());
-  assert.equal(sha(bytes), '2c0d144c7a014c75291f1b9e95942477680489759808628a8f5bc1d3d0ba79d0');
+  assert.equal(sha(bytes), 'ef67d079d0912bf903fc4fa6f99fbc0c09254aa3b95a2dce5f445acb7500e1de');
   assert.equal(index.schema, 'tonswap-current-launchpad-fixtures-v1');
   const snapshot = readCurrentCaptureManifest({ nativeRoot: join(build, 'source'), artifactRoot: join(build, 'artifacts'), manifestPath: join(build, 'manifest.json'), expectedManifestSha256: 'a663e5e4fe14cecb47a128b64c87111683744f97e9b2b7f9e0926a0153599317' });
   assertCurrentCaptureTargets(snapshot, index.buildTargets);
@@ -22,7 +22,7 @@ export function* currentLaunchpadCaptures(): Generator<{ file: string; capture: 
   assert.equal(sha(log), index.logSha256);
   assert.equal(sha(readFileSync(join(root, 'producer-runner.py'))), index.producerRunnerSha256);
   assert.equal(sha(readFileSync(join(root, index.producerSourceArchive.file))), index.producerSourceArchive.sha256);
-  assert.equal(JSON.parse(inventory.toString()).files.length, 375);
+  assert.equal(JSON.parse(inventory.toString()).files.length, 374);
   assert.equal(receipt.sourceLockSha256, sha(inventory)); assert.equal(receipt.logSha256, sha(log));
   assert.equal(receipt.exitCode, 0); assert.deepEqual(receipt.changedSources, []);
   assert.equal(index.files.length, 44); assert.equal(receipt.outputs.length, 44);

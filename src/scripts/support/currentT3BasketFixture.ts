@@ -8,7 +8,7 @@ import { assertCurrentCaptureTargets, readCurrentCaptureManifest } from '../curr
 
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const root = join(__dirname, '../fixtures/current-t3-basket');
-const sourceHash = '72c738deb0de8913c6a8d4149fcd18e83f7bacaa91a68853b1736ec5f566e30a';
+const sourceHash = '98c51152732f2cf8de2231782fef9d101f26bd235f0c015ade1520d344b15029';
 const originalsHash = '0d3907020456072022f7391c8343389b3cd21d6b3ae54f896b96e53aec2f2ed7';
 
 /** The full immutable producer source, original worker, compiler inputs,

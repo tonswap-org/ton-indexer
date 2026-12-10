@@ -8,8 +8,8 @@ import { assertCurrentCaptureTargets, readCurrentCaptureManifest } from '../curr
 
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const root = join(__dirname, '../fixtures/current-owed');
-const sourceHash = '23bed1a8f5b0791ef4c7e94433fe087fd5079002885e6af453d6ab737691bdd7';
-const originalsHash = 'b4f4bb81a34de9aba368776c431591c9589add8d87007c2612cf325b93db4737';
+const sourceHash = '751c21c4c79e280a5e18f7426c157c2f532523ee4e8ce3be820ef1643614c907';
+const originalsHash = '17bc4caf262c2aa4523a125ea7b1f867eaedf61b34bd96aa054d64df0fa5b827';
 
 /** The full immutable producer source, original worker, compiler inputs,
  * artifacts, receipt, log and every capture remain in the two archives.

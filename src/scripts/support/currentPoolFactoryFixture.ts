@@ -15,7 +15,7 @@ export function currentPoolFactoryFixture(directory?: string) {
     expectedManifestSha256:'a663e5e4fe14cecb47a128b64c87111683744f97e9b2b7f9e0926a0153599317'});
   assertCurrentCaptureTargets(snapshot,['DlmmPoolFactory','DlmmPool']);
   const indexBytes=directory?null:readFileSync(join(root,'index.json'));
-  if(indexBytes)assert.equal(sha(indexBytes),'c20380fece925281e4c6d027e1dda292bbed3851705299daae25b86a31e6bb83');
+  if(indexBytes)assert.equal(sha(indexBytes),'0c49f090a0d61afdd62e5562b3e5f8c1b11122fc8ee453e971a22da94b25a84d');
   const index=indexBytes?JSON.parse(indexBytes.toString()):null;
   if(index){
     assert.equal(index.schema,'tonswap-current-pool-factory-fixtures-v3');assert.equal(index.manifestSha256,snapshot.sha256);

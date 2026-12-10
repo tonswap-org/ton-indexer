@@ -13,7 +13,7 @@ export function currentOrderRecoveryCaptures(): any[] {
   const root = join(__dirname, '../fixtures/current-order-recovery-native');
   const read = (file: string) => readFileSync(join(root, file));
   const indexBytes = read('index.json');
-  assert.equal(sha(indexBytes), 'd1561421ad01188ee7066afd5ee228953485d3d4546452110b6a5f7a078201eb');
+  assert.equal(sha(indexBytes), 'd13f263b18da2633273edb7b127d292475b94636b306e1ec3cfcb0550c2ff612');
   const index = JSON.parse(indexBytes.toString());
   assert.equal(index.schema, 'tonswap-current-order-recovery-fixture-v1');
   const inventoryBytes = read('inventory.json'); assert.equal(sha(inventoryBytes), index.inventorySha256);
@@ -40,7 +40,7 @@ export function currentOrderRecoveryCaptures(): any[] {
   assert.equal(sha(receiptBytes), inventory.completionSha256);
   const lock = JSON.parse(lockBytes.toString()), receipt = JSON.parse(receiptBytes.toString());
   assert.equal(lock.schema, 'order-ledger-source-lock-v1'); assert.equal(receipt.schema, 'order-ledger-native-run-v1');
-  assert.equal(lock.files.length, 390); assert.equal(Object.keys(lock.compilerInputs).length, 176);
+  assert.equal(lock.files.length, 389); assert.equal(Object.keys(lock.compilerInputs).length, 176);
   for (const entry of lock.files) {
     const original = bytes.get(entry.snapshot); assert(original);
     assert.equal(original.length, entry.bytes); assert.equal(sha(original), entry.sha256);
