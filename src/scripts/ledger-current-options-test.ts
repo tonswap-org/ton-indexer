@@ -120,7 +120,7 @@ async function main() {
             assert.equal(e.cash.length, 1);
             assert.equal(e.paidInRaw, '0');
         }
-        if (name === 'retry-before-mark' || name === 'retry-marked') {
+        if (name === 'retry-failed-record') {
             assert.equal(e.pendingOutRaw, '22500000000');
             assert.equal(e.paidOutRaw, '0');
             assert.equal(e.cash.length, 0);
@@ -171,7 +171,7 @@ async function main() {
     corrupt[0].afterShardAccountBoc = corrupt[1].afterShardAccountBoc;
     assert.throws(() => decodeCurrentOptionsOperations(c.request.owner, c.binding, corrupt));
     checks++;
-    for (const name of ['buy-default.json', 'fund-default.json', 'refund-default.json', 'payout-default.json', 'zero-payout-default.json', 'exercise-refused-default.json', 'retry-before-mark-default.json', 'retry-default.json', ...closed, ...owedRefunds]) {
+    for (const name of ['buy-default.json', 'fund-default.json', 'refund-default.json', 'payout-default.json', 'zero-payout-default.json', 'exercise-refused-default.json', 'retry-failed-record-default.json', 'retry-default.json', ...closed, ...owedRefunds]) {
         const sample = cases.get(name)!, input = currentOptionsProjectionFixture(sample.capture), projected = await projectOwnerLedger(input);
         const event = projected.events.find(e => e.settlement?.currentOptions?.requestBodyHash === sample.capture.request.bodyHash && e.settlement?.currentOptions?.dispatch.hash === sample.capture.request.dispatch.hash);
         assert(event, `${name}: ordinary ledger must retain the inferred current operation`);

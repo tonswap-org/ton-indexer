@@ -6,7 +6,7 @@ import { decodeCurrentDlmmOperations } from '../ledger/currentDlmmEconomics';
 import { verifyCurrentT3Transaction } from '../ledger/currentDlmmPhysical';
 import { currentDlmmFixtures,currentDlmmFixtureBinding } from './support/currentDlmmFixture';
 const fixtures=currentDlmmFixtures();let checks=0;
-assert.equal(fixtures.length,28);
+assert.equal(fixtures.length,26);
 assert.equal(createHash('sha256').update(readFileSync(join(__dirname,'fixtures/current-dlmm-native/pool-operations.json.gz'))).digest('hex'),'24241e970315177b2c0448d8518d04bf70cde32456d05a782a637da01275e40a');
 for(const c of fixtures){
  const b=currentDlmmFixtureBinding(c),rows=c.response.transactions;
@@ -22,7 +22,7 @@ for(const c of fixtures){
  else if(c.request.kind==='farm-action'){assert.equal(e.paidInRaw,'0');assert.equal(e.paidOutT3Raw,c.request.action===3?'4999999999':'5000000001');}
  else{
   assert.equal(e.paidInRaw,'0');assert(e.shares.every(s=>BigInt(s.deltaRaw)<0n));assert(BigInt(e.paidOutXRaw)>0n);
-  if(/before-mark|marked/.test(c.file)){assert.equal(e.paidOutT3Raw,'0');assert(BigInt(e.pendingOutT3Raw)>0n);assert.equal(e.outcome,'unresolved');}
+  if(/record-failed/.test(c.file)){assert.equal(e.paidOutT3Raw,'0');assert(BigInt(e.pendingOutT3Raw)>0n);assert.equal(e.outcome,'unresolved');}
   else{assert.equal(e.outcome,'delivered');assert(BigInt(e.paidOutT3Raw)>0n);assert.equal(e.pendingOutT3Raw,'0');}
  }
  // Removing the final recipient credit never upgrades a bookkeeping receipt to cash.

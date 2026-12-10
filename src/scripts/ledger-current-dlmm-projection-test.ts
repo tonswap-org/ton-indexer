@@ -11,6 +11,6 @@ async function main(){let count=0;
   assert.equal(total(binding.pools[0].t3.root,'in'),e.paidOutT3Raw);assert.equal(total(binding.pools[0].x.root,'in'),e.paidOutXRaw);assert.equal(event.settlement!.status,e.pendingOutT3Raw==='0'&&e.pendingOutXRaw==='0'?'confirmed':'incomplete',JSON.stringify(event.issues));assert(!event.issues.includes('multiple_protocol_operations_grouped'));
   const noArchive=await projectOwnerLedger({...input,stateAt:async()=>null});assert(!noArchive.events.some(e=>e.settlement?.currentDlmm&&e.settlement.status==='confirmed'));count++;console.log(sample.file??c.request.kind,event.settlement!.status);
  }
- assert.equal(count,6);console.log('Current DLMM ordinary projection: six native default/x6 production-Hub retry stages preserve physical T3/X cash and explicit missing-archive gaps.');
+ assert.equal(count,4);console.log('Current DLMM ordinary projection: the failed and delivered T3WalletRecord stages (default/x6) preserve physical T3/X cash and explicit missing-archive gaps.');
 }
 void main().catch(e=>{console.error(e);process.exitCode=1;});
