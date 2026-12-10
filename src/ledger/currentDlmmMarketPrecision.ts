@@ -3,7 +3,7 @@ import type { AccountAnchor, ChainHead } from '../data/dataSource';
 import { Address, Cell, CellType } from '@ton/core';
 import { orderShard } from '../orders/evidence';
 import { currentT3ActiveState, type CurrentT3Transaction } from './currentDlmmPhysical';
-import { readCurrentT3Hub } from './currentT3State';
+import { readT3Hub } from './currentT3State';
 import { readHistoricalPrecisionContent, type HistoricalRootArchive } from './jettonPrecision';
 import type { CurrentDlmmMarketBinding, CurrentDlmmMarketPrecision, CurrentDlmmExecutionAnchor } from './currentDlmmMarketTypes';
 function need(v:unknown,why:string):asserts v{if(!v)throw Error(why);}
@@ -21,7 +21,7 @@ export function validateCurrentMarketAnchor(a:CurrentDlmmExecutionAnchor,seqno:n
 function master(b:CurrentDlmmMarketBinding,root:string,boc:string){
  const token=[b.t3,b.x].find(t=>t.root===root);need(token,'market_precision_root');
  const shard=orderShard(boc,root).shard,active=currentT3ActiveState(shard,token.masterCodeHash);let content:Cell,decimals:number,method:'onchain-explicit'|'pinned-stablecoin-6';
- if(root===b.t3.root){const d=readCurrentT3Hub(active.data);need(d.walletCodeHash===token.walletCodeHash&&d.proofCodeHash===b.release.templates.T3RecoveryProof,'market_precision_t3_configuration');content=active.data.refs[0].refs[1];const parsed=readHistoricalPrecisionContent(content);need(parsed.method==='onchain-explicit'&&parsed.decimals!==null,'market_precision_explicit_decimals');decimals=parsed.decimals;method='onchain-explicit';}
+ if(root===b.t3.root){const d=readT3Hub(active.data);need(d.walletCodeHash===token.walletCodeHash&&d.proofCodeHash===b.release.templates.T3RecoveryProof,'market_precision_t3_configuration');content=d.metadata;const parsed=readHistoricalPrecisionContent(content);need(parsed.method==='onchain-explicit'&&parsed.decimals!==null,'market_precision_explicit_decimals');decimals=parsed.decimals;method='onchain-explicit';}
  else{const s=active.data.beginParse();s.loadCoins();s.loadMaybeAddress();s.loadMaybeAddress();
   if(token.masterCodeHash===b.release.templates.JettonV21Minter&&token.walletCodeHash===b.release.templates.JettonV21Wallet){content=s.loadRef();s.endParse();const parsed=readHistoricalPrecisionContent(content);need(parsed.method==='onchain-explicit'&&parsed.decimals!==null,'market_precision_explicit_decimals');decimals=parsed.decimals;method='onchain-explicit';}
   else{need(token.masterCodeHash===b.release.vendor.stablecoin.minter.codeHash&&token.walletCodeHash===b.release.vendor.stablecoin.wallet.codeHash,'market_precision_family');const code=s.loadRef();need([CellType.Ordinary,CellType.Library].includes(code.type)&&code.hash().toString('hex')===token.walletCodeHash,'market_precision_wallet_pin');content=s.loadRef();s.endParse();decimals=6;method='pinned-stablecoin-6';}
