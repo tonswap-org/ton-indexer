@@ -19,15 +19,19 @@ fun t3_deposit_intent(payload: cell): cell {
     return payload;
 }
 
-// A pruned root could hide a valid instruction; authenticated exotic roots are opaque.
-fun t3_request_intent(request: cell): cell {
-    var (s, exotic) = request.beginParseSpecial(); assert (!exotic) throw 860;
-    assert (s.loadUint(32) == OP_TEP74_TRANSFER) throw 909;
-    s.loadUint(64); s.loadCoins(); s.loadAddress(); s.loadAddressAny(); s.loadMaybeRef(); s.loadCoins();
-    val byRef = s.loadBool();
+// The intent in a forward payload (Either Cell ^Cell, the rest of a transfer or internal transfer). A pruned root
+// could hide a valid instruction; authenticated exotic roots are opaque.
+fun t3_payload_intent(rest: slice): cell {
+    var s = rest; val byRef = s.loadBool();
     val payload = byRef ? s.loadRef() : beginCell().storeSlice(s).endCell();
     if (byRef) { s.assertEnd(); }
     val (root, exoticRoot) = payload.beginParseSpecial();
     if (exoticRoot) { assert (root.preloadUint(8) != 1) throw 860; }
     return t3_deposit_intent(payload);
+}
+fun t3_request_intent(request: cell): cell {
+    var (s, exotic) = request.beginParseSpecial(); assert (!exotic) throw 860;
+    assert (s.loadUint(32) == OP_TEP74_TRANSFER) throw 909;
+    s.loadUint(64); s.loadCoins(); s.loadAddress(); s.loadAddressAny(); s.loadMaybeRef(); s.loadCoins();
+    return t3_payload_intent(s);
 }

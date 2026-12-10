@@ -3,20 +3,19 @@ tolk 1.5.0
 // Runtime fee quotes shared by ledger holders and the order intake path.
 import "@stdlib/gas-payments"
 import "@stdlib/exotic-cells"
+import "owed_types"
+import "@gen/owed_account_code"
 
 const JETTON_V21_WALLET_GAS = 14000
 const JETTON_DEFAULT_WALLET_GAS = 30000
 // Includes scans of all 16 ready slots, including optional-slot discovery retries.
 const JETTON_DSCW_GAS = 100000
-const JETTON_OWED_CAP = 1024
 const JETTON_NOTIFY_GAS = 45000
 // The master forwards its remainder to a full-ledger checkTake/commitTake reply.
 const JETTON_PROVIDE_GAS = 100000
-// Payable recipients can construct every address-prefix fork without a key search.
-const JETTON_CLAIM_GAS = 250000
+// A holder's OwedPay: authenticating the debt account, pricing the payout and sending it.
+const JETTON_OWED_PAY_GAS = 60000
 const JETTON_REFUND_TAIL_GAS = 350000
-const JETTON_ARCHIVE_CLAIM_GAS = 200000
-const JETTON_WALLET_RENT_SECONDS = 157680000
 // Immutable measurements of one wallet implementation, supplied by its deployment profile.
 struct JettonWalletBudget {
     senderGas: uint32;
@@ -61,18 +60,17 @@ fun jetton_budget_valid(p: JettonWalletBudget, walletGas: int): bool {
         && p.transferCells > 0 && p.transferCopies >= 3 && p.transferCopies <= 8;
 }
 
-@inline_ref
-fun jetton_wallet_gas(totalGas: int, senderGas: int): coins {
-    // Each transaction has its own flat price, including a conservatively zero
-    // remainder when a standard profile allocates all gas to the source.
-    return calculateGasFee(BASECHAIN, senderGas) + calculateGasFee(BASECHAIN, totalGas - senderGas);
-}
-
 fun jetton_leg_bounds(walletGas: int, walletGram: coins, p: JettonWalletBudget,
     payloadBits: int, payloadCells: int, bounceGas: int): (coins, coins) {
     val fwd = calculateForwardFee(BASECHAIN, p.transferBits + payloadBits, p.transferCells + payloadCells);
     val large = payloadCells > p.smallPayloadCells;
-    val own = jetton_wallet_gas(large ? p.largeWalletGas : walletGas, large ? p.largeSenderGas : p.senderGas)
+    // The source wallet's compute, priced once: an accepted transfer and the source's own refusal both spend it.
+    val senderGas = large ? p.largeSenderGas : p.senderGas;
+    val sender = calculateGasFee(BASECHAIN, senderGas);
+    // Each transaction has its own flat price, including a conservatively zero
+    // remainder when a standard profile allocates all gas to the source.
+    val largeWalletGas: int = p.largeWalletGas;
+    val own = sender + calculateGasFee(BASECHAIN, (large ? largeWalletGas : walletGas) - senderGas)
         + calculateStorageFee(BASECHAIN, p.rentSeconds, p.rentBits, p.rentCells);
     val accepted = p.transferCopies * fwd
         + p.initCopies * calculateForwardFeeWithoutLumpPrice(BASECHAIN, p.initBits, p.initCells)
@@ -83,9 +81,10 @@ fun jetton_leg_bounds(walletGas: int, walletGram: coins, p: JettonWalletBudget,
     if (bounceGas == 0) { return (accepted, downstream); }
     // Own-wallet refusal and accepted downstream delivery are exclusive. A refusal
     // returns the unused forward value; budget its source compute and full rich body.
-    // Four envelopes cover the command, rich refusal, holder log and excess.
-    val refused = calculateGasFee(BASECHAIN, large ? p.largeSenderGas : p.senderGas) + calculateGasFee(BASECHAIN, bounceGas)
-        + jetton_recovery_rent() + 4 * calculateForwardFee(BASECHAIN, 1238 + payloadBits, 3 + payloadCells) + 1;
+    // Four envelopes cover the command, rich refusal, holder log and excess. A leg without a payload (0 cells) is
+    // owed with an empty cell: its opening counts one.
+    val refused = sender + calculateGasFee(BASECHAIN, bounceGas)
+        + jetton_owed_open_value(payloadBits, max(payloadCells, 1)) + 4 * calculateForwardFee(BASECHAIN, 1238 + payloadBits, 3 + payloadCells) + 1;
     return (accepted, max(refused, downstream));
 }
 
@@ -95,13 +94,30 @@ fun jetton_leg_value(walletGas: int, walletGram: coins, p: JettonWalletBudget,
     return max(forwardGram + accepted, refused);
 }
 
-fun jetton_owed_rent(): coins {
-    return calculateStorageFee(BASECHAIN, JETTON_WALLET_RENT_SECONDS, 600, 2);
+// The forward of OwedOpen with the canonical account StateInit.
+fun jetton_owed_open_forward(payloadBits: int, payloadCells: int): coins {
+    return calculateForwardFee(BASECHAIN, JETTON_OWED_CODE_BITS + OWED_OPEN_BITS + OWED_DEBT_BITS + payloadBits, JETTON_OWED_CODE_CELLS + 3 + payloadCells);
 }
 
-// Covers the initial archive cell plus its first frontier node. Later growth is smaller.
-fun jetton_recovery_rent(): coins {
-    return calculateStorageFee(BASECHAIN, JETTON_WALLET_RENT_SECONDS, 1100, 3);
+// The rent a debt account is opened with, for a debt whose payload has this size: the larger of five years' rent
+// (active that long, frozen only when the due passes the freeze limit after it) and 100 years' rent less the delete
+// limit (deleted no sooner). The second binds only for large payloads: above about 150 payload cells at today's
+// prices, about 25 at six times them.
+fun jetton_owed_rent(payloadBits: int, payloadCells: int): coins {
+    val bits = JETTON_OWED_CODE_BITS + OWED_ACCOUNT_DATA_BITS + OWED_DEBT_BITS + payloadBits;
+    val cells = JETTON_OWED_CODE_CELLS + 2 + payloadCells;
+    return owed_storage_rent(bits, cells);
+}
+
+// The initial message funds the opening compute and the account's rent. Recovery is separately
+// sponsored: the holder already committed the entitlement before sending this message.
+fun jetton_owed_account_value(payloadBits: int, payloadCells: int): coins {
+    return calculateGasFee(BASECHAIN, OWED_OPEN_GAS) + jetton_owed_rent(payloadBits, payloadCells);
+}
+
+fun jetton_owed_open_value(payloadBits: int, payloadCells: int): coins {
+    return jetton_owed_account_value(payloadBits, payloadCells) + jetton_owed_open_forward(payloadBits, payloadCells)
+        + calculateForwardFee(BASECHAIN, 32 + 64 + 8 + 267 + 124 + 64 + 8, 0);
 }
 
 fun jetton_notify_value(): coins {
@@ -117,7 +133,7 @@ fun jetton_min_discover(sends: int): coins {
     return sends * jetton_discover_value(0) + calculateGasFee(BASECHAIN, JETTON_DSCW_GAS);
 }
 
-fun jetton_owed_floor(handlerGas: int, spent: coins): coins {
-    return spent + calculateGasFee(BASECHAIN, handlerGas) + jetton_recovery_rent();
+fun jetton_owed_floor(handlerGas: int, spent: coins, payloadBits: int, payloadCells: int): coins {
+    return spent + calculateGasFee(BASECHAIN, handlerGas) + jetton_owed_open_value(payloadBits, payloadCells);
 }
 
