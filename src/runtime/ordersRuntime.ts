@@ -16,8 +16,7 @@ import { T3EvidenceError, type readT3OperationRequest } from './t3OperationReque
 import { collectSpotOperationEvidence, type CurrentSpotOperationEvidence } from './spotOperationEvidence';
 import { SpotEvidenceError, type ParsedSpotOperationRequest } from './spotOperationRequest';
 import { createOperationEvidenceGate } from './operationEvidenceGate';
-import { collectT3RecordBurnEvidence, type T3RecordBurnEvidence } from './t3RecordBurnEvidence';
-import { collectT3WalletClaimEvidence, type CurrentT3WalletClaimEvidence, type readT3WalletClaimRequest } from './t3WalletClaimEvidence';
+import { collectT3RecordBurnEvidence, type T3RecordBurnEvidence, type readT3WalletClaimRequest } from './t3RecordBurnEvidence';
 import { collectOrderWalletClaimEvidence, type CurrentOrderWalletClaimEvidence, type readOrderWalletClaimRequest } from './orderWalletClaimEvidence';
 import { collectOptionsOperationEvidence, type CurrentOptionsOperationEvidence, type readOptionsOperationRequest } from './optionsOperationEvidence';
 import { collectFaucetOperationEvidence, type CurrentFaucetOperationEvidence, type readFaucetOperationRequest } from './faucetOperationEvidence';
@@ -29,7 +28,6 @@ import { collectPoolExecutionEvidence, type CurrentPoolExecutionEvidence, collec
 import { collectLaunchpadTokenEvidence, type CurrentLaunchpadTokenEvidence, type readLaunchpadTokenRequest } from './launchpadTokenEvidence';
 import { collectPerpsExecutionEvidence, collectPerpsOperationEvidence, type CurrentPerpsExecutionEvidence, type CurrentPerpsOperationEvidence, type readPerpsOperationRequest } from './perpsOperationEvidence';
 import { collectWalletTransferEvidence, type CurrentWalletTransferEvidence, type readWalletTransferEvidenceRequest } from './walletTransferEvidence';
-import { collectLaunchpadOwedArchiveEvidence, type CurrentLaunchpadOwedArchiveEvidence, type CurrentLaunchpadOwedArchiveRequest } from './launchpadOwedArchiveEvidence';
 import { collectLaunchpadHolderRecoveryEvidence, type CurrentLaunchpadHolderRecoveryEvidence, type readLaunchpadHolderRecoveryRequest } from './launchpadHolderRecoveryEvidence';
 import { collectLaunchpadHolderProofSession, type LaunchpadHolderProofSessionEvidence, type readLaunchpadHolderProofSessionRequest } from './launchpadHolderProofSession';
 import { ProductEvidenceError } from './productEvidence';
@@ -42,7 +40,7 @@ export class OrderPageError extends Error {
 export type CurrentOrdersRuntime = { start(): void; stop(): Promise<void>; status(): 'disabled' | 'connecting' | 'ready' | 'unavailable';
   page(options: { cursor?: string; limit?: number; owner?: string }): Promise<ReturnType<typeof pageOpenOrders>>;
   operationEvidence(request: ReturnType<typeof readT3OperationRequest>, signal?: AbortSignal): Promise<CurrentT3OperationEvidence>;
-  walletClaimEvidence(request: ReturnType<typeof readT3WalletClaimRequest>, signal?: AbortSignal): Promise<CurrentT3WalletClaimEvidence | T3RecordBurnEvidence>;
+  walletClaimEvidence(request: ReturnType<typeof readT3WalletClaimRequest>, signal?: AbortSignal): Promise<T3RecordBurnEvidence>;
   orderWalletClaimEvidence(request: ReturnType<typeof readOrderWalletClaimRequest>, signal?: AbortSignal): Promise<CurrentOrderWalletClaimEvidence>;
   poolExecutionEvidence(request: ReturnType<typeof readPoolOperationRequest>, signal?: AbortSignal): Promise<CurrentPoolExecutionEvidence>;
   poolOperationEvidence(request: ReturnType<typeof readPoolOperationRequest>, signal?: AbortSignal): Promise<CurrentPoolOperationEvidence>;
@@ -52,7 +50,6 @@ export type CurrentOrdersRuntime = { start(): void; stop(): Promise<void>; statu
   walletTransferEvidence(request: ReturnType<typeof readWalletTransferEvidenceRequest>, signal?: AbortSignal): Promise<CurrentWalletTransferEvidence>;
   owedEvidence(request: OwedRequest, signal?: AbortSignal): Promise<Awaited<ReturnType<typeof collectReleaseOwedEvidence>>>;
   owedOperationEvidence(request: ReturnType<typeof readOwedOperationRequest>, signal?: AbortSignal): Promise<Awaited<ReturnType<typeof collectOwedOperationEvidence>>>;
-  launchpadOwedArchiveEvidence(request: CurrentLaunchpadOwedArchiveRequest, signal?: AbortSignal): Promise<CurrentLaunchpadOwedArchiveEvidence>;
   launchpadHolderRecoveryEvidence(request: ReturnType<typeof readLaunchpadHolderRecoveryRequest>, signal?: AbortSignal): Promise<CurrentLaunchpadHolderRecoveryEvidence>;
   launchpadHolderProofSession(request: ReturnType<typeof readLaunchpadHolderProofSessionRequest>, signal?: AbortSignal): Promise<LaunchpadHolderProofSessionEvidence>;
   launchpadSales(request: CurrentLaunchpadSalesRequest, signal?: AbortSignal): Promise<CurrentLaunchpadSalesEvidence>;
@@ -173,9 +170,7 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
         () => new T3EvidenceError(503, 'upstream_unavailable'), signal);
     },
     walletClaimEvidence(request, signal) {
-      return evidence<CurrentT3WalletClaimEvidence | T3RecordBurnEvidence>((store, active) => native.templates.T3WalletRecord
-        ? collectT3RecordBurnEvidence(native, source, store, request, active)
-        : collectT3WalletClaimEvidence(native, source, store, request, active),
+      return evidence((store, active) => collectT3RecordBurnEvidence(native, source, store, request, active),
         () => new T3EvidenceError(503, 'upstream_unavailable'), signal);
     },
     orderWalletClaimEvidence(request, signal) {
@@ -212,10 +207,6 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
     },
     owedEvidence(request, signal) { return evidence((store, active) => collectReleaseOwedEvidence(native, source, store, request, active), () => new ProductEvidenceError(503, 'upstream_unavailable'), signal); },
     owedOperationEvidence(request, signal) { return evidence((store, active) => collectOwedOperationEvidence(native, source, store, request, active), () => new ProductEvidenceError(503, 'upstream_unavailable'), signal); },
-    launchpadOwedArchiveEvidence(request, signal) {
-      return evidence((store, active) => collectLaunchpadOwedArchiveEvidence(native, source, store, request, active),
-        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
-    },
     launchpadHolderRecoveryEvidence(request, signal) {
       return evidence((store, active) => collectLaunchpadHolderRecoveryEvidence(native, source, store, request, active),
         () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);

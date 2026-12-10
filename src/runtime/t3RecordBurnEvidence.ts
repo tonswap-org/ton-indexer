@@ -6,8 +6,15 @@ import { currentT3WalletAddress, readCurrentT3Wallet, readCurrentT3RecordState }
 import { t3Attempt } from '../ledger/currentT3Wire';
 import { orderCell, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
-import { T3EvidenceError } from './t3OperationRequest';
-import type { readT3WalletClaimRequest } from './t3WalletClaimEvidence';
+import { isProvenAbsentWallet } from './productEvidence';
+import { readT3OperationRequest, T3EvidenceError, type CurrentT3Request } from './t3OperationRequest';
+
+/** A redemption names the wallet whose original burn selects its T3WalletRecord. */
+export function readT3WalletClaimRequest(value: unknown, manifest: RuntimeReleaseManifest) {
+ const parsed = readT3OperationRequest(value, manifest);
+ if (parsed.request.kind !== 'redeem') throw new T3EvidenceError(400, 'bad_request');
+ return { ...parsed, request: parsed.request as Extract<CurrentT3Request, { kind: 'redeem' }> };
+}
 
 export type T3RecordBurnEvidence = {
  schema:'tonswap-t3-wallet-record-evidence-v1';releaseId:string;manifestHash:string;
@@ -50,7 +57,9 @@ export async function collectT3RecordBurnEvidence(manifest:RuntimeReleaseManifes
   if(!a.burn||a.originLt!==tx.tx.lt||a.attempt!==0n||a.sentAt!==tx.tx.now||a.owner!==p.owner||a.recipient!==p.owner||a.amount!==BigInt(p.amountRaw)||a.queryId!==BigInt(p.queryId)||!a.customPayload?.equals(parsed.intent))throw Error('Burn terms differ');
   add(origin);
   const data=beginCell().storeAddress(Address.parse(p.wallet)).storeUint(a.id,64).storeUint(0,2).storeUint(0,64).storeUint(a.originLt,64).storeUint(0,256).storeUint(0,16).storeUint(0,32).endCell();
-  const address=contractAddress(0,{code:childCode,data}).toRawString(),child=await reader.current(address);
+  // A burn whose payout never failed has no record: its account is proven absent at the head.
+  const address=contractAddress(0,{code:childCode,data}).toRawString(),observed=await source.getAccountState(address,{at:head,signal});
+  const child=isProvenAbsentWallet(observed,head)?observed:await reader.current(address);
   if(child.accountState==='active'){
    if(!child.codeBoc||!child.dataBoc||!orderCell(child.codeBoc).equals(childCode))throw Error('Unexpected record code');
    const current=readCurrentT3RecordState(child.dataBoc);

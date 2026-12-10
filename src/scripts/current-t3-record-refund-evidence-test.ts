@@ -43,7 +43,6 @@ async function verifyCapture(path: string) {
     const collect = () => collectT3OperationEvidence(manifest, adapter.source, adapter.store, parsed);
     const result = await collect();
     assert.deepEqual(result.coverage, { complete: true, gaps: [] });
-    assert.deepEqual(result.receipts, []);
     const rows = result.transactions.map(raw => ({ raw, tx: verifyOrderTransaction(raw) }));
     const originals = (capture.transactions as OrderTransactionEvidence[]).map(raw => verifyOrderTransaction(raw).hash);
     assert.deepEqual(rows.map(r => r.tx.hash).sort(), originals.sort());

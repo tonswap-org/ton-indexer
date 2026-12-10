@@ -7,6 +7,12 @@ import { Cell, loadShardAccount, loadTransaction } from '@ton/core';
 import { decodeSwap } from '../../ledger/currentDlmmState';
 import { decodeJettonTransfer } from '../../utils/txClassifier';
 import { poolStrings, sha256, writeGzipJson } from './pool';
+import { validateCurrentDlmmMarketProjection } from '../../ledger/currentDlmmMarketProjection';
+import { marketProjectionFingerprint, validateMarketProjection } from '../../ledger/marketStore';
+import { projectOwnerLedger } from '../../ledger/project';
+import { currentDlmmFixtureBinding } from '../support/currentDlmmFixture';
+import { currentDlmmLedgerInput } from '../support/currentDlmmLedger';
+import { currentDlmmMarketFixture } from '../support/currentDlmmMarketFixture';
 
 /**
  * Web fixtures packed from this run's producer captures and indexer collector exports (tonswap_web tests/fixtures and
@@ -33,9 +39,9 @@ export function packWebPerps(o: WebNativePack, producerCommit: string) {
   const run = o.runs('perps');
   const receipt = completed(run);
   const modes = ['open', 'increase', 'addMargin', 'removeMargin', 'close', 'refund', 'refusal', 'funding',
-    'retry-before-mark', 'retry-marked', 'retry-paid', 'owed-before-claim', 'owed-paid', 'profit-paid',
+    'retry-failed', 'retry-paid', 'owed-before-claim', 'owed-paid', 'profit-paid',
     'profit-riskOwed-close', 'profit-riskOwed-paid', 'profit-settleRetry-close', 'profit-settleRetry-paid',
-    'incoming-before-mark', 'incoming-marked', 'incoming-refunded', 'profit-riskRetry-close',
+    'incoming-failed', 'incoming-refunded', 'profit-riskRetry-close',
     'profit-riskRetry-failed-records', 'profit-riskRetry-paid'];
   const rows = modes.flatMap(kind => ['default', 'x6'].map(config => {
     const source = kind === 'profit-paid' ? 'profit-plain-paid' : kind;
@@ -49,6 +55,92 @@ export function packWebPerps(o: WebNativePack, producerCommit: string) {
   return writeGzipJson(file, { schema: 'tonswap-native-perps-originals-v1',
     scope: 'Original execution cells with synthetic sandbox block identities. Full account and getter snapshots are in the producer package.',
     producer: producerCommit, strings, entries: pooled });
+}
+
+/** e2e/fixtures/perps-native-transport (e2e/fixtures/perps-transport.ts): the Perps producer's default-configuration open
+ * and close captures, unchanged and brotli-compressed, and index.json with the digest of each file and of its original. */
+export function packWebPerpsTransport(o: WebNativePack) {
+  const run = o.runs('perps'), completion = completed(run), dir = join(o.web, 'e2e/fixtures/perps-native-transport');
+  rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
+  const files = ['open-default', 'close-default'].map(name => {
+    const { bytes, digest } = output(completion, run, `${name}.json`);
+    const compressed = brotliCompressSync(bytes, { params: { [zlib.BROTLI_PARAM_QUALITY]: 11, [zlib.BROTLI_PARAM_SIZE_HINT]: bytes.length } });
+    writeFileSync(join(dir, `${name}.json.br`), compressed);
+    return { name: `${name}.json.br`, sha256: sha256(compressed), originalSha256: digest };
+  });
+  writeFileSync(join(dir, 'index.json'), JSON.stringify({ scope: 'Unchanged native original captures. Browser HTTP tests use a declared synthetic head/time and release adapter, not public deployment proof.', files }, null, 2) + '\n');
+  return { files };
+}
+
+/** The pool operations tests/helpers/currentLiquidity.ts reads, as liquidity producer capture names (tests/wire/parity.liquidity.test.ts). */
+export const POOL_EVIDENCE_CAPTURE = /^((add|add-refused)-[01]|farm-(claim|create|refund)|remove)-(default|x6)\.json$/;
+type PoolTransaction = { account: string; transactionBoc: string; beforeShardAccountBoc: string; afterShardAccountBoc: string };
+
+/** fresh-pools/native-evidence.json.gz: every add, refused add, farm and remove capture of the liquidity producer with the
+ * request, binding and time the web reads; each original transaction with its boundaries is stored once, under the
+ * sha256 of its BOC text. */
+export function packWebPoolEvidence(o: WebNativePack) {
+  const run = o.runs('liquidity'), completion = completed(run);
+  const files = readdirSync(join(run, 'captures')).filter(file => POOL_EVIDENCE_CAPTURE.test(file)).sort();
+  assert.equal(files.length, 16, 'every pool operation in both configurations');
+  const transactions: Record<string, PoolTransaction> = {};
+  const cases = files.map(file => {
+    const { capture } = output(completion, run, file);
+    assert.equal(capture.schema, 'tonswap-browser-pools-native-evidence-v1', `${file}: a pool evidence capture`);
+    return { name: file.slice(0, -'.json'.length), request: capture.request, binding: capture.binding, unixTime: capture.unixTime,
+      transactions: capture.transactions.map(({ account, transactionBoc, beforeShardAccountBoc, afterShardAccountBoc }: PoolTransaction) => {
+        const id = sha256(transactionBoc), row = { account, transactionBoc, beforeShardAccountBoc, afterShardAccountBoc };
+        if (transactions[id]) assert.deepEqual(transactions[id], row, `${file}: one transaction, one set of boundaries`);
+        transactions[id] = row;
+        return id;
+      }) };
+  });
+  const file = join(o.web, 'tests/fixtures/fresh-pools/native-evidence.json.gz');
+  mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, gzipSync(Buffer.from(JSON.stringify({ cases, transactions })), { level: 9 }));
+  return { cases: cases.length, transactions: Object.keys(transactions).length, sha256: sha256(readFileSync(file)) };
+}
+
+/** The generation tests/fixtures/currentTaxMarket.json.gz assigns its single synthetic publication. */
+export const TAX_MARKET_GENERATION = '11111111-2222-3333-4444-555555555555';
+
+/**
+ * The tax corpus of one delivered market swap, the market producer's spot-0-success-default capture:
+ * - tests/fixtures/currentTaxMarket.json.gz: the page the indexer's market store serves for it, from the projection of
+ *   currentDlmmMarketFixture (synthetic archive transport over the unchanged original ShardAccounts) with the coverage
+ *   PostgresMarketStore.publish records, published under TAX_MARKET_GENERATION once its last dependency was checked;
+ * - the marketSwapDelivered case of tests/fixtures/currentTaxDlmm.json: the owner's ledger event of the same swap
+ *   (projectOwnerLedger over currentDlmmLedgerInput), so the market valuation tests bind one execution to its own event.
+ */
+export async function packWebTaxMarket(o: WebNativePack) {
+  const run = o.runs('market'), completion = completed(run), file = 'spot-0-success-default.json';
+  const { digest, capture } = output(completion, run, file), source = `market/captures/${file}`;
+  const indexer = execFileSync('git', ['rev-parse', '--short=7', 'HEAD'], { cwd: __dirname }).toString().trim();
+  const projection = currentDlmmMarketFixture({ ...capture, file }).projection;
+  validateCurrentDlmmMarketProjection(projection); validateMarketProjection(projection);
+  const { observations, candidates, ...rest } = projection;
+  assert(observations.length > 0, `${source}: a market observation`);
+  const candidateCounts = { settled: 0, refunded: 0, unresolved: 0 };
+  for (const c of candidates) candidateCounts[c.status]++;
+  const publishedAt = new Date(Math.max(...rest.dependencies.map(d => Date.parse(d.checkedThrough)))).toISOString();
+  const page = { network: rest.binding.network, pool: rest.binding.pool, nextCursor: null,
+    coverage: { ...rest, generation: TAX_MARKET_GENERATION, fingerprint: marketProjectionFingerprint(projection), publishedAt, candidateCounts, totalObservations: observations.length },
+    observations: [...observations].sort((a, b) => a.executionUtime - b.executionUtime || a.id.localeCompare(b.id)) };
+  const market = join(o.web, 'tests/fixtures/currentTaxMarket.json.gz');
+  writeFileSync(market, gzipSync(Buffer.from(JSON.stringify({ source: { indexer, file: source, sha256: digest,
+    scope: 'Original projected localnet observation, synthetic block archive transport and publication generation.' }, page })), { level: 9 }));
+  const ledger = await projectOwnerLedger(currentDlmmLedgerInput(currentDlmmFixtureBinding(capture), capture.request.owner, capture.completeTransactions));
+  const swaps = ledger.events.filter(e => e.kind === 'swap' && e.settlement?.currentDlmm?.kind === 'swap' && e.settlement.currentDlmm.outcome === 'delivered');
+  assert.equal(swaps.length, 1, `${source}: one delivered swap in the owner's ledger`);
+  const event = JSON.parse(JSON.stringify(swaps[0], (_key, value) => typeof value === 'bigint' ? value.toString() : value));
+  const debit = page.observations[0].input.debit;
+  assert(event.movements.some((m: any) => m.evidence.transactions?.some((t: any) => t.account === debit.account && String(t.lt) === String(debit.lt))),
+    `${source}: the event moves the observation's input debit`);
+  const dlmm = join(o.web, 'tests/fixtures/currentTaxDlmm.json'), cases = JSON.parse(readFileSync(dlmm, 'utf8'));
+  cases.cases.marketSwapDelivered = { file: source, sha256: digest, indexer, source: `recapture run ${source}`,
+    generator: 'currentDlmmFixtureBinding(capture) + currentDlmmLedgerInput(binding, owner, completeTransactions) + projectOwnerLedger; the one delivered swap event',
+    command: 'ton-indexer npm run recapture (src/scripts/recapture/packWebNative.ts packWebTaxMarket)', event };
+  writeFileSync(dlmm, JSON.stringify(cases));
+  return { observations: observations.length, market: sha256(readFileSync(market)), dlmm: sha256(readFileSync(dlmm)) };
 }
 
 /** The route modes in the order the web tests index them (currentSpotRouteFixture(3) is second-refund default,
@@ -179,10 +271,10 @@ export function packWebGovernance(o: WebNativePack, codeHash: (target: string) =
   return { records: records.length, states: states.length, sha256: sha256(readFileSync(file)) };
 }
 
-/** The spot, route, order and owed-claim wire cells the web codecs rebuild or read (services/spotContracts.ts,
- * services/spotOrderContracts.ts): SWP3, SWR3, SWO3, SWE3, RCT3, RTE3, OCRT, OEXE, OCNL, OKPD, OCLD, CLMJ. */
+/** The spot, route and order wire cells the web codecs rebuild or read (services/spotContracts.ts,
+ * services/spotOrderContracts.ts): SWP3, SWR3, SWO3, SWE3, RCT3, RTE3, OCRT, OEXE, OCNL, OKPD, OCLD. */
 const SPOT_WIRE_OPS = new Set([0x53575033, 0x53575233, 0x53574f33, 0x53574533, 0x52435433, 0x52544533,
-  0x4f435254, 0x4f455845, 0x4f434e4c, 0x4f4b5044, 0x4f434c44, 0x434c4d4a]);
+  0x4f435254, 0x4f455845, 0x4f434e4c, 0x4f4b5044, 0x4f434c44]);
 const SPOT_WIRES_PER_OP = 3;
 
 /**
@@ -308,7 +400,7 @@ export function spotPhysical(spotRun: string, fixtures: string) {
       tokens: [token(identity.t3, 'T3'), token(identity.x, 'X')], market: { ...market, xMaster: identity.x.root }, wallets,
       minimum: swap.minOut.toString(), expectedOutput: c.expectedOutput, transactions: c.transactions };
   });
-  const children = ['T3WalletRecord', 'T3HubRecord', 'JettonOwedAccount'].filter(name => build.targets[name]);
+  const children = ['T3WalletRecord', 'T3HubRecord', 'JettonOwedAccount'];
   return { schema: 'tonswap-direct-spot-physical-sandbox-v1',
     qualification: 'Release pool, T3Hub and wallets of the web spot producer (tests/wire/parity.spot.test.ts) in the sandbox; complete original boundaries for each requested swap; synthetic consensus labels and getter answers from original storage. No claim of public release or full account history.',
     nativeTransactions, artifacts: Object.fromEntries([...SPOT_ARTIFACTS, ...children].map(target => {
@@ -376,11 +468,6 @@ export function packWebChainDegraded(o: WebNativePack) {
   return { sha256: sha256(readFileSync(file)), accounts: reads.accounts.length, getters: reads.getters.length };
 }
 
-/**
- * The web's owed archive appends (tests/fixtures/owed-archive-appends.json): the `owed` cells of the indexer's
- * contract-layouts fixture, which this run's contract-layouts-native-test.ts --refresh just wrote from the contracts
- * checkout, named with that checkout's commit.
- */
 /**
  * The release manifests the web installs: tests/fixtures/release-manifest.localnet.json is the exact localnet release the
  * release producer's in-process sandbox apply wrote (the same bytes as the indexer's nativeLocalnetManifestText);

@@ -90,10 +90,10 @@ async function main() {
           assert(!incomplete.coverage.complete && incomplete.transactions.length === 0);
         }
         // Withholding an account the operation reaches makes its evidence incomplete. An addMargin whose T3 meets the
-        // engine's frozen T3 wallet (incoming-before-mark, incoming-marked) stops at that wallet and never reaches the
+        // engine's frozen T3 wallet (incoming-failed) stops at that wallet and never reaches the
         // engine, so there each account the evidence carries is withheld instead; every other operation reaches the engine.
         const carried = [...new Set(operation.transactions.map(row => row.account))];
-        const stopped = /^incoming-(before-mark|marked)-/.test(file);
+        const stopped = /^incoming-failed-/.test(file);
         assert.equal(carried.includes(c.request.engine), !stopped, `${file}: ${stopped ? 'stops before' : 'reaches'} the engine`);
         for (const account of stopped ? carried.filter(account => account !== c.request.owner) : [c.request.engine]) {
           a.control.missingAccount = account; assert(!(await collectPerpsOperationEvidence(manifest, a.source, a.store, parsed)).coverage.complete, `${file}: ${account} withheld`);

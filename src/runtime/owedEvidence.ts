@@ -1,15 +1,13 @@
-import { Address, type ShardAccount } from '@ton/core';
+import { Address } from '@ton/core';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainSource } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
 import { createJettonWalletReader } from '../data/jettonWallet';
 import { activeOrderAccount, orderShard, verifyOrderTransaction } from '../orders/evidence';
-import { orderHash } from '../orders/discovery';
 import { createPhysicalEvidenceReader, type PhysicalEvidenceStore } from './physicalEvidence';
-import { currentOwedArchive, OWED_ARCHIVE_LIMITS, type ArchiveState, type CurrentLaunchpadOwedArchiveEvidence } from './launchpadOwedArchiveEvidence';
 import { launchAddress, readLaunchChild, readLaunchFactory, readLaunchpadProjectToken, readLaunchSaleConfig } from './launchpadEvidenceState';
 import { publicPoolIdentity } from './poolOperationEvidence';
-import { emptyOwedArchive, withOwedSale, owedHolderPin, readCurrentOwedState, readHolderLedger } from './currentOwedState';
+import { withOwedSale, owedHolderPin, readHolderLedger } from './currentOwedState';
 import { productAddress, productCell, productDispatch, productUint, ProductEvidenceError, requireProduct,
   collectProductPhysicalGraph, boundProductResponse, type ProductDispatch } from './productEvidence';
 import { DEBT_PAGE_SIZE, debtAccountAddress, debtAccountCode, readDebtAccount } from './debtAccount';
@@ -28,23 +26,17 @@ export function readOwedRequest(value:unknown,manifest:RuntimeReleaseManifest):O
     return structuredClone(v) as OwedRequest;
   }catch(error){if(error instanceof ProductEvidenceError)throw error;throw new ProductEvidenceError(400,'bad_request');}
 }
-export type OwedOperationRequest=OwedRequest & {kind:'direct'|'archive'|'account';debtId?:string;queryId:string;amountRaw:string;bodyBoc:string;bodyHash:string;valueNano:string;dispatch:ProductDispatch};
+export type OwedOperationRequest=OwedRequest & {kind:'account';debtId:string;queryId:string;amountRaw:string;bodyBoc:string;bodyHash:string;valueNano:string;dispatch:ProductDispatch};
+/** A claim of one release debt account: OWCL from its owner, sent to the account. */
 export function readOwedOperationRequest(value:unknown,manifest:RuntimeReleaseManifest){
-  try {requireProduct(!!value&&typeof value==='object'&&!Array.isArray(value));const v=value as Record<string,unknown>;const fields = ['network','releaseId','manifestHash','owner','holder','slot','kind','queryId','amountRaw','bodyBoc','bodyHash','valueNano','dispatch'];
-    if (v.kind === 'account') { productUint(v.debtId,64); fields.push('debtId'); }
-    keys(v,fields);
-    const {kind,queryId,amountRaw,bodyBoc,bodyHash,valueNano,dispatch,debtId,...scope}=v;readOwedRequest(scope,manifest);requireProduct(kind==='direct'||kind==='archive'||kind==='account');
-    const query=productUint(queryId,64),amount=productUint(amountRaw,120,true),funding=productUint(valueNano,120,true),d=productDispatch(dispatch),body=productCell(bodyBoc,bodyHash),s=body.beginParse();
+  try {requireProduct(!!value&&typeof value==='object'&&!Array.isArray(value));const v=value as Record<string,unknown>;
+    keys(v,['network','releaseId','manifestHash','owner','holder','slot','kind','debtId','queryId','amountRaw','bodyBoc','bodyHash','valueNano','dispatch']);
+    const {kind,queryId,amountRaw,bodyBoc,bodyHash,valueNano,dispatch,debtId,...scope}=v;readOwedRequest(scope,manifest);requireProduct(kind==='account');
+    productUint(debtId,64);productUint(queryId,64);productUint(amountRaw,120,true);const funding=productUint(valueNano,120,true),d=productDispatch(dispatch),body=productCell(bodyBoc,bodyHash),s=body.beginParse();
     requireProduct(BigInt(d.valueNano)<=funding);
-    if (kind === 'account') {
-      requireProduct(s.loadUint(32) === 0x4f57434c && s.loadAddress().toRawString() === scope.owner);
-      s.endParse();
-      return {request:structuredClone(v) as OwedOperationRequest, body};
-    }
-    requireProduct(s.loadUint(32)===(kind==='direct'?0x434c4d4a:0x434c4d41)&&s.loadUintBig(64)===query&&s.loadUint(8)===scope.slot);
-    if(kind==='archive')s.loadUintBig(64);requireProduct(s.loadAddress().toRawString()===scope.owner);
-    if(kind==='archive'){requireProduct(s.loadCoins()===amount);let proof=s.loadRef();for(let i=0;i<64;i++){requireProduct(!proof.isExotic);const q=proof.beginParse();q.loadUintBig(256);const next=q.loadMaybeRef();q.endParse();requireProduct((next===null)===(i===63));if(next)proof=next;}}
-    s.endParse();return{request:structuredClone(v) as OwedOperationRequest,body};
+    requireProduct(s.loadUint(32) === 0x4f57434c && s.loadAddress().toRawString() === scope.owner);
+    s.endParse();
+    return {request:structuredClone(v) as OwedOperationRequest, body};
   }catch(error){if(error instanceof ProductEvidenceError)throw error;throw new ProductEvidenceError(400,'bad_request');}
 }
 async function readOwedHolder(manifest:RuntimeReleaseManifest,source:ChainSource,request:OwedRequest,signal?:AbortSignal){
@@ -80,51 +72,11 @@ async function readOwedHolder(manifest:RuntimeReleaseManifest,source:ChainSource
   check(holderWallet.wallet===slot.wallet&&ownerWallet.wallet!==slot.wallet);
   return { head, pin, account, shard, state, slot, token, holderWallet, ownerWallet, identityManifest };
 }
-function archiveContext(c: Awaited<ReturnType<typeof readOwedHolder>>, request: OwedRequest) {
-  const { state, pin, identityManifest, token, slot } = c;
-  check(state.format === 'archive' && request.cursor === undefined);
-  const readState=(value:ShardAccount,empty:ArchiveState,allowUninitialized:boolean)=>{
-    if(value.account?.storage.state.type!=='active'){check(allowUninitialized&&value.lastTransactionLt===0n&&value.lastTransactionHash===0n);return empty;}
-    const parsed=readCurrentOwedState(activeOrderAccount(value,pin.codeHash).data,pin.role,identityManifest,request.holder),historical=parsed.slots.get(request.slot);
-    if(historical)check(historical.master===token.root&&(historical.wallet===null||historical.wallet===slot.wallet));
-    return parsed.owed.get(request.slot)?.archive??empty;
-  };
-  return { ...c, state, readState };
-}
-export async function readOwedEvidenceContext(manifest:RuntimeReleaseManifest,source:ChainSource,request:OwedRequest,signal?:AbortSignal) {
-  return archiveContext(await readOwedHolder(manifest, source, request, signal), request);
-}
-/** The owner's direct entry from the holder's current state, and its unconsumed archived credits from the holder's
- * archive replay kept between requests, each with its witness against the current archive. No partially replayed
- * tree or getter-only owner label authorizes an archived claim. */
-export async function collectOwedEvidence(manifest:RuntimeReleaseManifest,source:ChainSource,store:PhysicalEvidenceStore,request:OwedRequest,signal?:AbortSignal){
-  const c = await readOwedEvidenceContext(manifest, source, request, signal);
-  return collectArchive(c, manifest, source, store, request, signal);
-}
-
-async function collectArchive(c: ReturnType<typeof archiveContext>, manifest:RuntimeReleaseManifest,source:ChainSource,store:PhysicalEvidenceStore,request:OwedRequest,signal?:AbortSignal) {
-  const {head,pin}=c,book=c.state.owed.get(request.slot),archive=book?.archive??emptyOwedArchive(),direct=book?.entries.get(Address.parse(request.owner))??0n;
-  const records:NonNullable<CurrentLaunchpadOwedArchiveEvidence['archive']>['records']=[];
-  if(archive.count>0n){
-    const reader=createPhysicalEvidenceReader(source,store,head,{signal,newTransactions:OWED_ARCHIVE_LIMITS.newTransactions}),scope=orderHash({schema:'tonswap-current-owed-archive-replay-v1',releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,holder:request.holder,slot:request.slot,role:pin.role,codeHash:pin.codeHash,master:c.token.root,wallet:c.slot.wallet});
-    const replay=await currentOwedArchive({store,reader,scope,holder:request.holder,slot:request.slot,owner:request.owner,current:c.account,seqno:head.seqno,readState:c.readState,signal});
-    // Until the kept replay reaches the holder's current state the answer is unavailable; the next request resumes it.
-    if(replay.gaps)throw new ProductEvidenceError(503,'upstream_unavailable');
-    check(replay.candidateCount<=OWED_ARCHIVE_LIMITS.records);records.push(...replay.records);
-  }
-  const query=async(method:string,args:any[])=>{const result=await source.runGetMethod(request.holder,method,args,{at:head,signal});check([0,1].includes(result.exitCode));return result.stack;},arg=[{type:'int',value:BigInt(request.slot)}];
-  const [a,minimum,archiveMinimum]=await Promise.all([query('get_owed_archive',arg),query('get_min_claim',arg),query('get_min_archive_claim',arg)]);
-  check(a.length===3&&a.every((v,i)=>v.type==='int'&&v.value===[archive.count,archive.root,archive.total][i]));
-  const value=(stack:typeof minimum)=>{check(stack.length===1&&stack[0].type==='int'&&stack[0].value>0n&&stack[0].value<1n<<120n);return String(stack[0].value);};
-  const response={schema:'tonswap-owed-evidence-v1' as const,releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,asOf:{masterchainSeqno:head.seqno,unixTime:head.utime,blockRootHash:head.rootHashHex},request:{owner:request.owner,holder:request.holder,slot:request.slot},coverage:{complete:true as const,gaps:[]},holder:{address:request.holder,shardAccountBoc:c.account.shardAccountBoc!},tokenRoot:c.token.root,holderWallet:c.slot.wallet,ownerWallet:c.ownerWallet.wallet,directRaw:String(direct),minimumNano:value(minimum),archiveMinimumNano:value(archiveMinimum),archive:{count:String(archive.count),root:archive.root.toString(16).padStart(64,'0'),total:String(archive.total),records}};
-  check(Buffer.byteLength(JSON.stringify(response))<=OWED_ARCHIVE_LIMITS.bytes);signal?.throwIfAborted();assertFreshHeadTime(head.utime);return response;
-}
 /** Enumerate a bounded range of deterministic accounts at the holder's observed head. An
  * unreadable issued account is visible as a gap because its entitlement may need journal repair. */
 export async function collectReleaseOwedEvidence(manifest: RuntimeReleaseManifest, source: ChainSource,
   store: PhysicalEvidenceStore, request: OwedRequest, signal?: AbortSignal) {
   const c = await readOwedHolder(manifest, source, request, signal);
-  if (c.state.format === 'archive') return collectArchive(archiveContext(c, request), manifest, source, store, request, signal);
   const start = BigInt(request.cursor ?? '0');
   if (start > c.state.nextId) throw new ProductEvidenceError(400, 'bad_request');
   const end = start + DEBT_PAGE_SIZE < c.state.nextId ? start + DEBT_PAGE_SIZE : c.state.nextId;
@@ -166,14 +118,10 @@ export async function collectReleaseOwedEvidence(manifest: RuntimeReleaseManifes
 }
 export async function collectOwedOperationEvidence(manifest:RuntimeReleaseManifest,source:ChainSource,store:PhysicalEvidenceStore,parsed:ReturnType<typeof readOwedOperationRequest>,signal?:AbortSignal){
   const p=parsed.request,c=await readOwedHolder(manifest,source,p,signal),pins=new Map([[p.holder,c.pin.codeHash],[c.holderWallet.wallet,c.token.walletCodeHash],[c.ownerWallet.wallet,c.token.walletCodeHash]]);
-  check((c.state.format === 'accounts') === (p.kind === 'account'));
-  let target = p.holder;
-  if (p.kind === 'account') {
-    check(c.state.format === 'accounts' && p.debtId !== undefined && BigInt(p.debtId) < c.state.nextId);
-    const code = debtAccountCode(activeOrderAccount(c.shard,c.pin.codeHash).code,manifest.templates.JettonOwedAccount);
-    target = debtAccountAddress(Address.parse(p.holder),BigInt(p.debtId),code).toRawString();
-    pins.set(target,manifest.templates.JettonOwedAccount);
-  }
+  check(BigInt(p.debtId) < c.state.nextId);
+  const code = debtAccountCode(activeOrderAccount(c.shard,c.pin.codeHash).code,manifest.templates.JettonOwedAccount);
+  const target = debtAccountAddress(Address.parse(p.holder),BigInt(p.debtId),code).toRawString();
+  pins.set(target,manifest.templates.JettonOwedAccount);
   const reader=createPhysicalEvidenceReader(source,store,c.head,{signal,newTransactions:64}),historyOnlyAccounts:string[]=[];
   // The owner's wallet is read back to the dispatch; the holder and its wallet are shared and found at the blocks
   // of the operation's rows. A frozen wallet's identity is its frozen state commitment, proven from the latest
@@ -187,13 +135,10 @@ export async function collectOwedOperationEvidence(manifest:RuntimeReleaseManife
   for (const row of graph.transactions) if (row.account === p.holder) {
     const tx = verifyOrderTransaction(row);
     for (const shard of [tx.before,tx.after]) if (shard.account?.storage.state.type === 'active') {
-      if (c.state.format === 'archive') archiveContext(c,p).readState(shard,emptyOwedArchive(),false);
-      else {
-        const state = readHolderLedger(activeOrderAccount(shard,c.pin.codeHash).data,c.pin.role,c.identityManifest,p.holder);
-        check(state.format === 'accounts' && state.slots.get(p.slot)?.master === c.token.root);
-      }
+      const state = readHolderLedger(activeOrderAccount(shard,c.pin.codeHash).data,c.pin.role,c.identityManifest,p.holder);
+      check(state.slots.get(p.slot)?.master === c.token.root);
     }
   }
   signal?.throwIfAborted();assertFreshHeadTime(c.head.utime);
-  return boundProductResponse({schema:'tonswap-owed-operation-evidence-v1' as const,releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,asOf:{masterchainSeqno:c.head.seqno,unixTime:c.head.utime,blockRootHash:c.head.rootHashHex},request:{kind:p.kind,owner:p.owner,holder:p.holder,slot:p.slot,bodyHash:p.bodyHash,...(p.kind === 'account' ? {debtId:p.debtId} : {})},...graph});
+  return boundProductResponse({schema:'tonswap-owed-operation-evidence-v1' as const,releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,asOf:{masterchainSeqno:c.head.seqno,unixTime:c.head.utime,blockRootHash:c.head.rootHashHex},request:{kind:p.kind,owner:p.owner,holder:p.holder,slot:p.slot,bodyHash:p.bodyHash,debtId:p.debtId},...graph});
 }

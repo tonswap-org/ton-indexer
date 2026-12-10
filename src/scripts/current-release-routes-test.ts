@@ -56,14 +56,14 @@ async function main() {
       asOf: { masterchainSeqno: head.seqno, unixTime: head.utime, blockRootHash: head.rootHashHex },
       request: { kind: request.kind, owner: request.owner, bodyHash: request.bodyHash },
       coverage: { complete: false, gaps: [{ code: 'hub_history_incomplete', account: request.hub }] },
-      hub: { address: request.hub, codeBoc: '', dataBoc: '' }, receipts: [], transactions: [] };
+      hub: { address: request.hub, codeBoc: '', dataBoc: '' }, transactions: [] };
   }, async walletClaimEvidence({ request }, signal) {
     walletClaimReads++; assert(signal); if (walletClaimUnavailable) throw new T3EvidenceError(503, 'upstream_unavailable');
-    return { schema: 'tonswap-t3-wallet-claim-evidence-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
+    return { schema: 'tonswap-t3-wallet-record-evidence-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
       asOf: { masterchainSeqno: head.seqno, unixTime: head.utime, blockRootHash: head.rootHashHex },
       request: { kind: 'redeem', owner: request.owner, wallet: request.wallet, bodyHash: request.bodyHash },
       coverage: { complete: false, gaps: [{ code: 'wallet_history_incomplete', account: request.wallet }] },
-      wallet: { address: request.wallet, codeBoc: '', dataBoc: '' }, claims: { root: '0'.repeat(64), count: '0', records: [], failureRoot: '0'.repeat(64), failureCount: '0', failures: [] } };
+      wallet: { address: request.wallet, codeBoc: '', dataBoc: '' }, record: null, transactions: [] };
   }, async orderWalletClaimEvidence({ request }, signal) {
     orderClaimReads++; assert(signal); if (orderClaimUnavailable) throw new SpotEvidenceError(503, 'upstream_unavailable');
     return { schema: 'tonswap-order-wallet-record-evidence-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,

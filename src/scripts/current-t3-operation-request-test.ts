@@ -46,7 +46,7 @@ function main() {
   assert.throws(() => readT3OperationRequest({ ...burn.request, outputToken: 0 }, burn.manifest), T3EvidenceError);
   for(const {capture:c}of currentT3BasketFixture().cases()){
     const p=c.request;assert.deepEqual(readT3OperationRequest(p,c.manifest).request,p);
-    const changes=[{...p,dispatch:undefined},{...p,dispatch:{lt:'0',hash:'1'.repeat(64)}},{...p,dispatch:{lt:'1',hash:'0'.repeat(64)}},{...p,dispatch:{...p.dispatch,extra:true}},{...p,minimumRaw:'0'},{...p,input:p.input===0?1:0}];
+    const changes=[{...p,dispatch:undefined},{...p,dispatch:{lt:'0',hash:'1'.repeat(64)}},{...p,dispatch:{lt:'1',hash:'0'.repeat(64)}},{...p,dispatch:{...p.dispatch,extra:true}},{...p,minimumRaw:p.minimumRaw==='0'?'1':'0'},{...p,input:p.input===0?1:0}];
     if(p.kind==='pair')changes.push({...p,counterpart:{...p.counterpart,extra:true}},{...p,counterpart:{...p.counterpart,input:p.input}},{...p,counterpart:{...p.counterpart,amountRaw:'1'}},{...p,counterpart:{...p.counterpart,bodyHash:p.bodyHash}},{...p,counterpart:{...p.counterpart,valueNano:'0'}});
     else changes.push({...p,outputToken:p.input});
     for(const changed of changes)assert.throws(()=>readT3OperationRequest(changed,c.manifest),T3EvidenceError);

@@ -17,7 +17,7 @@ import { ProductEvidenceError, requireProduct, productUint, productAddress, prod
 import { EVIDENCE_ANSWER_BYTES } from './evidenceSize';
 
 export type CurrentPoolEvidenceRequest = {
-  network: ChainSource['network']; releaseId: string; manifestHash: string; kind: 'add'|'farm-create'|'farm-action'|'remove'|'owed';
+  network: ChainSource['network']; releaseId: string; manifestHash: string; kind: 'add'|'farm-create'|'farm-action'|'remove';
   owner: string; pool: string; side: 0|1; queryId: string; amountRaw: string; binId: number|null; farmId: string|null;
   action: number|null; sourceWallet: string|null; bodyBoc: string; bodyHash: string; valueNano: string; createdAt: number; dispatch: ProductDispatch;
 };
@@ -28,11 +28,11 @@ export function readPoolOperationRequest(value: unknown, manifest: RuntimeReleas
   try {
     requireProduct(value && typeof value === 'object' && !Array.isArray(value)); const x = value as Record<string, unknown>;
     requireProduct(Object.keys(x).sort().join() === ['network','releaseId','manifestHash','kind','owner','pool','side','queryId','amountRaw','binId','farmId','action','sourceWallet','bodyBoc','bodyHash','valueNano','createdAt','dispatch'].sort().join());
-    requireProduct(['add','farm-create','farm-action','remove','owed'].includes(String(x.kind)) && [0,1].includes(x.side as number));
+    requireProduct(['add','farm-create','farm-action','remove'].includes(String(x.kind)) && [0,1].includes(x.side as number));
     if (x.network !== manifest.network.slice(4) || x.releaseId !== manifest.releaseId || x.manifestHash !== manifest.manifestHash) throw new ProductEvidenceError(409, 'release_mismatch');
     productAddress(x.owner); productAddress(x.pool);
     const market = manifest.spotMarkets.find(m => m.pool === x.pool) ?? null;
-    const query = productUint(x.queryId,64), amount = productUint(x.amountRaw,120, ['add','farm-create','owed'].includes(String(x.kind))), valueNano = productUint(x.valueNano,120,true), dispatch = productDispatch(x.dispatch);
+    const query = productUint(x.queryId,64), amount = productUint(x.amountRaw,120, ['add','farm-create'].includes(String(x.kind))), valueNano = productUint(x.valueNano,120,true), dispatch = productDispatch(x.dispatch);
     requireProduct(BigInt(dispatch.valueNano) <= valueNano && Number.isSafeInteger(x.createdAt) && Number(x.createdAt) > 0);
     const body = productCell(x.bodyBoc,x.bodyHash), s = body.beginParse(); let target: string;
     if (x.kind === 'add' || x.kind === 'farm-create') {
@@ -51,8 +51,6 @@ export function readPoolOperationRequest(value: unknown, manifest: RuntimeReleas
       if (x.kind === 'farm-action') {
         bin(x.binId); requireProduct(amount === 0n); const farmId = productUint(x.farmId,64,true); requireProduct(Number.isInteger(x.action) && Number(x.action) >= 1 && Number(x.action) <= 5);
         requireProduct(s.loadUint(32) === 0x464d4133 && s.loadUintBig(64) === query && s.loadUint(8) === x.action && s.loadUintBig(64) === farmId && wireAddress(s) === x.owner);
-      } else if (x.kind === 'owed') {
-        requireProduct(x.binId === null && x.farmId === null && x.action === null && s.loadUint(32) === 0x434c4d4a && s.loadUintBig(64) === query && s.loadUint(8) === x.side && wireAddress(s) === x.owner);
       } else {
         requireProduct(x.binId === null && x.farmId === null && x.action === null && amount === 0n && s.loadUint(32) === 0x4c515233 && s.loadUintBig(64) === query && wireAddress(s) === x.owner);
         s.loadUint(32); s.loadCoins(); s.loadCoins(); const count = s.loadUint(3); requireProduct(count >= 1 && count <= 2);

@@ -107,7 +107,7 @@ describe('current native ledger platform consumption', () => {
       if (!perpsWanted.size) break;
     }
     expect(perpsWanted.size).toBe(0);
-    for (const file of ['buy-default.json', 'refund-default.json', 'payout-default.json', 'owed-default.json'])
+    for (const file of ['buy-default.json', 'refund-default.json', 'payout-default.json', 'owed-default.json', 'refund-owed-default.json'])
       await add(`options:${file}`, currentOptionsProjectionFixture(optionsCapture(file)));
     const world = currentLaunchpadCaptures().next().value!;
     const capture = world.capture, binding = currentLaunchpadBindingFromManifest(capture.release);
@@ -125,7 +125,10 @@ describe('current native ledger platform consumption', () => {
       for (const s of selected) expect(s.event.settlement![key]).toEqual(s.original.settlement[key]);
     }
     expect(samples.some(s => s.event.settlement?.t3?.stage === 'refunded')).toBe(true);
-    expect(samples.some(s => s.event.settlement?.t3?.reserveRoots.length === 0)).toBe(true);
+    // Every T3 operation names the hub's three reserve roots, whatever its stage.
+    const t3 = samples.filter(s => s.event.settlement?.t3);
+    expect(t3.length).toBeGreaterThan(0);
+    for (const s of t3) expect(new Set(s.event.settlement!.t3!.reserveRoots).size).toBe(3);
   });
 
   it('announces native current product settlement with physical cash and retained source evidence', () => {
@@ -233,9 +236,15 @@ describe('current native ledger platform consumption', () => {
   });
 
   it('does not call accounting allocations or owed recovery additional income', () => {
+    // A refund the vault keeps as the owner's owed balance (a debt account the owner claims later) pays nothing now.
     const events = samples.filter(s => s.event.settlement?.currentOptions?.aggregateOwed && s.event.settlement.status === 'confirmed');
     expect(events.length).toBeGreaterThan(0);
-    for (const { event } of events) expect(ledgerNotification(event)?.body).toContain('original income classification remains unresolved');
+    for (const { event } of events) {
+      expect(event.settlement!.currentOptions!.paidOutRaw).toBe('0');
+      const body = ledgerNotification(event)?.body;
+      expect(body).toContain('not additional wallet cash');
+      expect(body).not.toMatch(/credited to your wallet/);
+    }
   });
 
   it('requires both physical legs of current Launchpad project-token delivery', () => {

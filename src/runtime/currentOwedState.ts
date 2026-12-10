@@ -1,4 +1,4 @@
-import { Address, beginCell, Cell, Dictionary, type Slice } from '@ton/core';
+import { Address, Cell, Dictionary, type Slice } from '@ton/core';
 
 /** Current native holders only. A caller must authenticate the code/address
  * before using this layout; getters cannot select or substitute a layout. */
@@ -33,19 +33,7 @@ export function owedHolderPin(manifest:OwedManifest,holder:string,allowPublicPoo
   if(matches.length===0&&sale?.address===holder)return {role:'LaunchpadSale',codeHash:sale.codeHash};
   owedCheck(matches.length===0&&(allowPublicPoolCandidate||manifest.spotMarkets.some(m=>m.pool===holder)));return{role:'DlmmPool',codeHash:manifest.templates.DlmmPool};
 }
-export type OwedArchiveState={count:bigint;root:bigint;total:bigint;frontier:Map<number,bigint>};
-export function emptyOwedArchive():OwedArchiveState {
-  let h=beginCell().storeUint(0,8).endCell().hash();for(let i=0;i<64;i++)h=beginCell().storeUint(3,8).storeBuffer(h).storeBuffer(h).endCell().hash();
-  return{count:0n,root:BigInt('0x'+h.toString('hex')),total:0n,frontier:new Map()};
-}
-export function readOwedArchive(cell:Cell|null):OwedArchiveState {
-  if(!cell)return emptyOwedArchive();const q=s(cell),count=q.loadUintBig(65),root=q.loadUintBig(256),total=q.loadCoins(),frontier=new Map(q.loadDict(Dictionary.Keys.Uint(8),Dictionary.Values.BigUint(256)));q.endParse();
-  owedCheck(count>0n&&count<=1n<<64n&&total<1n<<120n&&[...frontier.keys()].every(k=>k<64));return{count,root,total,frontier};
-}
 const slotCodec={serialize:onlyRead,parse(q:Slice){const out={master:addr(q),wallet:q.loadMaybeAddress()?.toRawString()??null,gas:q.loadUint(32),gram:q.loadCoins(),optional:q.loadBit(),budget:q.loadRef()};q.endParse();owedCheck(!out.budget.isExotic);return out;}};
-const bookCodec={serialize:onlyRead,parse(q:Slice){const total=q.loadCoins(),count=q.loadUint(16),entries=q.loadDict(Dictionary.Keys.Address(),Dictionary.Values.BigVarUint(4)),archive=readOwedArchive(q.loadMaybeRef());q.endParse();let sum=archive.total;
-  owedCheck(count===entries.size&&count<=1024);for(const[owner,amount]of entries){owedCheck(owner.workChain===0&&amount>0n&&amount<1n<<120n);sum+=amount;}
-  owedCheck(sum===total&&total<1n<<120n);return{total,count,entries,archive};}};
 export function readDebtJournal(s:Slice, owedRoot:Cell|null, slots:{has(key:number):boolean}) {
   const nextId = s.loadUintBig(64), journal = s.loadUintBig(256);
   const totals = Dictionary.loadDirect(Dictionary.Keys.Uint(8), {
@@ -103,12 +91,9 @@ export function readHolderLedger(data:Cell,role:OwedRole,manifest:OwedManifest,h
     owedCheck(slots.size === 1 && slots.get(0)?.master === expected('T3Hub'));
   }
 
-  // A pool additionally stores its busy bitmap and two optional dictionaries. Managed
-  // holders append one optional recovery dictionary. These suffixes also occur in V1.
-  const suffixBits = kind === 'pool' ? 258 : kind === 'plain' ? 0 : 1;
-  const accountLedger = l.remainingBits === suffixBits + 64 + 256;
-  owedCheck(accountLedger || (role !== 'LaunchpadSale' && l.remainingBits === suffixBits));
-  const debt = accountLedger ? readDebtJournal(l, owedRoot, slots) : null;
+  // The debt journal (next debt id, journal hash) follows the owed totals. A pool additionally stores its busy
+  // bitmap and two optional dictionaries; managed holders append one optional recovery dictionary.
+  const debt = readDebtJournal(l, owedRoot, slots);
   if (kind === 'pool') {
     l.loadUintBig(256);
     l.loadMaybeRef();
@@ -117,25 +102,5 @@ export function readHolderLedger(data:Cell,role:OwedRole,manifest:OwedManifest,h
     l.loadMaybeRef();
   }
   l.endParse();
-
-  if (debt) return { format: 'accounts' as const, slots, ...debt };
-  const owed = Dictionary.loadDirect(Dictionary.Keys.Uint(8), bookCodec, owedRoot);
-  for (const [slot] of owed) owedCheck(slots.has(slot));
-  return { format: 'archive' as const, slots, owed };
-}
-
-export function readCurrentOwedState(data: Cell, role: OwedRole, manifest: OwedManifest, holder: string) {
-  const state = readHolderLedger(data, role, manifest, holder);
-  owedCheck(state.format === 'archive');
-  return { slots: state.slots, owed: state.owed };
-}
-/** Verify one native append from the authenticated previous frontier. */
-export function verifyOwedArchiveAppend(before:OwedArchiveState,after:OwedArchiveState,holder:string,slot:number,owner:string,amount:bigint){
-  const hash=(c:Cell)=>BigInt('0x'+c.hash().toString('hex')),pair=(a:bigint,b:bigint)=>hash(beginCell().storeUint(3,8).storeUint(a,256).storeUint(b,256).endCell());
-  owedCheck(before.count<1n<<64n&&after.count===before.count+1n&&amount>0n&&after.total===before.total+amount);
-  let node=hash(beginCell().storeUint(1,8).storeAddress(Address.parse(holder)).storeUint(slot,8).storeUint(before.count,64).storeAddress(Address.parse(owner)).storeUint(amount,120).endCell()),zero=hash(beginCell().storeUint(0,8).endCell()),cursor=before.count,stored=false;const frontier=new Map(before.frontier);
-  for(let level=0;level<64;level++,cursor>>=1n){if(cursor&1n){const left=frontier.get(level);owedCheck(left!==undefined);node=pair(left,node);}else{if(!stored){if(!cursor)frontier.clear();frontier.set(level,node);stored=true;}node=pair(node,zero);}zero=pair(zero,zero);}
-  // A count that becomes a power of two keeps only the merged subtree (owed_archive.tolk append).
-  if(!stored)frontier.clear();
-  owedCheck(node===after.root&&frontier.size===after.frontier.size&&[...frontier].every(([level,value])=>after.frontier.get(level)===value));return true;
+  return { slots, ...debt };
 }

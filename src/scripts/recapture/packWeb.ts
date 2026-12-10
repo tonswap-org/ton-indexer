@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { brotliCompressSync, brotliDecompressSync, constants as zlib, gzipSync } from 'node:zlib';
+import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { Cell } from '@ton/core';
 import { poolStrings, sha256, writeGzipJson } from './pool';
-import { packWebChainDegraded, packWebGovernance, packWebOptions, packWebPerps, packWebPrices, packWebRelease, packWebRoute, packWebSpot, packWebSpotSignedV5, packWebSpotWires, packWebWalletTransfer } from './packWebNative';
+import { packWebChainDegraded, packWebGovernance, packWebOptions, packWebPerps, packWebPerpsTransport, packWebPoolEvidence, packWebPrices, packWebTaxMarket, packWebRelease, packWebRoute, packWebSpot, packWebSpotSignedV5, packWebSpotWires, packWebWalletTransfer } from './packWebNative';
 import { packWebFaucet } from './packWebFaucet';
 
 /**
@@ -46,20 +46,19 @@ export function capturedHub(cases: string[], hubCodeHash: string, reserveWalletC
   return { description: 'Reduced offline wire/state fixtures from preserved sandbox captures; not live-chain proof or qualification.', cases: out, reserveWalletCodeBoc: [...reserve][0] };
 }
 
-/** The TWAP families the web producer order-physical writes, and the indexer collector exports over them the web reads. */
-export function twapFamilies(recordWallet: boolean) {
-  const refund = recordWallet ? 'record-refund-recovery' : 'recovery';
-  const firstLeg = recordWallet ? 'record-firstleg-recovery' : 'firstleg-recovery';
+/** The TWAP families the web producer order-physical writes, and the indexer collector exports over them the web reads.
+ * A failed order transfer is kept in its own T3WalletRecord account (record-refund-recovery, record-firstleg-recovery);
+ * record-pool-claim: slice payouts parked as the pool's individual debts, each claimed by the owner. */
+export function twapFamilies() {
   return {
     settlement: { physical: 'collector', permissionless: 'permissionless-collector', 'recovery-gaps': 'controls-collector',
-      [refund + '-native']: refund + '-operation-collector', [firstLeg + '-native']: firstLeg + '-operation-collector' },
-    claims: { [refund + '-native']: refund + '-claims-collector', [firstLeg + '-native']: firstLeg + '-claims-collector' },
+      'record-refund-recovery-native': 'record-refund-recovery-operation-collector',
+      'record-firstleg-recovery-native': 'record-firstleg-recovery-operation-collector',
+      'record-pool-claim-native': 'record-pool-claim-collector' },
+    claims: { 'record-refund-recovery-native': 'record-refund-recovery-claims-collector',
+      'record-firstleg-recovery-native': 'record-firstleg-recovery-claims-collector' },
   };
 }
-/** Families only the indexer's settlement collector reads in the re-capture (kept in the run, never packed into the web).
- * pool-claim: slice payouts parked as the pool's owed debt, then claimed by the owner. How an order card counts such an
- * output is an open owner decision (p2-wp3 I7), so no web fixture or test carries it until that decision lands. */
-export const TWAP_INDEXER_FAMILIES = { 'pool-claim': 'pool-claim-collector' } as const;
 
 /** `producerCommit` names the web commit a producer ran from (run.json). */
 type WebPack = { web: string; producerCommit: (name: string) => string; runs: (name: string) => string; root: string; fixtures: string; manifest: { buildHash: string; targets: Record<string, { codeHash: string }> } };
@@ -162,13 +161,14 @@ export function packWebLaunchpadCaptures(o: WebPack) {
 /**
  * Re-writes the web's native fixtures from this run: copies of the indexer corpora just packed (expired and delayed-init
  * orders, T3 basket, pool operations), the web TWAP producer's corpora and the indexer collector exports over them, the
- * web's own packer over this run's pool withdrawal retry captures, the Launchpad operation corpus, the
- * T3Hub reduction of the contracts `hub` capture, and the route, wallet-transfer,
- * Options, Governance-family, spot wire, direct-spot physical and collector, signed-V5 browser swap, chain-degraded read,
- * T3 operation, platform price and release-manifest fixtures (packWebNative.ts), and the faucet corpora (packWebFaucet.ts).
+ * web's own packer over this run's pool withdrawal retry captures, the pool operation captures, the Launchpad operation
+ * corpus, the T3Hub reduction of the contracts `hub` capture, and the route, wallet-transfer, Options, Perps and Perps
+ * browser transport, Governance-family, spot wire, direct-spot physical and collector, signed-V5 browser swap, chain-degraded read,
+ * T3 operation, platform price, market tax and release-manifest fixtures (packWebNative.ts), and the faucet corpora
+ * (packWebFaucet.ts).
  * Returns digests.
  */
-export function packWeb(o: WebPack) {
+export async function packWeb(o: WebPack) {
   const w = (file: string) => join(o.web, 'tests/fixtures', file), f = (file: string) => join(o.fixtures, file), out: Record<string, unknown> = {};
   const shaOf = (file: string) => sha256(readFileSync(file));
   // Orders: the indexer corpora are the web's corpora.
@@ -186,8 +186,11 @@ export function packWeb(o: WebPack) {
     scope: 'Original native sandbox transactions, states and getter answers of tests/wire/currentOrderDelayedInit.native.test.ts; synthetic localnet manifest and consensus labels. The indexer fixture current-order-delayed-init retains the source and artifact closure; no public-network claim.' }, null, 2) + '\n');
   repinWeb(o.web, 'tests/helpers/currentOrderDelayedFixture.ts', /digest\('hex'\) !== '[0-9a-f]{64}'\) throw Error\('Changed original delayed-init capture'\)/,
     `digest('hex') !== '${shaOf(join(delayed, 'originals.json.gz'))}') throw Error('Changed original delayed-init capture')`);
-  // T3 basket: the indexer originals and this run's completion receipt.
+  // T3 basket: the indexer originals, this run's completion receipt, and the T3 operation collector's response to each
+  // capture's original request (indexer-<capture>.json.gz, the indexer's answer the web settles from).
   copy(f('current-t3-basket/originals.json.gz'), w('current-t3-basket/originals.json.gz'));
+  for (const { file, response } of JSON.parse(readFileSync(join(o.root, 'collectors', 't3-basket.json'), 'utf8')).cases as { file: string; response: unknown }[])
+    writeFileSync(w(`current-t3-basket/indexer-${file.replace(/\.json$/, '')}.json.gz`), gzipSync(JSON.stringify(response), { level: 9 }));
   copy(join(o.runs('t3-basket'), 'completion.json'), w('current-t3-basket/completion.json'));
   const basketCases = JSON.parse(require('node:zlib').gunzipSync(readFileSync(w('current-t3-basket/originals.json.gz'))).toString('utf8')).cases.length;
   repinWeb(o.web, 'tests/helpers/currentT3BasketFixture.ts', /assert\.equal\(sha\(bytes\),'[0-9a-f]{64}'\);/, `assert.equal(sha(bytes),'${shaOf(w('current-t3-basket/originals.json.gz'))}');`);
@@ -198,25 +201,16 @@ export function packWeb(o: WebPack) {
   // settlement and wallet-claim collector exports over them, each stored brotli-compressed as <name>.json.br;
   // tests/helpers/orderCorpus.ts pins the length and digest of every uncompressed original.
   const twap = join(o.runs('order-physical'), 'captures');
-  const families = twapFamilies(!!o.manifest.targets.T3WalletRecord);
+  const families = twapFamilies();
   const originals: [string, string][] = [
     ...Object.keys(families.settlement).map(family => [family, join(twap, `${family}.json`)] as [string, string]),
-    ...[...Object.values(families.settlement), ...Object.values(families.claims)].map(name => [name, join(o.root, 'collectors', 'twap', `${name}.json`)] as [string, string])];
-  if (o.manifest.targets.T3WalletRecord) {
-    originals.push(['record-recovery-claims-collector',join(o.root,'collectors','twap','record-recovery-claims-collector.json')]);
-  }
-  // Keep previously pinned captures consumed by archived-wallet tests. Only files in this run
-  // acquire a new digest. Verify each inherited pin against its existing compressed original.
-  const renewed = new Set(originals.map(([name]) => name));
-  const loader = readFileSync(join(o.web,'tests/helpers/orderCorpus.ts'),'utf8');
+    ...[...Object.values(families.settlement), ...Object.values(families.claims), 'record-recovery-claims-collector']
+      .map(name => [name, join(o.root, 'collectors', 'twap', `${name}.json`)] as [string, string])];
+  // Every corpus tests/helpers/orderCorpus.ts loads is one this run renews: none is carried over from an earlier build.
+  const loader = readFileSync(join(o.web, 'tests/helpers/orderCorpus.ts'), 'utf8');
+  assert.deepEqual([...loader.matchAll(/^  "([a-z-]+)": \[\d+, '[0-9a-f]{64}'\],$/gm)].map(m => m[1]).sort(), originals.map(([name]) => name).sort(),
+    'tests/helpers/orderCorpus.ts loads exactly the TWAP corpora this run renews');
   const pins: string[] = [];
-  for (const match of loader.matchAll(/^  "([a-z-]+)": \[(\d+), '([0-9a-f]{64})'\],$/gm)) {
-    const [, name, length, digest] = match;
-    if (renewed.has(name)) continue;
-    const retained = brotliDecompressSync(readFileSync(w(`fresh-order/${name}.json.br`)));
-    assert(retained.length === Number(length) && sha256(retained) === digest, 'Invalid archived order capture ' + name);
-    pins.push(match[0]);
-  }
   for (const [name, source] of originals.sort(([a], [b]) => a.localeCompare(b))) {
     const bytes = readFileSync(source);
     writeFileSync(w(`fresh-order/${name}.json.br`), brotliCompressSync(bytes, { params: { [zlib.BROTLI_PARAM_QUALITY]: 11, [zlib.BROTLI_PARAM_SIZE_HINT]: bytes.length } }));
@@ -231,6 +225,7 @@ export function packWeb(o: WebPack) {
   assert(retries.length > 0, 'withdrawal retry captures'); retries.forEach(file => copyFileSync(join(liquidity, file), join(retry, file)));
   execFileSync('node', [join(o.web, 'tests/helpers/currentPoolRecoveryReadFixture.cjs'), retry, w('fresh-pools/wallet-recovery-read.json.gz')], { cwd: o.web, stdio: 'inherit' });
   out.pools = { operations: shaOf(w('fresh-pools/wallet-claims-collector.json.gz')), recoveryReads: retries.length };
+  out.poolEvidence = packWebPoolEvidence(o);
   // Launchpad operations: the operation and wallet-recovery collector exports, beside their native worlds.
   out.launchpadOperations = packWebLaunchpadOperations(o);
   // Launchpad holder and creation-retry corpora.
@@ -247,12 +242,17 @@ export function packWeb(o: WebPack) {
   out.walletTransfer = packWebWalletTransfer(o);
   out.options = packWebOptions(o);
   out.perps = packWebPerps(o, o.producerCommit('perps'));
+  out.perpsTransport = packWebPerpsTransport(o);
   out.governance = packWebGovernance(o, target => o.manifest.targets[target].codeHash);
   out.spotWires = packWebSpotWires(o, o.manifest.buildHash);
   out.spot = packWebSpot(o);
   out.spotSignedV5 = packWebSpotSignedV5(o, o.producerCommit('spot-signed-v5'));
   out.chainDegraded = packWebChainDegraded(o);
   out.prices = packWebPrices(o);
+  // The tax corpora (packWebTax.ts), in their own process: they read through indexer loaders this run re-pinned. The
+  // market swap's tax case is added to them after.
+  out.tax = JSON.parse(execFileSync(join(__dirname, '../../../node_modules/.bin/tsx'), [join(__dirname, 'packWebTax.ts'), o.web, o.root], { encoding: 'utf8' }).trim().split('\n').at(-1)!);
+  out.taxMarket = await packWebTaxMarket(o);
   out.release = packWebRelease(o);
   out.faucet = packWebFaucet(o);
   return out;

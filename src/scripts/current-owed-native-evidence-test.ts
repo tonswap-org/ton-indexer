@@ -28,8 +28,6 @@ async function main() {
           const row = c.currentAccounts.find((r: any) => r.address === h.address); assert(row);
           const pin = owedHolderPin(c.manifest, h.address); assert.equal(pin.role, h.role); assert.equal(pin.codeHash, h.codeHash);
           const state = readHolderLedger(activeOrderAccount(orderShard(row.originalShardAccountBoc, h.address).shard, pin.codeHash).data, pin.role, c.manifest, h.address);
-          assert.equal(state.format, 'accounts', `${h.role} keeps debt accounts`);
-          if (state.format !== 'accounts') continue;
           assert(state.slots.size > 0); assert.equal(state.nextId, 0n); assert.equal(state.journal, 0n); assert.equal(state.totals.size, 0);
           const read = (method: string) => c.readSnapshots.find((s: any) => s.address === h.address && s.method === method)?.result.stack;
           for (const method of ['get_owed_next', 'get_owed_journal', 'get_owed_total']) assert.deepEqual(read(method), [{ type: 'int', value: '0' }], `${h.role} ${method}`);
@@ -61,7 +59,7 @@ async function main() {
       const holder = c.stages.after.currentAccounts.find((r: any) => r.address === p.scope.holder); assert(holder);
       const pin = owedHolderPin(a.manifest, p.scope.holder);
       const ledger = readHolderLedger(activeOrderAccount(orderShard(holder.originalShardAccountBoc, p.scope.holder).shard, pin.codeHash).data, pin.role, a.manifest, p.scope.holder);
-      assert(ledger.format === 'accounts' && page.schema === 'tonswap-owed-accounts-v1', `${file}: a debt-account page`);
+      assert.equal(page.schema, 'tonswap-owed-accounts-v1', `${file}: a debt-account page`);
       assert.equal(page.nextId, String(ledger.nextId)); assert.equal(page.totalRaw, String(ledger.totals.get(p.scope.slot) ?? 0n));
       assert.equal(page.journal, ledger.journal.toString(16).padStart(64, '0'));
       // The holder accepted the claim, so the account is PAID: it no longer holds the debt and is not listed for its owner.

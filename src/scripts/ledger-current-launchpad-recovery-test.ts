@@ -24,7 +24,7 @@ for (const sample of fixture.cases) {
   assert(BigInt(result.amountRaw) > 0n); assert.equal(result.slot, 0);
   assert.throws(() => verifyLaunchpadHolderClaim({ ...tx, succeeded: false }, before, after)); negative++;
   assert.throws(() => verifyLaunchpadHolderClaim(tx, before, before)); negative++;
-  assert.throws(() => verifyLaunchpadHolderClaim(tx, before, { ...after, debtJournal: before.debtJournal, owed: before.owed })); negative++;
+  assert.throws(() => verifyLaunchpadHolderClaim(tx, before, { ...after, debtJournal: before.debtJournal })); negative++;
   native++; console.log(sample.kind, sample.file.split('/').slice(-2).join('/'), 'original accounting verified');
 }
 assert.equal(native, 4);

@@ -23,9 +23,7 @@ import { ACCOUNT_REPLAY_LIMITS, createAccountReplayIndex, shareAccountReplays } 
 import type { PhysicalEvidenceStore } from '../runtime/physicalEvidence';
 import { collectT3OperationEvidence } from '../runtime/t3OperationEvidence';
 import { readT3OperationRequest } from '../runtime/t3OperationRequest';
-import { collectT3WalletClaimEvidence, readT3WalletClaimRequest } from '../runtime/t3WalletClaimEvidence';
 import { collectLaunchpadHolderRecoveryEvidence, readLaunchpadHolderRecoveryRequest } from '../runtime/launchpadHolderRecoveryEvidence';
-import { collectLaunchpadOwedArchiveEvidence, readLaunchpadOwedArchiveRequest } from '../runtime/launchpadOwedArchiveEvidence';
 import { collectOwedOperationEvidence, collectReleaseOwedEvidence, readOwedOperationRequest } from '../runtime/owedEvidence';
 import { collectCurrentOrders } from '../runtime/orderChain';
 import { embeddedReplayDatabase, nativeReplayDatabase, replayNamespace, retainedInPostgres, type ReplayDatabase } from './support/replayStoreBackends';
@@ -95,15 +93,8 @@ async function groups() {
   if (enabled('launchpad')) {
     const { capture: c, requests } = currentLaunchpadCaptures().next().value!;
     const request = requests.find((p: any) => p.kind === 'finalize') ?? requests[0];
-    for (const kind of ['holder', 'archive']) {
-      const a = launchpadCaptureAdapter(c, request), store = replayStore(a.store);
-      await compare('launchpad ' + kind, a.head.utime, async () => {
-        if (kind === 'holder') return collectLaunchpadHolderRecoveryEvidence(a.manifest, a.source, store, readLaunchpadHolderRecoveryRequest(request, a.manifest));
-        const { network, releaseId, manifestHash, owner, factory, sale, creator, nonce, model } = request;
-        const p = readLaunchpadOwedArchiveRequest({ network, releaseId, manifestHash, owner, factory, sale, creator, nonce, model, target: sale, slot: 0 }, a.manifest);
-        return collectLaunchpadOwedArchiveEvidence(a.manifest, a.source, store, p);
-      });
-    }
+    const h = launchpadCaptureAdapter(c, request);
+    await compare('launchpad holder', h.head.utime, () => collectLaunchpadHolderRecoveryEvidence(h.manifest, h.source, replayStore(h.store), readLaunchpadHolderRecoveryRequest(request, h.manifest)));
     const dir = 'current-launchpad-holder-native/capture/captures/lost-bounce-default/';
     const lost = zipped(dir + '0-default-complete.json.gz'), original = zipped(dir + 'original.json.gz').request;
     const a = launchpadCaptureAdapter(lost, original), p = readLaunchpadHolderRecoveryRequest(original, a.manifest);
@@ -137,37 +128,6 @@ async function groups() {
       };
       const incremental = await collect(kept), rebuilt = await collect(session());
       assert.equal(incremental, rebuilt, 'incremental and rebuilt order snapshot at cut ' + i);
-    }
-  }
-  if (enabled('t3-wallet')) {
-    const f = t3OperationFixture();
-    for (let index = 0; index < 32; index++) {
-      let request: ReturnType<typeof f.makeRequest>['request'];
-      try { request = f.makeRequest('redeem', index).request; }
-      catch (error) { if (String(error).includes('No original redeem request found')) break; throw error; }
-      const g = t3OperationFixture(), p = readT3WalletClaimRequest(request, g.manifest);
-      await compare('t3 wallet claim ' + index, g.unixTime, () => collectT3WalletClaimEvidence(g.manifest, g.source, replayStore(g.store), p));
-    }
-  }
-  if (enabled('boundaries')) {
-    const full = t3OperationFixture();
-    const hubLts = full.rows.filter(row => row.evidence.account === full.hub).map(row => verifyOrderTransaction(row.evidence).tx.lt).sort((a, b) => a < b ? -1 : 1);
-    for (const kind of ['mint', 'redeem'] as const) {
-      let cut: string | undefined;
-      for (const lt of hubLts.slice(1)) {
-        try {
-          const early = t3OperationFixture(undefined, String(lt));
-          const result = await atReplayTime(early.unixTime, () => collectT3OperationEvidence(early.manifest, early.source, early.store, early.makeRequest(kind)));
-          if (result.coverage.complete && result.receipts.length) { cut = String(lt); break; }
-        } catch { /* this prefix has no complete original request of this kind */ }
-      }
-      assert(cut, 'an older hub boundary with a complete ' + kind);
-      const kept = session();
-      for (const [label, beforeLt] of [['older', cut], ['newest', undefined], ['superseded', cut]] as const) {
-        const f = t3OperationFixture(undefined, beforeLt), p = f.makeRequest(kind);
-        await compare('hub ' + kind + ' ' + label + ' boundary', f.unixTime,
-          () => collectT3OperationEvidence(f.manifest, f.source, replayStore(f.store, kept), p));
-      }
     }
   }
 }

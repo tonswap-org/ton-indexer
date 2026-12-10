@@ -16,7 +16,7 @@ function managed(cell: Cell, manifest: RuntimeReleaseManifest) {
     return { master, wallet: wallet?.toRawString() ?? null, optional };
   }));
   const owedRoot = s.loadMaybeRef();
-  const journal = s.remainingBits === 321 ? readDebtJournal(s, owedRoot, slots) : null;
+  const journal = readDebtJournal(s, owedRoot, slots);
   s.loadDict(Dictionary.Keys.Uint(8), Dictionary.Values.Cell()); s.endParse();
   perpsCheck(slots.size === 1 && slots.get(0)?.master === manifest.contracts.T3Hub?.address && !slots.get(0)?.optional);
   return { slot: slots.get(0)!, journal };

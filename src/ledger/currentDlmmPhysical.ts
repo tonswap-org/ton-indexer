@@ -63,7 +63,7 @@ export function verifySpotMessageLink(a: CurrentT3Transaction, b: CurrentT3Trans
 }
 /** Authenticate the immutable pool identity and discovered wallets in original state. */
 export function verifySpotPoolData(data: Cell, b: { identity: SpotPoolIdentity; wallets: Pick<SpotChainWallets,'poolPay'|'poolReceive'> }) {
-  const {identity:i,wallets:w}=b;readCurrentDlmmPool(data,i.pool,!!i.release.templates.JettonOwedAccount);const s=ordinary(data);
+  const {identity:i,wallets:w}=b;readCurrentDlmmPool(data,i.pool);const s=ordinary(data);
   s.loadUint(8); const spacing = s.loadUint(16), fee = s.loadUint(32), decimals = s.loadUint(8);
   s.loadInt(32); s.loadCoins(); s.loadUint(16); s.loadUint(16); s.loadUint(8);
   const jet = ordinary(s.loadRef()); s.loadRef(); s.loadRef(); const cold = ordinary(s.loadRef()); s.endParse();

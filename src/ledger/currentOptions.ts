@@ -1,4 +1,4 @@
-import { Address, Cell, Dictionary, beginCell } from '@ton/core';
+import { Address, Cell, beginCell } from '@ton/core';
 import { activeOrderAccount, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { canonicalPhysicalMessage } from '../runtime/physicalEvidence';
 import { decodeOptionVault, decodeOptionFactory } from './currentOptionsState';
@@ -6,7 +6,7 @@ import { inspectNativeOptionEvidence, verifyCurrentOptionTransaction, type Nativ
 import { t3Attempt } from './currentT3Wire';
 /** Owner request tags understood by this decoder; internal controller messages
  * do not enroll arbitrary observed contracts or qualify a settlement. */
-export const CURRENT_OPTIONS_USER_OPS = new Set([0x4f564259, 0x4f564644, 0x4f535757, 0x434c4d4a, 0x46455843, 0x4f464558]);
+export const CURRENT_OPTIONS_USER_OPS = new Set([0x4f564259, 0x4f564644, 0x4f535757, 0x46455843, 0x4f464558]);
 export type CurrentOptionsCashLeg = {
     direction: 'in' | 'out';
     amountRaw: string;
@@ -118,20 +118,6 @@ function inferred(t: Tx, m: ReturnType<Tx['tx']['outMessages']['values']>[number
             amount = s.loadCoins();
             s.endParse();
         }
-        else if (op === 0x434c4d4a && target === v) {
-            kind = 'owed';
-            query = s.loadUintBig(64);
-            if (s.loadUint(8) !== 0 || raw(s.loadAddress()) !== owner)
-                return null;
-            s.endParse();
-            const owed = vault(first, b).owed;
-            if (!owed)
-                return null;
-            const slots = Dictionary.loadDirect(Dictionary.Keys.Uint(8), { serialize() { throw Error('Read only'); }, parse(p) { p.loadCoins(); p.loadUint(16); const entries = p.loadDict(Dictionary.Keys.Address(), Dictionary.Values.BigVarUint(4)); p.loadMaybeRef(); p.endParse(); return entries; } }, owed);
-            amount = slots.get(0)?.get(Address.parse(owner)) ?? 0n;
-            if (amount <= 0n)
-                return null;
-        }
         else if ([0x46455843, 0x4f464558].includes(op) && target === f) {
             kind = 'payout';
             if (op === 0x4f464558)
@@ -151,7 +137,7 @@ function inferred(t: Tx, m: ReturnType<Tx['tx']['outMessages']['values']>[number
         }
         else
             return null;
-        if ((kind !== 'owed' && series === 0n) || (['buy', 'fund', 'withdraw'].includes(kind) && amount === 0n))
+        if (series === 0n || (['buy', 'fund', 'withdraw'].includes(kind) && amount === 0n))
             return null;
         return { network: b.network, releaseId: b.releaseId, manifestHash: b.manifestHash, kind, owner, factory: f, vault: v, series: null, seriesId: String(series), queryId: String(query), amountRaw: String(amount), notionalRaw: notional === null ? null : String(notional), tokenId: token === null ? null : String(token), sourceWallet, bodyBoc: m.body.toBoc().toString('base64'), bodyHash: m.body.hash().toString('hex'), valueNano: String(m.info.value.coins), createdAt: t.tx.now * 1000, dispatch: { lt: String(t.tx.lt), hash: t.hash, valueNano: String(m.info.value.coins) } };
     }
@@ -184,7 +170,7 @@ export function decodeCurrentOptionsOperations(owner: string, b: NativeOptionPro
         }
         const result: CurrentOptionsEconomics = { kind: request.kind, outcome: proof.status === 'unavailable' || proof.status === 'pending' ? 'unresolved' : proof.status,
             factory: request.factory, vault: request.vault, owner, seriesId: request.seriesId, positionId: 'positionId' in proof ? proof.positionId ?? request.tokenId : request.tokenId, queryId: request.queryId, requestBodyHash: request.bodyHash, dispatch: { lt: request.dispatch.lt, hash: request.dispatch.hash }, amountRequestedRaw: request.amountRaw,
-            premiumNetRaw: '0', protocolFeeRaw: '0', writerBackingRaw: '0', writerPremiumRaw: '0', rightAcquiredRaw: '0', rightRetiredRaw: '0', paidInRaw: '0', paidOutRaw: '0', pendingOutRaw: '0', aggregateOwed: request.kind === 'owed', cash: [], evidenceHashes: [...causal] };
+            premiumNetRaw: '0', protocolFeeRaw: '0', writerBackingRaw: '0', writerPremiumRaw: '0', rightAcquiredRaw: '0', rightRetiredRaw: '0', paidInRaw: '0', paidOutRaw: '0', pendingOutRaw: '0', aggregateOwed: false, cash: [], evidenceHashes: [...causal] };
         if (!end || !('amountRaw' in proof))
             return { request, proof, economics: result };
         const first = one(txs.filter(n => linked(origin, n) && (request.kind === 'buy' || request.kind === 'fund' ? n.account === request.sourceWallet : n.account === (request.kind === 'payout' ? request.factory : request.vault))));
@@ -221,7 +207,7 @@ export function decodeCurrentOptionsOperations(owner: string, b: NativeOptionPro
             }
             else if (request.kind === 'fund' && proof.status === 'delivered')
                 result.writerBackingRaw = request.amountRaw;
-            // A refund the vault kept as the owner's owed balance returns no cash here; the owner's owed claim pays it.
+            // A refund the vault kept as a debt account returns no cash here; the owner's claim of that account pays it.
             if (proof.status === 'refunded' && proof.owed)
                 result.aggregateOwed = true;
             else if (proof.status === 'refunded') {

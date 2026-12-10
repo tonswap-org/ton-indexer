@@ -12,7 +12,7 @@ const CREDIT_LEG = 4;
 export type CreditRecordOpening = { slot: number; key: bigint; boundary: PhysicalBoundary };
 
 /** Only a successful opening reached from the original deposit can select a child history. */
-export function matchCreditRecordOpening(boundary: PhysicalBoundary, parent: PhysicalBoundary, binding: LedgerT3RedemptionBinding, codeHash: string,
+export function matchCreditRecordOpening(boundary: PhysicalBoundary, parent: PhysicalBoundary, binding: LedgerT3RedemptionBinding,
   deposits: ReturnType<typeof t3DepositRequests>): CreditRecordOpening | undefined {
   if (parent.evidence.account !== binding.hub) return;
   const row = verifyOrderTransaction(boundary.evidence);
@@ -32,7 +32,7 @@ export function matchCreditRecordOpening(boundary: PhysicalBoundary, parent: Phy
   const side = deposits.find(({ request }) => request.kind !== 'redeem' && request.input === slot && request.dispatch);
   if (!side) return;
   const state = row.after.account?.storage.state;
-  if (state?.type !== 'active' || !state.state.code || state.state.code.hash().toString('hex') !== codeHash) return;
+  if (state?.type !== 'active' || !state.state.code || state.state.code.hash().toString('hex') !== binding.hubRecordHash) return;
   const hubAddress = message.info.src;
   const initial = beginCell().storeAddress(hubAddress).storeUint(slot, 2).storeUint(key, 64)
     .storeUint(CREDIT_LEG, 3).storeUint(0, 2).storeUint(0, 64).storeUint(0, 32).storeMaybeRef(null).endCell();

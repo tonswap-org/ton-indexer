@@ -37,7 +37,7 @@ const route = z.discriminatedUnion('stage', [
     coordinatorRefusal: z.never().optional() }).strict(),
 ]);
 export const currentDlmmSchema = z.object({
-  ...common, kind: z.enum(['add', 'farm-create', 'farm-action', 'remove', 'owed', 'swap', 'order']), outcome,
+  ...common, kind: z.enum(['add', 'farm-create', 'farm-action', 'remove', 'swap', 'order']), outcome,
   pool: address, t3Root: address, side: z.union([z.literal(0), z.literal(1)]), paidInRaw: uint,
   paidOutT3Raw: uint, paidOutXRaw: uint, pendingOutT3Raw: uint, pendingOutXRaw: uint,
   grossFeeT3Raw: uint, protocolFeeT3Raw: uint, lpFeeT3Raw: uint, farmId: uint.nullable(),
@@ -62,7 +62,7 @@ export const currentPerpsSchema = z.object({
   cash: z.array(cash.extend({ aggregateOwed: z.boolean() }).strict()).max(1000), issue: z.string().max(2048).optional(),
 }).strict();
 export const currentOptionsSchema = z.object({
-  ...common, kind: z.enum(['buy', 'fund', 'withdraw', 'payout', 'owed']),
+  ...common, kind: z.enum(['buy', 'fund', 'withdraw', 'payout']),
   outcome: z.enum(['unresolved', 'rejected', 'accepted', 'delivered', 'refunded']),
   factory: address, vault: address, seriesId: uint, positionId: uint.nullable(),
   amountRequestedRaw: uint, premiumNetRaw: uint, protocolFeeRaw: uint, writerBackingRaw: uint,
@@ -71,8 +71,8 @@ export const currentOptionsSchema = z.object({
 }).strict();
 const tokenAmounts = z.record(address, uint).refine(values => Object.keys(values).length <= 32);
 export const currentLaunchpadSchema = z.object({
-  ...common, kind: z.enum(['vest-supply', 'contribute', 'supply', 'claim', 'finalize', 'cancel', 'owed',
-    'lp-seed', 'lp-seed-automatic', 'lp-release', 'vest-claim', 'vest-return', 'vest-sync', 'archive-claim', 'holder-claim']),
+  ...common, kind: z.enum(['vest-supply', 'contribute', 'supply', 'claim', 'finalize', 'cancel',
+    'lp-seed', 'lp-seed-automatic', 'lp-release', 'vest-claim', 'vest-return', 'vest-sync', 'holder-claim']),
   outcome: z.enum(['unresolved', 'accepted', 'delivered', 'refunded', 'owed', 'superseded', 'bounced']),
   factory: address, child: address, creator: address.nullable(), nonce: uint.nullable(),
   model: z.number().int().min(0).max(2).nullable(), role: z.number().int().min(0).max(2).nullable(),

@@ -4,29 +4,25 @@ import type { ChainSource } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
 import { createJettonWalletReader } from '../data/jettonWallet';
 import { deriveT3RedemptionBinding } from '../ledger/runtimeT3Binding';
-import { CurrentT3ReceiptReplay, type CurrentT3ReceiptCandidate } from '../ledger/currentT3Receipts';
 import { readT3Hub } from '../ledger/currentT3State';
-import { readWitnessT3Hub as readCurrentT3Hub } from '../ledger/witnessT3';
 import { matchCreditRecordOpening, findRecordCreditActions, type CreditRecordOpening } from './t3CreditRecordEvidence';
 import { orderCell, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { createPhysicalEvidenceReader, PhysicalLookupGap, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
-import { accountReplays } from './accountReplayIndex';
 import { T3EvidenceError, t3DepositRequests, type readT3OperationRequest } from './t3OperationRequest';
 import { EVIDENCE_ANSWER_BYTES, evidenceAnswerBytes } from './evidenceSize';
 
-export const T3_EVIDENCE_LIMITS = Object.freeze({ receiptCandidates: 32, relatedTransactions: 256, responseBytes: EVIDENCE_ANSWER_BYTES,
+export const T3_EVIDENCE_LIMITS = Object.freeze({ relatedTransactions: 256, responseBytes: EVIDENCE_ANSWER_BYTES,
   newTransactions: 64, relatedAccounts: 16 });
 export type CurrentT3OperationEvidence = { schema: 'tonswap-t3-operation-evidence-v1'; releaseId: string; manifestHash: string;
   asOf: { masterchainSeqno: number; unixTime: number; blockRootHash: string };
   request: { kind: 'mint' | 'pair' | 'swap' | 'redeem'; owner: string; bodyHash: string }; coverage: { complete: boolean; gaps: PhysicalGap[] };
-  hub: { address: string; codeBoc: string; dataBoc: string }; receipts: CurrentT3ReceiptCandidate[]; transactions: OrderTransactionEvidence[] };
+  hub: { address: string; codeBoc: string; dataBoc: string }; transactions: OrderTransactionEvidence[] };
 const identity = (boundary: PhysicalBoundary) => {
   const row = verifyOrderTransaction(boundary.evidence); return `${boundary.evidence.account}:${row.tx.lt}:${row.hash}`;
 };
-/** Return the original messages and account transitions for the named wallet dispatches.
- * Earlier hubs provide membership witnesses through the stored receipt replay. On a
- * record-account hub the deposit opens its own credit account, whose bounded history
- * identifies later owner commands and their settlement messages. */
+/** Return the original messages and account transitions for the named wallet dispatches. The hub keeps no
+ * receipts: a deposit opens its own credit record account, whose bounded history identifies later owner
+ * commands and their settlement messages. */
 export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore,
   parsed: ReturnType<typeof readT3OperationRequest>, signal?: AbortSignal): Promise<CurrentT3OperationEvidence> {
   const { request } = parsed, deposits = t3DepositRequests(parsed), limits = T3_EVIDENCE_LIMITS;
@@ -36,13 +32,12 @@ export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifes
   if (!binding) throw new T3EvidenceError(503, 'upstream_unavailable');
   const reader = createPhysicalEvidenceReader(source, store, head, { signal, newTransactions: limits.newTransactions });
   const hubState = await reader.current(binding.hub);
-  const creditRecordCode = manifest.templates.T3HubRecord;
   if (!hubState.codeBoc || !hubState.dataBoc || orderCell(hubState.codeBoc).hash().toString('hex') !== binding.hubCodeHash
-    || (creditRecordCode ? readT3Hub(hubState.dataBoc) : readCurrentT3Hub(hubState.dataBoc)).configHash !== binding.configHash) throw new T3EvidenceError(503, 'upstream_unavailable');
+    || readT3Hub(hubState.dataBoc).configHash !== binding.configHash) throw new T3EvidenceError(503, 'upstream_unavailable');
   const response: CurrentT3OperationEvidence = { schema: 'tonswap-t3-operation-evidence-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
     asOf: { masterchainSeqno: head.seqno, unixTime: head.utime, blockRootHash: head.rootHashHex },
     request: { kind: request.kind, owner: request.owner, bodyHash: request.bodyHash }, coverage: { complete: false, gaps: [] },
-    hub: { address: binding.hub, codeBoc: hubState.codeBoc, dataBoc: hubState.dataBoc }, receipts: [], transactions: [] };
+    hub: { address: binding.hub, codeBoc: hubState.codeBoc, dataBoc: hubState.dataBoc }, transactions: [] };
   const gaps = response.coverage.gaps;
   const finish = () => {
     assertFreshHeadTime(head.utime); signal?.throwIfAborted();
@@ -61,26 +56,6 @@ export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifes
     if (selectedWallet.wallet !== sourceAddress) throw new T3EvidenceError(400, 'bad_request');
   }
   const current = { seqno: head.seqno, state: hubState };
-  const scope = `t3-receipts|${binding.hub}|${binding.hubCodeHash}|${binding.configHash}`;
-  const index = creditRecordCode ? undefined : accountReplays(store);
-  const indexed = await index?.at(scope, binding.hub,
-    () => new CurrentT3ReceiptReplay(binding), reader, current, async replay => {
-      replay.settle(current);
-      const candidates: CurrentT3ReceiptCandidate[] = [];
-      for (const { request: deposit, intent } of deposits) {
-        const slot = deposit.kind === 'redeem' ? 3 : deposit.input;
-        candidates.push(...await replay.selected(slot, deposit.owner, deposit.queryId, deposit.amountRaw, intent, limits.receiptCandidates + 1));
-      }
-      const receipts = candidates.slice(0, limits.receiptCandidates);
-      const emitters = [];
-      for (const receipt of receipts) emitters.push(await replay.firstEmitters(receipt.slot, BigInt(receipt.key)));
-      return { receipts, emitters, generation: replay.generation, through: replay.last!.lt,
-        overflow: candidates.length > limits.receiptCandidates };
-    }, signal);
-  if (indexed && !indexed.replay) { gaps.push(...indexed.gaps); return finish(); }
-  const replay = indexed?.replay;
-  if (replay?.overflow) gaps.push({ code: 'receipt_candidate_limit', account: binding.hub });
-  if (replay) response.receipts = replay.receipts;
   const pending: PhysicalBoundary[] = [], selected = new Map<string, PhysicalBoundary>(), origins: PhysicalBoundary[] = [];
   for (const { request: deposit, body } of deposits) {
     const sourceAddress = deposit.kind !== 'redeem' ? deposit.sourceWallet : deposit.wallet;
@@ -102,43 +77,14 @@ export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifes
     gaps.push({ code: 'original_request_unobserved', account: sourceAddress });
   }
   if (!origins.length) return finish();
-  if (creditRecordCode || request.kind === 'pair' || request.kind === 'swap') {
-    // Record-account deposits and basket operations bind each original source hop to the full original
-    // owner message. Query IDs or notification receipts are never that authority.
-    for (const origin of origins) {
-      try {
-        const owner = await reader.sender(request.owner, origin);
-        if (verifyOrderTransaction(owner.evidence).tx.lt < verifyOrderTransaction(origin.evidence).tx.lt) { selected.set(identity(owner), owner); continue; }
-      } catch (error) { if (signal?.aborted) throw error; }
-      gaps.push({ code: 'original_owner_dispatch_unavailable', account: request.owner });
-    }
-  }
-  const enqueued = new Set(pending.map(identity));
-  if (replay && index) {
-    for (const [i, candidate] of response.receipts.entries()) {
-      // Emitters are immutable. Pin both the generation and the upper LT so an
-      // extension during the operation cannot add a future emitter to this head.
-      let after: string | null = null, found = false;
-      do {
-        signal?.throwIfAborted();
-        const batch: Awaited<ReturnType<typeof CurrentT3ReceiptReplay.emitters>> = after === null ? replay.emitters[i]
-          : await index.readView(scope, binding.hub, replay.generation,
-            page => CurrentT3ReceiptReplay.emitters(page, candidate.slot, BigInt(candidate.key), after, replay.through)).catch(() => {
-              signal?.throwIfAborted(); throw new T3EvidenceError(503, 'upstream_unavailable');
-            });
-        for (const { lt, hash } of batch.selected) {
-          found = true;
-          try {
-            const row = await reader.exact(binding.hub, lt, hash), id = identity(row);
-            // The first distinct excess row triggers the existing FIFO limit.
-            // Later original lookups can still contribute their usual gaps.
-            if (!enqueued.has(id) && !selected.has(id) && enqueued.size <= limits.relatedTransactions) { enqueued.add(id); pending.push(row); }
-          } catch (error) { if (signal?.aborted) throw error; gaps.push({ code: 'receipt_transaction_unavailable', account: binding.hub, lt }); }
-        }
-        after = batch.after;
-      } while (after);
-      if (!found) gaps.push({ code: 'receipt_transaction_unavailable', account: binding.hub });
-    }
+  // Each original source hop is bound to the full original owner message. Query IDs or notification
+  // receipts are never that authority.
+  for (const origin of origins) {
+    try {
+      const owner = await reader.sender(request.owner, origin);
+      if (verifyOrderTransaction(owner.evidence).tx.lt < verifyOrderTransaction(origin.evidence).tx.lt) { selected.set(identity(owner), owner); continue; }
+    } catch (error) { if (signal?.aborted) throw error; }
+    gaps.push({ code: 'original_owner_dispatch_unavailable', account: request.owner });
   }
   const openings = new Map<number, CreditRecordOpening>();
   const collectPending = async () => {
@@ -154,10 +100,8 @@ export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifes
         try {
           const child = await reader.consumer(account, raw, boundary);
           pending.push(child);
-          if (creditRecordCode) {
-            const opening = matchCreditRecordOpening(child, boundary, binding, creditRecordCode, deposits);
-            if (opening && !openings.has(opening.slot)) openings.set(opening.slot, opening);
-          }
+          const opening = matchCreditRecordOpening(child, boundary, binding, deposits);
+          if (opening && !openings.has(opening.slot)) openings.set(opening.slot, opening);
         }
         catch (error) {
           if (signal?.aborted) throw error;

@@ -17,7 +17,7 @@ every other native corpus from one contracts checkout.
 | remint | tests/system/ReleaseUserSmoke.spec.ts | Remint accounting logs |
 | route | tests/dex/FreshT3Route.spec.ts | Pool SWE3 and coordinator RTE3 logs |
 | gasVault | tests/system/ReleaseUserSmoke.spec.ts | Successful GVTK and FRFL calls |
-| owed | tests/system/ReleaseUserSmoke.spec.ts | Pool JOWC and successful CLMJ |
+| owed | tests/system/ReleaseUserSmoke.spec.ts | Pool JOWC (OwedCredited) logs |
 
 Governance GHEV/GPEV/GVEV/GLEV originals are shared from the separate
 `current-governance` corpus. Other exact current library/supply layouts have

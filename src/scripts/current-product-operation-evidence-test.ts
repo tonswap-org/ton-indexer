@@ -26,10 +26,9 @@ export function optionsRequestFixture(kind:CurrentOptionsEvidenceRequest['kind']
     body=beginCell().storeUint(0x0f8a7ea5,32).storeUint(BigInt(queryId),64).storeCoins(10n).storeAddress(Address.parse(vault)).storeAddress(Address.parse(owner))
       .storeBit(false).storeCoins(1n).storeBit(true).storeRef(payload.endCell()).endCell();
   } else if(kind==='withdraw') body=beginCell().storeUint(0x4f535757,32).storeUint(BigInt(queryId),64).storeUint(BigInt(seriesId),64).storeCoins(10n).endCell();
-  else if(kind==='owed') body=beginCell().storeUint(0x434c4d4a,32).storeUint(BigInt(queryId),64).storeUint(0,8).storeAddress(Address.parse(owner)).endCell();
   else body=beginCell().storeUint(0x46455843,32).storeUint(BigInt(seriesId),64).storeUint(BigInt(tokenId),64).endCell();
   const request:CurrentOptionsEvidenceRequest={network:'testnet',releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,kind,owner,factory,vault,series:null,
-    seriesId:kind==='owed'?'0':seriesId,queryId,amountRaw:kind==='payout'?'0':'10',notionalRaw:kind==='buy'?'100':null,tokenId:kind==='payout'?tokenId:null,
+    seriesId,queryId,amountRaw:kind==='payout'?'0':'10',notionalRaw:kind==='buy'?'100':null,tokenId:kind==='payout'?tokenId:null,
     sourceWallet:kind==='buy'||kind==='fund'?sourceWallet:null,bodyBoc:body.toBoc().toString('base64'),bodyHash:body.hash().toString('hex'),valueNano:'1000000000',
     createdAt:1800000000000,dispatch:{lt:'1000000',hash:'1'.repeat(64),valueNano:'999000000'}};
   return {manifest,request,body};
@@ -50,7 +49,7 @@ async function main() {
     { shardAccountBoc: 'unexpected' }, { lastTxLt: '10' }, { lastTxHash: 'retained' }, { balance: '1' }, { codeBoc: 'code' }, { dataBoc: undefined }]) {
     assert(!isProvenAbsentWallet({ ...emptyWallet, ...change } as AccountStateResponse, observedHead));
   }
-  for(const kind of ['buy','fund','withdraw','payout','owed'] as const) {
+  for(const kind of ['buy','fund','withdraw','payout'] as const) {
     const {request,manifest}=optionsRequestFixture(kind);assert.equal(readOptionsOperationRequest(request,manifest).request.kind,kind);
     for(const change of [{extra:true},{bodyHash:'0'.repeat(64)},{owner:'-1:'+'1'.repeat(64)},{dispatch:{...request.dispatch,lt:'0'}},
       {dispatch:{...request.dispatch,valueNano:'1000000001'}},{kind:'legacy'},{createdAt:0},{seriesId:'01'}])

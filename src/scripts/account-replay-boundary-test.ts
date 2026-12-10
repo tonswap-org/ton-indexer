@@ -1,21 +1,21 @@
 import assert from 'node:assert/strict';
 import type { ChainSource } from '../data/dataSource';
-import { CurrentT3ReceiptReplay } from '../ledger/currentT3Receipts';
 import { createAccountReplayIndex } from '../runtime/accountReplayIndex';
 import { boundaryState, createPhysicalEvidenceReader } from '../runtime/physicalEvidence';
 import type { ReplayStore } from '../runtime/replayStore';
-import { hubHistory, memoryStore } from './account-replay-scale-bench';
+import { OrderFactoryReplay } from '../runtime/orderChain';
+import { factoryHistory, memoryStore } from './support/orderFactoryHistory';
 import { embeddedReplayDatabase, retainedInPostgres, replaceOriginal, replayNamespace } from './support/replayStoreBackends';
 
 export async function persistentBoundaryMismatch() {
   const database = await embeddedReplayDatabase();
   try {
-    const ns = replayNamespace(), { f, rows, utime } = hubHistory(4), memory = memoryStore(rows);
+    const ns = replayNamespace(), { f, rows, utime } = factoryHistory(4), memory = memoryStore(rows);
     const physical = retainedInPostgres(memory.store, database.pool, ns);
     const last = memory.list.at(-1)!;
     const head = { workchain: -1, shard: '-9223372036854775808', seqno: last.seqno, utime,
       rootHashHex: '0'.repeat(64), fileHashHex: '1'.repeat(64) };
-    const current = boundaryState(f.hub, last.evidence.afterShardAccountBoc, head.seqno);
+    const current = boundaryState(f.factory, last.evidence.afterShardAccountBoc, head.seqno);
     let corrupt = true;
     // The derived shard commitment is unreadable after each restart, including after a rebuild.
     const underlying = physical.replayStore;
@@ -28,8 +28,8 @@ export async function persistentBoundaryMismatch() {
         },
       })),
     };
-    const read = () => createAccountReplayIndex(store).at('boundary-test', f.hub, () => new CurrentT3ReceiptReplay(f.binding),
-      createPhysicalEvidenceReader({} as ChainSource, physical, head, { newTransactions: 0 }), current, replay => replay.settle(current));
+    const read = () => createAccountReplayIndex(store).at('boundary-test', f.factory, () => new OrderFactoryReplay(f.release),
+      createPhysicalEvidenceReader({} as ChainSource, physical, head, { newTransactions: 0 }), current, () => {});
     const attempts = [];
     for (let i = 0; i < 4; i++) {
       const before = memory.stats.reads;
@@ -41,7 +41,7 @@ export async function persistentBoundaryMismatch() {
     assert(attempts[0].reads > 0 && attempts[1].reads > 0);
     assert(attempts.slice(2).every(a => a.reads === 0));
     corrupt = false;
-    await replaceOriginal(database.pool, ns, f.hub);
+    await replaceOriginal(database.pool, ns, f.factory);
     assert((await read()).replay, 'corrected original evidence starts an independent replay');
     for (let incident = 0; incident < 2; incident++) {
       corrupt = true;
