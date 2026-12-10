@@ -1,22 +1,22 @@
 {
   "schema": "tonswap-current-pool-factory-fixtures-v3",
-  "producerReceiptSha256": "64204c10272018ff90ff2eb2f7677bdd45c95503f9fb134d1237c6a4e565d85d",
-  "logSha256": "1133c95c37a6ee2681ea8bf118a8f797175b70227314ea255e8ecc968ee28e74",
-  "manifestSha256": "2f3c3e09e9c1bded955df276499e838f5f3eb67ff3bd3eb5e3f4f748b2a2ec03",
+  "producerReceiptSha256": "ec0f96b2b2cd08be2473261d9d0248228e48048a83e00c0f91634008098b0d3c",
+  "logSha256": "36a176cc2ef2608e648a3e4cacd21650daa93cc63468af0b18b3f2e63362a1b3",
+  "manifestSha256": "8a1cd22f36ffb5f754d09a4d2ec25971b6f5b4ba045c1ee99baa55c1265de0d0",
   "files": [
     {
       "file": "public-outside-add-1-default.json.br",
-      "sha256": "a3378cd1987a4a778d7e9191d3b4d4fc385eac80ef053b963efb0fa806cd2325",
+      "sha256": "f49d9097a488276c866447c47c28fd848768ec0cb566ab5abf581b8bab305910",
       "originalFile": "public-outside-add-1-default.json",
-      "originalSha256": "8b825937c3e6653b6d678af0376da8a41adc69afec15e4f507c47c32d965bc36",
-      "originalBytes": 9266070
+      "originalSha256": "77ee4f0f0cc9c8a839c638a4b0a32bb78be83746ced4ff370a03aaa7219b8769",
+      "originalBytes": 9467446
     },
     {
       "file": "public-outside-add-1-x6.json.br",
-      "sha256": "8c5cd31e5ab64abf7425b92552f954b28bf3c5afa72d2a18c27fca3450e70e38",
+      "sha256": "16615971931db05ff65edab33fb62c7c18e4280cec574bc41f525e86c6e2b142",
       "originalFile": "public-outside-add-1-x6.json",
-      "originalSha256": "43cc99fe8ec16065380a51dc24acac064cd7d94168286779d21f6a0aab412572",
-      "originalBytes": 9266926
+      "originalSha256": "0da279c2e04d3a0d1deb61aac9df04384d5c929b135d4bc0e3088409b4530610",
+      "originalBytes": 9468317
     }
   ]
 }
