@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { Cell } from '@ton/core';
 import { poolStrings, sha256, writeGzipJson } from './pool';
-import { packWebChainDegraded, packWebGovernance, packWebOptions, packWebPerps, packWebPerpsTransport, packWebPoolEvidence, packWebPrices, packWebRelease, packWebRoute, packWebSpot, packWebSpotSignedV5, packWebSpotWires, packWebWalletTransfer } from './packWebNative';
+import { packWebChainDegraded, packWebGovernance, packWebOptions, packWebPerps, packWebPerpsTransport, packWebPoolEvidence, packWebPrices, packWebTaxMarket, packWebRelease, packWebRoute, packWebSpot, packWebSpotSignedV5, packWebSpotWires, packWebWalletTransfer } from './packWebNative';
 import { packWebFaucet } from './packWebFaucet';
 
 /**
@@ -164,10 +164,11 @@ export function packWebLaunchpadCaptures(o: WebPack) {
  * web's own packer over this run's pool withdrawal retry captures, the pool operation captures, the Launchpad operation
  * corpus, the T3Hub reduction of the contracts `hub` capture, and the route, wallet-transfer, Options, Perps and Perps
  * browser transport, Governance-family, spot wire, direct-spot physical and collector, signed-V5 browser swap, chain-degraded read,
- * T3 operation, platform price and release-manifest fixtures (packWebNative.ts), and the faucet corpora (packWebFaucet.ts).
+ * T3 operation, platform price, market tax and release-manifest fixtures (packWebNative.ts), and the faucet corpora
+ * (packWebFaucet.ts).
  * Returns digests.
  */
-export function packWeb(o: WebPack) {
+export async function packWeb(o: WebPack) {
   const w = (file: string) => join(o.web, 'tests/fixtures', file), f = (file: string) => join(o.fixtures, file), out: Record<string, unknown> = {};
   const shaOf = (file: string) => sha256(readFileSync(file));
   // Orders: the indexer corpora are the web's corpora.
@@ -245,6 +246,7 @@ export function packWeb(o: WebPack) {
   out.spotSignedV5 = packWebSpotSignedV5(o, o.producerCommit('spot-signed-v5'));
   out.chainDegraded = packWebChainDegraded(o);
   out.prices = packWebPrices(o);
+  out.taxMarket = await packWebTaxMarket(o);
   out.release = packWebRelease(o);
   out.faucet = packWebFaucet(o);
   return out;

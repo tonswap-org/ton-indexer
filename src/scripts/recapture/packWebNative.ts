@@ -7,6 +7,12 @@ import { Cell, loadShardAccount, loadTransaction } from '@ton/core';
 import { decodeSwap } from '../../ledger/currentDlmmState';
 import { decodeJettonTransfer } from '../../utils/txClassifier';
 import { poolStrings, sha256, writeGzipJson } from './pool';
+import { validateCurrentDlmmMarketProjection } from '../../ledger/currentDlmmMarketProjection';
+import { marketProjectionFingerprint, validateMarketProjection } from '../../ledger/marketStore';
+import { projectOwnerLedger } from '../../ledger/project';
+import { currentDlmmFixtureBinding } from '../support/currentDlmmFixture';
+import { currentDlmmLedgerInput } from '../support/currentDlmmLedger';
+import { currentDlmmMarketFixture } from '../support/currentDlmmMarketFixture';
 
 /**
  * Web fixtures packed from this run's producer captures and indexer collector exports (tonswap_web tests/fixtures and
@@ -92,6 +98,49 @@ export function packWebPoolEvidence(o: WebNativePack) {
   const file = join(o.web, 'tests/fixtures/fresh-pools/native-evidence.json.gz');
   mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, gzipSync(Buffer.from(JSON.stringify({ cases, transactions })), { level: 9 }));
   return { cases: cases.length, transactions: Object.keys(transactions).length, sha256: sha256(readFileSync(file)) };
+}
+
+/** The generation tests/fixtures/currentTaxMarket.json.gz assigns its single synthetic publication. */
+export const TAX_MARKET_GENERATION = '11111111-2222-3333-4444-555555555555';
+
+/**
+ * The tax corpus of one delivered market swap, the market producer's spot-0-success-default capture:
+ * - tests/fixtures/currentTaxMarket.json.gz: the page the indexer's market store serves for it, from the projection of
+ *   currentDlmmMarketFixture (synthetic archive transport over the unchanged original ShardAccounts) with the coverage
+ *   PostgresMarketStore.publish records, published under TAX_MARKET_GENERATION once its last dependency was checked;
+ * - the marketSwapDelivered case of tests/fixtures/currentTaxDlmm.json: the owner's ledger event of the same swap
+ *   (projectOwnerLedger over currentDlmmLedgerInput), so the market valuation tests bind one execution to its own event.
+ */
+export async function packWebTaxMarket(o: WebNativePack) {
+  const run = o.runs('market'), completion = completed(run), file = 'spot-0-success-default.json';
+  const { digest, capture } = output(completion, run, file), source = `market/captures/${file}`;
+  const indexer = execFileSync('git', ['rev-parse', '--short=7', 'HEAD'], { cwd: __dirname }).toString().trim();
+  const projection = currentDlmmMarketFixture({ ...capture, file }).projection;
+  validateCurrentDlmmMarketProjection(projection); validateMarketProjection(projection);
+  const { observations, candidates, ...rest } = projection;
+  assert(observations.length > 0, `${source}: a market observation`);
+  const candidateCounts = { settled: 0, refunded: 0, unresolved: 0 };
+  for (const c of candidates) candidateCounts[c.status]++;
+  const publishedAt = new Date(Math.max(...rest.dependencies.map(d => Date.parse(d.checkedThrough)))).toISOString();
+  const page = { network: rest.binding.network, pool: rest.binding.pool, nextCursor: null,
+    coverage: { ...rest, generation: TAX_MARKET_GENERATION, fingerprint: marketProjectionFingerprint(projection), publishedAt, candidateCounts, totalObservations: observations.length },
+    observations: [...observations].sort((a, b) => a.executionUtime - b.executionUtime || a.id.localeCompare(b.id)) };
+  const market = join(o.web, 'tests/fixtures/currentTaxMarket.json.gz');
+  writeFileSync(market, gzipSync(Buffer.from(JSON.stringify({ source: { indexer, file: source, sha256: digest,
+    scope: 'Original projected localnet observation, synthetic block archive transport and publication generation.' }, page })), { level: 9 }));
+  const ledger = await projectOwnerLedger(currentDlmmLedgerInput(currentDlmmFixtureBinding(capture), capture.request.owner, capture.completeTransactions));
+  const swaps = ledger.events.filter(e => e.kind === 'swap' && e.settlement?.currentDlmm?.kind === 'swap' && e.settlement.currentDlmm.outcome === 'delivered');
+  assert.equal(swaps.length, 1, `${source}: one delivered swap in the owner's ledger`);
+  const event = JSON.parse(JSON.stringify(swaps[0], (_key, value) => typeof value === 'bigint' ? value.toString() : value));
+  const debit = page.observations[0].input.debit;
+  assert(event.movements.some((m: any) => m.evidence.transactions?.some((t: any) => t.account === debit.account && String(t.lt) === String(debit.lt))),
+    `${source}: the event moves the observation's input debit`);
+  const dlmm = join(o.web, 'tests/fixtures/currentTaxDlmm.json'), cases = JSON.parse(readFileSync(dlmm, 'utf8'));
+  cases.cases.marketSwapDelivered = { file: source, sha256: digest, indexer, source: `recapture run ${source}`,
+    generator: 'currentDlmmFixtureBinding(capture) + currentDlmmLedgerInput(binding, owner, completeTransactions) + projectOwnerLedger; the one delivered swap event',
+    command: 'ton-indexer npm run recapture (src/scripts/recapture/packWebNative.ts packWebTaxMarket)', event };
+  writeFileSync(dlmm, JSON.stringify(cases));
+  return { observations: observations.length, market: sha256(readFileSync(market)), dlmm: sha256(readFileSync(dlmm)) };
 }
 
 /** The route modes in the order the web tests index them (currentSpotRouteFixture(3) is second-refund default,

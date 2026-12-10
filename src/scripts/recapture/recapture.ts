@@ -569,7 +569,7 @@ async function main() {
     // The classifier candidate's flows come from four corpora just packed (spot originals, pool operations, the default
     // wallet transfer, the T3 basket) and the contracts checkout's wallet code (classifier-test.ts --refresh).
     await must('classifier candidate', tsx('classifier-test.ts', '--refresh'), INDEXER, join(root, 'logs', 'classifier.log'), { TONSWAP_TOLK_DIR: contracts });
-    const webPacked = packWeb({ web, producerCommit, runs, root, fixtures: FIXTURES, manifest: JSON.parse(readFileSync(join(FIXTURES, 'current-capture-build/manifest.json'), 'utf8')) });
+    const webPacked = await packWeb({ web, producerCommit, runs, root, fixtures: FIXTURES, manifest: JSON.parse(readFileSync(join(FIXTURES, 'current-capture-build/manifest.json'), 'utf8')) });
     writeFileSync(join(root, 'packed-web.json'), JSON.stringify(webPacked, null, 2) + '\n');
     say('packed every corpus; loaders re-pinned');
   }
