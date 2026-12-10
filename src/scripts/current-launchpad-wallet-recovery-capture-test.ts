@@ -3,6 +3,7 @@
  * the permissionless retry through its T3WalletRecord account (`delivered`). Original native execution cells under a
  * synthetic consensus/source adapter. */
 import assert from 'node:assert/strict';
+import { verifyOrderTransaction } from '../orders/evidence';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
@@ -27,6 +28,23 @@ async function main() {
       const a = originalProductCaptureAdapter(c), parsed = readLaunchpadOperationRequest(request, manifest);
       const response = await collectLaunchpadOperationEvidence(manifest, a.source, a.store, parsed);
       assert(response.coverage.complete, `${folder} operation ${JSON.stringify(response.coverage)}`);
+      if (original.stage === 'delivered') {
+        // The record's retry re-sends the original delivery: the recipient's credit, and the sale's handling of what that
+        // credit notifies, are this operation's. A graph that did not follow the retry would leave the original pending.
+        const txs = response.transactions.map(row => ({ account: row.account, ...verifyOrderTransaction(row) }));
+        const from = (t: typeof txs[number]) => t.tx.inMessage?.info.type === 'internal' ? t.tx.inMessage.info.src.toRawString() : null;
+        const created = (t: typeof txs[number]) => t.tx.inMessage?.info.type === 'internal' ? t.tx.inMessage.info.createdLt : null;
+        const retry = txs.find(t => t.succeeded && t.account === original.wallet && from(t) === original.record.address);
+        assert(retry, `${folder}: the record's retry at the source wallet`);
+        const credit = txs.find(t => t.succeeded && from(t) === original.wallet && t.tx.lt > retry.tx.lt);
+        assert(credit, `${folder}: the re-sent delivery's credit`);
+        for (const { info } of credit.tx.outMessages.values())
+          if (info.type === 'internal' && info.dest.toRawString() === request.sale) {
+            const lt = info.createdLt;
+            assert(txs.some(t => t.account === request.sale && created(t) === lt),
+              `${folder}: the sale's handling of the re-sent delivery`);
+          }
+      }
       a.control.missingAccount = original.wallet;
       assert(!(await collectLaunchpadOperationEvidence(manifest, a.source, a.store, parsed)).coverage.complete, `${folder}: the failing wallet withheld`); a.control.missingAccount = '';
       const wrong = readLaunchpadOperationRequest({ ...request, dispatch: { ...request.dispatch, hash: '0'.repeat(64) } }, manifest);
