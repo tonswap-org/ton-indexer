@@ -141,9 +141,9 @@ function perpsRecoveryMessage(message: RawMessage): boolean {
       case 0x4f574f50: body.loadUintBig(64); body.loadRef(); break; // OwedOpen
       case 0x4f575059: body.loadUintBig(64); body.loadAddress(); body.loadRef(); break; // OwedPay
       case 0x4f575044: body.loadUintBig(64); break; // OwedPaid
-      case 0x54335846: t3Attempt(body.loadRef(),true); body.loadUint(16); body.loadUint(32); break; // RecordFail
+      case 0x54335846: t3Attempt(body.loadRef()); body.loadUint(16); body.loadUint(32); break; // RecordFail
       case 0x54335852: body.loadRef(); body.loadAddress(); break; // RecordRetry
-      case 0x54335750: t3Attempt(body.loadRef(),true); break; // WalletDispatch
+      case 0x54335750: t3Attempt(body.loadRef()); break; // WalletDispatch
       default: return false;
     }
     body.endParse();
@@ -170,7 +170,7 @@ function knownCurrentPerpsMessage(message: RawMessage, recordEvidence: boolean):
     const originalOp = body.loadUint(32);
     if (recordEvidence && originalOp === 0x0f8a7ea5) { decodeCurrentPerpsTransfer(original); return true; }
     if (originalOp !== T3_WALLET_DELIVERY) return false;
-    t3Attempt(body.loadRef(), recordEvidence); body.endParse();
+    t3Attempt(body.loadRef()); body.endParse();
     return true;
   } catch { return false; }
 }

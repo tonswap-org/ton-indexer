@@ -4,7 +4,7 @@ import type { ChainSource } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
 import { createJettonWalletReader } from '../data/jettonWallet';
 import { reconstructCurrentT3WalletClaims, type CurrentT3WalletClaimsResult } from '../ledger/currentT3Receipts';
-import { currentT3WalletAddress, readCurrentT3Wallet } from '../ledger/currentT3State';
+import { readWitnessT3Wallet as readCurrentT3Wallet, witnessT3WalletAddress as currentT3WalletAddress } from '../ledger/witnessT3';
 import { t3Attempt } from '../ledger/currentT3Wire';
 import { canonicalLedgerHash } from '../ledger/normalize';
 import { orderCell, verifyOrderTransaction } from '../orders/evidence';

@@ -19,7 +19,7 @@ import { archiveBindingKey } from './publication';
 import type { OwnerCycle, RefreshDependency } from './cycle';
 import type { WalletIdentityStore } from './identities';
 import { type LedgerT3Hub } from "./t3";
-import { readCurrentT3Hub, readHubFields, readCurrentRecordT3Wallet, readCurrentT3Wallet } from "./currentT3State";
+import { readT3Hub, readCurrentT3Wallet } from "./currentT3State";
 import { t3Delivery } from "./currentT3Wire";
 import { Address, Cell } from "@ton/core";
 import type { ChainSource } from "../data/dataSource";
@@ -212,7 +212,7 @@ export class LedgerGraphBuilder {
         if(!t3Binding||t3Binding.hub!==t3Address||t3Binding.root!==t3Address||t3Binding.network!==this.network)throw Error('T3 release binding unavailable');
         const state=await source.getAccountState(t3Address);
         if(state.accountState!=='active'||!state.codeBoc||!state.dataBoc||Cell.fromBase64(state.codeBoc).hash().toString('hex')!==t3Binding.hubCodeHash)throw Error('T3 hub code mismatch');
-        const hubState=t3Binding.walletRecordHash ? readHubFields(state.dataBoc,true) : readCurrentT3Hub(state.dataBoc);
+        const hubState=readT3Hub(state.dataBoc);
         if(hubState.configHash!==t3Binding.configHash||hubState.walletCodeHash!==t3Binding.walletCodeHash||hubState.proofCodeHash!==t3Binding.proofCodeHash||hubState.governance!==t3Binding.governance)throw Error('T3 immutable config mismatch');
         await load(t3Address,'counterparty');
         await ownerWallet(t3Address);
@@ -283,7 +283,7 @@ export class LedgerGraphBuilder {
           if(selected.walletCode.hash().toString('hex')!==p.t3WalletHash||expected&&selected.wallet!==expected)throw Error('Current Perps wallet identity');
           await load(selected.wallet,party===owner?'owned_jetton_wallet':'counterparty');
           const walletData=await pinnedData(selected.wallet,p.t3WalletHash);
-          const storage=p.walletRecordHash ? readCurrentRecordT3Wallet(walletData) : readCurrentT3Wallet(walletData);
+          const storage=readCurrentT3Wallet(walletData);
           if(storage.owner!==party||storage.master!==root||storage.proofCodeHash!==b.proofCodeHash)throw Error('Current Perps wallet storage identity');
           wallets.set(selected.wallet,{kind:'jetton',id:`${this.network}:jetton:${root}`,master:root,owner:party,wallet:selected.wallet,decimals:9,symbol:'T3'});bindings[walletKey]=true;
         }

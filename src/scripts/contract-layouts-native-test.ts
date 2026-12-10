@@ -25,7 +25,7 @@ import { decodeNativePerpsMarket, decodeNativePerpsPosition, decodeNativePerpsSt
 import { readCurrentPerpsEngine } from '../runtime/perpsEvidenceState';
 import { readHolderLedger } from '../runtime/currentOwedState';
 import { readGovernanceStorage } from '../utils/governanceStorage';
-import { readHubFields } from '../ledger/currentT3State';
+import { readT3Hub } from '../ledger/currentT3State';
 import { currentT3BoundaryConfig } from '../ledger/currentT3Proof';
 import { readLaunchChild, readLaunchSaleConfig, readLaunchSaleNominee } from '../runtime/launchpadEvidenceState';
 import { decodeLaunchChild, decodeLaunchSale, decodeLaunchVesting, launchInitialData, type NativeLaunchRole, type NativeSaleKind } from '../ledger/currentLaunchpadState';
@@ -413,7 +413,7 @@ function check(f: Fixture) {
   }
 
   // T3Hub history around the write-once relay: every state keeps the immutable config; the relay appears once.
-  const [deployed, preBinding, bound, afterBinding] = (['deployed', 'preBinding', 'bound', 'afterBinding'] as const).map(k => readHubFields(cell(f.t3Hub[k]), true));
+  const [deployed, preBinding, bound, afterBinding] = (['deployed', 'preBinding', 'bound', 'afterBinding'] as const).map(k => readT3Hub(cell(f.t3Hub[k])));
   assert.deepEqual([deployed, preBinding, bound, afterBinding].map(s => s.activity), [null, null, f.t3Hub.relay, f.t3Hub.relay]);
   assert.equal(new Set([deployed, preBinding, bound, afterBinding].map(s => s.immutableConfigHash)).size, 1);
   assert.notEqual(preBinding.configHash, afterBinding.configHash, 'the receipt before the binding carries another config hash');
@@ -436,7 +436,7 @@ function check(f: Fixture) {
   };
   for (const k of ['deployed', 'preBinding'] as const) {
     const stripped = withoutRelayField(cell(f.t3Hub[k]));
-    rejects(() => readHubFields(stripped, true), `T3Hub ${k} without its relay field`); checks++;
+    rejects(() => readT3Hub(stripped), `T3Hub ${k} without its relay field`); checks++;
   }
 
   // PerpsEngine after an open: the market's funding ends with its sweep cursor.

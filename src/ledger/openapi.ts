@@ -483,9 +483,8 @@ export const ledgerSchemas = {
               amountRaw: { type: ["string", "null"] },
               mintedRaw: rawAmount,
               stage: { type: "string", enum: ["minted","redeemed","refunded","swapped","cancelled","claimable","unresolved"] },
-              receipt: { type: "object", required: ["slot","key","hash","recordBoc","root","phase","committed","request"], properties: {
-                slot: {type:"integer",minimum:0,maximum:3}, key:rawAmount, hash:hash256, recordBoc:{type:"string"}, root:hash256,
-                phase:{type:["integer","null"],minimum:0,maximum:4}, committed:{const:true}, request:{type:"object",required:["sourceWallet","bodyHash","owner","queryId","amountRaw","intentHash"],properties:{sourceWallet:{type:["string","null"]},bodyHash:{type:["string","null"]},owner:{type:"string"},queryId:rawAmount,amountRaw:rawAmount,intentHash:{type:["string","null"]}} } } },
+              identity: { type: "object", required: ["slot","key","request"], properties: {
+                slot: {type:"integer",minimum:0,maximum:3}, key:rawAmount, request:{type:"object",required:["sourceWallet","bodyHash","owner","queryId","amountRaw","intentHash"],properties:{sourceWallet:{type:["string","null"]},bodyHash:{type:["string","null"]},owner:{type:"string"},queryId:rawAmount,amountRaw:rawAmount,intentHash:{type:["string","null"]}} } } },
               reserveRoots: {
                 type: "array",
                 minItems: 3,
@@ -533,7 +532,7 @@ export const ledgerSchemas = {
                   transactions: { type: "array", items: evidenceRef },
                 },
               },
-              walletRecovery: {type:"object",required:["wallet","id","attempt","originLt","recordHash","rootBefore","rootAfter","status","restoredRaw","requestBodyHash","recoveryBodyHash"],properties:{wallet:{type:"string"},id:rawAmount,attempt:rawAmount,originLt:rawAmount,recordHash:hash256,rootBefore:hash256,rootAfter:hash256,status:{const:"cancelled"},restoredRaw:rawAmount,requestBodyHash:{type:["string","null"]},recoveryBodyHash:hash256}},
+              walletRecovery: {type:"object",required:["wallet","record","id","originLt","status","restoredRaw","requestBodyHash","recoveryBodyHash"],properties:{wallet:{type:"string"},record:{type:"string"},id:rawAmount,originLt:rawAmount,status:{const:"cancelled"},restoredRaw:rawAmount,requestBodyHash:{type:["string","null"]},recoveryBodyHash:hash256}},
               localNetworkFees: {
                 type: "array",
                 items: {

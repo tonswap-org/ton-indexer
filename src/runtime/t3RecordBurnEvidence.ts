@@ -2,7 +2,7 @@ import { Address, beginCell, Cell, contractAddress, loadMessage } from '@ton/cor
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainSource } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
-import { currentT3WalletAddress, readCurrentRecordT3Wallet, readCurrentT3RecordState } from '../ledger/currentT3State';
+import { currentT3WalletAddress, readCurrentT3Wallet, readCurrentT3RecordState } from '../ledger/currentT3State';
 import { t3Attempt } from '../ledger/currentT3Wire';
 import { orderCell, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
@@ -32,9 +32,9 @@ export async function collectT3RecordBurnEvidence(manifest:RuntimeReleaseManifes
  if(!token||token.masterCodeHash!==hub.codeHash||token.walletCodeHash!==manifest.templates.T3Wallet||!manifest.templates.T3WalletRecord)throw new T3EvidenceError(503,'upstream_unavailable');
  const reader=createPhysicalEvidenceReader(source,store,head,{signal,newTransactions:64}),wallet=await reader.current(p.wallet);
  if(!wallet.codeBoc||!wallet.dataBoc)throw new T3EvidenceError(503,'upstream_unavailable');
- const code=orderCell(wallet.codeBoc),state=readCurrentRecordT3Wallet(wallet.dataBoc);
+ const code=orderCell(wallet.codeBoc),state=readCurrentT3Wallet(wallet.dataBoc);
  if(code.hash().toString('hex')!==manifest.templates.T3Wallet||state.owner!==p.owner||state.master!==hub.address||state.proofCodeHash!==manifest.templates.T3RecoveryProof||
-  currentT3WalletAddress(Address.parse(p.owner),Address.parse(hub.address),state.proofCodeHash,code,true)!==p.wallet)throw new T3EvidenceError(400,'bad_request');
+  currentT3WalletAddress(Address.parse(p.owner),Address.parse(hub.address),state.proofCodeHash,code)!==p.wallet)throw new T3EvidenceError(400,'bad_request');
  const childCode=embedded(code,manifest.templates.T3WalletRecord);
  const result:T3RecordBurnEvidence={schema:'tonswap-t3-wallet-record-evidence-v1',releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,
   asOf:{masterchainSeqno:head.seqno,unixTime:head.utime,blockRootHash:head.rootHashHex},request:{kind:'redeem',owner:p.owner,wallet:p.wallet,bodyHash:p.bodyHash},
@@ -46,7 +46,7 @@ export async function collectT3RecordBurnEvidence(manifest:RuntimeReleaseManifes
   if(!tx.succeeded||input?.info.type!=='internal'||input.info.bounced||input.info.src.toRawString()!==p.owner||!input.body.equals(parsed.body))throw Error('Original burn differs');
   const candidates=tx.tx.outMessages.values().filter(m=>m.info.type==='internal'&&m.info.dest.toRawString()===hub.address&&m.body.bits.length===32&&m.body.refs.length===1&&m.body.beginParse().loadUint(32)===0x54335742);
   if(candidates.length!==1)throw Error('Missing original burn attempt');
-  const a=t3Attempt(candidates[0].body.refs[0],true);
+  const a=t3Attempt(candidates[0].body.refs[0]);
   if(!a.burn||a.originLt!==tx.tx.lt||a.attempt!==0n||a.sentAt!==tx.tx.now||a.owner!==p.owner||a.recipient!==p.owner||a.amount!==BigInt(p.amountRaw)||a.queryId!==BigInt(p.queryId)||!a.customPayload?.equals(parsed.intent))throw Error('Burn terms differ');
   add(origin);
   const data=beginCell().storeAddress(Address.parse(p.wallet)).storeUint(a.id,64).storeUint(0,2).storeUint(0,64).storeUint(a.originLt,64).storeUint(0,256).storeUint(0,16).storeUint(0,32).endCell();

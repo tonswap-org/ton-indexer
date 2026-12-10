@@ -5,7 +5,8 @@ import { assertFreshHeadTime } from '../data/freshHead';
 import { createJettonWalletReader } from '../data/jettonWallet';
 import { deriveT3RedemptionBinding } from '../ledger/runtimeT3Binding';
 import { CurrentT3ReceiptReplay, type CurrentT3ReceiptCandidate } from '../ledger/currentT3Receipts';
-import { readCurrentT3Hub, readHubFields } from '../ledger/currentT3State';
+import { readT3Hub } from '../ledger/currentT3State';
+import { readWitnessT3Hub as readCurrentT3Hub } from '../ledger/witnessT3';
 import { matchCreditRecordOpening, findRecordCreditActions, type CreditRecordOpening } from './t3CreditRecordEvidence';
 import { orderCell, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { createPhysicalEvidenceReader, PhysicalLookupGap, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
@@ -37,7 +38,7 @@ export async function collectT3OperationEvidence(manifest: RuntimeReleaseManifes
   const hubState = await reader.current(binding.hub);
   const creditRecordCode = manifest.templates.T3HubRecord;
   if (!hubState.codeBoc || !hubState.dataBoc || orderCell(hubState.codeBoc).hash().toString('hex') !== binding.hubCodeHash
-    || (creditRecordCode ? readHubFields(hubState.dataBoc, true) : readCurrentT3Hub(hubState.dataBoc)).configHash !== binding.configHash) throw new T3EvidenceError(503, 'upstream_unavailable');
+    || (creditRecordCode ? readT3Hub(hubState.dataBoc) : readCurrentT3Hub(hubState.dataBoc)).configHash !== binding.configHash) throw new T3EvidenceError(503, 'upstream_unavailable');
   const response: CurrentT3OperationEvidence = { schema: 'tonswap-t3-operation-evidence-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
     asOf: { masterchainSeqno: head.seqno, unixTime: head.utime, blockRootHash: head.rootHashHex },
     request: { kind: request.kind, owner: request.owner, bodyHash: request.bodyHash }, coverage: { complete: false, gaps: [] },

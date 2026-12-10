@@ -3,8 +3,8 @@ import { Address, Cell, Dictionary, beginCell } from '@ton/core';
 import { decodeOptionVault, decodeOptionFactory, decodeOptionChild, optionChildAddress, type NativeOptionIntent } from './currentOptionsState';
 import { activeOrderAccount, orderCell as currentT3Cell, verifyOrderTransaction, type OrderTransactionEvidence as CurrentT3TransactionEvidence } from '../orders/evidence';
 import { decodeSpotTokenTransfer as decodeTransfer, findIssuedPayment, findRecordPayment, verifyCurrentT3MessageLink } from './currentRecoveryPayments';
-import { currentT3WalletAddress, readCurrentRecordT3Wallet, readCurrentT3Wallet } from './currentT3State';
-import { t3Attempt, t3PathRoot } from './currentT3Wire';
+import { currentT3WalletAddress, readCurrentT3Wallet } from './currentT3State';
+import { t3Attempt } from './currentT3Wire';
 import { readOwedArchive, verifyOwedArchiveAppend } from '../runtime/currentOwedState';
 /** Current native business proof, independently checked from original account
  * cells. Request-shaped input is inferred from owner transactions by the ledger.
@@ -25,11 +25,11 @@ export type OptionsBinding = {
     t3Root: Address;
     t3MasterHash: string;
     t3WalletHash: string;
-    walletRecordHash?: string;
+    walletRecordHash: string;
     debtAccountHash?: string;
 };
 const OPTION_OP = { EVENT: 0x4f564556, FUND: 0x4f564644, BUY: 0x4f564259, EXERCISE: 0x46455843, EARLY_EXERCISE: 0x4f464558 };
-const T3_OP = { T3_WALLET_DELIVERY: 0x5433444c, T3_WALLET_RETRY: 0x54335759 };
+const T3_OP = { T3_WALLET_DELIVERY: 0x5433444c };
 const verifiedTransactions = new WeakMap<CurrentT3TransactionEvidence, {
     original: CurrentT3TransactionEvidence;
     value: ReturnType<typeof verifyOrderTransaction> & {
@@ -47,11 +47,8 @@ export function verifyCurrentOptionTransaction(e: CurrentT3TransactionEvidence) 
 const verifyCurrentT3Transaction = verifyCurrentOptionTransaction;
 type CurrentT3Transaction = ReturnType<typeof verifyCurrentT3Transaction>;
 function currentT3ActiveState(s: CurrentT3Transaction['after'], pin: string) { return { ...activeOrderAccount(s, pin), splitDepth: null }; }
-function walletState(c: Cell) { const s = readCurrentT3Wallet(c); return { ...s, owner: Address.parse(s.owner), master: Address.parse(s.master), proofCodeHash: BigInt('0x' + s.proofCodeHash), count: s.nextId }; }
-function walletAttempt(c: Cell, recordWallet = false) { const a = t3Attempt(c, recordWallet); return { ...a, owner: Address.parse(a.owner), recipient: Address.parse(a.recipient), details: { queryId: a.queryId, response: a.response ? Address.parse(a.response) : null, forwardValue: a.forwardValue, forwardPayload: a.forwardPayload, customPayload: a.customPayload } }; }
+function walletAttempt(c: Cell) { const a = t3Attempt(c); return { ...a, owner: Address.parse(a.owner), recipient: Address.parse(a.recipient), details: { queryId: a.queryId, response: a.response ? Address.parse(a.response) : null, forwardValue: a.forwardValue, forwardPayload: a.forwardPayload, customPayload: a.customPayload } }; }
 function attemptCell(a: ReturnType<typeof walletAttempt>) { return a.cell; }
-function walletRecord(c: Cell) { const s = c.beginParse(); check(!c.isExotic, 'wallet record'); const failed = s.loadBit(), cancelled = s.loadBit(), attempt = walletAttempt(s.loadRef()); s.endParse(); return { failed, cancelled, attempt }; }
-function walletWitness(c: Cell, id: bigint, p: Cell, root: bigint) { return t3PathRoot(id, c, p) === root; }
 export type NativeOptionDispatch = {
     lt: string;
     hash: string;
@@ -165,10 +162,9 @@ function balance(t: CurrentT3Transaction, b: NativeOptionProofBinding, owner: st
     if (!shard.account || shard.account.storage.state.type === 'uninit')
         return 0n;
     const a = currentT3ActiveState(shard, b.walletCodeHash);
-    const recordWallet = Boolean(b.options.walletRecordHash);
-    const s = recordWallet ? readCurrentRecordT3Wallet(a.data) : readCurrentT3Wallet(a.data);
+    const s = readCurrentT3Wallet(a.data);
     check(a.splitDepth === null && s.owner === owner && s.master === raw(b.options.t3Root) && s.proofCodeHash === b.proofCodeHash, 'T3 wallet pin');
-    check(currentT3WalletAddress(address(owner), b.options.t3Root, s.proofCodeHash, a.code, recordWallet) === t.account, 'canonical T3 wallet');
+    check(currentT3WalletAddress(address(owner), b.options.t3Root, s.proofCodeHash, a.code) === t.account, 'canonical T3 wallet');
     return s.balance;
 }
 function delta(t: CurrentT3Transaction, b: NativeOptionProofBinding, owner: string, amount: bigint) {
@@ -179,8 +175,8 @@ function delivery(source: CurrentT3Transaction, target: CurrentT3Transaction, re
     check(verifyCurrentT3MessageLink(source, target), 'token message link');
     const s = input(target, source.account).body.beginParse();
     check(s.loadUint(32) === T3_OP.T3_WALLET_DELIVERY, 'current T3 delivery');
-    const a = walletAttempt(s.loadRef(), Boolean(b.options.walletRecordHash));
-    check(!b.options.walletRecordHash || a.sentAt === source.tx.now, 'original T3 send time');
+    const a = walletAttempt(s.loadRef());
+    check(a.sentAt === source.tx.now, 'original T3 send time');
     s.endParse();
     check(!a.burn && a.originLt === source.tx.lt && a.attempt === 0n && raw(a.owner) === from && raw(a.recipient) === to && a.amount === request.amount && a.details.queryId === request.query && raw(a.details.response) === request.response && a.details.forwardValue === request.forwardValue && a.details.customPayload === null && either(a.details.forwardPayload.beginParse()).equals(request.payload), 'exact T3 attempt');
     delta(source, b, from, -request.amount);
@@ -297,37 +293,10 @@ function pay(event: ReturnType<typeof eventRows>[number], p: NativeOptionEvidenc
     const outgoing = one(source.tx.outMessages.values().filter(m => m.info.type === 'internal' && m.body.bits.length >= 32 && m.body.beginParse().preloadUint(32) === T3_OP.T3_WALLET_DELIVERY));
     if (!outgoing)
         return { status: 'pending' } as const;
-    const first = outgoing.body.refs[0], initial = walletAttempt(first,Boolean(b.options.walletRecordHash));
+    const first = outgoing.body.refs[0], initial = walletAttempt(first);
     check(initial.originLt === source.tx.lt && initial.attempt === 0n && !initial.burn && raw(initial.owner) === p.vault && raw(initial.recipient) === p.owner && initial.amount === request.amount && initial.details.queryId === request.query && raw(initial.details.response) === request.response && initial.details.forwardValue === request.forwardValue && initial.details.customPayload === null && either(initial.details.forwardPayload.beginParse()).equals(request.payload), 'original recovery attempt');
-    if (b.options.walletRecordHash) {
-        const credited=findRecordPayment(source,first,b.options.walletRecordHash,txs,(t,owner,amount)=>delta(t,b,owner,amount));
-        return credited?effect(p,credited,status,event.e.amount,event.e.tokenId):{status:'pending' as const,transferOrigins:[{wallet:source.account,transactionHash:source.hash,lt:source.tx.lt.toString(),attemptBoc:first.toBoc().toString('base64')}]};
-    }
-    const initialTerms = attemptCell(initial).refs[0];
-    const retried = txs.filter(t => t.account === source.account && t.succeeded && t.tx.lt > source.tx.lt).flatMap(retry => {
-        const recipient = maybe(() => {
-            const s = input(retry).body.beginParse();
-            check(s.loadUint(32) === T3_OP.T3_WALLET_RETRY, 'wallet retry');
-            const record = s.loadRef(), proof = s.loadRef(), to = s.loadAddress();
-            s.endParse();
-            const r = walletRecord(record), a = r.attempt, state = walletState(currentT3ActiveState(retry.before, b.walletCodeHash).data);
-            delta(retry, b, p.vault, 0n);
-            check(r.failed && !r.cancelled && a.id === initial.id && a.originLt === initial.originLt && attemptCell(a).refs[0].equals(initialTerms) && to.equals(initial.recipient) && a.id < state.count && walletWitness(record, a.id, proof, state.root), 'authenticated fixed recovery');
-            return one(txs.filter(t => maybe(() => {
-                check(verifyCurrentT3MessageLink(retry, t), 'retry delivery link');
-                const s = input(t, retry.account).body.beginParse();
-                check(s.loadUint(32) === T3_OP.T3_WALLET_DELIVERY, 'retry delivery');
-                const next = walletAttempt(s.loadRef());
-                s.endParse();
-                check(next.id === a.id && next.originLt === a.originLt && next.attempt === a.attempt + 1n && attemptCell(next).refs[0].equals(initialTerms), 'same retry terms');
-                delta(t, b, p.owner, request.amount);
-                return true;
-            }) === true));
-        });
-        return recipient ? [recipient] : [];
-    });
-    const recovered = one(retried);
-    return recovered ? effect(p, recovered, status, event.e.amount, event.e.tokenId) : { status: 'pending' as const, transferOrigins: [{ wallet: source.account, transactionHash: source.hash, lt: source.tx.lt.toString(), attemptBoc: attemptCell(initial).toBoc().toString('base64') }] };
+    const credited=findRecordPayment(source,first,b.options.walletRecordHash,txs,(t,owner,amount)=>delta(t,b,owner,amount));
+    return credited?effect(p,credited,status,event.e.amount,event.e.tokenId):{status:'pending' as const,transferOrigins:[{wallet:source.account,transactionHash:source.hash,lt:source.tx.lt.toString(),attemptBoc:first.toBoc().toString('base64')}]};
 }
 export function inspectNativeOptionEvidence(p: NativeOptionEvidenceRequest, b: NativeOptionProofBinding, evidence: readonly CurrentT3TransactionEvidence[]): NativeOptionEvidence {
     try {

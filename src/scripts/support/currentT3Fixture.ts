@@ -6,8 +6,8 @@ import { createHash } from 'node:crypto';
 import { Address, Cell, beginCell, contractAddress } from '@ton/core';
 import { decodeOriginalTransaction } from '../../data/transactionEvidence';
 import { verifyOrderTransaction } from '../../orders/evidence';
-import { readHubFields, readCurrentRecordT3Wallet } from '../../ledger/currentT3State';
-import { T3_WALLET_DELIVERY, t3Attempt, t3ReceiptLog } from '../../ledger/currentT3Wire';
+import { readT3Hub, readCurrentT3Wallet } from '../../ledger/currentT3State';
+import { T3_WALLET_DELIVERY, t3Attempt, t3Mint } from '../../ledger/currentT3Wire';
 import type { ProjectionInput, LedgerChain } from '../../ledger/project';
 import type { LedgerAsset } from '../../ledger/types';
 import type { RawMessage, RawTransaction } from '../../data/dataSource';
@@ -59,14 +59,14 @@ function authenticatedT3Rows(captured: any) {
 }
 /** The hub's binding from its last captured state. A reserve uses only explicitly
  * qualified wallet code: the vendored stablecoin, or Jetton v2.1 where the build has it. */
-function capturedT3Hub(rows: any[], hubCodeHash: string, jettonV21: { walletCodeHash?: string; minterCodeHash: () => string; walletCode: () => Cell } | null) {
+function capturedT3Hub(rows: any[], hubCodeHash: string, records: { hub: string; wallet: string }, jettonV21: { walletCodeHash?: string; minterCodeHash: () => string; walletCode: () => Cell } | null) {
     const hubRows = rows.filter((r: any) => r.row.after.codeBoc && Cell.fromBase64(r.row.after.codeBoc).hash().toString('hex') === hubCodeHash), hub = hubRows[0].account;
-    // The release hub keeps no receipt trees; its config names the T3WalletRecord code it deploys.
-    const state = readHubFields(hubRows.at(-1)!.row.after.dataBoc, true), v21 = jettonV21?.walletCodeHash;
-    assert(state.recordCodeHash, 'release T3 hub names its wallet record code');
+    // The hub config names the T3HubRecord code it deploys; T3WalletRecord code is embedded in the wallet code.
+    const state = readT3Hub(hubRows.at(-1)!.row.after.dataBoc), v21 = jettonV21?.walletCodeHash;
+    assert.equal(state.recordCodeHash, records.hub, 'the captured hub deploys the built T3HubRecord');
     const stablecoinWallet = Cell.fromBoc(readFileSync(join(__dirname, '../fixtures/current-t3/stablecoin/JettonWallet.code.boc')))[0];
     const stablecoinMaster = Cell.fromBoc(readFileSync(join(__dirname, '../fixtures/current-t3/stablecoin/JettonMinter.code.boc')))[0];
-    const t3Binding: LedgerT3RedemptionBinding = { network: 'localnet', hub, root: hub, governance: state.governance, hubCodeHash, walletRecordHash: state.recordCodeHash, walletCodeHash: state.walletCodeHash, proofCodeHash: state.proofCodeHash, configHash: state.configHash, immutableConfigHash: state.immutableConfigHash, activity: state.activity,
+    const t3Binding: LedgerT3RedemptionBinding = { network: 'localnet', hub, root: hub, governance: state.governance, hubCodeHash, walletRecordHash: records.wallet, hubRecordHash: state.recordCodeHash, walletCodeHash: state.walletCodeHash, proofCodeHash: state.proofCodeHash, configHash: state.configHash, immutableConfigHash: state.immutableConfigHash, activity: state.activity,
         reserveRoutes: [0, 1, 2].map(slot => {
             const profile = state.slots.get(slot)!, policy = state.policies.get(slot)!;
             const walletStorage = policy.codeHash === v21 ? 'jetton-v21' : policy.codeHash === stablecoinWallet.hash().toString('hex') ? 'stablecoin' : null;
@@ -95,9 +95,12 @@ export function currentT3Fixture(name = 'case-01.json', directory: keyof typeof 
         manifestPath: join(closure, 'manifest.json'), artifactRoot: join(closure, 'artifacts'),
         expectedManifestSha256: '8a1cd22f36ffb5f754d09a4d2ec25971b6f5b4ba045c1ee99baa55c1265de0d0' });
     const { binding } = assertCurrentCaptureProducer(snapshot, { ...producers[directory], directory: root, log: bytes('producer.log') });
+    // Producers bind the targets they deploy; the records are pinned by the build's authenticated manifest.
+    for (const role of ['T3Hub', 'T3Wallet', 'T3HubRecord'] as const)
+        if (binding.targets[role]) assert.equal(binding.targets[role].codeHash, snapshot.manifest.targets[role].codeHash, `${role}: producer and build manifest`);
     assert(Object.hasOwn(binding.captures, name), 'T3 case must belong to the authenticated original producer');
     const captured = JSON.parse(bytes(name).toString()), { rows, states, ambiguousStates, key, stateAt } = authenticatedT3Rows(captured);
-    const { hubRows, hub, state, binding: t3Binding } = capturedT3Hub(rows, binding.targets.T3Hub.codeHash, { walletCodeHash: binding.targets.JettonV21Wallet?.codeHash,
+    const { hubRows, hub, state, binding: t3Binding } = capturedT3Hub(rows, binding.targets.T3Hub.codeHash, { hub: snapshot.manifest.targets.T3HubRecord.codeHash, wallet: snapshot.manifest.targets.T3WalletRecord.codeHash }, { walletCodeHash: binding.targets.JettonV21Wallet?.codeHash,
         minterCodeHash: () => binding.targets.JettonV21Minter.codeHash, walletCode: () => Cell.fromBoc(bytes('compiler/JettonV21Wallet.boc'))[0] });
     return { captured, rows, hubRows, hub, state, binding: t3Binding, states, ambiguousStates, key, stateAt };
 }
@@ -106,9 +109,12 @@ export function currentT3Fixture(name = 'case-01.json', directory: keyof typeof 
  * setup balance injections stay explicit unavailable archive boundaries. */
 export function currentT3MintFixture(name = 'case-01.json') {
     const f = currentT3Fixture(name, 'recovery');
-    const receipt = f.hubRows.flatMap((r: any) => r.raw.outMessages.map(t3ReceiptLog)).find((r: any) => r?.kind === 'credit' && r.mint);
-    assert(receipt?.kind === 'credit');
-    return currentT3LedgerFixture(f, receipt.credit.owner);
+    // The owner is the holder of the wallet the hub first mints to.
+    const mint = f.hubRows.flatMap((r: any) => r.raw.outMessages.filter((m: RawMessage) => t3Mint(m))).at(0);
+    assert(mint?.destination, 'the hub mints T3');
+    const minted = Address.parse(mint.destination).toRawString(), wallet = f.rows.filter((r: any) => r.account === minted && r.row.after.dataBoc).at(-1);
+    assert(wallet, 'the minted wallet is captured');
+    return currentT3LedgerFixture(f, readCurrentT3Wallet(wallet.row.after.dataBoc).owner);
 }
 /** T3 sends to oneself from the contracts producer `t3SelfSend` (tests/system/T3SelfSendCapture.spec.ts; case-01 the
  * default fee profile, case-02 x6): after the pair mint, the owner sends T3 to itself plainly and as a
@@ -129,7 +135,7 @@ export function currentT3SelfSendFixture(name = 'case-01.json') {
     }
     const TEP74_TRANSFER = 0x0f8a7ea5, inbound = (r: any) => { const m = verifyOrderTransaction({ account: r.account, transactionBoc: r.row.boc, beforeShardAccountBoc: r.row.before.originalShardAccount, afterShardAccountBoc: r.row.after.originalShardAccount }).tx.inMessage;
         return m?.info.type === 'internal' && m.body.bits.length >= 32 ? { src: m.info.src.toRawString(), body: m.body } : null; };
-    const walletOf = (r: any) => r.row.after.codeBoc && Cell.fromBase64(r.row.after.codeBoc).hash().toString('hex') === f.binding.walletCodeHash ? readCurrentRecordT3Wallet(r.row.after.dataBoc) : null;
+    const walletOf = (r: any) => r.row.after.codeBoc && Cell.fromBase64(r.row.after.codeBoc).hash().toString('hex') === f.binding.walletCodeHash ? readCurrentT3Wallet(r.row.after.dataBoc) : null;
     const sends: { label: string; queryId: string; amountRaw: string; dispatchLt: string; receiveLt: string }[] = [];
     let owner: string | undefined, wallet: string | undefined;
     for (const r of f.rows) {
@@ -161,7 +167,7 @@ function currentT3LedgerFixture(f: ReturnType<typeof currentT3Fixture>, owner: s
             continue;
         const codeHash = Cell.fromBase64(boc).hash().toString('hex');
         if (codeHash === f.binding.walletCodeHash) {
-            const state = readCurrentRecordT3Wallet(data);
+            const state = readCurrentT3Wallet(data);
             assert.equal(state.master, f.hub);
             wallets.set(account, { kind: 'jetton', id: `localnet:jetton:${f.hub}`, master: f.hub, owner: state.owner, wallet: account, decimals: 9, symbol: 'T3' });
             continue;

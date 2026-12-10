@@ -10,7 +10,7 @@ import { collectT3OperationEvidence } from '../runtime/t3OperationEvidence';
 import { createAccountReplayIndex, shareAccountReplays } from '../runtime/accountReplayIndex';
 import { currentT3BasketFixture } from './support/currentT3BasketFixture';
 import { deriveT3RedemptionBinding } from '../ledger/runtimeT3Binding';
-import { readCurrentT3Hub } from '../ledger/currentT3State';
+import { readWitnessT3Hub as readCurrentT3Hub } from '../ledger/witnessT3';
 import { readT3OperationRequest } from '../runtime/t3OperationRequest';
 
 function stack(items:any[]):TupleItem[]{return items.map(([type,value])=>type==='int'||type==='num'?{type:'int',value:BigInt(value)}:type==='null'?{type:'null'}:type==='tuple'?{type:'tuple',items:stack(value)}:{type,cell:Cell.fromBase64(value.bytes??value)});}

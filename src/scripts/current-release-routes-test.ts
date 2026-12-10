@@ -66,12 +66,12 @@ async function main() {
       wallet: { address: request.wallet, codeBoc: '', dataBoc: '' }, claims: { root: '0'.repeat(64), count: '0', records: [], failureRoot: '0'.repeat(64), failureCount: '0', failures: [] } };
   }, async orderWalletClaimEvidence({ request }, signal) {
     orderClaimReads++; assert(signal); if (orderClaimUnavailable) throw new SpotEvidenceError(503, 'upstream_unavailable');
-    return { schema: 'tonswap-order-wallet-claim-evidence-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
+    return { schema: 'tonswap-order-wallet-record-evidence-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
       asOf: { masterchainSeqno: head.seqno, unixTime: head.utime, blockRootHash: head.rootHashHex },
       request: { kind: 'order-settlement', owner: request.owner, order: request.order, nonce: request.nonce, termsHash: request.termsHash, fundingBodyHash: request.funding?.bodyHash ?? null },
       coverage: { complete: false, gaps: [{ code: 'wallet_history_incomplete', account: request.order }] },
       order: { address: request.order, codeBoc: '', dataBoc: '' }, wallet: { address: request.order, codeBoc: '', dataBoc: '' },
-      claims: { root: '0'.repeat(64), count: '0', records: [], failureRoot: '0'.repeat(64), failureCount: '0', failures: [] } };
+      claims: { accounts: [] } };
   }, async spotOperationEvidence({ request }, signal) {
     spotReads++; assert(signal); if (spotUnavailable) throw new SpotEvidenceError(503, 'upstream_unavailable');
     const common = { schema: 'tonswap-spot-operation-evidence-v1' as const, releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,

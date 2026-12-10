@@ -5,11 +5,9 @@ import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { AccountStateResponse, ChainSource } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
 import { createJettonWalletReader } from '../data/jettonWallet';
-import { reconstructCurrentT3WalletClaims, type CurrentT3WalletClaimsResult, type CurrentT3WalletClaim } from '../ledger/currentT3Receipts';
-import { readCurrentT3Wallet, readCurrentRecordT3Wallet, currentT3WalletAddress } from '../ledger/currentT3State';
-import { canonicalLedgerHash } from '../ledger/normalize';
+import { readCurrentT3Wallet, currentT3WalletAddress } from '../ledger/currentT3State';
 import { findTransactionState } from '../ledger/archive';
-import { t3Attempt, t3Delivery, t3DeliveryForWallet } from '../ledger/currentT3Wire';
+import { t3Delivery } from '../ledger/currentT3Wire';
 import { activeOrderAccount, orderCell, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { matchesOrderFactoryIdentity, decodeOrderFactoryData, canonicalOrderTerms, parseOrderTerms, decodeOrderState, orderInitialData } from '../orders/state';
 import { boundaryState, boundaryTransaction, canonicalPhysicalMessage, createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
@@ -23,16 +21,13 @@ export function readOrderWalletClaimRequest(value: unknown, manifest: RuntimeRel
     throw new SpotEvidenceError(400, 'bad_request');
   return parsed as ParsedOrderSettlementSpotOperationRequest;
 }
-type Claims = Omit<Extract<CurrentT3WalletClaimsResult, { status: 'ok' }>, 'status' | 'wallet' | 'owner' | 'records'> & {
-  records: Array<CurrentT3WalletClaim & { transferTransaction: OrderTransactionEvidence }>;
-};
 export type CurrentOrderWalletClaimEvidence = {
-  schema: 'tonswap-order-wallet-claim-evidence-v1'|'tonswap-order-wallet-record-evidence-v1'; releaseId: string; manifestHash: string;
+  schema: 'tonswap-order-wallet-record-evidence-v1'; releaseId: string; manifestHash: string;
   asOf: { masterchainSeqno: number; unixTime: number; blockRootHash: string };
   request: { kind: 'order-settlement'; owner: string; order: string; nonce: string; termsHash: string; fundingBodyHash: string | null };
   coverage: { complete: boolean; gaps: PhysicalGap[] };
   order: { address: string; codeBoc: string; dataBoc: string };
-  wallet: { address: string; codeBoc: string; dataBoc: string }; claims: Claims | {accounts: OrderRecordClaimEvidence[]};
+  wallet: { address: string; codeBoc: string; dataBoc: string }; claims: { accounts: OrderRecordClaimEvidence[] };
 };
 const unavailable = () => new SpotEvidenceError(503, 'upstream_unavailable');
 const sameMessage = (a: Cell, b: Cell) => canonicalPhysicalMessage(a).equals(canonicalPhysicalMessage(b));
@@ -75,19 +70,17 @@ export async function collectOrderWalletClaimEvidence(manifest: RuntimeReleaseMa
   if (currentOrder.owner.toRawString() !== request.owner || currentOrder.factory.toRawString() !== request.factory || String(currentOrder.nonce) !== request.nonce) throw unavailable();
   const walletState = await reader.current(selected.wallet), wallet = pinned(selected.wallet, walletState, binding.walletCodeHash);
   const recordCode=manifest.templates.T3WalletRecord;
-  const readWallet=recordCode?readCurrentRecordT3Wallet:readCurrentT3Wallet;
-  const legacy=recordCode?null:readCurrentT3Wallet(wallet.dataBoc);
-  const currentWallet=legacy??readCurrentRecordT3Wallet(wallet.dataBoc);
-  const ownerWallet = { wallet: currentT3WalletAddress(Address.parse(request.owner), Address.parse(binding.hub), binding.proofCodeHash, orderCell(wallet.codeBoc),!!recordCode) };
+  if (!recordCode) throw unavailable();
+  const currentWallet=readCurrentT3Wallet(wallet.dataBoc);
+  const ownerWallet = { wallet: currentT3WalletAddress(Address.parse(request.owner), Address.parse(binding.hub), binding.proofCodeHash, orderCell(wallet.codeBoc)) };
   if (request.funding && request.funding.sourceWallet !== ownerWallet.wallet) throw new SpotEvidenceError(400, 'bad_request');
   if (currentWallet.owner !== request.order || currentWallet.master !== binding.hub || currentWallet.proofCodeHash !== binding.proofCodeHash
-    || currentT3WalletAddress(Address.parse(request.order), Address.parse(binding.hub), binding.proofCodeHash, orderCell(wallet.codeBoc),!!recordCode) !== wallet.address) throw unavailable();
-  const hex = (n: bigint) => n.toString(16).padStart(64, '0');
-  const response: CurrentOrderWalletClaimEvidence = { schema: recordCode?'tonswap-order-wallet-record-evidence-v1':'tonswap-order-wallet-claim-evidence-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
+    || currentT3WalletAddress(Address.parse(request.order), Address.parse(binding.hub), binding.proofCodeHash, orderCell(wallet.codeBoc)) !== wallet.address) throw unavailable();
+  const response: CurrentOrderWalletClaimEvidence = { schema: 'tonswap-order-wallet-record-evidence-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
     asOf: { masterchainSeqno: head.seqno, unixTime: head.utime, blockRootHash: head.rootHashHex },
     request: { kind: 'order-settlement', owner: request.owner, order: request.order, nonce: request.nonce, termsHash: request.termsHash, fundingBodyHash: request.funding?.bodyHash ?? null },
     coverage: { complete: false, gaps: [] }, order, wallet,
-    claims: legacy?{ root: hex(legacy.root), count: String(legacy.nextId), records: [], failureRoot: hex(legacy.failureRoot), failureCount: String(legacy.failureCount), failures: [] }:{accounts:[]} };
+    claims: { accounts: [] } };
   const gaps = response.coverage.gaps;
   const finish = () => {
     signal?.throwIfAborted(); assertFreshHeadTime(head.utime);
@@ -95,8 +88,7 @@ export async function collectOrderWalletClaimEvidence(manifest: RuntimeReleaseMa
     response.coverage.complete = response.coverage.gaps.length === 0;
     if (Buffer.byteLength(JSON.stringify(response)) > limits.responseBytes) {
       response.coverage.complete = false; response.coverage.gaps.push({ code: 'response_size_limit', account: wallet.address });
-      if ('accounts' in response.claims) response.claims.accounts=[];
-      else { response.claims.records=[];response.claims.failures=[]; }
+      response.claims.accounts = [];
       if (Buffer.byteLength(JSON.stringify(response)) > limits.responseBytes) throw unavailable();
     }
     return response;
@@ -184,74 +176,23 @@ export async function collectOrderWalletClaimEvidence(manifest: RuntimeReleaseMa
     if (String(f.tx.lt) !== funding.lt || f.hash !== funding.hash || funded.seqno > head.seqno || f.tx.now > head.utime) throw unavailable();
     if (!f.succeeded || m?.info.type !== 'internal' || m.info.bounced || m.info.src.toRawString() !== request.owner
       || m.info.value.coins.toString() !== funding.valueNano || !m.body.equals(fundingBody)) throw unavailable();
-    const before = readWallet(activeOrderAccount(f.before, binding.walletCodeHash).data), after = readWallet(activeOrderAccount(f.after, binding.walletCodeHash).data);
+    const before = readCurrentT3Wallet(activeOrderAccount(f.before, binding.walletCodeHash).data), after = readCurrentT3Wallet(activeOrderAccount(f.after, binding.walletCodeHash).data);
     if (before.owner !== request.owner || after.owner !== request.owner || before.master !== binding.hub || after.master !== binding.hub
       || before.proofCodeHash !== binding.proofCodeHash || after.proofCodeHash !== binding.proofCodeHash || before.balance - after.balance !== terms.amountIn) throw unavailable();
     const credits = walletHistory.rows.filter(row => tx(row).incoming && [...f.outgoing.values()].some(raw => sameMessage(raw, tx(row).incoming!)));
     if (credits.length !== 1) throw unavailable();
     const credit = tx(credits[0]); if (!credit.succeeded || credit.tx.lt <= f.tx.lt) throw unavailable();
-    const delivery = t3DeliveryForWallet(boundaryTransaction(credits[0]).inMessage,!!recordCode);
-    if (!delivery || recordCode && delivery.sentAt!==f.tx.now || delivery.burn || delivery.owner !== request.owner || delivery.recipient !== request.order || delivery.amount !== terms.amountIn || delivery.attempt !== 0n || delivery.originLt !== f.tx.lt) throw unavailable();
-    const beforeCredit = credit.before.account?.storage.state.type === 'active' ? readWallet(activeOrderAccount(credit.before, binding.walletCodeHash).data) : null;
-    const afterCredit = readWallet(activeOrderAccount(credit.after, binding.walletCodeHash).data);
+    const delivery = t3Delivery(boundaryTransaction(credits[0]).inMessage);
+    if (!delivery || delivery.sentAt !== f.tx.now || delivery.burn || delivery.owner !== request.owner || delivery.recipient !== request.order || delivery.amount !== terms.amountIn || delivery.attempt !== 0n || delivery.originLt !== f.tx.lt) throw unavailable();
+    const beforeCredit = credit.before.account?.storage.state.type === 'active' ? readCurrentT3Wallet(activeOrderAccount(credit.before, binding.walletCodeHash).data) : null;
+    const afterCredit = readCurrentT3Wallet(activeOrderAccount(credit.after, binding.walletCodeHash).data);
     if (afterCredit.owner !== request.order || afterCredit.master !== binding.hub || afterCredit.proofCodeHash !== binding.proofCodeHash
       || afterCredit.balance - (beforeCredit?.balance ?? 0n) !== terms.amountIn || beforeCredit && (beforeCredit.owner !== request.order || beforeCredit.master !== binding.hub || beforeCredit.proofCodeHash !== binding.proofCodeHash)) throw unavailable();
   } catch { gaps.push({ code: 'original_funding_dispatch_unobserved', account: ownerWallet.wallet, lt: funding.lt }); return finish(); }
-  if(recordCode){
-    try{
-      response.claims={accounts:await orderAccountClaims({wallet:wallet.address,order:request.order,hub:binding.hub,walletCode:binding.walletCodeHash,
-        proofCode:binding.proofCodeHash,recordCode,walletHistory:walletHistory.rows,orderHistory:orderHistory.rows,limit:limits.candidates,
-        account:async address=>pinned(address,await reader.current(address),recordCode)})};
-    }catch{signal?.throwIfAborted();gaps.push({code:'wallet_claim_history_unavailable',account:wallet.address});}
-    return finish();
-  }
-  const states = new Map<string, ReturnType<typeof boundaryState>>(), key = (account: string, lt: string, hash: string) => `${account}:${lt}:${canonicalLedgerHash(hash)}`;
-  for (const row of walletHistory.rows) for (const boc of [row.evidence.beforeShardAccountBoc, row.evidence.afterShardAccountBoc]) {
-    const snapshot = boundaryState(wallet.address, boc, row.seqno), k = key(wallet.address, snapshot.state.lastTxLt!, snapshot.state.lastTxHash!), prior = states.get(k);
-    if (prior && prior.state.shardAccountBoc !== snapshot.state.shardAccountBoc) throw unavailable();
-    if (!prior || snapshot.seqno < prior.seqno) states.set(k, snapshot);
-  }
-  const claims = await reconstructCurrentT3WalletClaims({ binding, wallet: wallet.address, owner: request.order, transactions: walletHistory.rows.map(boundaryTransaction),
-    currentState: { seqno: head.seqno, state: walletState }, stateAt: async (account, lt, hash) => states.get(key(account, lt, hash)) ?? null, maxTransactions: limits.history, signal });
-  if (claims.status !== 'ok') { gaps.push({ code: 'wallet_claim_history_unavailable', account: wallet.address }); return finish(); }
-  const records: Claims['records'] = [];
-  for (const record of claims.records) {
-    signal?.throwIfAborted();
-    const attempt = t3Attempt(orderCell(record.recordBoc).refs[0]);
-    if (record.burn || record.owner !== request.order || record.cancelled || !record.failed && !claims.failures.some(f => f.attemptHash === attempt.cell.hash().toString('hex'))) continue;
-    const original = walletHistory.rows.find(row => String(tx(row).tx.lt) === record.originLt);
-    if (!original) { gaps.push({ code: 'original_order_transfer_unobserved', account: wallet.address, lt: record.originLt }); continue; }
-    const o = tx(original), incoming = o.tx.inMessage;
-    const emitters = orderHistory.rows.filter(row => tx(row).succeeded && o.incoming && [...tx(row).outgoing.values()].some(raw => sameMessage(raw, o.incoming!)));
-    if (!o.succeeded || incoming?.info.type !== 'internal' || incoming.info.bounced || incoming.info.src.toRawString() !== request.order || emitters.length !== 1 || tx(emitters[0]).tx.lt >= o.tx.lt) {
-      gaps.push({ code: 'original_order_transfer_unobserved', account: wallet.address, lt: record.originLt }); continue;
-    }
-    const initialAttempt = boundaryTransaction(original).outMessages.map(t3Delivery).find(a => a && a.id === attempt.id && a.originLt === attempt.originLt && a.attempt === 0n);
-    // Transfers may be redirected by a later authorized retry, but the original
-    // request's amount and complete WalletDetails are immutable.
-    if (!initialAttempt || initialAttempt.owner !== request.order || initialAttempt.burn || initialAttempt.amount !== attempt.amount
-      || !initialAttempt.cell.refs[0].refs[0].equals(attempt.cell.refs[0].refs[0])) {
-      gaps.push({ code: 'original_order_transfer_unobserved', account: wallet.address, lt: record.originLt }); continue;
-    }
-    try {
-      const body = incoming.body.beginParse();
-      if (body.loadUint(32) !== 0x0f8a7ea5 || body.loadUintBig(64) !== initialAttempt.queryId || body.loadCoins() !== initialAttempt.amount
-        || body.loadAddress().toRawString() !== initialAttempt.recipient || (body.loadMaybeAddress()?.toRawString() ?? null) !== initialAttempt.response) throw unavailable();
-      const custom = body.loadMaybeRef();
-      if ((custom === null) !== (initialAttempt.customPayload === null) || custom && !custom.equals(initialAttempt.customPayload!)
-        || body.loadCoins() !== initialAttempt.forwardValue || !beginCell().storeSlice(body).endCell().equals(initialAttempt.forwardPayload)) throw unavailable();
-      if (body.loadBit()) { body.loadRef(); body.endParse(); }
-      const before = readCurrentT3Wallet(activeOrderAccount(o.before, binding.walletCodeHash).data);
-      const after = readCurrentT3Wallet(activeOrderAccount(o.after, binding.walletCodeHash).data);
-      for (const state of [before, after]) if (state.owner !== request.order || state.master !== binding.hub || state.proofCodeHash !== binding.proofCodeHash) throw unavailable();
-      if (before.balance - after.balance !== initialAttempt.amount) throw unavailable();
-    } catch { gaps.push({ code: 'original_order_transfer_unobserved', account: wallet.address, lt: record.originLt }); continue; }
-    records.push({ ...record, transferTransaction: original.evidence });
-  }
-  if (records.length > limits.candidates) { gaps.push({ code: 'wallet_claim_candidate_limit', account: wallet.address }); return finish(); }
-  const hashes = new Set(records.map(r => orderCell(r.recordBoc).refs[0].hash().toString('hex'))), failures = claims.failures.filter(f => hashes.has(f.attemptHash));
-  if (failures.length > limits.failures) { gaps.push({ code: 'wallet_failure_candidate_limit', account: wallet.address }); return finish(); }
-  if (gaps.length) return finish();
-  response.claims = { root: claims.root, count: claims.count, records, failureRoot: claims.failureRoot, failureCount: claims.failureCount, failures };
+  try{
+    response.claims={accounts:await orderAccountClaims({wallet:wallet.address,order:request.order,hub:binding.hub,walletCode:binding.walletCodeHash,
+      proofCode:binding.proofCodeHash,recordCode,walletHistory:walletHistory.rows,orderHistory:orderHistory.rows,limit:limits.candidates,
+      account:async address=>pinned(address,await reader.current(address),recordCode)})};
+  }catch{signal?.throwIfAborted();gaps.push({code:'wallet_claim_history_unavailable',account:wallet.address});}
   return finish();
 }

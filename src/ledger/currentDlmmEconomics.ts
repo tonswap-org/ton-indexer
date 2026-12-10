@@ -3,7 +3,7 @@ import { decodeNativeFarm, decodeNativeLiqAdd, decodeNativeLiqRemove, decodeSwap
 import { inspectPoolOperation, type PoolEvidenceRequest, type PoolOperationEvidence } from './currentDlmmProof';
 import { inspectCurrentDlmmSwap, type CurrentDlmmSwapRequest, type CurrentDlmmSwapProof } from './currentDlmmSwapProof';
 import { currentDlmmRouteRequest, inspectCurrentDlmmRoute, type CurrentDlmmRoute, type CurrentDlmmRouteProof } from './currentDlmmRouteProof';
-import { currentDlmmPoolBinding, currentT3ActiveState, decodeSpotTokenTransfer, readT3WalletRecord, readT3WalletStorage, t3WalletAttemptFromCell, verifyCurrentT3Transaction, verifySpotMessageLink, verifySpotTokenDelivery, verifySpotWalletDelta, verifyT3Witness, type CurrentDlmmProofBinding, type CurrentDlmmWallet, type CurrentT3Transaction as Tx, type CurrentT3TransactionEvidence, type SpotProofBinding } from './currentDlmmPhysical';
+import { currentDlmmPoolBinding, currentT3ActiveState, decodeSpotTokenTransfer, t3WalletAttemptFromCell, verifyCurrentT3Transaction, verifySpotMessageLink, verifySpotTokenDelivery, verifySpotWalletDelta, type CurrentDlmmProofBinding, type CurrentDlmmWallet, type CurrentT3Transaction as Tx, type CurrentT3TransactionEvidence, type SpotProofBinding } from './currentDlmmPhysical';
 export type CurrentDlmmRequest=PoolEvidenceRequest|CurrentDlmmSwapRequest;
 export type CurrentDlmmCashLeg={direction:'in'|'out';root:string;amountRaw:string;wallet:string;otherOwner:string;ownerTransaction:string;debitTransaction:string;creditTransaction:string;originTransaction:string};
 export type CurrentDlmmEconomics={kind:CurrentDlmmRequest['kind']|'order';order?:{address:string;nonce:string;fundedInRaw:string;consumedInRaw:string;receivedOutRaw:string;refundedInRaw:string;executedSlices:number;closeReason:number};outcome:'unresolved'|'accepted'|'delivered'|'refunded';pool:string;/** The pool's T3 root: a credit leg with this root is counted in paidOutT3Raw, any other in paidOutXRaw. */t3Root:string;owner:string;queryId:string;requestBodyHash:string;dispatch:{lt:string;hash:string};side:0|1;paidInRaw:string;paidOutT3Raw:string;paidOutXRaw:string;pendingOutT3Raw:string;pendingOutXRaw:string;grossFeeT3Raw:string;protocolFeeT3Raw:string;lpFeeT3Raw:string;farmId:string|null;shares:{binId:number;beforeRaw:string;afterRaw:string;deltaRaw:string}[];cash:CurrentDlmmCashLeg[];evidenceHashes:string[];aggregateOwed:boolean;route?:CurrentDlmmRoute};
@@ -11,6 +11,7 @@ export type CurrentDlmmOperation={request:CurrentDlmmRequest;proof:PoolOperation
 const one=<T>(a:T[])=>a.length===1?a[0]:null;
 const maybe=<T>(f:()=>T)=>{try{return f();}catch{return null;}};
 function need(v:unknown,why:string):asserts v{if(!v)throw Error(`Current DLMM ledger: ${why}`);}
+const T3_WALLET_DISPATCH=0x54335750;
 function originalInput(t:Tx,owner?:string){const m=t.tx.inMessage;need(m?.info.type==='internal'&&!m.info.bounced&&(!owner||m.info.src.toRawString()===owner),'input');return m;}
 const state=(t:Tx,b:SpotProofBinding,after=false)=>readCurrentDlmmPool(currentT3ActiveState(after?t.after:t.before,b.identity.release.templates.DlmmPool).data,b.identity.pool,!!b.identity.release.templates.JettonOwedAccount);
 function infer(origin:Tx,m:Tx['tx']['outMessages'] extends never?never:ReturnType<Tx['tx']['outMessages']['values']>[number],b:CurrentDlmmProofBinding,txs:Tx[]):CurrentDlmmRequest|null{try{
@@ -43,12 +44,16 @@ function cashFor(p:CurrentDlmmRequest,bindings:SpotProofBinding[],txs:Tx[],causa
   let original=source;
   const leg=maybe(()=>{let transfer=decodeSpotTokenTransfer(originalInput(source,from.owner).body);need(causal.has(source.hash)&&String(transfer.query)===p.queryId,'causal original transfer');verifySpotTokenDelivery(source,target,transfer,from,to,b);return transfer;});
   let amount=leg?.amount;
+  // A refused T3 payout is retried through its T3WalletRecord: the record has the wallet dispatch the failed
+  // attempt's successor (only the terms owner may redirect it). The wallet accepts WalletDispatch only from the
+  // record of that transfer, so its successful dispatch names the original debit by (id, originLt).
   if(!leg&&direction==='in'&&from.root===b.identity.t3.root){amount=maybe(()=>{
-    const command=originalInput(source).body.beginParse();need(command.loadUint(32)===0x54335759,'retry');const record=command.loadRef(),path=command.loadRef(),recipient=command.loadAddress();command.endParse();const r=readT3WalletRecord(record),a=r.attempt,before=readT3WalletStorage(currentT3ActiveState(source.before,from.codeHash).data);
-    need(r.failed&&!r.cancelled&&recipient.toRawString()===p.owner&&a.recipient.equals(recipient)&&a.owner.toRawString()===from.owner&&!a.burn&&String(a.details.queryId)===p.queryId&&verifyT3Witness(record,a.id,path,before.root),'authenticated retry');
+    const command=originalInput(source).body.beginParse();need(command.loadUint(32)===T3_WALLET_DISPATCH,'record dispatch');const dispatched=command.loadRef();command.endParse();
+    const a=t3WalletAttemptFromCell(dispatched);need(a.attempt>0n&&!a.burn&&a.owner.toRawString()===from.owner&&a.recipient.toRawString()===p.owner&&String(a.details.queryId)===p.queryId,'record retry');
     const origin=one(txs.filter(t=>t.account===source.account&&t.tx.lt===a.originLt&&causal.has(t.hash)));need(origin,'original causal debit');original=origin;
-    const transfer=decodeSpotTokenTransfer(originalInput(origin,from.owner).body);need(transfer.query===a.details.queryId&&transfer.amount===a.amount&&transfer.owner===p.owner,'original retry transfer');verifySpotWalletDelta(origin,from,-a.amount,b);verifySpotWalletDelta(source,from,0n,b);
-    const s=incoming.body.beginParse();need(s.loadUint(32)===0x5433444c,'delivery');const next=t3WalletAttemptFromCell(s.loadRef());s.endParse();need(next.id===a.id&&next.originLt===a.originLt&&next.attempt===a.attempt+1n&&next.cell.refs[0].equals(a.cell.refs[0]),'immutable retry terms');verifySpotWalletDelta(target,to,a.amount,b);return a.amount;
+    const first=one([...origin.tx.outMessages.values()].flatMap(m=>{const x=maybe(()=>{need(m.info.type==='internal'&&!m.info.bounced,'delivery message');const q=m.body.beginParse();need(q.loadUint(32)===0x5433444c,'delivery op');const v=t3WalletAttemptFromCell(q.loadRef());q.endParse();return v;});return x&&x.id===a.id&&x.originLt===a.originLt&&x.attempt===0n?[x]:[];}));
+    need(first&&first.cell.refs[0].equals(a.cell.refs[0]),'immutable retry terms');verifySpotWalletDelta(origin,from,-a.amount,b);verifySpotWalletDelta(source,from,0n,b);
+    const s=incoming.body.beginParse();need(s.loadUint(32)===0x5433444c,'delivery');const next=s.loadRef();s.endParse();need(next.equals(dispatched),'dispatched successor');verifySpotWalletDelta(target,to,a.amount,b);return a.amount;
   })??undefined;}
   if(amount===undefined)continue;const wallet=direction==='in'?target:original;
   result.push({direction,root:from.root,amountRaw:String(amount),wallet:wallet.account,otherOwner:direction==='in'?from.owner:to.owner,ownerTransaction:wallet.hash,debitTransaction:source.hash,creditTransaction:target.hash,originTransaction:original.hash});
@@ -65,8 +70,10 @@ export function decodeCurrentDlmmOperations(owner:string,b:CurrentDlmmProofBindi
   // Bound each operation to its original causal graph. A later protected retry
   // is included only when its original wallet debit belongs to that graph;
   // the native proof below independently verifies its sparse witness/terms.
-  for(const retry of txs){const attempt=maybe(()=>{const q=originalInput(retry).body.beginParse();if(q.loadUint(32)!==0x54335759)return null;return readT3WalletRecord(q.loadRef()).attempt;});if(attempt&&txs.some(t=>t.account===retry.account&&t.tx.lt===attempt.originLt&&causal.has(t.hash)))for(const hash of descendants(retry,txs))selected.add(hash);}
+  for(const retry of txs){const attempt=maybe(()=>{const q=originalInput(retry).body.beginParse();if(q.loadUint(32)!==T3_WALLET_DISPATCH)return null;return t3WalletAttemptFromCell(q.loadRef());});if(attempt&&txs.some(t=>t.account===retry.account&&t.tx.lt===attempt.originLt&&causal.has(t.hash)))for(const hash of [...txs.filter(r=>verifySpotMessageLink(r,retry)).map(r=>r.hash),...descendants(retry,txs)])selected.add(hash);}
   const operationEvidence=evidence.filter(e=>selected.has(verifyCurrentT3Transaction(e).hash));
+  // A retried leg's provenance includes the T3WalletRecord transaction that had the wallet dispatch it.
+  const retryRecord=(leg:CurrentDlmmCashLeg)=>{if(leg.debitTransaction===leg.originTransaction)return[];const dispatch=txs.find(t=>t.hash===leg.debitTransaction)!,record=one(txs.filter(t=>verifySpotMessageLink(t,dispatch)));return record?[record.hash]:[];};
   const route=request.kind==='swap'&&currentDlmmRouteRequest(Cell.fromBase64(request.bodyBoc),b)?inspectCurrentDlmmRoute(request,b,operationEvidence):null;
   const proof=route??(request.kind==='swap'?inspectCurrentDlmmSwap(request,binding,operationEvidence):inspectPoolOperation(request,binding,operationEvidence));
   const second=route?.route?currentDlmmPoolBinding(b,route.route.pool2,owner,0):null;
@@ -74,7 +81,7 @@ export function decodeCurrentDlmmOperations(owner:string,b:CurrentDlmmProofBindi
   // A settled swap names the credit of what the owner got back; that credit must be one of its cash legs.
   const uncredited=request.kind==='swap'&&(proof.status==='delivered'||proof.status==='refunded')&&!('outputCreditHash'in proof&&cash.some(l=>l.direction==='in'&&l.creditTransaction===proof.outputCreditHash));
   const economics:CurrentDlmmEconomics={kind:request.kind,outcome:proof.status==='pending'||proof.status==='unavailable'||uncredited?'unresolved':proof.status==='credited'||proof.status==='accepted'?'accepted':proof.status,pool:request.pool,t3Root:binding.identity.t3.root,owner,queryId:request.queryId,requestBodyHash:request.bodyHash,dispatch:{lt:request.dispatch.lt,hash:request.dispatch.hash},side:request.side,paidInRaw:'0',paidOutT3Raw:'0',paidOutXRaw:'0',pendingOutT3Raw:'0',pendingOutXRaw:'0',grossFeeT3Raw:'0',protocolFeeT3Raw:'0',lpFeeT3Raw:'0',farmId:request.kind==='swap'?null:request.farmId,shares:[],cash,evidenceHashes:[...causal],aggregateOwed:request.kind==='owed',...(route?.route?{route:route.route}:{})};
-  for(const leg of cash){if(leg.direction==='out')economics.paidInRaw=String(BigInt(economics.paidInRaw)+BigInt(leg.amountRaw));else{const key=leg.root===economics.t3Root?'paidOutT3Raw':'paidOutXRaw';economics[key]=String(BigInt(economics[key])+BigInt(leg.amountRaw));}for(const h of[leg.debitTransaction,leg.creditTransaction,leg.originTransaction])if(!economics.evidenceHashes.includes(h))economics.evidenceHashes.push(h);}
+  for(const leg of cash){if(leg.direction==='out')economics.paidInRaw=String(BigInt(economics.paidInRaw)+BigInt(leg.amountRaw));else{const key=leg.root===economics.t3Root?'paidOutT3Raw':'paidOutXRaw';economics[key]=String(BigInt(economics[key])+BigInt(leg.amountRaw));}for(const h of[leg.debitTransaction,leg.creditTransaction,leg.originTransaction,...retryRecord(leg)])if(!economics.evidenceHashes.includes(h))economics.evidenceHashes.push(h);}
   if(proof.status==='unavailable')return{request,proof,economics};
   const poolTx=request.kind==='swap'&&'poolTransactionHash'in proof?txs.find(t=>t.hash===proof.poolTransactionHash):one(txs.filter(t=>t.account===request.pool&&t.succeeded&&causal.has(t.hash)&&maybe(()=>{const m=originalInput(t);return request.sourceWallet?m.body.bits.length>=32&&m.body.beginParse().preloadUint(32)===0x7362d09c:m.body.hash().toString('hex')===request.bodyHash;})===true));
   // Pool state outside the release's DlmmPool code pin proves nothing: the operation stays unresolved.

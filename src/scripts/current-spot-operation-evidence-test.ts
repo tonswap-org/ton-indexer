@@ -7,7 +7,7 @@ import { isAbsolute, join } from 'node:path';
 import { Address, Cell, Dictionary, TupleReader, beginCell, contractAddress, loadMessage, parseTuple, serializeTuple, type TupleItem } from '@ton/core';
 import type { AccountStateResponse, ChainHead } from '../data/dataSource';
 import { hashReleaseManifest, type RuntimeReleaseManifest } from '../config/runtimeManifest';
-import { readCurrentRecordT3Wallet, readCurrentT3Wallet } from '../ledger/currentT3State';
+import { readCurrentT3Wallet } from '../ledger/currentT3State';
 import { orderCell, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { canonicalOrderTerms, orderInitialData, orderTermsToCell, parseOrderTerms } from '../orders/state';
 import { collectSpotOperationEvidence, SPOT_EVIDENCE_LIMITS, spotEvidenceTransactions } from '../runtime/spotOperationEvidence';
@@ -91,7 +91,7 @@ export function spotEvidenceFixtureAdapter(manifest: RuntimeReleaseManifest, acc
       wallets.set(address, { balance, owner, master, code: walletCode }); continue;
     }
     if (digest(code) === manifest.templates.T3Wallet) {
-      const w = manifest.templates.T3WalletRecord ? readCurrentRecordT3Wallet(state.dataBoc) : readCurrentT3Wallet(state.dataBoc); wallets.set(address, { owner: w.owner, master: w.master, balance: w.balance, code });
+      const w = readCurrentT3Wallet(state.dataBoc); wallets.set(address, { owner: w.owner, master: w.master, balance: w.balance, code });
     } else {
       const s = orderCell(state.dataBoc).beginParse(); if (digest(code) === manifest.vendor.stablecoin.wallet.codeHash) s.loadUint(4);
       const balance = s.loadCoins(), owner = s.loadAddress().toRawString(), master = s.loadAddress().toRawString(); s.endParse();

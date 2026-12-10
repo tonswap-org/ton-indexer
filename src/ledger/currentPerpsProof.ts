@@ -3,9 +3,9 @@ import { readDebtJournal } from '../runtime/currentOwedState';
 import { Address, beginCell, Cell, Dictionary, contractAddress } from '@ton/core';
 import { currentPerpsSlotCodec, decodeNativePerpsState, decodeNativePerpsPosition, decodeNativePerpsPending, nativePerpsPositionKey, decodeNativePerpsTrade, perpsLaunchPoolsMatch, type PerpsBinding } from './currentPerpsState';
 import { activeOrderAccount, orderCell as currentT3Cell, verifyOrderTransaction, type OrderTransactionEvidence as CurrentT3TransactionEvidence } from '../orders/evidence';
-import { currentT3WalletAddress, readCurrentRecordT3Wallet, readCurrentT3Wallet } from './currentT3State';
-import { t3Attempt, t3PathRoot } from './currentT3Wire';
-const T3_OP = { T3_WALLET_DELIVERY: 0x5433444c, T3_WALLET_RETRY: 0x54335759 };
+import { currentT3WalletAddress, readCurrentT3Wallet } from './currentT3State';
+import { t3Attempt } from './currentT3Wire';
+const T3_OP = { T3_WALLET_DELIVERY: 0x5433444c };
 export type PerpsEvidenceRequest = import('../runtime/perpsOperationEvidence').CurrentPerpsEvidenceRequest;
 export type PerpsEffect = { status:'confirmed'|'refunded'|'rejected'|'accepted'; requestBodyHash:string; transactionHash:string; amountRaw:string; gen:string|null; reason:number|null };
 export type PerpsEvidence = PerpsEffect | {status:'pending'|'unavailable'};
@@ -28,10 +28,8 @@ type CurrentT3Transaction = ReturnType<typeof verifyCurrentT3Transaction>;
 function currentT3ActiveState(s: CurrentT3Transaction['after'], pin: string) { return { ...activeOrderAccount(s, pin), splitDepth: null }; }
 const walletStorageCache=new WeakMap<Cell,ReturnType<typeof readCurrentT3Wallet>>();
 function readT3WalletStorage(c: Cell) { let s = walletStorageCache.get(c);if(!s){s=readCurrentT3Wallet(c);walletStorageCache.set(c,s);} return { ...s, owner: Address.parse(s.owner), master: Address.parse(s.master), proofCodeHash: BigInt('0x' + s.proofCodeHash), count: s.nextId }; }
-function t3WalletAttemptFromCell(c: Cell, recordWallet = false) { const a = t3Attempt(c, recordWallet); return { ...a, owner: Address.parse(a.owner), recipient: Address.parse(a.recipient), details: { queryId: a.queryId, response: a.response ? Address.parse(a.response) : null, forwardValue: a.forwardValue, forwardPayload: a.forwardPayload, customPayload: a.customPayload } }; }
+function t3WalletAttemptFromCell(c: Cell) { const a = t3Attempt(c); return { ...a, owner: Address.parse(a.owner), recipient: Address.parse(a.recipient), details: { queryId: a.queryId, response: a.response ? Address.parse(a.response) : null, forwardValue: a.forwardValue, forwardPayload: a.forwardPayload, customPayload: a.customPayload } }; }
 function t3WalletAttemptToCell(a: ReturnType<typeof t3WalletAttemptFromCell>) { return a.cell; }
-function readT3WalletRecord(c: Cell) { const s = c.beginParse(); check(!c.isExotic, 'wallet record'); const failed = s.loadBit(), cancelled = s.loadBit(), attempt = t3WalletAttemptFromCell(s.loadRef()); s.endParse(); return { failed, cancelled, attempt }; }
-function verifyT3Witness(c: Cell, id: bigint, p: Cell, root: bigint) { return t3PathRoot(id, c, p) === root; }
 
 export type NativePerpsProofBinding={perps:PerpsBinding;network:PerpsEvidenceRequest['network'];releaseId:string;manifestHash:string;riskVaultHash:string;proofCodeHash:string};
 const raw=(a:Address|null|undefined)=>a?.toRawString()??null;
@@ -70,16 +68,16 @@ export function decodeNativePerpsRiskState(data:Cell,b:NativePerpsProofBinding){
 }
 function balance(t:CurrentT3Transaction,b:NativePerpsProofBinding,owner:string,after:boolean){
  const shard=after?t.after:t.before;if(!shard.account||shard.account.storage.state.type==='uninit')return 0n;
- const a=currentT3ActiveState(shard,b.perps.t3WalletHash), recordWallet=Boolean(b.perps.walletRecordHash);
- const s=recordWallet ? readCurrentRecordT3Wallet(a.data) : readCurrentT3Wallet(a.data);
+ const a=currentT3ActiveState(shard,b.perps.t3WalletHash);
+ const s=readCurrentT3Wallet(a.data);
  check(a.splitDepth===null && s.owner===owner && s.master===raw(b.perps.t3Root) && s.proofCodeHash===b.proofCodeHash, 'T3 wallet identity');
- check(currentT3WalletAddress(Address.parse(owner), b.perps.t3Root, s.proofCodeHash, a.code, recordWallet)===t.account, 'canonical wallet');
+ check(currentT3WalletAddress(Address.parse(owner), b.perps.t3Root, s.proofCodeHash, a.code)===t.account, 'canonical wallet');
  return s.balance;
 }
 function delta(t:CurrentT3Transaction,b:NativePerpsProofBinding,owner:string,n:bigint){check(t.succeeded&&t.after.account?.storage.state.type==='active'&&balance(t,b,owner,true)-balance(t,b,owner,false)===n,'physical T3 delta');}
 function delivery(source:CurrentT3Transaction,target:CurrentT3Transaction,request:ReturnType<typeof decodeSpotTokenTransfer>,b:NativePerpsProofBinding,from:string,to:string){
- check(verifyCurrentT3MessageLink(source,target),'delivery link');const s=input(target,source.account).body.beginParse();check(s.loadUint(32)===T3_OP.T3_WALLET_DELIVERY,'T3 delivery');const a=t3WalletAttemptFromCell(s.loadRef(),Boolean(b.perps.walletRecordHash));s.endParse();
- check(!b.perps.walletRecordHash || a.sentAt===source.tx.now,'original T3 send time');
+ check(verifyCurrentT3MessageLink(source,target),'delivery link');const s=input(target,source.account).body.beginParse();check(s.loadUint(32)===T3_OP.T3_WALLET_DELIVERY,'T3 delivery');const a=t3WalletAttemptFromCell(s.loadRef());s.endParse();
+ check(a.sentAt===source.tx.now,'original T3 send time');
  check(!a.burn&&a.originLt===source.tx.lt&&a.attempt===0n&&raw(a.owner)===from&&raw(a.recipient)===to&&a.amount===request.amount&&a.details.queryId===request.query&&raw(a.details.response)===request.response&&a.details.forwardValue===request.forwardValue&&a.details.customPayload===null&&either(a.details.forwardPayload.beginParse()).equals(request.payload),'exact delivery terms');delta(source,b,from,-request.amount);delta(target,b,to,request.amount);return target;
 }
 function reached(first:CurrentT3Transaction,txs:CurrentT3Transaction[]){const seen=new Set([first.hash]);for(const t of [...txs].sort((a,b)=>a.tx.lt<b.tx.lt?-1:1))if(!seen.has(t.hash)&&txs.some(a=>seen.has(a.hash)&&a.tx.lt<t.tx.lt&&verifyCurrentT3MessageLink(a,t)))seen.add(t.hash);return seen;}
@@ -93,15 +91,9 @@ function payoutTarget(source:CurrentT3Transaction,request:ReturnType<typeof deco
  delta(source,b,from,-request.amount);
  const message=one(source.tx.outMessages.values().filter(m=>m.info.type==='internal'&&m.body.bits.length>=32&&m.body.beginParse().preloadUint(32)===T3_OP.T3_WALLET_DELIVERY));if(!message)return null;
  const first = message.body.refs[0], terms = first.refs[0];
- const original = t3WalletAttemptFromCell(first, !!b.perps.walletRecordHash);
+ const original = t3WalletAttemptFromCell(first);
  check(original.originLt===source.tx.lt&&original.attempt===0n&&!original.burn&&raw(original.owner)===from&&raw(original.recipient)===to&&original.amount===request.amount&&original.details.queryId===request.query&&raw(original.details.response)===request.response&&original.details.customPayload===null&&original.details.forwardValue===request.forwardValue&&either(original.details.forwardPayload.beginParse()).equals(request.payload),'original payout attempt');
- if (b.perps.walletRecordHash) return findRecordPayment(source,first,b.perps.walletRecordHash,txs,(t,owner,amount)=>delta(t,b,owner,amount),used);
- for(const t of txs){if(t.account!==source.account||t.tx.lt<=source.tx.lt)continue;const target=maybe(()=>{
-  const s=input(t).body.beginParse();check(s.loadUint(32)===T3_OP.T3_WALLET_RETRY,'retry command');const record=s.loadRef(),proof=s.loadRef(),recipient=s.loadAddress();s.endParse();const r=readT3WalletRecord(record),a=r.attempt,w=readT3WalletStorage(currentT3ActiveState(t.before,b.perps.t3WalletHash).data);
-  delta(t,b,from,0n);check(r.failed&&!r.cancelled&&a.id===original.id&&a.originLt===original.originLt&&t3WalletAttemptToCell(a).refs[0].equals(terms)&&raw(recipient)===to&&a.id<w.count&&verifyT3Witness(record,a.id,proof,w.root),'fixed retry witness');
-  return one(txs.filter(target=>maybe(()=>{check(verifyCurrentT3MessageLink(t,target),'retry link');const s=input(target,source.account).body.beginParse();check(s.loadUint(32)===T3_OP.T3_WALLET_DELIVERY,'retry delivery');const n=t3WalletAttemptFromCell(s.loadRef());s.endParse();check(n.id===a.id&&n.originLt===a.originLt&&n.attempt===a.attempt+1n&&t3WalletAttemptToCell(n).refs[0].equals(terms),'retry terms');delta(target,b,to,request.amount);return true;})===true));
- });if(target){used?.add(t.hash);used?.add(target.hash);return target;}}
- return null;
+ return findRecordPayment(source,first,b.perps.walletRecordHash,txs,(t,owner,amount)=>delta(t,b,owner,amount),used);
 }
 function payout(...args:Parameters<typeof payoutTarget>){return !!payoutTarget(...args);}
 function holderOwed(t:CurrentT3Transaction,b:NativePerpsProofBinding,holder:string,owner:string,after:boolean){
@@ -275,10 +267,9 @@ export function inspectNativePerpsRecoveryOrigins(p:PerpsEvidenceRequest,b:Nativ
    const q=maybe(()=>decodeSpotTokenTransfer(m.body));if(!q||q.owner!==(role==='owner'?p.engine:p.owner)||q.amount<=0n)continue;
    if(role!=='owner'){const sender=one(txs.filter(v=>v.account===from&&v.succeeded&&graph.has(v.hash)&&verifyCurrentT3MessageLink(v,t)));check(sender,'holder source command');if(role==='engine'){currentPerpsEngineBoundary(sender,b,false);currentPerpsEngineBoundary(sender,b);}else{currentPerpsRiskBoundary(sender,b,false);currentPerpsRiskBoundary(sender,b);}}
    delta(t,b,from!, -q.amount);const message=one(t.tx.outMessages.values().filter(v=>v.info.type==='internal'&&v.body.bits.length>=32&&v.body.beginParse().preloadUint(32)===T3_OP.T3_WALLET_DELIVERY));check(message,'initial delivery');
-   const originalAttempt=message.body.refs[0], recordWallet=Boolean(b.perps.walletRecordHash);
-   const a=t3WalletAttemptFromCell(originalAttempt,recordWallet), data=currentT3ActiveState(t.before,b.perps.t3WalletHash).data;
-   const nextId=recordWallet ? readCurrentRecordT3Wallet(data).nextId : readCurrentT3Wallet(data).nextId;
-   check(!recordWallet || a.sentAt===t.tx.now,'original recovery send time');
+   const originalAttempt=message.body.refs[0];
+   const a=t3WalletAttemptFromCell(originalAttempt), nextId=readCurrentT3Wallet(currentT3ActiveState(t.before,b.perps.t3WalletHash).data).nextId;
+   check(a.sentAt===t.tx.now,'original recovery send time');
    check(a.id===nextId&&a.originLt===t.tx.lt&&a.attempt===0n&&!a.burn&&raw(a.owner)===from&&raw(a.recipient)===q.owner&&a.amount===q.amount&&a.details.queryId===q.query&&raw(a.details.response)===q.response&&a.details.customPayload===null&&a.details.forwardValue===q.forwardValue&&either(a.details.forwardPayload.beginParse()).equals(q.payload),'initial claim authority');
    origins.push({role,wallet:t.account,owner:from!,recipient:q.owner,transactionHash:t.hash,lt:t.tx.lt.toString(),attemptBoc:originalAttempt.toBoc().toString('base64')});
   }

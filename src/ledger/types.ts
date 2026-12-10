@@ -262,9 +262,12 @@ export type LedgerEvent = {
       feeBreakdown: "verified" | "unavailable";
       feeAmountsRaw?: string[];
       feeEvidence?: LedgerMovement["evidence"];
-      receipt?: { slot: number; key: string; hash: string; recordBoc: string; root: string; phase: number | null; committed: true;
+      /** The hub's identity of the operation: a deposit's slot (0..2) and vault transaction, or slot 3 and the
+       * hub's burn transaction of a redemption; and the owner's original request. */
+      identity?: { slot: number; key: string;
         request: { sourceWallet: string | null; bodyHash: string | null; owner: string; queryId: string; amountRaw: string; intentHash: string | null } };
-      walletRecovery?: { wallet: string; id: string; attempt: string; originLt: string; recordHash: string; rootBefore: string; rootAfter: string; status: 'cancelled'; restoredRaw: string; requestBodyHash: string | null; recoveryBodyHash: string };
+      /** A burn the owner cancelled: its T3WalletRecord restored the amount to the wallet. */
+      walletRecovery?: { wallet: string; record: string; id: string; originLt: string; status: 'cancelled'; restoredRaw: string; requestBodyHash: string | null; recoveryBodyHash: string };
       localNetworkFees: {
         transaction: LedgerEvidenceRef;
         amountRaw: string | null;

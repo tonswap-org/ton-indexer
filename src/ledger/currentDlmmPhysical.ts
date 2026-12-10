@@ -1,8 +1,8 @@
 import { Address, beginCell, Cell, CellType, Dictionary, loadCommonMessageInfo, loadStateInit, storeMessage, type Slice } from '@ton/core';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import { verifyOrderTransaction, orderCell, type OrderTransactionEvidence } from '../orders/evidence';
-import { readCurrentRecordT3Wallet, readCurrentT3Wallet } from './currentT3State';
-import { t3Attempt, t3PathRoot } from './currentT3Wire';
+import { readCurrentT3Wallet } from './currentT3State';
+import { t3Attempt } from './currentT3Wire';
 import { readCurrentDlmmPool, decodeDlmmBudget as decodeJettonWalletBudget, dlmmBudgetCell as jettonWalletBudgetToCell } from './currentDlmmState';
 export type CurrentDlmmWallet={address:string;owner:string;root:string;codeHash:string};
 export type CurrentDlmmPoolConfig={pool:string;market:RuntimeReleaseManifest['spotMarkets'][number];t3:RuntimeReleaseManifest['tokens'][number];x:RuntimeReleaseManifest['tokens'][number]};
@@ -29,11 +29,9 @@ export function currentT3ActiveState(shard:CurrentT3Transaction['after'],codeHas
  return{code:s.code,data:s.data,splitDepth:s.splitDepth??null};
 }
 export function readT3WalletStorage(c:Cell){const s=readCurrentT3Wallet(c);return{...s,owner:Address.parse(s.owner),master:Address.parse(s.master),proofCodeHash:BigInt('0x'+s.proofCodeHash),count:s.nextId};}
-export function t3WalletAttemptFromCell(c:Cell, recordWallet=false){const a=t3Attempt(c,recordWallet);return{...a,owner:Address.parse(a.owner),recipient:Address.parse(a.recipient),details:{queryId:a.queryId,response:a.response?Address.parse(a.response):null,forwardValue:a.forwardValue,forwardPayload:a.forwardPayload,customPayload:a.customPayload}};}
+export function t3WalletAttemptFromCell(c:Cell){const a=t3Attempt(c);return{...a,owner:Address.parse(a.owner),recipient:Address.parse(a.recipient),details:{queryId:a.queryId,response:a.response?Address.parse(a.response):null,forwardValue:a.forwardValue,forwardPayload:a.forwardPayload,customPayload:a.customPayload}};}
 export const t3WalletAttemptToCell=(a:ReturnType<typeof t3WalletAttemptFromCell>)=>a.cell;
-export function readT3WalletRecord(c:Cell){const s=c.beginParse();if(c.isExotic)throw Error('Current DLMM record');const r={failed:s.loadBit(),cancelled:s.loadBit(),attempt:t3WalletAttemptFromCell(s.loadRef())};s.endParse();return r;}
-export const verifyT3Witness=(c:Cell,id:bigint,p:Cell,root:bigint)=>t3PathRoot(id,c,p)===root;
-export const T3_OP={T3_WALLET_DELIVERY:0x5433444c,T3_WALLET_RETRY:0x54335759};
+export const T3_OP={T3_WALLET_DELIVERY:0x5433444c};
 const digest = (c: Cell) => c.hash().toString('hex');
 const raw = (a: Address | null) => a?.toRawString() ?? null;
 function requireProof(value: unknown, detail: string): asserts value { if (!value) throw Error(`Direct Spot proof: ${detail}`); }
@@ -91,7 +89,7 @@ export function readSpotWalletBalance(state: CurrentT3Transaction['after'], wall
   const isT3 = wallet.root === b.identity.t3.root, isV21 = wallet.codeHash === b.identity.release.templates.JettonV21Wallet;
   const read = (data: Cell) => {
     if (isT3) {
-      requireProof(wallet.codeHash === b.identity.release.templates.T3Wallet, 'T3 code pin'); const d = b.identity.release.templates.T3WalletRecord ? readCurrentRecordT3Wallet(data) : readCurrentT3Wallet(data);
+      requireProof(wallet.codeHash === b.identity.release.templates.T3Wallet, 'T3 code pin'); const d = readCurrentT3Wallet(data);
       requireProof(d.owner === wallet.owner && d.master === wallet.root && d.proofCodeHash === b.identity.release.templates.T3RecoveryProof, 'T3 wallet configuration'); return d.balance;
     }
     requireProof(isV21 || wallet.codeHash === b.identity.release.vendor.stablecoin.wallet.codeHash, 'unsupported wallet code');
@@ -116,9 +114,9 @@ export function verifySpotTokenDelivery(source: CurrentT3Transaction, destinatio
   requireProof(from.root === to.root && from.codeHash === to.codeHash, 'same-token delivery');
   requireProof(verifySpotMessageLink(source,destination), 'delivery message linkage'); const m = input(destination,from.address);
   if (from.root === b.identity.t3.root) {
-    const s = ordinary(m.body); requireProof(s.loadUint(32) === T3_OP.T3_WALLET_DELIVERY, 'T3 delivery'); const recordWallet = !!b.identity.release.templates.T3WalletRecord;
-    const a = t3WalletAttemptFromCell(s.loadRef(),recordWallet); s.endParse();
-    requireProof(!recordWallet || a.sentAt === source.tx.now, 'T3 original send time');
+    const s = ordinary(m.body); requireProof(s.loadUint(32) === T3_OP.T3_WALLET_DELIVERY, 'T3 delivery'); 
+    const a = t3WalletAttemptFromCell(s.loadRef()); s.endParse();
+    requireProof(a.sentAt === source.tx.now, 'T3 original send time');
     requireProof(!a.burn && a.originLt === source.tx.lt && a.attempt === 0n && raw(a.owner) === from.owner && raw(a.recipient) === to.owner && a.amount === request.amount &&
       a.details.queryId === request.query && raw(a.details.response) === request.response && a.details.forwardValue === request.forwardValue && a.details.customPayload === null &&
       either(ordinary(a.details.forwardPayload)).equals(request.payload), 'T3 original transfer binding');

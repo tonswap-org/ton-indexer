@@ -47,13 +47,19 @@ async function main() {
     } else {
       assert.equal(selected.cash.filter(l => l.direction === 'out').length, 1, 'custody funding is debited once');
       assert.equal(selected.cash.filter(l => l.direction === 'in').reduce((n, l) => n + BigInt(l.amountRaw), 0n), BigInt(c.expected.refunded));
-      const mark = txs.find((t: any) => t.account === c.binding.wallets.orderPay.address && t.succeeded && t.tx.inMessage?.body.bits.length >= 32 && t.tx.inMessage.body.beginParse().preloadUint(32) === 0x5433574b)!;
-      const retry = txs.find((t: any) => t.account === c.binding.wallets.orderPay.address && t.succeeded && t.tx.inMessage?.body.bits.length >= 32 && t.tx.inMessage.body.beginParse().preloadUint(32) === 0x54335759)!;
-      assert(mark && retry); const recovered = selected.cash.find(l => l.direction === 'in' && BigInt(txs.find((t: any) => t.hash === l.creditTransaction)!.tx.lt) > retry.tx.lt)!; assert(recovered);
-      assert.notEqual(recovered.debitTransaction, retry.hash, 'retry is never a second debit'); assert.equal(recovered.debitTransaction, recovered.originTransaction);
-      const failedHash=c.recovery.failedTransaction.hash;
-      const bounced=txs.find((t:any)=>t.account===c.binding.wallets.orderPay.address&&t.tx.inMessage?.info.type==='internal'&&t.tx.inMessage.info.bounced&&t.tx.inMessage.info.src.toRawString()===c.recovery.failedRecipient);assert(bounced);
-      for (const hash of [mark.hash, retry.hash, recovered.debitTransaction, recovered.creditTransaction, failedHash, bounced.hash]) assert.equal(select(omit(hash))!.outcome, 'unresolved', `missing ${hash}`);
+      // The refused delivery bounced into the input wallet, which opened the attempt's T3WalletRecord. On the owner's
+      // WithdrawJetton the closed order retries that record to its owner; the record has the wallet dispatch the successor.
+      const op = (t: any) => t.tx.inMessage?.info.type === 'internal' && !t.tx.inMessage.info.bounced && t.tx.inMessage.body.bits.length >= 32 ? t.tx.inMessage.body.beginParse().preloadUint(32) : null;
+      const record = c.recovery.recordAccount, orderPay = c.binding.wallets.orderPay.address;
+      const retry = txs.find((t: any) => t.account === record && t.succeeded && op(t) === 0x54335852)!;
+      const dispatch = txs.find((t: any) => t.account === orderPay && t.succeeded && op(t) === 0x54335750 && verifySpotMessageLink(retry, t))!;
+      assert(retry && dispatch, c.file);
+      const recovered = selected.cash.find(l => l.direction === 'in' && BigInt(txs.find((t: any) => t.hash === l.creditTransaction)!.tx.lt) > dispatch.tx.lt)!; assert(recovered);
+      assert.notEqual(recovered.debitTransaction, dispatch.hash, 'retry is never a second debit'); assert.equal(recovered.debitTransaction, recovered.originTransaction);
+      const bounced=txs.find((t:any)=>t.account===orderPay&&t.tx.inMessage?.info.type==='internal'&&t.tx.inMessage.info.bounced&&t.tx.inMessage.info.src.toRawString()===c.recovery.failedRecipient);assert(bounced);
+      // The refused recipient's own transaction is not needed: the record's committed failed phase proves the refusal.
+      assert.equal(select(omit(c.recovery.failedTransaction.hash))!.outcome, 'refunded', `${c.file}: the record proves the refusal`);
+      for (const [label, hash] of Object.entries({ bounced: bounced.hash, retry: retry.hash, dispatch: dispatch.hash, debit: recovered.debitTransaction, credit: recovered.creditTransaction })) assert.equal(select(omit(hash))!.outcome, 'unresolved', `${c.file}: missing ${label} ${hash}`);
       const recovery = c.actions.find((a: any) => a.kind === 'recover'); assert(recovery); assert.equal(select(omit(recovery.ownerDispatch.hash))!.outcome, 'unresolved');
       for (const stage of c.stages.filter((s: any) => s.stage !== 'delivered')) assert.equal(select(original.slice(0, stage.transactionCount))!.outcome, 'unresolved', stage.stage);
       assert.throws(() => select([...original, original.find((_: any, i: number) => txs[i].hash === retry.hash)]), /duplicate originals/); checks += 13;

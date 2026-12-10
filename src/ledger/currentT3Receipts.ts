@@ -7,9 +7,9 @@ import type { LedgerStateSnapshot } from './archive';
 import type { LedgerT3RedemptionBinding } from './bindings';
 import type { Node, ProjectionInput } from './project';
 import { canonicalLedgerHash } from './normalize';
-import { readCurrentT3Hub, readCurrentT3Wallet, currentT3WalletAddress } from './currentT3State';
-import { authenticT3Node, currentT3HistoricalConfig, currentT3HubBoundary, currentT3ReceiptCommitted, currentT3OriginalBoundary } from './currentT3Proof';
-import { t3ReceiptLog, t3Receipt, t3Attempt, t3Delivery, t3Burn, t3PathRoot, t3SameRequest } from './currentT3Wire';
+import { authenticT3Node, currentT3HistoricalConfig, currentT3OriginalBoundary } from './currentT3Proof';
+import { t3PathRoot, t3SameRequest } from './currentT3Wire';
+import { readWitnessT3Hub as readCurrentT3Hub, readWitnessT3Wallet as readCurrentT3Wallet, witnessT3WalletAddress as currentT3WalletAddress, t3ReceiptLog, t3Receipt, witnessT3Attempt as t3Attempt, witnessT3Delivery as t3Delivery, witnessT3Burn as t3Burn, witnessT3HubBoundary as currentT3HubBoundary, currentT3ReceiptCommitted } from './witnessT3';
 async function cooperate(index: number, signal?: AbortSignal) {
     signal?.throwIfAborted();
     if (index % 16 === 0)

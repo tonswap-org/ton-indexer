@@ -58,7 +58,7 @@ async function main() {
   assert.equal(ranged.settlement?.status, 'confirmed');
   assert(flags.every(flag => !ranged.issues.includes(flag)), 'a proven operation in a verified range loses both default flags');
   const unknown = currentT3MintFixture();
-  const request = minted.settlement!.t3!.receipt!.request;
+  const request = minted.settlement!.t3!.identity!.request;
   const ownerTx = unknown.input.chains.get(unknown.input.owner)!.transactions.find(tx => tx.outMessages.some(msg => msg.destination && Address.parse(msg.destination).toRawString() === request.sourceWallet && msg.body && Cell.fromBase64(msg.body).hash().toString('hex') === request.bodyHash))!;
   assert(ownerTx);
   ownerTx.outMessages.push({ source: unknown.input.owner, destination: unknown.hub, value: '0', createdLt: '999999999999',

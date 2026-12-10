@@ -1,13 +1,13 @@
 import { replayCell } from '../data/replayCell';
 import { isDeepStrictEqual } from 'node:util';
-import { Address, Cell, beginCell, contractAddress, storeStateInit } from '@ton/core';
+import { Address, Cell, beginCell, storeStateInit } from '@ton/core';
 import { decodeOriginalTransaction } from '../data/transactionEvidence';
 import type { LedgerStateSnapshot } from './archive';
 import type { Node, ProjectionInput } from './project';
 import { canonicalLedgerHash, canonicalLedgerAddress } from './normalize';
 import { bodyCell } from './wire';
-import { readCurrentT3RecordState, readCurrentT3Hub, readCurrentRecordT3Wallet, readCurrentT3Wallet } from './currentT3State';
-import { t3Leaf, t3PathRoot, type t3Attempt, type t3Receipt } from './currentT3Wire';
+import { readCurrentT3RecordState, readT3Hub, readCurrentT3Wallet, t3WalletRecordAddress } from './currentT3State';
+import type { t3Attempt } from './currentT3Wire';
 import type { LedgerT3RedemptionBinding } from './bindings';
 import { verifyOrderTransaction } from '../orders/evidence';
 export function authenticT3Node(node: Node) {
@@ -82,9 +82,7 @@ export async function currentT3RecordRetry(input: ProjectionInput, record: Node,
         if (!boundary || attempt.sentAt !== record.raw.utime || BigInt(record.raw.lt) <= attempt.originLt)
             return false;
         const before = readCurrentT3RecordState(boundary.before.state.dataBoc!), after = readCurrentT3RecordState(boundary.after.state.dataBoc!);
-        const initial = beginCell().storeAddress(Address.parse(wallet.account)).storeUint(attempt.id,64).storeUint(0,2)
-            .storeUint(0,64).storeUint(attempt.originLt,64).storeUint(0,256).storeUint(0,16).storeUint(0,32).endCell();
-        if (contractAddress(0, {code: replayCell(boundary.before.state.codeBoc!), data: initial}).toRawString() !== record.account ||
+        if (t3WalletRecordAddress(Address.parse(wallet.account), attempt.id, attempt.originLt, replayCell(boundary.before.state.codeBoc!)) !== record.account ||
             before.wallet !== wallet.account || after.wallet !== wallet.account || before.id !== attempt.id || after.id !== attempt.id ||
             before.originLt !== attempt.originLt || after.originLt !== attempt.originLt || before.phase !== 1 || after.phase !== 2 ||
             before.number + 1n !== attempt.attempt || after.number !== attempt.attempt ||
@@ -135,10 +133,10 @@ export async function currentT3HubBoundary(input: ProjectionInput, node: Node, b
         const boundary = await currentT3Boundary(input, node, binding.hubCodeHash);
         if (!boundary || node.account !== binding.hub)
             return null;
-        const before = readCurrentT3Hub(boundary.before.state.dataBoc!), after = readCurrentT3Hub(boundary.after.state.dataBoc!);
+        const before = readT3Hub(boundary.before.state.dataBoc!), after = readT3Hub(boundary.after.state.dataBoc!);
         currentT3BoundaryConfig(before, after, binding);
         for (const s of [before, after])
-            if (s.walletCodeHash !== binding.walletCodeHash || s.proofCodeHash !== binding.proofCodeHash || s.governance !== binding.governance || binding.reserveRoutes.some(r => { const slot = s.slots.get(r.slot), p = s.policies.get(r.slot); return !slot || !p || slot.master !== r.root || (slot.wallet !== r.vault && !(r.slot === 2 && slot.wallet === null)) || p.scale !== r.scale || p.codeHash !== r.walletCodeHash; }))
+            if (s.walletCodeHash !== binding.walletCodeHash || s.proofCodeHash !== binding.proofCodeHash || s.recordCodeHash !== binding.hubRecordHash || s.governance !== binding.governance || binding.reserveRoutes.some(r => { const slot = s.slots.get(r.slot), p = s.policies.get(r.slot); return !slot || !p || slot.master !== r.root || (slot.wallet !== r.vault && !(r.slot === 2 && slot.wallet === null)) || p.scale !== r.scale || p.codeHash !== r.walletCodeHash; }))
                 return null;
         return { ...boundary, beforeState: before, afterState: after };
     }
@@ -146,21 +144,14 @@ export async function currentT3HubBoundary(input: ProjectionInput, node: Node, b
         return null;
     }
 }
+/** One T3 wallet transaction moving owner's balance by exactly delta, between authenticated states of the canonical
+ * wallet code (a frozen wallet's prior state is its committed StateInit). */
 export async function currentT3WalletDelta(input: ProjectionInput, node: Node, binding: LedgerT3RedemptionBinding, owner: string, delta: bigint) {
-    return verifyWalletDelta(input, node, binding, owner, delta, readCurrentT3Wallet);
-}
-export function currentT3TransferDelta(input: ProjectionInput, node: Node, binding: LedgerT3RedemptionBinding, owner: string, delta: bigint) {
-    return verifyWalletDelta(input, node, binding, owner, delta, binding.walletRecordHash ? readCurrentRecordT3Wallet : readCurrentT3Wallet);
-}
-async function verifyWalletDelta<T extends {owner:string; master:string; proofCodeHash:string; balance:bigint; dataHash:string}>(
-    input: ProjectionInput, node: Node, binding: LedgerT3RedemptionBinding, owner:string, delta:bigint,
-    read: (data: string | Cell) => T,
-) {
     try {
         const boundary = await currentT3Boundary(input, node, binding.walletCodeHash, true, true);
         if (!boundary)
             return null;
-        const a = read(boundary.after.state.dataBoc!), b = boundary.before.state.dataBoc ? read(boundary.before.state.dataBoc) : boundary.frozenData ? read(boundary.frozenData) : null;
+        const a = readCurrentT3Wallet(boundary.after.state.dataBoc!), b = boundary.before.state.dataBoc ? readCurrentT3Wallet(boundary.before.state.dataBoc) : boundary.frozenData ? readCurrentT3Wallet(boundary.frozenData) : null;
         if (a.owner !== owner || a.master !== binding.hub || a.proofCodeHash !== binding.proofCodeHash || (b && (b.owner !== owner || b.master !== binding.hub || b.proofCodeHash !== binding.proofCodeHash)) || a.balance - (b?.balance ?? 0n) !== delta)
             return null;
         return { ...boundary, beforeState: b, afterState: a };
@@ -193,44 +184,5 @@ export async function currentT3ReserveDelta(input: ProjectionInput, node: Node, 
     }
     catch {
         return null;
-    }
-}
-/** The external log is only a candidate. Its exact leaf must be in the authenticated
- * post-transaction tree, using the rightmost frontier or an original input witness. */
-export function currentT3ReceiptCommitted(receipt: ReturnType<typeof t3Receipt>, node: Node, boundary: NonNullable<Awaited<ReturnType<typeof currentT3HubBoundary>>>) {
-    try {
-        const after = boundary.afterState.trees[receipt.slot], before = boundary.beforeState.trees[receipt.slot];
-        if (!after.initialized || receipt.key > after.lastKey)
-            return false;
-        if (receipt.key === after.lastKey && after.lastLeaf === BigInt('0x' + t3Leaf(receipt.cell).toString('hex')) && after.frontier && t3PathRoot(receipt.key, receipt.cell, after.frontier, true) === after.root)
-            return true;
-        const input = bodyCell(node.raw.inMessage);
-        if (!input)
-            return false;
-        const seen = new Set<string>(), queue = [input];
-        for (let count = 0; queue.length && count < 1024; count++) {
-            const c = queue.pop()!;
-            if (c.isExotic)
-                continue;
-            const h = c.hash().toString('hex');
-            if (seen.has(h))
-                continue;
-            seen.add(h);
-            queue.push(...c.refs);
-            if (c.bits.length === 0 && c.refs.length === 2) {
-                try {
-                    const old = c.refs[0], s = old.beginParse(), key = s.loadUintBig(64);
-                    s.loadRef();
-                    s.endParse();
-                    if (key === receipt.key && t3PathRoot(key, old, c.refs[1]) === before.root && t3PathRoot(key, receipt.cell, c.refs[1]) === after.root)
-                        return true;
-                }
-                catch { }
-            }
-        }
-        return false;
-    }
-    catch {
-        return false;
     }
 }

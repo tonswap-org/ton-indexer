@@ -28,41 +28,47 @@ function cachedMessages(t: CurrentT3Transaction) { let value = messageHashes.get
 export function verifyCurrentT3MessageLink(a: CurrentT3Transaction, b: CurrentT3Transaction) { if (b.tx.lt <= a.tx.lt)
     return false; const incoming = cachedMessages(b).incoming; return incoming !== null && cachedMessages(a).outgoing.has(incoming); }
 
-/** Follow the previously authenticated original debit through its canonical record. */
+/** Follow the previously authenticated original debit through its canonical record. A retry keeps the recorded
+ * recipient, or is redirected to `redirect` by the transfer's own owner (the only party the record lets redirect). */
 export function findRecordPayment(source: CurrentT3Transaction, first: Cell, recordHash: string, txs: CurrentT3Transaction[],
-  checkDelta: (tx: CurrentT3Transaction,owner:string,amount:bigint)=>void, used?: Set<string>) {
-  const original=t3Attempt(first,true), terms=first.refs[0], from=original.owner, to=original.recipient;
+  checkDelta: (tx: CurrentT3Transaction,owner:string,amount:bigint)=>void, used?: Set<string>, redirect?: string) {
+  const original=t3Attempt(first), terms=first.refs[0], from=original.owner;
   check(source.succeeded && original.originLt === source.tx.lt && original.attempt === 0n && !original.burn,'original debit');
   check(original.sentAt === source.tx.now, 'original record send time');
   const results = txs.flatMap(retry => {
    const target = maybe(() => {
     const command = input(retry).body.beginParse();
     check(retry.succeeded && retry.tx.lt > source.tx.lt && command.loadUint(32) === 0x54335852, 'record retry');
-    check(command.loadRef().equals(terms) && raw(command.loadAddress()) === to, 'original retry terms');
+    check(command.loadRef().equals(terms), 'original retry terms');
+    const recipient = command.loadAddress(), to = recipient.toRawString();
     command.endParse();
+    const sender = input(retry).info;
+    check(to === original.recipient || (to === redirect && sender.type === 'internal' && raw(sender.src) === from), 'retry recipient');
+    const rest = terms.beginParse(); rest.loadAddress(); rest.loadAddress();
+    const nextTerms = beginCell().storeAddress(Address.parse(from)).storeAddress(recipient).storeSlice(rest).endCell();
     const before = activeOrderAccount(retry.before, recordHash);
     const after = activeOrderAccount(retry.after, recordHash);
     const wallet = Address.parse(source.account);
     const initial = beginCell().storeAddress(wallet).storeUint(original.id,64).storeUint(0,2)
       .storeUint(0,64).storeUint(original.originLt,64).storeUint(0,256).storeUint(0,16).storeUint(0,32).endCell();
     check(raw(contractAddress(0,{code:before.code,data:initial})) === retry.account, 'original record address');
-    const number = (data:Cell, phase:number) => {
+    const number = (data:Cell, phase:number, committed:Cell) => {
      const state = data.beginParse();
      check(state.loadAddress().equals(wallet) && state.loadUintBig(64) === original.id && state.loadUint(2) === phase, 'record identity and phase');
      const n = state.loadUintBig(64);
-     check(state.loadUintBig(64) === original.originLt && state.loadUintBig(256) === BigInt('0x'+terms.hash().toString('hex')), 'record terms commitment');
+     check(state.loadUintBig(64) === original.originLt && state.loadUintBig(256) === BigInt('0x'+committed.hash().toString('hex')), 'record terms commitment');
      state.loadUint(16); state.loadUint(32); state.endParse();
      return n;
     };
-    const next = number(after.data,2);
-    check(number(before.data,1) + 1n === next, 'retry sequence');
+    const next = number(after.data,2,nextTerms);
+    check(number(before.data,1,terms) + 1n === next, 'retry sequence');
     const dispatch = one(txs.filter(t => t.account === source.account && t.succeeded && verifyCurrentT3MessageLink(retry,t)));
     check(dispatch, 'retry wallet execution');
     const body = input(dispatch,retry.account).body.beginParse();
     check(body.loadUint(32) === 0x54335750,'record wallet dispatch');
     const attempt = body.loadRef(); body.endParse();
-    const a = t3Attempt(attempt,true);
-    check(a.id === original.id && a.originLt === original.originLt && a.attempt === next && a.sentAt === retry.tx.now && attempt.refs[0].equals(terms), 'dispatched successor');
+    const a = t3Attempt(attempt);
+    check(a.id === original.id && a.originLt === original.originLt && a.attempt === next && a.sentAt === retry.tx.now && attempt.refs[0].equals(nextTerms), 'dispatched successor');
     checkDelta(dispatch,from,0n);
     const delivery = beginCell().storeUint(T3_OP.T3_WALLET_DELIVERY,32).storeRef(attempt).endCell();
     const credited = one(txs.filter(t => maybe(() => {
@@ -159,7 +165,7 @@ export function productRecoveryChild(message: Message | null | undefined, issuer
    debt.skip(8);
    if (debt.loadAddress().toRawString() !== owner) return null;
   } else {
-   const attempt = t3Attempt(body.loadRef(), true);
+   const attempt = t3Attempt(body.loadRef());
    if (attempt.owner !== owner && attempt.recipient !== owner) return null;
   }
  }

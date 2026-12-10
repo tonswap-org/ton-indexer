@@ -235,7 +235,7 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
     for (const raw of tx(row).outgoing.values()) {
       const message = loadMessage(raw.beginParse()); if (message.info.type !== 'internal' || message.body.isExotic) continue;
       const body = message.body.beginParse(); if (body.remainingBits < 32 || body.preloadUint(32) !== T3_WALLET_DELIVERY) continue;
-      try { body.skip(32); const attempt = t3Attempt(body.loadRef(), !!input.t3WalletRecordHash); body.endParse(); sent.push({ attempt, to: message.info.dest.toRawString() }); }
+      try { body.skip(32); const attempt = t3Attempt(body.loadRef()); body.endParse(); sent.push({ attempt, to: message.info.dest.toRawString() }); }
       catch { sent.push(null); }
     }
     const result = sent.length === 1 ? sent[0] : null; deliveries.set(row, result); return result;

@@ -1,23 +1,9 @@
-import { Cell, Dictionary } from '@ton/core';
+import { Cell } from '@ton/core';
 import type { ChainSource, ReadOptions } from '../data/dataSource';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import { createJettonWalletReader } from '../data/jettonWallet';
 import { validateT3RedemptionBinding, type LedgerT3RedemptionBinding } from './bindings';
-import { readCurrentT3Hub, readHubFields } from './currentT3State';
-/** A canonical cold optional wallet carries no assets. The exact current owed
- * book total includes both direct entries and sparse-archive liabilities. */
-function noOwedLiability(cell: Cell | undefined): boolean {
-    if (!cell) return true;
-    if (cell.isExotic) return false;
-    const s = cell.beginParse(), total = s.loadCoins(), count = s.loadUint(16);
-    const entries = s.loadDict(Dictionary.Keys.Address(), Dictionary.Values.BigVarUint(4)), archive = s.loadMaybeRef(); s.endParse();
-    if (total !== 0n || count !== 0 || entries.size !== 0) return false;
-    if (!archive) return true;
-    if (archive.isExotic) return false;
-    const a = archive.beginParse(), appended = a.loadUintBig(65); a.loadUintBig(256);
-    const archivedTotal = a.loadCoins(), frontier = a.loadDict(Dictionary.Keys.Uint(8), Dictionary.Values.BigUint(256)); a.endParse();
-    return appended > 0n && appended <= 1n << 64n && archivedTotal === 0n && [...frontier.keys()].every(level => level < 64);
-}
+import { readT3Hub } from './currentT3State';
 /** Manifest pins are authority; observed code never enrolls an implementation.
  * Every account and getter in this derivation uses one authenticated chain head. */
 export async function deriveT3RedemptionBinding(manifest: RuntimeReleaseManifest, source: ChainSource, readOptions: ReadOptions = {}): Promise<LedgerT3RedemptionBinding | undefined> {
@@ -28,13 +14,10 @@ export async function deriveT3RedemptionBinding(manifest: RuntimeReleaseManifest
     const state = await source.getAccountState(hub.address, options);
     if (state.accountState !== 'active' || !state.codeBoc || !state.dataBoc || Cell.fromBase64(state.codeBoc).isExotic || Cell.fromBase64(state.codeBoc).hash().toString('hex') !== hub.codeHash)
         throw Error('T3 hub state does not match the runtime manifest');
-    const recordHub = Boolean(manifest.templates.T3HubRecord);
-    const parsed = recordHub ? readHubFields(state.dataBoc, true) : readCurrentT3Hub(state.dataBoc);
-    if (recordHub && (!manifest.templates.T3WalletRecord || parsed.recordCodeHash !== manifest.templates.T3HubRecord))
+    const parsed = readT3Hub(state.dataBoc);
+    if (!manifest.templates.T3WalletRecord || parsed.recordCodeHash !== manifest.templates.T3HubRecord)
         throw Error('T3 record templates differ from the release');
-    const debtSlots = parsed.debtJournal?.totals.keys() ?? ('owed' in parsed ? parsed.owed.keys() : []);
-    const coldOptionalDebt = parsed.debtJournal ? (parsed.debtJournal.totals.get(2) ?? 0n) === 0n
-        : 'owed' in parsed && noOwedLiability(parsed.owed.get(2));
+    const debtSlots = parsed.debtJournal.totals.keys(), coldOptionalDebt = (parsed.debtJournal.totals.get(2) ?? 0n) === 0n;
     if (!parsed.activity || parsed.activity !== manifest.contracts.FeeRouter?.address)
         throw Error('T3 activity relay differs from the release');
     if (parsed.governance !== manifest.contracts.Governance?.address || parsed.walletCodeHash !== manifest.templates.T3Wallet || parsed.proofCodeHash !== manifest.templates.T3RecoveryProof)
@@ -64,6 +47,6 @@ export async function deriveT3RedemptionBinding(manifest: RuntimeReleaseManifest
             scale: policy.scale, lockExit: policy.lockExit, balanceExit: policy.balanceExit, profile });
     }
     return validateT3RedemptionBinding({ network: manifest.network.slice(4), hub: hub.address, root: hub.address, governance: parsed.governance, hubCodeHash: hub.codeHash,
-        walletCodeHash: parsed.walletCodeHash, ...(recordHub ? { walletRecordHash: manifest.templates.T3WalletRecord } : {}), proofCodeHash: parsed.proofCodeHash, configHash: parsed.configHash,
+        walletCodeHash: parsed.walletCodeHash, walletRecordHash: manifest.templates.T3WalletRecord, hubRecordHash: parsed.recordCodeHash, proofCodeHash: parsed.proofCodeHash, configHash: parsed.configHash,
         immutableConfigHash: parsed.immutableConfigHash, activity: parsed.activity, reserveRoutes }, manifest.network.slice(4) as LedgerT3RedemptionBinding['network']);
 }

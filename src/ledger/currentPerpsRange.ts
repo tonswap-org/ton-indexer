@@ -4,7 +4,7 @@ import { createJettonWalletReader } from '../data/jettonWallet';
 import { activeOrderAccount, orderShard, verifyOrderTransaction } from '../orders/evidence';
 import { verifyFrozenProductHistory } from '../runtime/productEvidence';
 import { readBoundCurrentPerpsEngine, decodeNativePerpsRiskState, type NativePerpsProofBinding } from './currentPerpsProof';
-import { readT3HubIdentity, readCurrentRecordT3Wallet, readCurrentT3Wallet } from './currentT3State';
+import { readT3HubIdentity, readCurrentT3Wallet } from './currentT3State';
 import { canonicalLedgerHash } from './normalize';
 import { projectOwnerLedger, type LedgerChain, type ProjectionInput } from './project';
 import type { LedgerAsset } from './types';
@@ -21,7 +21,7 @@ export async function collectCurrentPerpsRange(input:{network:Network;owner:stri
  const options={at:head,signal:input.signal},states=new Map<string,AccountStateResponse>();
  const current=async(account:string)=>{let state=states.get(account);if(!state){state=await source.getAccountState(account,options);states.set(account,state);}return state;};
  const original=async(account:string)=>{const state=await current(account);if(!state.shardAccountBoc)throw Error('perps_range_original_state_unavailable');return orderShard(state.shardAccountBoc,account).shard;};
- const engineState=readBoundCurrentPerpsEngine(activeOrderAccount(await original(engine),p.engineHash).data,b),hub=readT3HubIdentity(activeOrderAccount(await original(root),p.t3MasterHash).data, Boolean(p.walletRecordHash));
+ const engineState=readBoundCurrentPerpsEngine(activeOrderAccount(await original(engine),p.engineHash).data,b),hub=readT3HubIdentity(activeOrderAccount(await original(root),p.t3MasterHash).data);
  const reader=createJettonWalletReader({source,tokens:[{master:root,masterCodeHash:p.t3MasterHash,walletCodeHash:p.t3WalletHash}]}),wallets=new Map<string,LedgerAsset>();
  const selected=await Promise.all([owner,engine,risk].map(async party=>{const w=await reader.identity(root,party,options);if(w.walletCode.hash().toString('hex')!==p.t3WalletHash)throw Error('perps_range_wallet_identity_unverified');wallets.set(w.wallet,{kind:'jetton',id:`${network}:jetton:${root}`,master:root,owner:party,wallet:w.wallet,symbol:'T3',decimals:9});return w.wallet;}));
  const [ownerWallet,engineWallet,riskWallet]=selected,accounts=[owner,ownerWallet,engine,engineWallet],oraclePools=[...new Set([...engineState.book.markets.values()].map(m=>m.pool.toRawString()))],protocolPeers=[risk,riskWallet,root];
@@ -58,10 +58,10 @@ export async function collectCurrentPerpsRange(input:{network:Network;owner:stri
  if(engineState.ledger.slots.get(0)?.wallet?.toRawString()!==engineWallet||riskState.slots.get(0)?.wallet?.toRawString()!==riskWallet)throw Error('perps_range_wallet_identity_unverified');
  for(const [index,party]of [owner,engine,risk].entries()){
   const data=await pinned(selected[index],p.t3WalletHash);
-  const wallet=p.walletRecordHash ? readCurrentRecordT3Wallet(data) : readCurrentT3Wallet(data);if(wallet.owner!==party||wallet.master!==root||wallet.proofCodeHash!==b.proofCodeHash)throw Error('perps_range_wallet_identity_unverified');
+  const wallet=readCurrentT3Wallet(data);if(wallet.owner!==party||wallet.master!==root||wallet.proofCodeHash!==b.proofCodeHash)throw Error('perps_range_wallet_identity_unverified');
  }
  for(const pool of oraclePools)activeOrderAccount(await original(pool),p.poolHash);
- const redemptionBinding={network,hub:root,root,governance:hub.governance,hubCodeHash:p.t3MasterHash,...(p.walletRecordHash ? {walletRecordHash:p.walletRecordHash} : {}),walletCodeHash:p.t3WalletHash,proofCodeHash:b.proofCodeHash,configHash:hub.configHash,immutableConfigHash:hub.immutableConfigHash,activity:hub.activity,reserveRoutes:[]};
+ const redemptionBinding={network,hub:root,root,governance:hub.governance,hubCodeHash:p.t3MasterHash,walletRecordHash:p.walletRecordHash,hubRecordHash:hub.recordCodeHash,walletCodeHash:p.t3WalletHash,proofCodeHash:b.proofCodeHash,configHash:hub.configHash,immutableConfigHash:hub.immutableConfigHash,activity:hub.activity,reserveRoutes:[]};
  const projection=await projectOwnerLedger({network,owner,opcodes:input.opcodes,chains,wallets,stateAt,currentPerpsBinding:b,t3Hubs:new Map([[root,{address:root,root,codeHash:p.t3MasterHash,redemptionBinding,reserveRoots:[],vaults:[]}]])});
  projection.events=projection.events.filter(e=>e.kind==='perps_operation'||e.settlement?.protocol==='perps').sort((a,b)=>BigInt(a.lt)===BigInt(b.lt)?b.hash.localeCompare(a.hash):BigInt(a.lt)>BigInt(b.lt)?-1:1);
  return{projection,oraclePools,protocolPeers,chains:[...chains.values()]};

@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { beginCell, Cell, Dictionary, loadShardAccount, loadTransaction, storeAccount, storeTransaction, type Message } from '@ton/core';
 import type { AccountStateResponse, ChainHead, ChainSource } from '../data/dataSource';
 import { CurrentT3ReceiptReplay } from '../ledger/currentT3Receipts';
-import { t3ReceiptLog } from '../ledger/currentT3Wire';
+import { t3ReceiptLog } from '../ledger/witnessT3';
 import type { OrderTransactionEvidence } from '../orders/evidence';
 import { createAccountReplayIndex } from '../runtime/accountReplayIndex';
 import { boundaryState, createPhysicalEvidenceReader, type PhysicalEvidenceStore } from '../runtime/physicalEvidence';

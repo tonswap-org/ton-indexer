@@ -1,7 +1,7 @@
 import { Address, beginCell, Cell } from '@ton/core';
 import { productRecoveryChild } from '../ledger/currentRecoveryPayments';
-import { readCurrentRecordT3Wallet, readCurrentT3RecordState } from '../ledger/currentT3State';
-import { t3Attempt, t3DeliveryForWallet } from '../ledger/currentT3Wire';
+import { readCurrentT3Wallet, readCurrentT3RecordState } from '../ledger/currentT3State';
+import { t3Attempt, t3Delivery } from '../ledger/currentT3Wire';
 import { activeOrderAccount, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { boundaryTransaction, canonicalPhysicalMessage, type PhysicalBoundary } from './physicalEvidence';
 
@@ -33,7 +33,7 @@ export async function orderAccountClaims(options: {
       if (!child) continue;
       const body = message.body.beginParse();
       body.skip(32);
-      const cell = body.loadRef(), attempt = t3Attempt(cell, true);
+      const cell = body.loadRef(), attempt = t3Attempt(cell);
       check(attempt.owner === order && !attempt.burn);
       const attempts = records.get(child.account) ?? new Map<bigint, Cell>();
       const prior = attempts.get(attempt.attempt);
@@ -53,7 +53,7 @@ export async function orderAccountClaims(options: {
     if (state.phase !== 1 || state.number === (1n << 64n) - 1n) continue;
     const cell = attempts.get(state.number);
     check(cell);
-    const attempt = t3Attempt(cell, true);
+    const attempt = t3Attempt(cell);
     check(attempt.id === state.id && attempt.originLt === state.originLt &&
       BigInt('0x' + cell.refs[0].hash().toString('hex')) === state.terms);
 
@@ -65,7 +65,7 @@ export async function orderAccountClaims(options: {
     const message = debit.tx.tx.inMessage;
     check(emitters.length === 1 && message?.info.type === 'internal' && !message.info.bounced &&
       message.info.src.toRawString() === order && message.info.dest.toRawString() === wallet);
-    const originals = boundaryTransaction(debit.row).outMessages.map(raw => t3DeliveryForWallet(raw, true))
+    const originals = boundaryTransaction(debit.row).outMessages.map(raw => t3Delivery(raw))
       .filter(first => first && first.id === state.id && first.originLt === state.originLt && first.attempt === 0n);
     check(originals.length === 1);
     const first = originals[0]!;
@@ -80,8 +80,8 @@ export async function orderAccountClaims(options: {
     check((custom === null) === (first.customPayload === null) && (!custom || custom.equals(first.customPayload!)) &&
       body.loadCoins() === first.forwardValue && beginCell().storeSlice(body).endCell().equals(first.forwardPayload));
 
-    const before = readCurrentRecordT3Wallet(activeOrderAccount(debit.tx.before, walletCode).data);
-    const after = readCurrentRecordT3Wallet(activeOrderAccount(debit.tx.after, walletCode).data);
+    const before = readCurrentT3Wallet(activeOrderAccount(debit.tx.before, walletCode).data);
+    const after = readCurrentT3Wallet(activeOrderAccount(debit.tx.after, walletCode).data);
     for (const holder of [before, after]) {
       check(holder.owner === order && holder.master === options.hub && holder.proofCodeHash === options.proofCode);
     }
