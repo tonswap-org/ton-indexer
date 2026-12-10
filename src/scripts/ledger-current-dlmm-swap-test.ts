@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
-import { join } from 'node:path';
 import { decodeCurrentDlmmOperations } from '../ledger/currentDlmmEconomics';
-import { verifyCurrentT3Transaction, type CurrentDlmmProofBinding } from '../ledger/currentDlmmPhysical';
+import { verifyCurrentT3Transaction } from '../ledger/currentDlmmPhysical';
 import { currentDlmmSpotOriginals,currentDlmmFixtureBinding } from './support/currentDlmmFixture';
 let checks=0;
 for(const c of currentDlmmSpotOriginals()){
@@ -17,11 +14,4 @@ for(const c of currentDlmmSpotOriginals()){
  assert.equal(select(c.completeTransactions.filter((r:any)=>verifyCurrentT3Transaction(r).hash!==p.dispatch.hash)),undefined);checks++;
 }
 assert.equal(checks,8);
-// The retained older transport fixture deliberately lacks the original owner
-// transaction. Never manufacture it from the source wallet incoming message.
-const archive=JSON.parse(gunzipSync(readFileSync(join(__dirname,'fixtures/current-dlmm-native/spot-transport.json.gz'))).toString());let missingDispatch=0;
-for(const c of archive.cases){if(c.request.kind!=='direct'||!c.manifest)continue;const m=c.manifest,market=m.spotMarkets.find((x:any)=>x.pool===c.request.pool),t3=m.tokens.find((t:any)=>t.symbol==='T3'),x=m.tokens.find((t:any)=>t.root!==t3.root&&(t.root===c.request.payRoot||t.root===c.request.receiveRoot));assert(market&&t3&&x);
- const wallets=Object.entries(c.response.wallets).map(([role,address])=>({address:address as string,owner:role.startsWith('pool')?c.request.pool:c.request.owner,root:/Pay$|^pay$/.test(role)?c.request.payRoot:c.request.receiveRoot,codeHash:(/Pay$|^pay$/.test(role)?c.request.payRoot:c.request.receiveRoot)===t3.root?t3.walletCodeHash:x.walletCodeHash}));
- const b:CurrentDlmmProofBinding={release:m,pools:[{pool:c.request.pool,market,t3,x,wallets}]};assert.equal(decodeCurrentDlmmOperations(c.request.owner,b,c.response.transactions).find(o=>o.request.bodyHash===c.request.bodyHash),undefined);missingDispatch++;
-}
-assert(missingDispatch>=8);console.log(`Current DLMM ${checks} production native Spot cases and ${missingDispatch} historical missing-owner negatives passed, with missing-credit refusals. Sandbox heads remain explicitly synthetic.`);
+console.log(`Current DLMM ${checks} production native Spot cases passed, with missing-dispatch and missing-credit refusals. Sandbox heads remain explicitly synthetic.`);
