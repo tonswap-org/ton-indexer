@@ -347,9 +347,14 @@ async function captureBuild() {
   return after;
 }
 
-/** The owed producer's sandbox release becomes the indexer's exact native localnet manifest fixture. */
+/**
+ * The owed producer's sandbox release becomes the indexer's exact native localnet manifest fixture and the web's
+ * (tests/fixtures/release-manifest.localnet.json, which the web worlds bind; the pack step writes it again with its
+ * testnet-named browser copy).
+ */
 function localnetManifest() {
   const bytes = readFileSync(join(runs('owed'), 'captures/deployment-default/manifest.json'), 'utf8'), manifest = JSON.parse(bytes);
+  writeFileSync(join(web, 'tests/fixtures/release-manifest.localnet.json'), bytes);
   const file = 'fixtures/runtimeManifest.ts';
   repin(file, /export const nativeLocalnetManifestText = ".*";\n/, () => `export const nativeLocalnetManifestText = ${JSON.stringify(bytes)};\n`);
   repin('release-manifest-test.ts', /assert\.equal\(native\.manifestHash, '[0-9a-f]{64}'\);/, `assert.equal(native.manifestHash, '${manifest.manifestHash}');`);
@@ -496,7 +501,10 @@ async function main() {
       // in turn, listed first so they take their slots before the web producers (slots go to tasks in this order).
       'contracts-protocol': { work: async () => { for (const n of [...PROTOCOL, ORDERS]) await contractsCapture(n); } },
       'contracts-governance-t3': { work: async () => { for (const n of [GOVERNANCE, ...T3, ROUTE_REFUND]) await contractsCapture(n); } },
-      ...Object.fromEntries(Object.keys(SPECS).filter(n => !['holder-proof', 'faucet-proof'].includes(n)).map(n => [n, { work: () => producer(n) }])),
+      // The web worlds require the build's code to be the release the web's localnet manifest names, so every web
+      // producer but owed (which makes that release) starts once localnet-manifest has installed it.
+      ...Object.fromEntries(Object.keys(SPECS).filter(n => !['holder-proof', 'faucet-proof'].includes(n)).map(n => [n,
+        { ...(n === 'owed' || SPECS[n].repo === 'contracts' ? {} : { after: ['localnet-manifest'] }), work: () => producer(n) }])),
       // Every indexer collector builds its manifests on the localnet manifest text (fixtures/runtimeManifest.ts
       // runtimeManifestFixture), so the owed producer's sandbox release replaces that text before any collector runs.
       'localnet-manifest': { after: ['owed'], work: async () => localnetManifest() },
