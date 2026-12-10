@@ -64,7 +64,8 @@ async function main() {
       assert(ledger.format === 'accounts' && page.schema === 'tonswap-owed-accounts-v1', `${file}: a debt-account page`);
       assert.equal(page.nextId, String(ledger.nextId)); assert.equal(page.totalRaw, String(ledger.totals.get(p.scope.slot) ?? 0n));
       assert.equal(page.journal, ledger.journal.toString(16).padStart(64, '0'));
-      assert.deepEqual(page.entries.find(e => e.id === p.account.id), { id: p.account.id, address: p.account.address, status: 'claimed', debtBoc: p.account.debtBoc });
+      // The holder accepted the claim, so the account is PAID: it no longer holds the debt and is not listed for its owner.
+      assert.equal(page.entries.find(e => e.id === p.account.id), undefined, `${file}: a paid account is not owed`);
       if (file.startsWith('account-refused')) {
         // The refused payout reopened the identical debt under the next id, open to its owner.
         const reopened = await collectReleaseOwedEvidence(a.manifest, a.source, a.store, { ...p.scope, cursor: String(ledger.nextId - 1n) });
