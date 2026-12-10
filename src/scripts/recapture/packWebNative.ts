@@ -51,6 +51,49 @@ export function packWebPerps(o: WebNativePack, producerCommit: string) {
     producer: producerCommit, strings, entries: pooled });
 }
 
+/** e2e/fixtures/perps-native-transport (e2e/fixtures/perps-transport.ts): the Perps producer's default-configuration open
+ * and close captures, unchanged and brotli-compressed, and index.json with the digest of each file and of its original. */
+export function packWebPerpsTransport(o: WebNativePack) {
+  const run = o.runs('perps'), completion = completed(run), dir = join(o.web, 'e2e/fixtures/perps-native-transport');
+  rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
+  const files = ['open-default', 'close-default'].map(name => {
+    const { bytes, digest } = output(completion, run, `${name}.json`);
+    const compressed = brotliCompressSync(bytes, { params: { [zlib.BROTLI_PARAM_QUALITY]: 11, [zlib.BROTLI_PARAM_SIZE_HINT]: bytes.length } });
+    writeFileSync(join(dir, `${name}.json.br`), compressed);
+    return { name: `${name}.json.br`, sha256: sha256(compressed), originalSha256: digest };
+  });
+  writeFileSync(join(dir, 'index.json'), JSON.stringify({ scope: 'Unchanged native original captures. Browser HTTP tests use a declared synthetic head/time and release adapter, not public deployment proof.', files }, null, 2) + '\n');
+  return { files };
+}
+
+/** The pool operations tests/helpers/currentLiquidity.ts reads, as liquidity producer capture names (tests/wire/parity.liquidity.test.ts). */
+export const POOL_EVIDENCE_CAPTURE = /^((add|add-refused)-[01]|farm-(claim|create|refund)|remove)-(default|x6)\.json$/;
+type PoolTransaction = { account: string; transactionBoc: string; beforeShardAccountBoc: string; afterShardAccountBoc: string };
+
+/** fresh-pools/native-evidence.json.gz: every add, refused add, farm and remove capture of the liquidity producer with the
+ * request, binding and time the web reads; each original transaction with its boundaries is stored once, under the
+ * sha256 of its BOC text. */
+export function packWebPoolEvidence(o: WebNativePack) {
+  const run = o.runs('liquidity'), completion = completed(run);
+  const files = readdirSync(join(run, 'captures')).filter(file => POOL_EVIDENCE_CAPTURE.test(file)).sort();
+  assert.equal(files.length, 16, 'every pool operation in both configurations');
+  const transactions: Record<string, PoolTransaction> = {};
+  const cases = files.map(file => {
+    const { capture } = output(completion, run, file);
+    assert.equal(capture.schema, 'tonswap-browser-pools-native-evidence-v1', `${file}: a pool evidence capture`);
+    return { name: file.slice(0, -'.json'.length), request: capture.request, binding: capture.binding, unixTime: capture.unixTime,
+      transactions: capture.transactions.map(({ account, transactionBoc, beforeShardAccountBoc, afterShardAccountBoc }: PoolTransaction) => {
+        const id = sha256(transactionBoc), row = { account, transactionBoc, beforeShardAccountBoc, afterShardAccountBoc };
+        if (transactions[id]) assert.deepEqual(transactions[id], row, `${file}: one transaction, one set of boundaries`);
+        transactions[id] = row;
+        return id;
+      }) };
+  });
+  const file = join(o.web, 'tests/fixtures/fresh-pools/native-evidence.json.gz');
+  mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, gzipSync(Buffer.from(JSON.stringify({ cases, transactions })), { level: 9 }));
+  return { cases: cases.length, transactions: Object.keys(transactions).length, sha256: sha256(readFileSync(file)) };
+}
+
 /** The route modes in the order the web tests index them (currentSpotRouteFixture(3) is second-refund default,
  * currentSpotRouteFixture(6) success default); the coordinator refund comes last so those indices hold. */
 export const ROUTE_MODES = ['first-refund', 'second-refund', 'success', 'coordinator-refund'] as const;
