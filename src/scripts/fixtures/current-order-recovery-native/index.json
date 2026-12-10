@@ -1,6 +1,6 @@
 {
   "schema": "tonswap-current-order-recovery-fixture-v1",
-  "inventorySha256": "00b25f348d6c2a15cfec1ef06832a291885d9b64a0f31ee37ec120d859a8012e",
+  "inventorySha256": "5d7adefaf167c5c0760442a9a5e58e67b2ce80de0fa81d12bfdac707ec3bbeef",
   "sourceArchive": {
     "file": "source-bytes.json.gz",
     "sha256": "777cc95db136e000307fc9ca794999578fb1eae2ee3ffcc53800729ebdd2b74b",
