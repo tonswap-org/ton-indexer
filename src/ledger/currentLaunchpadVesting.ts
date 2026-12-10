@@ -56,9 +56,11 @@ export function verifyVestingCount(first: Tx, binding: CurrentLaunchpadBinding, 
     const p = a.sweeps, cleared = z.sweeps;
     // An obsolete reply is inert, even when its replacement boundary is unavailable.
     if (!p?.pending || p.seq !== attempt.seq) continue;
-    need(p.amount === attempt.amount && p.base === attempt.base && p.limit === attempt.limit && cleared && !cleared.pending
-      && cleared.seq === p.seq && cleared.allowance === (bounced ? p.limit : 0n) && z.claimed === a.claimed && z.returned === a.returned);
+    // The reply counts what the probe found beyond the credits that arrived meanwhile; the unpaid part of the limit
+    // stays allowed for the next probe (all of it after a bounce).
     const counted = bounced ? 0n : p.limit - p.credits;
+    need(p.amount === attempt.amount && p.base === attempt.base && p.limit === attempt.limit && cleared && !cleared.pending
+      && cleared.seq === p.seq && cleared.allowance === p.limit - counted && z.claimed === a.claimed && z.returned === a.returned);
     need(z.deposited - a.deposited === counted);
     return terminal(bounced ? 'bounced' : 'delivered', counted);
   }
