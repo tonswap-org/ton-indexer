@@ -3,52 +3,52 @@
   "producer": "claims",
   "suite": "tests/system/ReleaseGovernance.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/run-b1/contracts/claims",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/recapture-3/contracts/claims",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "d1987e259a59728956479a491de2bfb26829c9ce09059f57107ebdfe203928b6",
+  "logSha256": "d511b57d1c61a0ece40b76f1ea3eee8be452f9fbaf24517029e8b3f79dfcd1fd",
   "build": {
     "file": "build-binding.json",
-    "sha256": "14e99fef8f7c57e2f00b708ece6c6606ec6139a01727d75f35baf6226deb0d31",
-    "manifestSha256": "2f3c3e09e9c1bded955df276499e838f5f3eb67ff3bd3eb5e3f4f748b2a2ec03",
-    "buildHash": "a3b2523316a433382ba9752e8cca64537224ef5103fba7f0ebc2a87876339e24"
+    "sha256": "15d887375b8b93bee2f16cc6453d17ef64635953bcb3cf6e6e11773ad0bc0bd0",
+    "manifestSha256": "8a1cd22f36ffb5f754d09a4d2ec25971b6f5b4ba045c1ee99baa55c1265de0d0",
+    "buildHash": "bfae80bc7108292631909b7e68e7d228457e813d47d06c843524cf9a82d10565"
   },
   "compiled": {
     "EmissionsSplitter": {
       "file": "current-compiled/EmissionsSplitter.json",
-      "sha256": "067e4c16d95a257cf4c79ae0528f957fc209b4766a364cd1febee6a54d8df1d6",
-      "codeHash": "7eaafa8ca49042d62235db2afaa408a3f526ebd310682f82830bd802171cd09a",
+      "sha256": "bc88998b14023060a4c51b7e6706f5c2e70c49a863bf9d121187db940b4a9c68",
+      "codeHash": "25c5d5680d194e126cf0156175d8d47aa20c3855961d6256f041824e21419c55",
       "boc": "compiler/EmissionsSplitter.boc",
-      "bocSha256": "a36f41b8dec6148e5a5e752124365f22182f4474106385f18e3fc5bcdc83227d"
+      "bocSha256": "f2d63c9ad55d7b1e6f24b1530f6cd3d31a2301acdc5e18c7d5a11b4e8fd2803b"
     },
     "MerkleClaim": {
       "file": "current-compiled/MerkleClaim.json",
-      "sha256": "b5914c8bf80b0aa07da9f9616a0a2c1675476f15d3e15b8e07f20c97899649af",
-      "codeHash": "84f5b0a0a5705115bfdd75f62d6e72f6945407d76964a340596114003ae5d85c",
+      "sha256": "e7f7ef5c3861a837d5f21eea625ecfba0a65a665863b0d4470a2ab2037481b5f",
+      "codeHash": "7c91e3874116b5fc83e288b8be54a3a42633c6b32c42bc2e859c9648068bcd30",
       "boc": "compiler/MerkleClaim.boc",
-      "bocSha256": "abc9ccd6b7e0834964aa2c71a997c4699facb0b4dacb851787f3b2b1e0935078"
+      "bocSha256": "5ef438f3d00c345947bc4b362502e8c476a5b1685617172de32404a2d7eb6bb4"
     },
     "Treasury": {
       "file": "current-compiled/Treasury.json",
-      "sha256": "a7123ed1874d63040666e5b501f0b5daec8b0375bb2d98ad45d654fd36638acc",
-      "codeHash": "2717610f2fd60c8c70db4d605005e20815609001974d53c753568cddda751c7a",
+      "sha256": "918519f45e2782ec008084f7bca5aae2aab8f9466d09074ff991eb15d55acc1f",
+      "codeHash": "60471ae3441494bdc8596bdca41ed202930d209df8aaf996ca548fd7c10febc7",
       "boc": "compiler/Treasury.boc",
-      "bocSha256": "d782788f9be29746b070ae346668068196769d5d2cf9b6ed7785480cb1c090b3"
+      "bocSha256": "9c2c5f83d36af6f30065faa97e7ef0178fa70ae7c702d395fd8dc8053d32c4b3"
     }
   },
   "artifacts": {
-    "build-binding.json": "14e99fef8f7c57e2f00b708ece6c6606ec6139a01727d75f35baf6226deb0d31",
-    "case-01.json": "1a1a6f78b67b2dc2fa458935dec8dae9b43d7af2119c91508ec2a8a625368fe5",
-    "case-02.json": "65b33ce7637d1d326ef807db2510cac167889101b0f154d2da041002c639a4ee",
-    "compiler/EmissionsSplitter.boc": "a36f41b8dec6148e5a5e752124365f22182f4474106385f18e3fc5bcdc83227d",
-    "compiler/MerkleClaim.boc": "abc9ccd6b7e0834964aa2c71a997c4699facb0b4dacb851787f3b2b1e0935078",
-    "compiler/Treasury.boc": "d782788f9be29746b070ae346668068196769d5d2cf9b6ed7785480cb1c090b3",
-    "current-compiled/EmissionsSplitter.json": "067e4c16d95a257cf4c79ae0528f957fc209b4766a364cd1febee6a54d8df1d6",
-    "current-compiled/MerkleClaim.json": "b5914c8bf80b0aa07da9f9616a0a2c1675476f15d3e15b8e07f20c97899649af",
-    "current-compiled/Treasury.json": "a7123ed1874d63040666e5b501f0b5daec8b0375bb2d98ad45d654fd36638acc"
+    "build-binding.json": "15d887375b8b93bee2f16cc6453d17ef64635953bcb3cf6e6e11773ad0bc0bd0",
+    "case-01.json": "d40c4e60b124dc5e23672f2a07ffa418c9b2bfbb898ee730b7b8d836b214c75e",
+    "case-02.json": "cea412303cbf6fb4dcd866f175aa5a39175f458b679ef3828da498a22f3d650d",
+    "compiler/EmissionsSplitter.boc": "f2d63c9ad55d7b1e6f24b1530f6cd3d31a2301acdc5e18c7d5a11b4e8fd2803b",
+    "compiler/MerkleClaim.boc": "5ef438f3d00c345947bc4b362502e8c476a5b1685617172de32404a2d7eb6bb4",
+    "compiler/Treasury.boc": "9c2c5f83d36af6f30065faa97e7ef0178fa70ae7c702d395fd8dc8053d32c4b3",
+    "current-compiled/EmissionsSplitter.json": "bc88998b14023060a4c51b7e6706f5c2e70c49a863bf9d121187db940b4a9c68",
+    "current-compiled/MerkleClaim.json": "e7f7ef5c3861a837d5f21eea625ecfba0a65a665863b0d4470a2ab2037481b5f",
+    "current-compiled/Treasury.json": "918519f45e2782ec008084f7bca5aae2aab8f9466d09074ff991eb15d55acc1f"
   }
 }

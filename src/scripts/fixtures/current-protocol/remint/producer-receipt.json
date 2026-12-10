@@ -3,19 +3,19 @@
   "producer": "remint",
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/run-b1/contracts/remint",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/recapture-3/contracts/remint",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "c568f09073048ddbd113bdebca8a7f8dd44bd92534c98a43b2cf0c508d98e1a6",
+  "logSha256": "0efb38ecc54972046b06111c23e397a009b7f060bce50b59fc60a3e5c68c1c02",
   "build": {
     "file": "build-binding.json",
-    "sha256": "ae37297f0570550f79c433a1ee16e6e0415e680f1f2df586c5afef16363ec446",
-    "manifestSha256": "2f3c3e09e9c1bded955df276499e838f5f3eb67ff3bd3eb5e3f4f748b2a2ec03",
-    "buildHash": "a3b2523316a433382ba9752e8cca64537224ef5103fba7f0ebc2a87876339e24"
+    "sha256": "8feb514dc4e6e431a2b827ca2c854d6589858d563e09f32fa46ee1f1b093a37d",
+    "manifestSha256": "8a1cd22f36ffb5f754d09a4d2ec25971b6f5b4ba045c1ee99baa55c1265de0d0",
+    "buildHash": "bfae80bc7108292631909b7e68e7d228457e813d47d06c843524cf9a82d10565"
   },
   "compiled": {
     "JettonV21Minter": {
@@ -34,30 +34,30 @@
     },
     "Remint": {
       "file": "current-compiled/Remint.json",
-      "sha256": "f1940a609f77a518def3000c87f76f9a70002743a2fd47e6c6bc0372f54d6c65",
-      "codeHash": "530e85d1b97b10c5788810ad99fa4efb75e7ea7a7323f88ba5c01ea5b8654575",
+      "sha256": "d6041c051419ce93d3e5cf31be5b9be5b3ff804ff61b3f20f8cd7ed2fd003573",
+      "codeHash": "46562a3e4f24095542a94ea6d5d1cdcf24e16c45aca5d179a9ecc15eb50daf00",
       "boc": "compiler/Remint.boc",
-      "bocSha256": "8c8ba22aa05e9bee36b7465c90aee24721fab48c8efbbfa46965079df6ef6d40"
+      "bocSha256": "2661319fedcecc612f6f3ae3927b6b2e6053f4636b647a2cc09d8d249309402d"
     },
     "T3Wallet": {
       "file": "current-compiled/T3Wallet.json",
-      "sha256": "4d860c0a54fde023488f08e224076bc92ba4d0051a368a2d963f1e0892a1e3d4",
-      "codeHash": "ce7565776bb51fe242402f1eabbb370f27ea63a636616caf9aef39848605c8d0",
+      "sha256": "fad9c6eb7d6be9c56a192c22b5ecab78c4d53409affc2d1113787b0b1b09b2df",
+      "codeHash": "0a802744ee6ce5b65470f5072e03015675ac6071b1132403d7ca3cf73f7113c6",
       "boc": "compiler/T3Wallet.boc",
-      "bocSha256": "fc2fbe76c14f056571820d29fd2dc3e4f6632b3c549d0c80da36d764c824bf87"
+      "bocSha256": "319bc74cad854cb6637b3d52c33a41eb1e1b68a0088e0179b749d6fd37104e00"
     }
   },
   "artifacts": {
-    "build-binding.json": "ae37297f0570550f79c433a1ee16e6e0415e680f1f2df586c5afef16363ec446",
-    "case-01.json": "442c1420c44f1e1e7e9d38f21e9ba39dd4731c6fad6c638bda73bf97a7bff602",
-    "case-02.json": "3fd07706b671e9a60592f4d019a9240d790e648cbd39e517c44d84007d5decc4",
+    "build-binding.json": "8feb514dc4e6e431a2b827ca2c854d6589858d563e09f32fa46ee1f1b093a37d",
+    "case-01.json": "733850740f021184cc8acb45ca4217be3df51b9bf1d068a827c540de3fe7fb8c",
+    "case-02.json": "b4b0a9fe91c6e0d69e27d8c8c85f3b14e8e0c0782e08dceccc540114470915d5",
     "compiler/JettonV21Minter.boc": "e6e9ca2348b06b4414b966592fd895f4fcd7bbfc0ca3290bf9ad3c0722292234",
     "compiler/JettonV21Wallet.boc": "332b673ea75b5d30f7b467299ea8c6b8814dc6f439f573184843ee3ed640152c",
-    "compiler/Remint.boc": "8c8ba22aa05e9bee36b7465c90aee24721fab48c8efbbfa46965079df6ef6d40",
-    "compiler/T3Wallet.boc": "fc2fbe76c14f056571820d29fd2dc3e4f6632b3c549d0c80da36d764c824bf87",
+    "compiler/Remint.boc": "2661319fedcecc612f6f3ae3927b6b2e6053f4636b647a2cc09d8d249309402d",
+    "compiler/T3Wallet.boc": "319bc74cad854cb6637b3d52c33a41eb1e1b68a0088e0179b749d6fd37104e00",
     "current-compiled/JettonV21Minter.json": "acb693b478b51cb05cdd5d2ad76ca0854f8fad84cf2ecbad8aa1e8ba41b0170c",
     "current-compiled/JettonV21Wallet.json": "42b2ce99d08059efd8f7d0940ea03499571d6aac9e71bd563fbfc9c8a5f02917",
-    "current-compiled/Remint.json": "f1940a609f77a518def3000c87f76f9a70002743a2fd47e6c6bc0372f54d6c65",
-    "current-compiled/T3Wallet.json": "4d860c0a54fde023488f08e224076bc92ba4d0051a368a2d963f1e0892a1e3d4"
+    "current-compiled/Remint.json": "d6041c051419ce93d3e5cf31be5b9be5b3ff804ff61b3f20f8cd7ed2fd003573",
+    "current-compiled/T3Wallet.json": "fad9c6eb7d6be9c56a192c22b5ecab78c4d53409affc2d1113787b0b1b09b2df"
   }
 }

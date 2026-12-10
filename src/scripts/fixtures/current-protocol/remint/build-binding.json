@@ -4,8 +4,8 @@
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tolkVersion": "1.5.0",
   "sandboxVersion": "0.45.0",
-  "manifestSha256": "2f3c3e09e9c1bded955df276499e838f5f3eb67ff3bd3eb5e3f4f748b2a2ec03",
-  "buildHash": "a3b2523316a433382ba9752e8cca64537224ef5103fba7f0ebc2a87876339e24",
+  "manifestSha256": "8a1cd22f36ffb5f754d09a4d2ec25971b6f5b4ba045c1ee99baa55c1265de0d0",
+  "buildHash": "bfae80bc7108292631909b7e68e7d228457e813d47d06c843524cf9a82d10565",
   "targets": {
     "JettonV21Minter": {
       "source": "contracts/vendor/jetton-v2.1/JettonMinter.tolk",
@@ -42,54 +42,55 @@
     },
     "Remint": {
       "source": "contracts/governance/remint.tolk",
-      "codeHash": "530e85d1b97b10c5788810ad99fa4efb75e7ea7a7323f88ba5c01ea5b8654575",
+      "codeHash": "46562a3e4f24095542a94ea6d5d1cdcf24e16c45aca5d179a9ecc15eb50daf00",
       "artifact": "build/Remint.boc",
-      "artifactSha256": "8c8ba22aa05e9bee36b7465c90aee24721fab48c8efbbfa46965079df6ef6d40",
+      "artifactSha256": "2661319fedcecc612f6f3ae3927b6b2e6053f4636b647a2cc09d8d249309402d",
       "inputs": {
         "contracts/generated/JettonMinter.code.tolk": "679464ba3fbf363f76737f32aaec15c403b18f2a499d213f8783a23bfd4816de",
         "contracts/generated/op/governance.tolk": "b89a10c4be65459d7f29e1b018a9509a7a01219f584bad71e72ec2738f43d3b1",
-        "contracts/generated/op/jetton.tolk": "0775e79e018bb8c4454dc23fb5ad028a86303823344d01ac0ac6714bf09edd2c",
+        "contracts/generated/op/jetton.tolk": "56ee62889e9265b30494423ea2d7e68857214620a3ee9ee75ec9f7bfca18564d",
         "contracts/generated/op/restricted_jetton_claim_admin.tolk": "be86372dd21c79a5018a32cd7809dcdd84f9b9336405981736d04f8a5fe6dafd",
         "contracts/generated/op/restricted_jetton_mint.tolk": "fb9e40fe371e3eb4852d45858313a01878411cf09dd6b6f2f1a523f395eba592",
         "contracts/generated/op/restricted_jetton_top_up.tolk": "e29dee29c77be31004aad72ac853550385d52a5ff870a5a0eccb79dafc095104",
         "contracts/generated/op/restricted_owed_claim_receipt.tolk": "8c433430184767520aa04e22aea3632fd7af17163e4b945d05accc9cf6217447",
         "contracts/generated/op/tep.tolk": "711f959aa6dd9f308b6e72ce02fc1712080c715d07c826163b6c5aa7fbeeeeea",
+        "contracts/generated/owed_account_code.tolk": "1dfde90bfad78fb316355390b372d6e1e1f6b026d39d41ee17e6014349300a1f",
         "contracts/governance/genesis_types.tolk": "c4ededdb4db60e6ec19c64cb96f0cc5863c4b07e329499e25d534325916e1af8",
         "contracts/governance/remint.tolk": "1d0fb23447631eb048943b2a5bc702b2f2b6989a0dc642b67b161e6479066fec",
-        "contracts/shared/jetton/jetton_quotes.tolk": "c1ba468a6644795ae21d6ead7676a0bd74f6914eda9c703bf046aac794e0be0e",
-        "contracts/shared/jetton/jetton_slots.tolk": "16c5f13ace824eabf295f8afca1c78baaba018ab12c7074853dc096072161ab4",
-        "contracts/shared/jetton/jetton_sweep.tolk": "e99a187576907e3e68a84d2b7aa8471e88c55df85dd9a0e53f46149fcdc9e2ff",
-        "contracts/shared/jetton/owed_archive.tolk": "909b466c1a6952e97cd5ab975605117091f74ca5a48071d61402585445f7412f",
-        "contracts/shared/jetton/protected_credit.tolk": "1f7ed42f92916e0b994c946b9a061d72c0395c304144cbd193253475858271ca",
+        "contracts/shared/jetton/jetton_quotes.tolk": "c19452d7365f1d848227a7f80c102178a20e6714f60efcc846bac72bc3811216",
+        "contracts/shared/jetton/jetton_slots.tolk": "4bcb2f94dfba9f1002040599f44d17e85d6a6977a1a486af7d76ac4a3ec30ceb",
+        "contracts/shared/jetton/jetton_sweep.tolk": "7688d9fb43ff7013484a7a653a68befb8c370abdf15fb31a3e6f15d4a7d5f8b6",
+        "contracts/shared/jetton/owed_types.tolk": "a9e04403b493551711e3e58f5b3a9142d8417d57d6ae99e0013aef6c8f1cf9e3",
+        "contracts/shared/jetton/protected_credit.tolk": "0d113a601016bd796d02375da47208a7d54739276fe4380b0b61eafe3053f48f",
         "contracts/shared/jetton/tep74_codec.tolk": "aa5bb6af5d7374fbf269d564d41408b79ebe350a998188ff12f1b54854be2148",
         "contracts/shared/jetton/tep89_codec.tolk": "03cb6f24ead5ff36de3b4352a2968cd1b2fc4b1573c0610d627fdc5894d005e8",
         "contracts/shared/jetton/vendor_minter.tolk": "b52f374ef212b79a6b95054cb32208a2f8cf63434887e909f246205d832296de",
-        "contracts/shared/utils/error_codes.tolk": "02ee5172283568fca3fc65ddb586734742ac8f0914df6fc66c320613d5dff19c",
+        "contracts/shared/utils/error_codes.tolk": "41e97c1b13af73d7d21259d21700617a528a3811c5ecb3b4b82558a456006aec",
         "contracts/shared/utils/rich_bounce.tolk": "9a335a6e60b06384a7b39d716472438d5846e06affcdf5f07bb74159ae07cfd8"
       },
-      "inputsSha256": "f61db329893ac102f5db749e233039a3b0ff6718abd40786e30529dfb0b8d5d8"
+      "inputsSha256": "5c7ef296ab4db5e86cccc21d0870932f916b193cdb80d536227c3c7ad9899984"
     },
     "T3Wallet": {
       "source": "contracts/t3/wallet.tolk",
-      "codeHash": "ce7565776bb51fe242402f1eabbb370f27ea63a636616caf9aef39848605c8d0",
+      "codeHash": "0a802744ee6ce5b65470f5072e03015675ac6071b1132403d7ca3cf73f7113c6",
       "artifact": "build/T3Wallet.boc",
-      "artifactSha256": "fc2fbe76c14f056571820d29fd2dc3e4f6632b3c549d0c80da36d764c824bf87",
+      "artifactSha256": "319bc74cad854cb6637b3d52c33a41eb1e1b68a0088e0179b749d6fd37104e00",
       "inputs": {
-        "contracts/generated/op/jetton.tolk": "0775e79e018bb8c4454dc23fb5ad028a86303823344d01ac0ac6714bf09edd2c",
+        "contracts/generated/op/jetton.tolk": "56ee62889e9265b30494423ea2d7e68857214620a3ee9ee75ec9f7bfca18564d",
         "contracts/generated/op/restricted_owed_claim_receipt.tolk": "8c433430184767520aa04e22aea3632fd7af17163e4b945d05accc9cf6217447",
-        "contracts/generated/op/t3.tolk": "f83691efaa414aacc996d87202f860e99a62c6f34ad81ea28cffe39dbd037fcb",
+        "contracts/generated/op/t3.tolk": "97c5954dae4a25c8ae236ba71ca8a7432cfd5ec974cc8e236bd7ab1bb16aa497",
         "contracts/generated/op/tep.tolk": "711f959aa6dd9f308b6e72ce02fc1712080c715d07c826163b6c5aa7fbeeeeea",
-        "contracts/generated/t3_wallet_geometry.tolk": "157aea7df9d488f937d02f55ae0172e7354c537986870fb017d3bb3c0e9f0be2",
-        "contracts/shared/jetton/protected_credit.tolk": "1f7ed42f92916e0b994c946b9a061d72c0395c304144cbd193253475858271ca",
+        "contracts/generated/t3_wallet_geometry.tolk": "76957b45920e6ff60d463fdba71138014cbede70d2088df790e3730590d3bd4d",
+        "contracts/generated/t3_wallet_record.tolk": "a529f06ce1aba93243f417a4d0c8ab935589078311c500c03d6fef5b306226b6",
+        "contracts/shared/jetton/protected_credit.tolk": "0d113a601016bd796d02375da47208a7d54739276fe4380b0b61eafe3053f48f",
         "contracts/shared/jetton/tep74_codec.tolk": "aa5bb6af5d7374fbf269d564d41408b79ebe350a998188ff12f1b54854be2148",
         "contracts/shared/utils/rich_bounce.tolk": "9a335a6e60b06384a7b39d716472438d5846e06affcdf5f07bb74159ae07cfd8",
         "contracts/t3/recovery_types.tolk": "8985e0572cfefb4f43fa2c40b3eea71331b80a44c615d2cb560db94a81a96b2d",
-        "contracts/t3/wallet_budget.tolk": "c2534fe420570cd865f2d08f1c254da58afab0318b8e162bf59251067cd749c0",
-        "contracts/t3/wallet_tree.tolk": "26efe9f05bbf8d6ff614dbc2b12996826cfbdb19f044fd5580beb865e0e7e20c",
-        "contracts/t3/wallet_types.tolk": "408f206fa682d44566adbac9181c98780007e017c9b71a9f5bf6b47ad0ad53fa",
-        "contracts/t3/wallet.tolk": "1de5727b7d4f29777d87b41e986c397b9538b8cb8d457f4188018ae7c3e9dc9f"
+        "contracts/t3/wallet_budget.tolk": "91fc3d648d9aef1b79af897318c17322e9b15cca545a3706949bdbf98f25a8a2",
+        "contracts/t3/wallet_types.tolk": "00ad2bfc9b97147bdd9ae90ecd50d4f47ddc55e035a8dde1a183eff43d8f3f04",
+        "contracts/t3/wallet.tolk": "06ed7032df0d1e261b82150facec705c3d2745e18f99f3c78a4613688bc65574"
       },
-      "inputsSha256": "4bf4ecf9a7c2bc0636f38be24f1e1457493af8820a53966cd700b16e5406b6a6"
+      "inputsSha256": "848a160a0a4e12c4240ea62d6634b638be396bc11249d3f6fb36480d9c6ccad0"
     }
   },
   "captures": {

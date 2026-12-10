@@ -6,12 +6,15 @@ import "../jetton/tep74_codec";
 struct (0x52564344) RvDeposit { bucketId: uint16; payer: RemainingBitsAndRefs }
 struct (0x50435245) PxCollection { bucketId: uint16; payer: address }
 
+// A target names who paid for it; the answer echoes that address so the controller can return
+// the value of an answer it no longer expects.
 struct (0x52565447) RvTarget {
     actionId: uint64
     bucketId: uint16
     positionId: uint256
     notional: coins
     reserved: coins
+    excessTo: address
 }
 
 struct (0x52565441) RvTargetAnswer {
@@ -22,6 +25,7 @@ struct (0x52565441) RvTargetAnswer {
     reason: uint16
     notional: coins
     reserved: coins
+    excessTo: address
 }
 
 struct (0x52565354) RvSettle {
@@ -34,16 +38,29 @@ struct (0x52565354) RvSettle {
     recipient: address
 }
 
+// Only the tagged economic terms are journaled. Each delivery names its own native payer.
+struct RvSettleDelivery {
+    terms: RvSettle
+    excessTo: Cell<address>
+}
+fun rv_settle_delivery(terms: Cell<RvSettle>, payer: address): cell {
+    return beginCell().storeSlice(terms.beginParse()).storeRef(payer.toCell()).endCell();
+}
+
 struct (0x52565348) RvSettled {
     actionId: uint64
     bucketId: uint16
     positionId: uint256
     paid: coins
     applied: bool
+    excessTo: address
 }
 
 struct (0x46535750) HolderFeeSweep { queryId: uint64 }
 struct (0x52565253) SettleRetry { queryId: uint64; positionId: uint256 }
+// Only a bucket's controller or payout hook collects one of its liability records; excessTo receives the
+// record's deposit and the rest of the value.
+struct (0x52564743) RvCollect { queryId: uint64; bucketId: uint16; positionId: uint256; excessTo: address }
 
 const RV_TARGET_APPLIED = 1
 const RV_TARGET_REJECTED = 2
