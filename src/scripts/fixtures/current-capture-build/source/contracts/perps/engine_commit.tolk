@@ -4,6 +4,7 @@ import "@gen/op/perps"
 import "engine_state"
 import "engine_types"
 import "../shared/jetton/jetton_slots"
+import "../shared/risk/change_box"
 import "../shared/risk/settle"
 import "../shared/risk/counterparty"
 import "@stdlib/gas-payments"
@@ -30,9 +31,9 @@ fun px_event(kind: int, reason: int, owner: address, marketId: uint32, queryId: 
         .storeUint(queryId, 64).storeRef(detail).endCell()}).send(SEND_MODE_IGNORE_ERRORS);
 }
 // Economic effects are applied once, before any action. A failed required send
-// rolls these effects back; retries always use the exact stored RVST body.
+// rolls these effects back; retries always use the exact stored economic terms.
 fun px_close_commit(mutate b: PxBook, peers: PxPeers, ledger: JettonLedger,
-    key: uint256, owner: address, marketId: uint32, queryId: uint64, old: PxPosition, plan: PxPlan, leg: coins) {
+    key: uint256, owner: address, payer: address, marketId: uint32, queryId: uint64, old: PxPosition, plan: PxPlan, leg: coins) {
     b.apply_plan(key, old, plan, marketId);
     val next = plan.position.counterparty.load();
     val prior = old.counterparty.load();
@@ -41,7 +42,7 @@ fun px_close_commit(mutate b: PxBook, peers: PxPeers, ledger: JettonLedger,
             positionId: key, payout: plan.lpPayout, notional: plan.position.entryNotional,
             reserved: next.reserved, recipient: owner}.toCell();
         b.add_settlement(key, PxSettlement {marketId, queryId, gen: old.gen, body});
-        createMessage({bounce: BounceMode.Only256BitsOfBody, value: px_rv_settle_value(ledger), dest: peers.riskVault, body})
+        createMessage({bounce: BounceMode.RichBounce, value: px_rv_settle_value(ledger) + rv_settlement_surcharge(payer), dest: peers.riskVault, body: rv_settle_delivery(body, payer)})
             .send(SEND_MODE_PAY_FEES_SEPARATELY);
     }
     px_pay(ledger, owner, plan.payout, queryId, leg);

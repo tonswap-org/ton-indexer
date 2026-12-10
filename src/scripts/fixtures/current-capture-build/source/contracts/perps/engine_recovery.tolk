@@ -30,7 +30,7 @@ fun px_collected_marker(payload: cell?, bucket: uint16, payer: address): bool {
 }
 // Marked protocol transfers restore their exact domain; other sends owe the payee.
 fun px_source_failure(mutate s: PxStorage, mutate ledger: JettonLedger,
-    command: JettonSourceFailure, value: coins, cap: int) {
+    command: JettonSourceFailure, value: coins) {
     val peers = s.peers.load();
     val payer = activity_refund(command.excessTo, peers.feeSink);
     val fees = !command.claimReceipt && command.destination == peers.feeSink
@@ -43,10 +43,8 @@ fun px_source_failure(mutate s: PxStorage, mutate ledger: JettonLedger,
         if (fees) { book.feesAccrued += command.amount; } else { book.lossPending += command.amount; }
         s.book = book.toCell(); jetton_bounce_excess(command.excessTo, command.queryId, value, 0);
     } else {
-        val (result, keep) = ledger.owedCredit(0, command.destination, command.amount, cap);
-        assert (result != 0) throw ERR_JETTON_RECOVERY;
-        jetton_log_owed(0, command.destination, command.amount, 3);
-        jetton_bounce_excess(command.excessTo, command.queryId, value, keep);
+        assert (ledger.owedFailure(0, command.destination, command, 3)) throw ERR_JETTON_RECOVERY;
+        jetton_bounce_excess(command.excessTo, command.queryId, value, 0);
     }
 }
 fun px_recovery_accept(sender: address, value: coins, body: slice) {
@@ -63,7 +61,8 @@ fun px_recovery_accept(sender: address, value: coins, body: slice) {
 }
 fun px_recovery_claim(sender: address, value: coins, body: slice) {
     val message = JettonRecoveryClaim.fromSlice(body);
-    assert (value >= calculateGasFee(0, JETTON_RECEIPT_GAS) + jetton_recovery_rent()) throw ERR_JETTON_VALUE;
+    assert (value >= calculateGasFee(0, JETTON_RECEIPT_GAS)
+        + jetton_recovery_open_value(JettonRecoveryItem.fromCell(message.receipt.load().payload))) throw ERR_JETTON_VALUE;
     setGasLimit(250000);
     var s = PxStorage.load(); var managed = s.jetton.load();
     val item = managed.recovery.claim(message.receipt, message.proof);
@@ -72,14 +71,12 @@ fun px_recovery_claim(sender: address, value: coins, body: slice) {
         // No trade or margin addition committed; never execute it at later terms.
         val credit = jetton_parse_notification(item.slot, item.body.beginParse());
         assert (credit != null && !credit!.claimReceipt && credit!.amount == item.amount) throw ERR_JETTON_RECOVERY;
-        val (result, keep) = ledger.owedCredit(item.slot, credit!.from, item.amount, 1);
-        assert (result != 0) throw ERR_JETTON_RECOVERY;
-        jetton_log_owed(item.slot, credit!.from, item.amount, 3);
-        jetton_bounce_excess(sender, credit!.queryId, value, keep);
+        assert (ledger.owedCredit(item.slot, credit!.from, item.amount, credit!.queryId, 0, null, 4)) throw ERR_JETTON_RECOVERY;
+        jetton_bounce_excess(sender, credit!.queryId, value, 0);
     } else {
         val command = jetton_source_failure(item.body);
         assert (command.amount == item.amount) throw ERR_JETTON_RECOVERY;
-        px_source_failure(mutate s, mutate ledger, command, value, 1);
+        px_source_failure(mutate s, mutate ledger, command, value);
     }
     s.setLedger(ledger); s.save();
 }

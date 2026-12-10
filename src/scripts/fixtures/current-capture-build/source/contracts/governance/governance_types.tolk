@@ -7,7 +7,6 @@ import "../shared/governance/policy_types"
 
 const GOV_MAX_LOCKS = 16384
 const GOV_MAX_PROPOSALS = 48
-const GOV_OWED_CAP = 512
 const GOV_PROPOSAL_FEE = grams("1")
 const GOV_BOOTSTRAP_WINDOW = 2592000
 

@@ -35,7 +35,7 @@ fun GenesisStorage.load(): GenesisStorage { return GenesisStorage.fromCell(contr
 fun GenesisStorage.save(self) { contract.setData(self.toCell()); }
 
 fun genesis_ledger(master: address): Cell<JettonLedger> {
-    var ledger = JettonLedger { slots: [], owed: [] };
+    var ledger = JettonLedger { slots: [], owed: [], debts: 0 };
     ledger.slotAdd(0, master, JETTON_V21_WALLET_GAS, 0, false, jetton_standard_budget(JETTON_V21_WALLET_GAS));
     return ledger.toCell();
 }

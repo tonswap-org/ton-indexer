@@ -11,7 +11,7 @@ import "../shared/jetton/tep74_codec"
 import "../shared/jetton/tep89_codec"
 import "@gen/op/testing"
 
-struct SweepHarnessConfig { admin: address; treasury: address; bounceGas: uint32; owedCap: uint16; payoutQueryId: uint64; payoutPayload: cell? }
+struct SweepHarnessConfig { admin: address; treasury: address; bounceGas: uint32; payoutQueryId: uint64; payoutPayload: cell? }
 struct SweepHarnessState {
     config: Cell<SweepHarnessConfig>
     ledger: Cell<JettonLedger>
@@ -33,11 +33,10 @@ fun onBouncedMessage(in: InMessageBounced) {
     var sweeps = JettonSweeps.fromCell(st.sweeps);
     val r = JettonSweeps.onBounce(mutate sweeps, ledger, in.senderAddress, in.bouncedBody);
     if (r.dirty) { st.sweeps = sweeps.toCell(); }
-    val cfg = st.config.load();
     if (r.probe) {
         jetton_bounce_excess(r.b.excessTo, r.b.queryId, in.valueCoins, 0);
     } else if (r.b.kind == 1) {
-        ledger.bounceToOwed(r.b, r.b.destination!, in.valueCoins, cfg.owedCap);
+        ledger.bounceToOwed(r.b, r.b.destination!, in.valueCoins);
         st.ledger = ledger.toCell();
     } else if (r.b.kind == 2) {
         val before = st.liability(r.b.slot);
@@ -50,7 +49,7 @@ fun onBouncedMessage(in: InMessageBounced) {
 fun onInternalMessage(in: InMessage) {
     if (in.body.remainingBitsCount() < 32) { return; }
     val op = in.body.preloadUint(32);
-    if (op == OP_DISCOVER_WALLETS || op == OP_CLAIM_OWED || op == OP_CLAIM_ARCHIVED || op == OP_SWEEP_ALLOW || op == OP_SWEEP_PROBE || op == OP_HARNESS_XFER) {
+    if (op == OP_DISCOVER_WALLETS || op == OP_OWED_PAY || op == OP_OWED_FUND || op == OP_SWEEP_ALLOW || op == OP_SWEEP_PROBE || op == OP_HARNESS_XFER) {
         handleSweepPlain(in.senderAddress, in.valueCoins, in.body);
         return;
     }
@@ -98,12 +97,11 @@ fun handleSweepPlain(sender: address, value: coins, body: slice) {
     } else if (op == OP_SWEEP_PROBE) {
         val msg = SweepProbe.fromSlice(body);
         sweeps.probe(ledger, msg.slot, st.liability(msg.slot) + ledger.owedTotal(msg.slot), sender, value, cfg.bounceGas);
-    } else if (op == OP_CLAIM_ARCHIVED) {
-        val msg = ClaimArchived.fromSlice(body);
-        ledger.claimArchived(msg, sender, value, false, cfg.bounceGas, 0);
-    } else if (op == OP_CLAIM_OWED) {
-        val msg = ClaimOwed.fromSlice(body);
-        ledger.claim(msg.slot, msg.owner, msg.queryId, sender, value, false, cfg.bounceGas, 0);
+    } else if (op == OP_OWED_PAY) {
+        ledger.owedPay(sender, value, body, cfg.bounceGas, 0);
+    } else if (op == OP_OWED_FUND) {
+        ledger.owedFund(sender, value, body);
+        return;
     } else if (op == OP_HARNESS_XFER) {
         val msg = HarnessXfer.fromSlice(body);
         assert (sender == cfg.admin) throw ERR_JETTON_NOT_OWNER;
@@ -136,21 +134,21 @@ get fun get_min_sweep(slot: uint8): coins {
     val st = SweepHarnessState.load();
     return st.ledger.load().jetton_min_sweep(slot, st.config.load().bounceGas);
 }
-get fun get_min_claim(slot: uint8): coins {
-    val st = SweepHarnessState.load();
-    return st.ledger.load().jetton_min_claim(slot, st.config.load().bounceGas);
-}
 get fun get_sweep(slot: uint8): SweepSlot { return SweepHarnessState.load().sweeps.load().get(slot); }
 get fun get_busy(): uint256 { return SweepHarnessState.load().sweeps.load().busy; }
 get fun get_jetton_liabilities(slot: uint8): coins {
     val st = SweepHarnessState.load();
     return st.liability(slot) + st.ledger.load().owedTotal(slot);
 }
-get fun get_owed(slot: uint8, owner: address): coins { return SweepHarnessState.load().ledger.load().owedOf(slot, owner); }
+get fun get_owed_total(slot: uint8): coins { return SweepHarnessState.load().ledger.load().owedTotal(slot); }
+get fun get_owed_next(): int { return SweepHarnessState.load().ledger.load().debts; }
+get fun get_owed_journal(): int { return SweepHarnessState.load().ledger.load().journal; }
+get fun get_owed_address(id: uint64): address { return jetton_owed_account(id).calculateAddress(); }
+get fun get_owed_claim_value(debt: cell): coins {
+    val st = SweepHarnessState.load();
+    return st.ledger.load().owedClaimValue(debt, st.config.load().bounceGas, 0);
+}
 get fun get_unattributed_surplus(slot: uint8, balance: coins): (coins, coins, coins) {
     val liability = get_jetton_liabilities(slot);
     return (liability, max(balance - liability, 0), max(liability - balance, 0));
 }
-
-get fun get_owed_archive(slot: uint8): (uint65, uint256, coins) { return SweepHarnessState.load().ledger.load().owedArchive(slot); }
-get fun get_min_archive_claim(slot: uint8): coins { return SweepHarnessState.load().ledger.load().jetton_min_archive_claim(slot, SweepHarnessState.load().config.load().bounceGas) + 0; }

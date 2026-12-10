@@ -61,12 +61,11 @@ fun BuybackStorage.dispatch(mutate self,slot:uint8,amount:coins) {
 fun bb_apply_credit(mutate st:BuybackStorage,amount:coins) {
     st.t3Balance+=amount;
 }
-fun bb_apply_source_failure(mutate st:BuybackStorage,mutate ledger:JettonLedger,slot:uint8,command:JettonSourceFailure,value:coins,cap:int):int {
+fun bb_apply_source_failure(mutate st:BuybackStorage,mutate ledger:JettonLedger,slot:uint8,command:JettonSourceFailure,value:coins):int {
     if (!command.claimReceipt) { st.t3Balance+=command.amount; jetton_bounce_excess(command.excessTo,command.queryId,value,0); return 1; }
-    val (result,keep)=ledger.owedCredit(slot,command.destination,command.amount,cap);
-    assert(result!=0 || st.jetton.load().recovery.get(slot)==null) throw ERR_JETTON_RECOVERY;
-    jetton_log_owed(slot,command.destination,command.amount,result==0?255:3);
-    jetton_bounce_excess(command.excessTo,command.queryId,value,keep); return result;
+    val opened=ledger.owedAgain(slot,command);
+    assert(opened || st.jetton.load().recovery.get(slot)==null) throw ERR_JETTON_RECOVERY;
+    jetton_bounce_excess(command.excessTo,command.queryId,value,0); return opened?3:0;
 }
 fun bb_log_fee(): coins { return calculateForwardFee(BASECHAIN,1023,1); }
 fun bb_remint_forward(): coins { return 2*jetton_notify_value(); }
@@ -125,8 +124,7 @@ fun onBouncedMessage(in:InMessageBounced){
     var st=BuybackStorage.load();var ledger=st.ledger();var sweeps=st.sweeps.load();
     val r=JettonSweeps.onBounce(mutate sweeps,ledger,in.senderAddress,in.bouncedBody);if(r.dirty){st.sweeps=sweeps.toCell();}
     if(!r.probe && r.b.kind==1){val b=r.b;
-        val command:JettonSourceFailure={queryId:b.queryId,amount:b.amount,destination:b.destination!,excessTo:b.excessTo!,claimReceipt:b.claimReceipt,payload:b.payload};
-        if(bb_apply_source_failure(mutate st,mutate ledger,b.slot,command,in.valueCoins,JETTON_OWED_CAP)!=0){
+        if(bb_apply_source_failure(mutate st,mutate ledger,b.slot,jetton_bounce_failure(b),in.valueCoins)!=0){
             var managed=st.jetton.load();managed.recovery.restored(b.slot,b.amount);st.jetton=managed.toCell();
         }
         st.setLedger(ledger);st.save();return;
@@ -152,7 +150,7 @@ fun bb_recovery_claim(sender:address,value:coins,body:slice){
     var st=BuybackStorage.load();var managed=st.jetton.load();val item=managed.recovery.claim(msg.receipt,msg.proof);var ledger=managed.ledger;st.jetton=managed.toCell();
     if(item.incoming){bb_apply_credit(mutate st,item.amount);bb_reserve(value,st.peers.load().gasVault,false);bb_return(sender);}
     else{val command=jetton_source_failure(item.body);assert(command.amount==item.amount) throw ERR_JETTON_RECOVERY;
-        assert(bb_apply_source_failure(mutate st,mutate ledger,item.slot,command,value,1)!=0) throw ERR_JETTON_RECOVERY;}
+        assert(bb_apply_source_failure(mutate st,mutate ledger,item.slot,command,value)!=0) throw ERR_JETTON_RECOVERY;}
     st.setLedger(ledger);st.save();
 }
 fun on_oracle_buyback(sender:address,value:coins,body:slice){
@@ -194,8 +192,8 @@ fun onInternalMessage(in:InMessage){
     if(op==OP_DISCOVER_WALLETS){val msg=DiscoverWallets.fromSlice(in.body);bb_reserve(in.valueCoins,peers.gasVault,false);ledger.discover();bb_return(in.senderAddress);return;}
     if(op==OP_BUYBACK_RUN){val msg=BuybackRun.fromSlice(in.body);assert(st.bound!=null && ledger.coreReady() && st.t3Balance>=1000000000 && blockchain.now()>=st.lastSwapAt+BB_INTERVAL) throw ERR_JETTON_CONFIG;
         bb_query(st.bound!.load().pool,in.senderAddress,msg.queryId);return;}
-    if(op==OP_CLAIM_ARCHIVED){val msg=ClaimArchived.fromSlice(in.body);ledger.claimArchived(msg,in.senderAddress,in.valueCoins,false,BB_BOUNCE_GAS,0);st.dispatch(msg.slot,msg.amount);st.setLedger(ledger);st.save();return;}
-    if(op==OP_CLAIM_OWED){val msg=ClaimOwed.fromSlice(in.body);val amount=ledger.owedOf(msg.slot,msg.owner);ledger.claim(msg.slot,msg.owner,msg.queryId,in.senderAddress,in.valueCoins,false,BB_BOUNCE_GAS,0);st.dispatch(msg.slot,amount);st.setLedger(ledger);st.save();return;}
+    if(op==OP_OWED_FUND){ledger.owedFund(in.senderAddress, in.valueCoins, in.body); return;}
+    if(op==OP_OWED_PAY){val (slot,amount)=ledger.owedPay(in.senderAddress,in.valueCoins,in.body,BB_BOUNCE_GAS,0);st.dispatch(slot,amount);st.setLedger(ledger);st.save();return;}
     if(op==OP_SWEEP_PROBE){val msg=SweepProbe.fromSlice(in.body);var sweeps=st.sweeps.load();sweeps.probe(ledger,msg.slot,st.liabilities(msg.slot),in.senderAddress,in.valueCoins,BB_BOUNCE_GAS,st.jetton.load().recovery.reconciliation(msg.slot));st.sweeps=sweeps.toCell();st.save();return;}
     assert(in.senderAddress==peers.governance) throw ERR_GOVERNANCE_UNAUTHORIZED;
     if(op==OP_BUYBACK_BIND){val msg=BuybackBind.fromSlice(in.body);assert(st.bound==null && msg.pool!=msg.remint && ledger.canPay(msg.pool) && ledger.canPay(msg.remint)
@@ -214,20 +212,20 @@ get fun get_peers(): BuybackPeers{return BuybackStorage.load().peers.load();}
 get fun get_jetton_slots(): map<uint8,JettonSlot>{return BuybackStorage.load().ledger().slots;}
 get fun get_jetton_liabilities(slot:uint8): coins{return BuybackStorage.load().liabilities(slot);}
 get fun get_unattributed_surplus(slot:uint8,observed:coins,protectedCredits:int?,acceptedTransfers:int?): (int,int,int){val l=get_jetton_liabilities(slot)+BuybackStorage.load().jetton.load().recovery.excluded(slot,protectedCredits,acceptedTransfers);return(l,max(observed-l,0),max(l-observed,0));}
-get fun get_owed(slot:uint8,owner:address): coins{return BuybackStorage.load().ledger().owedOf(slot,owner);}
-get fun get_owed_book(slot:uint8): (coins,int){val l=BuybackStorage.load().ledger();return(l.owedTotal(slot),l.owedCount(slot));}
+get fun get_owed_total(slot:uint8): coins{return BuybackStorage.load().ledger().owedTotal(slot);}
+get fun get_owed_next(): int{return BuybackStorage.load().ledger().debts;}
+get fun get_owed_journal(): int{return BuybackStorage.load().ledger().journal;}
+get fun get_owed_address(id:uint64): address{return jetton_owed_account(id).calculateAddress();}
+get fun get_owed_claim_value(debt:cell): coins{return BuybackStorage.load().ledger().owedClaimValue(debt,BB_BOUNCE_GAS,0);}
 get fun get_sweep(slot:uint8): SweepSlot{return BuybackStorage.load().sweeps.load().get(slot);}
 get fun get_min_value(op:uint32): coins{return bb_min_value(BuybackStorage.load().ledger(),op);}
 get fun get_min_forward(): coins{return calculateGasFee(BASECHAIN,BB_CREDIT_GAS);}
 get fun get_min_sweep(slot:uint8): coins{return BuybackStorage.load().ledger().jetton_min_sweep(slot,BB_BOUNCE_GAS);}
-get fun get_min_claim(slot:uint8): coins{return BuybackStorage.load().ledger().jetton_min_claim(slot,BB_BOUNCE_GAS);}
 get fun get_min_discover(): coins{return bb_min_value(BuybackStorage.load().ledger(),OP_DISCOVER_WALLETS);}
 get fun get_run_value(swapForward:coins): coins{return bb_run_value(BuybackStorage.load().ledger(),swapForward);}
 get fun get_swap_forward_floor(): coins{return bb_swap_forward_floor(BuybackStorage.load().ledger());}
 get fun get_remint_forward(): coins{return bb_remint_forward();}
 
-get fun get_owed_archive(slot:uint8): (uint65,uint256,coins){return BuybackStorage.load().ledger().owedArchive(slot);}
-get fun get_min_archive_claim(slot:uint8): coins{return BuybackStorage.load().ledger().jetton_min_archive_claim(slot,BB_BOUNCE_GAS);}
 
 get fun get_recovery(slot:uint8):Cell<JettonRecovery>?{return BuybackStorage.load().jetton.load().recovery.get(slot);}
 get fun get_min_recovery(certificate:cell):coins{
@@ -237,5 +235,5 @@ get fun get_min_recovery(certificate:cell):coins{
 }
 get fun get_min_recovery_claim(receipt:Cell<T3Receipt>):coins{
     val item=JettonRecoveryItem.fromCell(receipt.load().payload);
-    return calculateGasFee(0,JETTON_RECEIPT_GAS)+(item.incoming?0 as coins:jetton_recovery_rent());
+    return calculateGasFee(0,JETTON_RECEIPT_GAS)+(item.incoming?0 as coins:jetton_recovery_open_value(item));
 }

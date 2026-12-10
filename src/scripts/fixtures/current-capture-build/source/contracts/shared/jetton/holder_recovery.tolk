@@ -4,6 +4,7 @@ import "@gen/op/tep";
 import "@stdlib/exotic-cells";
 import "@stdlib/gas-payments";
 import "jetton_slots";
+import "jetton_quotes";
 import "tep74_codec";
 import "protected_credit";
 import "../../t3/receipt_tree";
@@ -19,7 +20,7 @@ struct JettonRecoveries { slots: map<uint8,Cell<JettonRecovery>> }
 struct JettonManagedLedger { ledger: JettonLedger; recovery: JettonRecoveries }
 struct JettonRecoveryItem { incoming: bool; slot: uint8; amount: coins; claimed: bool; body: cell }
 struct JettonRecoveryEvidence { key: uint64; item: JettonRecoveryItem; absence: cell }
-struct JettonSourceFailure { queryId: uint64; amount: coins; destination: address; excessTo: address; claimReceipt: bool; payload: cell? }
+struct JettonSourceFailure { queryId: uint64; amount: coins; destination: address; excessTo: address; claimReceipt: bool; forward: coins; payload: cell? }
 struct (0x4a524543) JettonRecovered { receipt: Cell<T3Receipt> }
 struct (0x4a52434d) JettonRecoveryClaim { receipt: Cell<T3Receipt>; proof: cell }
 
@@ -60,16 +61,40 @@ fun jetton_source_failure(body: cell): JettonSourceFailure {
     var b = body.beginParse(); assert (b.loadUint(32) == OP_TEP74_TRANSFER) throw ERR_JETTON_RECOVERY;
     val queryId = b.loadUint(64) as uint64; val amount = b.loadCoins();
     val destination = b.loadAddress(); val excessTo = b.loadAddress();
-    assert (amount > 0 && !b.loadBool()) throw ERR_JETTON_RECOVERY; b.loadCoins();
+    assert (amount > 0 && !b.loadBool()) throw ERR_JETTON_RECOVERY; val forward = b.loadCoins();
     var payload: cell? = null; if (b.loadBool()) { payload = b.loadRef(); } b.assertEnd();
-    return { queryId,amount,destination,excessTo,claimReceipt:payload != null && jetton_is_claim_receipt(payload!),payload };
+    return { queryId,amount,destination,excessTo,claimReceipt:payload != null && jetton_is_claim_receipt(payload!),forward,payload };
+}
+fun jetton_bounce_failure(b: JettonBounce): JettonSourceFailure {
+    return { queryId:b.queryId,amount:b.amount,destination:b.destination!,excessTo:b.excessTo!,claimReceipt:b.claimReceipt,forward:b.forwardGram,payload:b.payload };
+}
+// What opening the debt a recovery item can owe costs (jetton_owed_open_value at its payload): a credit that never
+// committed is owed with an empty payload, a failed transfer with its own forward payload (the original inside a
+// claim receipt). Recovery claims bring it, so a large payload never costs the holder.
+fun jetton_recovery_open_value(item: JettonRecoveryItem): coins {
+    if (item.incoming) { return jetton_owed_open_value(0, 1); }
+    val f = jetton_source_failure(item.body);
+    val payload = f.claimReceipt ? f.payload!.beginParse().preloadRef() : (f.payload ?? createEmptyCell());
+    val (cells, bits, _) = payload.calculateSizeStrict(255);
+    return jetton_owed_open_value(bits, cells);
+}
+// Owes a failed transfer to `owner` as the payout it was: its query id, forward value and payload (the
+// original inside a claim receipt, so a debt's payout comes back as the same debt).
+fun JettonLedger.owedFailure(mutate self,slot: uint8,owner: address,f: JettonSourceFailure,reason: uint8): bool {
+    return self.owedCredit(slot,owner,f.amount,f.queryId,f.forward,f.claimReceipt ? f.payload!.beginParse().preloadRef() : f.payload,reason);
+}
+// A failed payout of a debt (it carried the claim receipt): the identical debt again, under a new id, owed to
+// the payout's destination whatever that address has become since.
+fun JettonLedger.owedAgain(mutate self,slot: uint8,f: JettonSourceFailure): bool {
+    return self.owedFailure(slot,f.destination,f,3);
 }
 // The holder selects a configured slot; a caller cannot introduce a wallet or token.
 fun jetton_recovery_authenticate(ledger: JettonLedger,slot: uint8,sender: address,body: slice): JettonRecoveryEvidence {
     var b = body; val op = b.loadUint(32); val incoming = op == OP_T3_NOTIFICATION_CERTIFICATE;
     assert (incoming || op == OP_T3_FAILURE_CERTIFICATE) throw ERR_JETTON_RECOVERY;
     val config = b.loadRef() as Cell<ProofConfig>; var payload = b.loadRef().beginParse(); val proofCode = b.loadRef();
-    if (incoming) { b.loadUint(256); } b.assertEnd();
+    if (incoming) { b.loadUint(256); }
+    b.loadAddress(); b.assertEnd(); // The payer funds transport; the verified request identifies the creditor.
     val request = payload.loadRef(); val walletCode = payload.loadRef(); val absence = payload.loadRef(); payload.assertEnd();
     val cfg = config.load(); val credit = cfg.credit.load(); val targets = cfg.targets.load();
     val token = ledger.slots.mustGet(slot,ERR_JETTON_RECOVERY);
@@ -89,7 +114,9 @@ fun jetton_recovery_authenticate(ledger: JettonLedger,slot: uint8,sender: addres
         original = t3_wallet_notification(terms);
     } else {
         val command = jetton_source_failure(request);
-        assert (command.amount == amount && command.queryId == queryId && ledger.canPay(command.destination)
+        // The destination was payable when this holder sent the transfer; what it has become since does not
+        // matter: the failure is restored or owed to it (a payout of a debt).
+        assert (command.amount == amount && command.queryId == queryId && command.destination.getWorkchain() == BASECHAIN
             && request.hashOfLevel(0) == credit.requestHash) throw ERR_JETTON_RECOVERY;
         if (target == token.wallet!) { assert (targets.source.hash() == targets.target.hash()) throw ERR_JETTON_RECOVERY; }
         else { assert (target == holder && targets.target.load().lt > targets.source.load().lt) throw ERR_JETTON_RECOVERY; }

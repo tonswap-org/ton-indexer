@@ -16,7 +16,7 @@ const POOL_REFUND_SEND_GAS_MAX: int = 95000;
 const POOL_ROUTE_REFUND_SEND_GAS_MAX: int = 110000;
 const POOL_BOUNCE_GAS: int = 250000;
 const COORD_BOUNCE_GAS: int = 250000;
-const ROUTE_GAS_MAX: int = 48000;
+const ROUTE_GAS_MAX: int = 50000;
 const PAYLOAD_RECIPIENT_GAS: int = 65000;
 
 fun swap_notify_value(): coins {

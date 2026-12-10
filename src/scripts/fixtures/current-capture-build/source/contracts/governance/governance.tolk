@@ -1,4 +1,5 @@
 tolk 1.5.0
+import "../shared/jetton/owed_types"
 
 import "@gen/op/tep";
 import "@stdlib/gas-payments"
@@ -50,7 +51,7 @@ fun governance_actions_value(): coins {
 fun governance_lock_keep(): coins { return calculateStorageFee(BASECHAIN, JETTON_WALLET_RENT_SECONDS, 1200, 2); }
 fun governance_refund(): JettonRefund {
     return { forwardGram: 0, payload: null, payloadBits: 0, payloadCells: 0, plain: true, keep: 0, spent: 0,
-        bounceGas: GOV_BOUNCE_GAS, tailGas: GOV_REFUND_TAIL, owedCap: GOV_OWED_CAP };
+        bounceGas: GOV_BOUNCE_GAS, tailGas: GOV_REFUND_TAIL, owe: true };
 }
 fun GovernanceStorage.lockValue(self): coins {
     return self.activityCost()+governance_lock_keep() + self.ledger().refundFloor(0, governance_refund(), GOV_HANDLER_GAS);
@@ -94,7 +95,7 @@ fun onBouncedMessage(in: InMessageBounced) {
     val bounced = result.b;
     if (result.probe) { jetton_bounce_excess(bounced.excessTo, bounced.queryId, in.valueCoins, 0); return; }
     if (bounced.kind == 1 && bounced.destination != null) {
-        ledger.bounceToOwed(bounced, bounced.destination!, in.valueCoins, GOV_OWED_CAP);
+        ledger.bounceToOwed(bounced, bounced.destination!, in.valueCoins);
         st.setLedger(ledger); st.save();
     }
 }
@@ -345,14 +346,10 @@ fun onInternalMessage(in: InMessage) {
         val msg = GovLockEvict.fromSlice(in.body);
         governance_unlock(mutate st, msg.owner, in.senderAddress, msg.queryId, in.valueCoins, true); return;
     }
-    if (op == OP_CLAIM_ARCHIVED) {
-        val msg = ClaimArchived.fromSlice(in.body); var ledger = st.ledger();
-        ledger.claimArchived(msg, in.senderAddress, in.valueCoins, false, GOV_BOUNCE_GAS, 0);
-        st.setLedger(ledger); st.save(); return;
-    }
-    if (op == OP_CLAIM_OWED) {
-        val msg = ClaimOwed.fromSlice(in.body); var ledger = st.ledger();
-        ledger.claim(msg.slot, msg.owner, msg.queryId, in.senderAddress, in.valueCoins, false, GOV_BOUNCE_GAS, 0);
+    if (op == OP_OWED_FUND) { st.ledger().owedFund(in.senderAddress, in.valueCoins, in.body); return; }
+    if (op == OP_OWED_PAY) {
+        var ledger = st.ledger();
+        ledger.owedPay(in.senderAddress, in.valueCoins, in.body, GOV_BOUNCE_GAS, 0);
         st.setLedger(ledger); st.save(); return;
     }
     if (op == OP_SWEEP_PROBE) {
@@ -513,18 +510,18 @@ get fun get_jetton_slots(): map<uint8, JettonSlot> { return GovernanceStorage.lo
 get fun get_jetton_liabilities(slot: uint8): coins {
     val st = GovernanceStorage.load(); return (slot == 0 ? st.stake.load().totalLocked : 0 as coins) + st.ledger().owedTotal(slot);
 }
-get fun get_owed(slot: uint8, owner: address): coins { return GovernanceStorage.load().ledger().owedOf(slot, owner); }
-get fun get_owed_book(slot: uint8): (coins, int) {
-    val ledger = GovernanceStorage.load().ledger(); return (ledger.owedTotal(slot), ledger.owedCount(slot));
+get fun get_owed_total(slot: uint8): coins { return GovernanceStorage.load().ledger().owedTotal(slot); }
+get fun get_owed_next(): int { return GovernanceStorage.load().ledger().debts; }
+get fun get_owed_journal(): int { return GovernanceStorage.load().ledger().journal; }
+get fun get_owed_address(id: uint64): address { return jetton_owed_account(id).calculateAddress(); }
+get fun get_owed_claim_value(debt: cell): coins {
+    return GovernanceStorage.load().ledger().owedClaimValue(debt, GOV_BOUNCE_GAS, 0);
 }
-get fun get_min_claim(slot: uint8): coins { return GovernanceStorage.load().ledger().jetton_min_claim(slot, GOV_BOUNCE_GAS); }
 
 get fun get_sweep(slot: uint8): SweepSlot { return GovernanceStorage.load().assets.load().sweeps.load().get(slot); }
 get fun get_min_sweep(slot: uint8): coins { return GovernanceStorage.load().ledger().jetton_min_sweep(slot, GOV_BOUNCE_GAS); }
 get fun get_treasury(): address? { return GovernanceStorage.load().assets.load().treasury; }
 
-get fun get_owed_archive(slot: uint8): (uint65, uint256, coins) { return GovernanceStorage.load().ledger().owedArchive(slot); }
-get fun get_min_archive_claim(slot: uint8): coins { return GovernanceStorage.load().ledger().jetton_min_archive_claim(slot, GOV_BOUNCE_GAS); }
 
 get fun get_activity_relay():address?{return governance_relay(GovernanceStorage.load().assets.load().activity);}
 get fun get_activity_budget():coins{return governance_actions_value()+governance_scan_value();}

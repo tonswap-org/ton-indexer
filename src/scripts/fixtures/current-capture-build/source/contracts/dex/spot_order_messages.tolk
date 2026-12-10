@@ -37,7 +37,6 @@ const ERR_ORDER_SLOT = 1244;
 const ERR_ORDER_GAP = 1245;
 const ERR_ORDER_FORWARD = 1246;
 const ERR_ORDER_TERMS = 1247;
-const ERR_ORDER_QUEUE = 1248;
 // Transaction-driven execution. Allowances keep at least 20% above the measured paths, with queue
 // operations at the 65-node depth bound of a 64-bit dictionary key.
 const ORDER_POKE_GAS = 60000;
@@ -134,9 +133,16 @@ fun order_leg(n: OrderNums, fwd: coins, bits: int, cells: int, bounceGas: int): 
     return jetton_leg_value(n.walletGas,n.walletGram,n.walletBudget.load(),fwd,bits,cells,bounceGas);
 }
 fun order_refund_forward(): coins { return calculateGasFee(BASECHAIN,ORDER_CREDIT_GAS); }
+// One maximum order lifetime after closure, at the qualified full-account size bounds.
+fun order_late_refund_fees(): coins {
+    return calculateStorageFee(BASECHAIN,7776000,100000,200) + calculateForwardFee(BASECHAIN,1000,1);
+}
+// Kept as one function: four handlers and getters quote it, and inlined at each it made every order's code (which
+// each order stores and pays rent for) about 10,000 bits larger, past the order state's 100,000-bit budget.
+@noinline
 fun order_forward_floor(n: OrderNums): coins {
     return calculateGasFee(BASECHAIN,max(n.forwardGas,ORDER_FORWARD_GAS)) + swap_aux_value() + swap_log_fee()
-        + order_leg(n,order_refund_forward(),628,1,POOL_BOUNCE_GAS) + jetton_recovery_rent();
+        + order_leg(n,order_refund_forward(),628,1,POOL_BOUNCE_GAS) + jetton_owed_open_value(628,1);
 }
 fun order_exec_fee(): coins {
     return calculateGasFee(BASECHAIN,ORDER_EXEC_GAS) + 2 * calculateForwardFee(BASECHAIN,2000,3);
@@ -167,20 +173,26 @@ fun order_auto_dispatch(n: OrderNums): coins { return order_leg(n,order_forward_
 fun order_auto_reserve(n: OrderNums): coins {
     return order_enroll_fee()+calculateGasFee(BASECHAIN,ORDER_FACTORY_ENROLL_GAS)+order_due_value()+2*order_poke_charge()+order_auto_dispatch(n);
 }
-// What closing itself needs: the input refund leg, retained reserve and its envelopes.
-fun order_refund_need(n: OrderNums,b: OrderBody): coins {
+// A factory poke must also leave the budget needed if the current or next slice is still away at close.
+@noinline
+fun order_refund_need(n: OrderNums,b: OrderBody,protectLate: bool = false): coins {
     val away=b.state==ORDER_EXECUTING && !b.refundSeen?order_slice(n.amountIn,n.slices,b.executedSlices):(0 as coins);
     val refund=n.amountIn-order_sold(n.amountIn,n.slices,b.executedSlices)-away;
-    val leg=refund>0?order_leg(n,0,0,0,ORDER_CLOSED_BOUNCE_GAS):(0 as coins);
-    return leg+ORDER_CLOSED_RESERVE+2*calculateForwardFee(BASECHAIN,2000,4);
+    val waiting=protectLate && (away>0 || b.state==ORDER_ACTIVE);
+    var legs=refund>0?1:0;
+    if(waiting && (away>0 || b.executedSlices+1<n.slices)){legs+=1;}
+    val transfers=legs>0?legs*order_leg(n,0,0,0,ORDER_CLOSED_BOUNCE_GAS):0;
+    return transfers+ORDER_CLOSED_RESERVE+2*calculateForwardFee(BASECHAIN,2000,4)+(waiting?order_late_refund_fees():(0 as coins));
 }
-fun order_close_balance(n: OrderNums,b: OrderBody): coins {
-    return order_close_reward()+order_refund_need(n,b)+(order_queued(b.queuedKey)?order_due_value():(0 as coins));
+fun order_close_balance(n: OrderNums,b: OrderBody,protectLate: bool = false): coins {
+    return order_close_reward()+order_refund_need(n,b,protectLate)+(order_queued(b.queuedKey)?order_due_value():(0 as coins));
 }
 fun order_bond(n: OrderNums,auto: bool): coins {
-    // Expiry leaves at least one unearned slice tip; final success cannot also expire.
-    val bond=(n.slices-1)*n.tipPerSlice + max(n.tipPerSlice,order_close_reward()) + ORDER_CLOSED_RESERVE + ORDER_RENT_RESERVE
-        + jetton_discover_value(n.walletGram) + 2*order_leg(n,0,0,0,ORDER_CLOSED_BOUNCE_GAS) + calculateGasFee(BASECHAIN,ORDER_INIT_GAS);
+    // A final fill earns its tip. A timeout instead needs the public reward and the waiting refund fees.
+    val terminal=max(n.tipPerSlice,order_close_reward()+order_late_refund_fees());
+    val bond=(n.slices-1)*n.tipPerSlice + terminal + ORDER_CLOSED_RESERVE + ORDER_RENT_RESERVE
+        + jetton_discover_value(n.walletGram) + 2*order_leg(n,0,0,0,ORDER_CLOSED_BOUNCE_GAS)
+        + calculateGasFee(BASECHAIN,ORDER_INIT_GAS);
     return auto?bond+order_auto_reserve(n):bond;
 }
 fun order_initial(factory: address, owner: address, nonce: uint64): cell { return OrderStorage { factory,owner,nonce,body:null }.toCell(); }

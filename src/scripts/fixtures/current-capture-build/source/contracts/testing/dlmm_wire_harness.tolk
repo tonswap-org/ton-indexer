@@ -27,8 +27,8 @@ get fun roundtrip(kind: int, value: cell): cell {
     if (kind == 11) { return PoolPositionBucket.fromCell(value).toCell(); }
     return PoolFactoryStorage.fromCell(value).toCell();
 }
-get fun constants(): (int, int, int, int, int, int, int, int, int, int, int, int, int, int, int) {
-    return (MAX_SWAP_BINS, MAX_LIQ_ADD_BINS, MAX_LIQ_REMOVE_BINS, MAX_BINS, MAX_POSITIONS, MAX_CAMPAIGNS, POOL_OWED_CAP,
+get fun constants(): (int, int, int, int, int, int, int, int, int, int, int, int, int, int) {
+    return (MAX_SWAP_BINS, MAX_LIQ_ADD_BINS, MAX_LIQ_REMOVE_BINS, MAX_BINS, MAX_POSITIONS, MAX_CAMPAIGNS,
         SWAP_PREWALK_GAS_MAX, STEP_GAS_MAX, APPLY_TAIL_GAS_MAX, SWAP_GAS_MAX, ADD_GAS_MAX, REMOVE_GAS_MAX,
         POOL_PUBLIC_BIN_SPACING, POOL_PUBLIC_FEE_PIPS);
 }

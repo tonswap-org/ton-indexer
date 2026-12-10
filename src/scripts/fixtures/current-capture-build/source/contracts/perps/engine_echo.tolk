@@ -37,6 +37,11 @@ fun px_echo_cell(e: PxEcho): cell {
     if (e.kind == PX_ECHO_REMOVE) { b.storeCoins(e.size as coins); }
     return b.endCell();
 }
+// The native payer is a canonical internal address and may be outside the token owner's workchain.
+fun slice.px_load_payer(mutate self): address? {
+    if (self.remainingBitsCount() < 267 || self.preloadUint(3) != 0b100) { return null; }
+    return self.loadAddress();
+}
 fun px_echo_decode(c: cell): PxEcho? {
     var (s, exotic) = c.beginParseSpecial();
     if (exotic || s.remainingRefsCount() != 0 || s.remainingBitsCount() < 371) { return null; }
@@ -44,14 +49,14 @@ fun px_echo_decode(c: cell): PxEcho? {
     if (kind < PX_ECHO_PENDING || kind > PX_ECHO_SWEEP) { return null; }
     val marketId = s.loadUint(32);
     val sentAt = s.loadUint(64);
-    val owner = s.tryLoadStdAddress();
+    val owner = kind == PX_ECHO_REFRESH ? s.px_load_payer() : s.tryLoadStdAddress();
     if (owner == null) { return null; }
     var e = PxEcho { kind, marketId, sentAt, owner: owner!, payer: owner!, nonce: 0, gen: 0, deadline: 0, size: 0, limit: 0 };
     if (kind == PX_ECHO_PENDING) {
         if (s.remainingBitsCount() != 64) { return null; }
         e.nonce = s.loadUint(64);
     } else if (kind == PX_ECHO_LIQUIDATE || kind == PX_ECHO_SWEEP) {
-        val payer = s.tryLoadStdAddress();
+        val payer = s.px_load_payer();
         if (payer == null || s.remainingBitsCount() != 64) { return null; }
         e.payer = payer!; e.gen = s.loadUint(64);
     } else if (kind == PX_ECHO_EXIT || kind == PX_ECHO_FUNDING || kind == PX_ECHO_REMOVE) {

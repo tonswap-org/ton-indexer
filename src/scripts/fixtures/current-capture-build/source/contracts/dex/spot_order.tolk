@@ -47,6 +47,8 @@ fun order_close(mutate st: OrderStorage,mutate b: OrderBody,nums: Cell<OrderNums
         createMessage({bounce:BounceMode.NoBounce,dest:payer,value:reward,body:payerBody})
             .send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE | SEND_MODE_IGNORE_ERRORS);
     }
+    // Protect the earned reward first. Rent on the waiting order has its own allocation.
+    if(away>0){reserveGramsOnBalance(order_leg(n,0,0,0,ORDER_CLOSED_BOUNCE_GAS)+order_late_refund_fees(),RESERVE_MODE_AT_MOST);}
     createMessage({bounce:BounceMode.NoBounce,dest:st.owner,value:0,body:notice}).send(SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_IGNORE_ERRORS);
 }
 @inline_ref
@@ -88,7 +90,7 @@ fun order_poke(mutate st: OrderStorage,mutate b: OrderBody,sender: address,value
     val msg=OrderPoke.fromSlice(body);assert(sender==st.factory) throw ERR_ORDER_AUTH;
     val t=b.terms.load();val n=t.nums.load();var peers=b.peers.load();
     val now=blockchain.now();val before=contract.getOriginalBalance()-value;
-    val charge=order_poke_charge();val floor=order_close_balance(n,b)+charge;val cost=min(msg.cost,charge) as coins;
+    val charge=order_poke_charge();val floor=order_close_balance(n,b,true)+charge;val cost=min(msg.cost,charge) as coins;
     var paid=before>=floor+cost?cost:(0 as coins);
     var next=0;var dispatch=false;
     // A row under another seq comes from a repeated creation and is removed.
@@ -103,7 +105,7 @@ fun order_poke(mutate st: OrderStorage,mutate b: OrderBody,sender: address,value
         }
         if(!awaitingWallet && now>=n.expiresAt && (b.state==ORDER_ACTIVE || now>=stuckAt)){
             // The input refund comes first; the payer is repaid from what the reserve has left.
-            paid=min(cost,max(before-order_refund_need(n,b),0)) as coins;b.queuedKey=0;
+            paid=min(cost,max(before-order_refund_need(n,b,b.state==ORDER_EXECUTING),0)) as coins;b.queuedKey=0;
             order_close(mutate st,mutate b,t.nums,peers,ORDER_EXPIRED,st.factory,paid,order_due(st,msg.queryId,msg.key,0,paid,msg.payer));
             return;
         }
@@ -137,6 +139,16 @@ fun order_poke(mutate st: OrderStorage,mutate b: OrderBody,sender: address,value
         body:order_due(st,msg.queryId,msg.key,next,paid,msg.payer)})
         .send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE | SEND_MODE_IGNORE_ERRORS);
 }
+// The configured pool's refund of this order's attempt execId for exactly amount: sent directly, or as the payout of
+// the debt that refund became, whose claim receipt wraps the refund's own result (the ledger accepts a receipt only
+// as the marker and one reference). Only that pool can be the source owner of a credit, and only this order's own
+// dispatch makes the pool name the order as origin under that query ID, so whoever claims the debt settles it.
+fun order_refund_of(c: JettonCredit,pool: address,execId: int,amount: coins): bool {
+    if(c.from!=pool || c.queryId!=(ORDER_EXEC_DOMAIN | execId) || c.amount!=amount){return false;}
+    val result=swap_result_try_parse(c.claimReceipt ? c.payload.preloadRef().beginParse() : c.payload);
+    return result!=null && result.status==SWAP_REFUND && result.queryId==c.queryId && result.origin==contract.getAddress()
+        && result.amountIn==c.amount && result.amountOut==0 && result.user==null;
+}
 fun order_credit(sender: address,value: coins,body: slice){
     var st=OrderStorage.load(); if(st.body==null){return;} var b=st.body!.load(); val peers=b.peers.load();
     if(peers.inputWallet==null || sender!=peers.inputWallet!){return;}
@@ -149,13 +161,21 @@ fun order_credit(sender: address,value: coins,body: slice){
             .send(SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
         return;
     }
-    if(b.state!=ORDER_EXECUTING || b.refundSeen || c.from!=t.pool || c.queryId!=(ORDER_EXEC_DOMAIN | b.execId) || c.amount!=order_slice(n.amountIn,n.slices,b.executedSlices)){return;}
-    val result=swap_result_try_parse(c.payload);
-    if(result!=null && result.status==SWAP_REFUND && result.queryId==c.queryId && result.origin==contract.getAddress()
-        && result.amountIn==c.amount && result.amountOut==0 && result.user==null){b.refundKind=1;}
-    else if(c.claimReceipt){b.refundKind=2;}
-    else{return;}
-    b.refundSeen=true; order_finish_refund(mutate st,mutate b,value);
+    val due=order_slice(n.amountIn,n.slices,b.executedSlices);
+    if(b.state==ORDER_CLOSED){
+        // A genuine late credit can use the retained leg and its own attachment.
+        if(b.refundSeen || !order_refund_of(c,t.pool,b.execId,due)){return;}
+        val leg=jetton_leg_value(n.walletGas,n.walletGram,n.walletBudget.load(),0,0,0,ORDER_CLOSED_BOUNCE_GAS);
+        if(contract.getOriginalBalance()<ORDER_CLOSED_RESERVE+leg+order_refund_forward()+calculateForwardFee(BASECHAIN,1000,1)){return;}
+        b.refundSeen=true; b.refundKind=(c.claimReceipt ? 2 : 1) as uint2; st.save(b);
+        reserveGramsOnBalance(ORDER_CLOSED_RESERVE,RESERVE_MODE_EXACT_AMOUNT);
+        createMessage({bounce:BounceMode.Only256BitsOfBody,dest:peers.inputWallet!,value:0,
+            body:tep74_transfer_body_from(0,c.amount,st.owner,st.owner,0,null)})
+            .send(SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
+        return;
+    }
+    if(b.state!=ORDER_EXECUTING || b.refundSeen || !order_refund_of(c,t.pool,b.execId,due)){return;}
+    b.refundSeen=true; b.refundKind=(c.claimReceipt ? 2 : 1) as uint2; order_finish_refund(mutate st,mutate b,value);
 }
 fun order_outcome(sender: address,value: coins,body: slice){
     var st=OrderStorage.load(); if(st.body==null){return;} var b=st.body!.load(); val t=lazy OrderTerms.fromCell(b.terms);
@@ -281,9 +301,10 @@ fun onInternalMessage(in: InMessage){
         assert(msg.wallet.getWorkchain()==0 && msg.wallet!=contract.getAddress() && in.valueCoins>=order_control_value()) throw ERR_ORDER_VALUE;
         var body:cell=createEmptyCell();
         if(msg.recovery!=null){
-            assert(peers.inputWallet!=null && msg.wallet==peers.inputWallet! && msg.amount==0) throw ERR_ORDER_SLOT;
-            var recovery=msg.recovery!.beginParse();val record=recovery.loadRef();val witness=recovery.loadRef();recovery.assertEnd();
-            body=beginCell().storeUint(OP_T3_WALLET_RETRY,32).storeRef(record).storeRef(witness).storeAddress(st.owner).endCell();
+            // A failed transfer of the input wallet: wallet names its record and recovery the failed attempt's terms. Only
+            // the wallet's owner, this order, may redirect it to the order's owner. Like any withdrawal, wallet is the owner's choice.
+            assert(peers.inputWallet!=null && msg.amount==0) throw ERR_ORDER_SLOT;
+            body=beginCell().storeUint(OP_T3_RECORD_RETRY,32).storeRef(msg.recovery!).storeAddress(st.owner).endCell();
         }else{assert(msg.amount>0 && msg.queryId<ORDER_EXEC_DOMAIN) throw ERR_ORDER_VALUE;body=tep74_transfer_body_from(msg.queryId,msg.amount,st.owner,st.owner,0,null).endCell();}
         reserveGramsOnBalance(ORDER_CLOSED_RESERVE,RESERVE_MODE_AT_MOST);
         createMessage({bounce:BounceMode.Only256BitsOfBody,dest:msg.wallet,value:0,body}).send(SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);return;
@@ -315,7 +336,8 @@ get fun get_close_budget(): (coins,coins,coins) {
 get fun get_refund_forward(): coins { return order_refund_forward(); }
 get fun get_automation(): (bool,int,int,coins,coins,coins,coins) {
     val st=OrderStorage.load();if(st.body==null){return(false,0,0,0,0,0,0);}
-    val b=st.body!.load();val n=b.terms.load().nums.load();val charge=order_poke_charge();val floor=order_close_balance(n,b)+charge;
-    return(order_auto(n,st.factory),b.queuedKey,b.misses,charge,order_auto_dispatch(n),floor,max(contract.getOriginalBalance()-floor,0));
+    val b=st.body!.load();val n=b.terms.load().nums.load();val auto=order_auto(n,st.factory);
+    val charge=order_poke_charge();val floor=order_close_balance(n,b,auto)+charge;
+    return(auto,b.queuedKey,b.misses,charge,order_auto_dispatch(n),floor,max(contract.getOriginalBalance()-floor,0));
 }
 get fun get_rearm_value(): coins { return order_control_value()+order_due_value(); }

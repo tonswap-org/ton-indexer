@@ -2,8 +2,11 @@ tolk 1.5.0
 
 import "../shared/jetton/jetton_slots"
 import "@stdlib/gas-payments"
+import "../shared/risk/change_box"
 
-const PX_HANDLER_GAS = 250000;
+// At least 1.2 times the costliest measured handler: a full-state targeted liquidation that refunds a pending deposit
+// and pays a trader remainder in two transfers (tests/perps/PerpsStateGas.spec.ts).
+const PX_HANDLER_GAS = 260000;
 const PX_BOUNCE_GAS = 250000;
 // Refresh reply that evaluates at most PX_SWEEP_SPAN positions from the market's persisted cursor.
 const PX_SWEEP_GAS = 150000;
@@ -19,5 +22,5 @@ fun px_rv_target_value(): coins {
 fun px_rv_settle_value(ledger: JettonLedger): coins {
     return calculateGasFee(BASECHAIN, 80000) + calculateGasFee(BASECHAIN, 100000)
         + ledger.legValue(0, 0, 32, 1, 250000) + calculateForwardFee(BASECHAIN, 900, 1)
-        + 2 * calculateForwardFee(BASECHAIN, 1300, 2);
+        + 2 * calculateForwardFee(BASECHAIN, 1300, 2) + rv_change_box_value();
 }

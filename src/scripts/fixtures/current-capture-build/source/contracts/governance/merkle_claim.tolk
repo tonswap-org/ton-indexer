@@ -17,7 +17,6 @@ import "@gen/op/jetton"
 const MC_CLAIM_GAS = 60000
 const MC_TAIL_GAS = 20000
 const MC_BOUNCE_GAS = 60000
-const MC_OWED_CAP = 512
 const MC_ALLOW_GAS = 30000
 const MCRP_GAS = 8000
 const MC_RENT_SECONDS = 315360000
@@ -205,7 +204,7 @@ fun onBouncedMessage(in: InMessageBounced) {
         if (r.probe) {
             jetton_bounce_excess(b.excessTo, b.queryId, in.valueCoins, 0);
         } else if (transfer && b.claimReceipt && b.destination != null && b.destination! == assets.treasury) {
-            ledger.bounceToOwed(b, assets.treasury, in.valueCoins, MC_OWED_CAP);
+            ledger.bounceToOwed(b, assets.treasury, in.valueCoins);
             assets.ledger = ledger.toCell(); st.assets = assets.toCell(); dirty = true;
         }
         if (dirty) { st.save(); }
@@ -349,14 +348,12 @@ fun on_sweep_plain(sender: address, value: coins, body: slice) {
     } else if (op == OP_SWEEP_PROBE) {
         val msg = SweepProbe.fromSlice(body);
         sweeps.probe(ledger, msg.slot, st.liabilities(ledger, msg.slot), sender, value, MC_BOUNCE_GAS);
-    } else if (op == OP_CLAIM_ARCHIVED) {
-        val msg = ClaimArchived.fromSlice(body);
-        assert (msg.owner == assets.treasury) throw ERR_JETTON_DEST;
-        ledger.claimArchived(msg, sender, value, false, MC_BOUNCE_GAS, 0);
+    } else if (op == OP_OWED_FUND) {
+        ledger.owedFund(sender, value, body);
+        return;
     } else {
-        val msg = ClaimOwed.fromSlice(body);
-        assert (msg.owner == assets.treasury) throw ERR_JETTON_DEST;
-        ledger.claim(msg.slot, msg.owner, msg.queryId, sender, value, false, MC_BOUNCE_GAS, 0);
+        // Every debt of this holder is owed to the treasury: only its sweep payouts are ever owed.
+        ledger.owedPay(sender, value, body, MC_BOUNCE_GAS, 0);
     }
     assets.ledger = ledger.toCell(); assets.sweeps = sweeps.toCell(); st.assets = assets.toCell(); st.save();
 }
@@ -367,7 +364,7 @@ fun onInternalMessage(in: InMessage) {
     val op = in.body.preloadUint(32);
     if (op == OP_TEP74_EXCESSES) { return; }
     if (op == OP_TEP74_TRANSFER_NOTIFICATION) { on_notification(in.senderAddress, in.valueCoins, in.body); return; }
-    if (op == OP_SWEEP_ALLOW || op == OP_SWEEP_PROBE || op == OP_CLAIM_OWED || op == OP_CLAIM_ARCHIVED) {
+    if (op == OP_SWEEP_ALLOW || op == OP_SWEEP_PROBE || op == OP_OWED_PAY || op == OP_OWED_FUND) {
         on_sweep_plain(in.senderAddress, in.valueCoins, in.body); return;
     }
     if (op == OP_TEP89_TAKE_WALLET_ADDRESS) { on_take(in.senderAddress, in.body); return; }
@@ -419,19 +416,15 @@ get fun get_min_allow(): coins {
 }
 get fun get_treasury(): address { return MerkleClaimStorage.load().assets.load().treasury; }
 get fun get_min_sweep(slot: uint8): coins { return merkle_claim_ledger().jetton_min_sweep(slot, MC_BOUNCE_GAS); }
-get fun get_min_claim(slot: uint8): coins { return merkle_claim_ledger().jetton_min_claim(slot, MC_BOUNCE_GAS); }
 get fun get_sweep(slot: uint8): SweepSlot { return MerkleClaimStorage.load().assets.load().sweeps.load().get(slot); }
-get fun get_owed(slot: uint8, owner: address): coins { return merkle_claim_ledger().owedOf(slot, owner); }
-get fun get_owed_book(slot: uint8): (coins, int) {
-    val ledger = merkle_claim_ledger();
-    return (ledger.owedTotal(slot), ledger.owedCount(slot));
-}
+get fun get_owed_total(slot: uint8): coins { return merkle_claim_ledger().owedTotal(slot); }
+get fun get_owed_next(): int { return merkle_claim_ledger().debts; }
+get fun get_owed_journal(): int { return merkle_claim_ledger().journal; }
+get fun get_owed_address(id: uint64): address { return jetton_owed_account(id).calculateAddress(); }
+get fun get_owed_claim_value(debt: cell): coins { return merkle_claim_ledger().owedClaimValue(debt, MC_BOUNCE_GAS, 0); }
 get fun get_unattributed_surplus(slot: uint8, balance: coins): (coins, coins, coins) {
     val liability = get_jetton_liabilities(slot);
     return (liability, max(balance - liability, 0), max(liability - balance, 0));
 }
 // Five years at the generator's cell ceiling, including a full-cell bit bound.
 get fun get_rent_target(): coins { return calculateStorageFee(BASECHAIN, 5 * 31536000, 50000 * 1023, 50000); }
-
-get fun get_owed_archive(slot: uint8): (uint65, uint256, coins) { return merkle_claim_ledger().owedArchive(slot); }
-get fun get_min_archive_claim(slot: uint8): coins { return merkle_claim_ledger().jetton_min_archive_claim(slot, MC_BOUNCE_GAS); }

@@ -14,6 +14,7 @@ struct (0x50524653) PerpsRefresh { queryId: uint64; marketId: uint32 }
 struct (0x504c4951) PerpsLiquidate { queryId: uint64; owner: address; marketId: uint32 }
 struct (0x5045584f) PerpsExpireOpen { queryId: uint64; owner: address; marketId: uint32 }
 struct (0x50585253) PxResync { queryId: uint64; owner: address; marketId: uint32 }
+struct (0x50584743) PxCollectRecord { queryId: uint64; positionId: uint256 }
 struct (0x50434c53) PxCollectLoss { tick: uint64 }
 struct (0x50434645) PxCollectFee { tick: uint64 }
 struct (0x50584c46) PxFlush { queryId: uint64 }

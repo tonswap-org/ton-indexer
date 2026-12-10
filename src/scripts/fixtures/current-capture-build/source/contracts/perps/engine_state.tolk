@@ -21,6 +21,7 @@ struct PxTerms { gen: uint64; deadline: uint32; size: int128; limit: coins; leve
 struct PxReservation {
     servedAt: uint64;
     oraclePrice: coins;
+    forcedPrice: coins;
     notional: coins;
     basisNotional: coins;
     basisReserved: coins;
@@ -64,6 +65,8 @@ struct PxStorage {
     jetton: Cell<JettonManagedLedger>;
     sweeps: Cell<JettonSweeps>;
     book: Cell<PxBook>;
+    // Exclusive upper bound for the next debt id. Zero starts a new pass at the current debt count.
+    owedCursor: uint64;
 }
 fun PxStorage.load(): PxStorage { return PxStorage.fromCell(contract.getData()); }
 fun PxStorage.save(self) { contract.setData(self.toCell()); }

@@ -146,7 +146,7 @@ fun launchpad_rent(duration: int): coins { return calculateStorageFee(BASECHAIN,
 fun launchpad_init_value(duration: int): coins { return launchpad_rent(duration)+calculateGasFee(BASECHAIN,LAUNCHPAD_INIT_GAS)
     +jetton_min_discover(1)+2*launchpad_control_value(); }
 fun launchpad_initial(identity: SaleIdentity, book: cell): cell { return ChildStorage{identity:identity.toCell(),config:null,
-    jetton:JettonManagedLedger{ledger:JettonLedger{slots:createEmptyMap(),owed:createEmptyMap()},recovery:JettonRecoveries{slots:createEmptyMap()}}.toCell(),book}.toCell(); }
+    jetton:JettonManagedLedger{ledger:JettonLedger{slots:createEmptyMap(),owed:createEmptyMap(),debts:0},recovery:JettonRecoveries{slots:createEmptyMap()}}.toCell(),book}.toCell(); }
 fun sale_empty_book(): cell { return SaleBook{ready:0,phase:0,inventory:0,raised:0,sold:0,t3Due:0,tokDue:0,openEntries:0,entries:createEmptyMap(),nominee:null}.toCell(); }
 fun sale_bond_cost(p: BondingPricing, sold: int): int {
     return mul_div_round_up(sold,2*p.slopeDenominator*p.basePrice+p.slopeNumerator*sold,2*p.slopeDenominator*LAUNCHPAD_PRICE_SCALE);

@@ -20,13 +20,16 @@ import "@gen/op/t3"
 import "../shared/governance/module_gate"
 import "../shared/jetton/jetton_slots"
 import "../shared/jetton/jetton_quotes"
+import "../shared/jetton/owed_types"
 import "../shared/jetton/tep74_codec"
 import "../shared/jetton/tep89_codec"
 import "../shared/jetton/jetton_sweep"
 import "../shared/risk/counterparty"
+import "../shared/risk/change_box"
 import "../shared/risk/settle"
 import "../shared/oracle/evidence"
 import "../shared/utils/rich_bounce"
+import "../shared/utils/error_codes"
 import "../treasury/fee_router_quote"
 import "../shared/platform_activity"
 import "@stdlib/gas-payments"
@@ -57,8 +60,7 @@ fun px_min_value(ledger: JettonLedger, op: int): coins {
         return calculateGasFee(BASECHAIN,100000) + ledger.legValue(0,forward,bits,1,PX_BOUNCE_GAS)
             + calculateForwardFee(BASECHAIN,1000,2);
     }
-    if (op == OP_CLAIM_OWED) { return max(ledger.jetton_min_claim(0, PX_BOUNCE_GAS), calculateGasFee(BASECHAIN, PX_HANDLER_GAS)); }
-    if (op == OP_CLAIM_ARCHIVED) { return max(ledger.jetton_min_archive_claim(0, PX_BOUNCE_GAS), calculateGasFee(BASECHAIN, PX_HANDLER_GAS)); }
+    if (op == OP_OWED_PAY || op == OP_OWED_FUND) { return 0; } // the ledger checks a payout's or a funded opening's value
     if (op == OP_SWEEP_PROBE) { return ledger.jetton_min_sweep(0, PX_BOUNCE_GAS); }
     return calculateGasFee(BASECHAIN, PX_HANDLER_GAS) + calculateForwardFee(BASECHAIN, 2000, 4);
 }
@@ -99,27 +101,27 @@ fun on_credit_perps(sender: address, value: coins, body: slice) {
     px_query(b.market(cmd.marketId).pool, cmd.queryId, echo, SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_IGNORE_ERRORS);
 }
 fun px_settled(sender: address, value: coins, body: slice) {
-    var s = PxStorage.load(); val peers = s.peers.load(); if (sender != peers.riskVault) { return; }
+    var s = PxStorage.load(); val peers = s.peers.load();
+    assert (sender == peers.riskVault) throw ERR_RISK_VAULT;
+    px_reserve(value, 0);
     val msg = RvSettled.fromSlice(body); var b = s.book.load(); val found = b.settlements.get(msg.positionId);
-    if (msg.bucketId != peers.riskBucketId || !found.isFound) { return; }
-    val record = found.loadValue().load(); val expected = record.body.load(); if (msg.actionId != expected.actionId) { return; }
-    b.drop_settlement(msg.positionId); s.book = b.toCell(); s.save(); px_reserve(value, 0);
+    if (msg.bucketId != peers.riskBucketId || !found.isFound) { px_return(msg.excessTo); return; }
+    val record = found.loadValue().load(); val expected = record.body.load(); if (msg.actionId != expected.actionId) { px_return(msg.excessTo); return; }
+    b.drop_settlement(msg.positionId); s.book = b.toCell(); s.save();
     val old = b.position(msg.positionId); var event = px_refuse(old, 0); event.lpPayout = msg.paid;
     px_event(9, 0, expected.recipient, record.marketId, record.queryId, event, old);
-    if (msg.paid < expected.payout) { event.unpaidLoss = expected.payout - msg.paid; px_event(10, 0, expected.recipient, record.marketId, record.queryId, event, old); }
     if (!msg.applied) { px_event(11, 0, expected.recipient, record.marketId, record.queryId, event, old); }
-    px_return(expected.recipient);
+    px_return(msg.excessTo);
 }
 fun on_bounce_perps(sender: address, value: coins, body: slice) {
-    var s = PxStorage.load(); var ledger = s.ledger(); var sweeps = s.sweeps.load();
+    var s = PxStorage.load(); var ledger = s.ledger();
+    var sweeps = s.sweeps.load();
     val result = JettonSweeps.onBounce(mutate sweeps, ledger, sender, body);
     if (result.dirty) { s.sweeps = sweeps.toCell(); }
     val bounced = result.b;
     if (result.probe || bounced.kind == 1) {
         if (result.probe) { if (result.dirty) { s.save(); } jetton_bounce_excess(bounced.excessTo, bounced.queryId, value, 0); return; }
-        val command: JettonSourceFailure = { queryId:bounced.queryId, amount:bounced.amount,
-            destination:bounced.destination!, excessTo:bounced.excessTo!, claimReceipt:bounced.claimReceipt, payload:bounced.payload };
-        px_source_failure(mutate s, mutate ledger, command, value, JETTON_OWED_CAP);
+        px_source_failure(mutate s, mutate ledger, jetton_bounce_failure(bounced), value);
         s.restored(bounced.amount); s.setLedger(ledger); s.save(); return;
     }
     if (result.dirty) { s.save(); }
@@ -130,27 +132,51 @@ fun on_bounce_perps(sender: address, value: coins, body: slice) {
         val query = OracleQuery.fromSlice(original); val decoded = px_echo_decode(query.echo); if (decoded == null) { return; } val echo = decoded!;
         val found = b.venues.load().markets.get(echo.marketId); if (!found.isFound || found.loadValue().load().pool != sender) { return; }
         if (echo.kind != PX_ECHO_PENDING) { px_reserve(value, 0); px_return(echo.payer); return; }
-        val key = px_position_key(echo.owner, echo.marketId); val pending = b.pendings.get(key); if (!pending.isFound) { return; }
-        val p = pending.loadValue().load(); if (p.nonce != echo.nonce || p.queryId != query.queryId || p.requestedAt != echo.sentAt || p.reservation != null) { return; }
-        px_finish_reject(s, b, ledger, key, p, value, false, PX_ORACLE); return;
+        val key = px_position_key(echo.owner, echo.marketId); val pending = b.pendings.get(key);
+        if (pending.isFound) {
+            val p = pending.loadValue().load();
+            if (p.nonce == echo.nonce && p.queryId == query.queryId && p.requestedAt == echo.sentAt && p.reservation == null) {
+                px_finish_reject(s, b, ledger, key, p, value, false, PX_ORACLE); return;
+            }
+        }
+        px_reserve(value, 0); px_return(echo.payer); return;
     }
-    if (op == OP_RV_TARGET && sender == s.peers.load().riskVault && original.remainingBitsCount() >= 376 && original.remainingRefsCount() == 0) {
+    // A claim px_owed_deliver sent whose account refused it (the debt was paid or is not open): its value goes back.
+    if (op == OP_OWED_CLAIM && original.remainingBitsCount() == 32 + 267 && original.remainingRefsCount() == 0) {
+        val claim = OwedClaim.fromSlice(original); px_reserve(value, 0); px_return(claim.excessTo); return;
+    }
+    if (op == OP_RV_SETTLE && sender == s.peers.load().riskVault && original.remainingRefsCount() == 1) {
+        // A bounce returns this attempt's value and never changes the journal.
+        val excessTo = original.loadRef() as Cell<address>;
+        px_reserve(value, 0); px_return(excessTo.load()); return;
+    }
+    if (op == OP_RV_COLLECT && sender == s.peers.load().riskVault) {
+        val refused = RvCollect.fromSlice(original); px_reserve(value, 0); px_return(refused.excessTo); return;
+    }
+    if (op == OP_RV_TARGET && sender == s.peers.load().riskVault && original.remainingBitsCount() >= 643 && original.remainingRefsCount() == 0) {
         original.skipBits(32); val nonce = original.loadUint(64); val bucket = original.loadUint(16); val key = original.loadUint(256);
         val notional = original.tryLoadCoins(); val reserved = original.tryLoadCoins();
-        if (notional == null || reserved == null || !original.isEmpty() || bucket != s.peers.load().riskBucketId) { return; }
-        val found = b.pendings.get(key); if (!found.isFound) { return; } val p = found.loadValue().load();
-        if (p.nonce != nonce || p.reservation == null) { return; } val r = p.reservation!.load();
-        if (r.targetNotional != notional || r.targetReserved != reserved) { return; }
-        px_finish_reject(s, b, ledger, key, p, value, false, PX_CAP); return;
+        if (notional == null || reserved == null || original.remainingBitsCount() != 267 || bucket != s.peers.load().riskBucketId) { return; }
+        val excessTo = original.loadAddress(); val found = b.pendings.get(key);
+        if (found.isFound) {
+            val p = found.loadValue().load();
+            if (p.nonce == nonce && p.reservation != null && p.reservation!.load().targetNotional == notional && p.reservation!.load().targetReserved == reserved) {
+                px_finish_reject(s, b, ledger, key, p, value, false, PX_CAP); return;
+            }
+        }
+        // A bounced release or resync, or a reservation that a liquidation or an expiry overtook, returns to its payer.
+        px_reserve(value, 0); px_return(excessTo); return;
     }
 }
 fun handle_perps(sender: address, value: coins, body: slice) {
     val op = body.preloadUint(32); var s = PxStorage.load(); var b = s.book.load(); var ledger = s.ledger(); val peers = s.peers.load();
-    assert (value >= px_min_value(ledger, op)) throw 9030;
+    var minimum = px_min_value(ledger, op);
+    if (op == OP_SETTLE_RETRY || op == OP_PERPS_LIQUIDATE) { minimum += rv_settlement_surcharge(sender); }
+    assert (value >= minimum) throw 9030;
     if (gate_handle(mutate s.gate, sender, body)) { s.save(); px_reserve(value, 0); px_return(sender); return; }
     if (op == OP_DISCOVER_WALLETS) { val msg = DiscoverWallets.fromSlice(body); px_reserve(value, 0); ledger.discover(); px_return(sender); return; }
-    if (op == OP_CLAIM_OWED) { val msg = ClaimOwed.fromSlice(body); val before = ledger.owedTotal(msg.slot); ledger.claim(msg.slot, msg.owner, msg.queryId, sender, value, false, PX_BOUNCE_GAS, 0); s.dispatch(before - ledger.owedTotal(msg.slot)); s.setLedger(ledger); s.save(); return; }
-    if (op == OP_CLAIM_ARCHIVED) { val msg = ClaimArchived.fromSlice(body); ledger.claimArchived(msg, sender, value, false, PX_BOUNCE_GAS, 0); s.dispatch(msg.amount); s.setLedger(ledger); s.save(); return; }
+    if (op == OP_OWED_PAY) { val (_, amount) = ledger.owedPay(sender, value, body, PX_BOUNCE_GAS, 0); s.dispatch(amount); s.setLedger(ledger); s.save(); return; }
+    if (op == OP_OWED_FUND) { ledger.owedFund(sender, value, body); return; }
     if (op == OP_SWEEP_ALLOW) { gate_require_governance(s.gate, sender); val msg = SweepAllow.fromSlice(body); var sweeps = s.sweeps.load(); sweeps.allow(ledger, msg.slot, msg.amount); s.sweeps = sweeps.toCell(); s.save(); px_reserve(value, 0); px_return(sender); return; }
     if (op == OP_SWEEP_PROBE) { val msg = SweepProbe.fromSlice(body); var sweeps = s.sweeps.load(); sweeps.probe(ledger, msg.slot, s.liabilities(), sender, value, PX_BOUNCE_GAS, s.jetton.load().recovery.reconciliation(msg.slot)); s.sweeps = sweeps.toCell(); s.save(); return; }
     if (op == OP_PX_CONFIG) { gate_require_governance(s.gate, sender); val msg = PxConfig.fromSlice(body); assert (msg.feeBps <= 1000) throw 9031; b.feeBps = msg.feeBps; s.book = b.toCell(); s.save(); px_reserve(value, 0); px_return(sender); return; }
@@ -190,12 +216,21 @@ fun handle_perps(sender: address, value: coins, body: slice) {
     }
     if (op == OP_PERPS_EXPIRE_OPEN) { val msg = PerpsExpireOpen.fromSlice(body); val key = px_position_key(msg.owner, msg.marketId); val p = b.pendings.mustGet(key, 9035).load();
         assert (blockchain.now() >= p.requestedAt + 60 && (p.reservation == null || blockchain.now() > p.reservation!.load().servedAt + 60)) throw 9035;
-        px_finish_reject(s, b, ledger, key, p, value, p.reservation != null, PX_STALE); return; }
+        // As for PXAC: the record's unused escrow goes to its owner and the rest of the attachment back to the sender.
+        var spent: coins = 0;
+        if (px_reject(mutate b, ledger, peers, key, p, value, p.reservation != null, PX_STALE, true, b.position(key))) { s.book = b.toCell(); s.dispatch(p.deposit); s.save(); spent = p.kept; }
+        px_reserve(value, -spent); px_return(sender); return; }
     if (op == OP_SETTLE_RETRY) { val msg = SettleRetry.fromSlice(body); val exact = b.settlements.mustGet(msg.positionId, 9036).load().body;
-        createMessage({bounce: BounceMode.Only256BitsOfBody, dest: peers.riskVault, value: 0, body: exact}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE | SEND_MODE_BOUNCE_ON_ACTION_FAIL); return; }
+        createMessage({bounce: BounceMode.RichBounce, dest: peers.riskVault, value: 0, body: rv_settle_delivery(exact, sender)}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE | SEND_MODE_BOUNCE_ON_ACTION_FAIL); return; }
     if (op == OP_PX_RESYNC) { val msg = PxResync.fromSlice(body); val key = px_position_key(msg.owner, msg.marketId); assert (!b.pendings.exists(key) && !b.settlements.exists(key)) throw 9037; val pos = b.position(key);
-        val target = RvTarget {actionId: b.fresh_nonce(), bucketId: peers.riskBucketId, positionId: key, notional: pos.entryNotional, reserved: pos.counterparty.load().reserved}; s.book = b.toCell(); s.save();
+        val target = RvTarget {actionId: b.fresh_nonce(), bucketId: peers.riskBucketId, positionId: key, notional: pos.entryNotional, reserved: pos.counterparty.load().reserved, excessTo: sender}; s.book = b.toCell(); s.save();
         createMessage({bounce: BounceMode.RichBounce, dest: peers.riskVault, value: 0, body: target}).send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE | SEND_MODE_BOUNCE_ON_ACTION_FAIL); return; }
+    if (op == OP_PX_COLLECT_RECORD) { val msg = PxCollectRecord.fromSlice(body);
+        // RiskVault's record of this key is the receipt a settlement retry needs; it may go only when no admission,
+        // position or settlement of the key remains. Later messages to the vault follow this one in order.
+        assert (!b.pendings.exists(msg.positionId) && !b.positions.exists(msg.positionId) && !b.settlements.exists(msg.positionId)) throw 9037;
+        createMessage({bounce: BounceMode.RichBounce, dest: peers.riskVault, value: 0, body: RvCollect {queryId: msg.queryId, bucketId: peers.riskBucketId, positionId: msg.positionId, excessTo: sender}})
+            .send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE | SEND_MODE_BOUNCE_ON_ACTION_FAIL); return; }
     if (op == OP_PERPS_ACTIVITY) {
         val msg = PerpsActivity.fromSlice(body);
         val market = b.market(msg.marketId);
@@ -213,8 +248,8 @@ fun handle_perps(sender: address, value: coins, body: slice) {
             }
         }
         if (totals.longOi + totals.shortOi == 0) {
-            // An idle market still delivers one owed remainder when this notice carries a full claim.
-            if (release == 0) { random.initializeBy(blockchain.logicalTime()); if (px_owed_deliver(mutate s, mutate ledger, sender, msg.queryId, value)) { return; } }
+            // An idle market still resumes one settlement or owed remainder when this notice can fund it.
+            if (release == 0) { random.initializeBy(blockchain.logicalTime()); if (px_resume(mutate s, b, peers, ledger, sender, value, PX_HANDLER_GAS)) { return; } }
             px_reserve(value, -release); px_return(sender); return;
         }
         px_reserve(value, -release);
@@ -255,7 +290,10 @@ fun onBouncedMessage(in: InMessageBounced) { on_bounce_perps(in.senderAddress, i
 get fun get_state(): cell { return contract.getData(); }
 get fun get_min_value(op: uint32): coins { return px_min_value(PxStorage.load().ledger(), op); }
 // PXAC attachment that also funds one liquidation discovered on its refresh reply.
-get fun get_activity_budget(): coins { val ledger = PxStorage.load().ledger(); return px_min_value(ledger, OP_PERPS_ACTIVITY) + px_sweep_value(ledger); }
+get fun get_activity_budget(): coins {
+    val ledger = PxStorage.load().ledger();
+    return px_min_value(ledger, OP_PERPS_ACTIVITY) + max(px_sweep_value(ledger), ledger.owedClaimValueMax(0, PX_BOUNCE_GAS));
+}
 get fun get_min_forward(op: uint32, slot: uint8): coins {
     val ledger = PxStorage.load().ledger(); return max(op == OP_PX_ADD_MARGIN ? px_margin_value() : px_open_value(ledger), ledger.refundFloor(slot, px_refund(), 100000));
 }
@@ -263,11 +301,11 @@ get fun get_position(owner: address, marketId: uint32): PxPosition { return PxSt
 get fun get_pending_open(owner: address, marketId: uint32): cell? { val p = PxStorage.load().book.load().pendings.get(px_position_key(owner, marketId)); return p.isFound ? p.loadValue() : null; }
 get fun get_pending_settle(key: uint256): cell? { val p = PxStorage.load().book.load().settlements.get(key); return p.isFound ? p.loadValue() : null; }
 get fun get_jetton_slots(): map<uint8, JettonSlot> { return PxStorage.load().ledger().slots; }
-get fun get_owed(slot: uint8, owner: address): coins { return PxStorage.load().ledger().owedOf(slot, owner); }
-get fun get_owed_book(slot: uint8): (coins, int) { val ledger = PxStorage.load().ledger(); return (ledger.owedTotal(slot), ledger.owedCount(slot)); }
-get fun get_owed_archive(slot: uint8): (uint65, uint256, coins) { return PxStorage.load().ledger().owedArchive(slot); }
-get fun get_min_claim(slot: uint8): coins { return max(PxStorage.load().ledger().jetton_min_claim(slot, PX_BOUNCE_GAS), px_min_value(PxStorage.load().ledger(), 0)); }
-get fun get_min_archive_claim(slot: uint8): coins { return max(PxStorage.load().ledger().jetton_min_archive_claim(slot, PX_BOUNCE_GAS), px_min_value(PxStorage.load().ledger(), 0)); }
+get fun get_owed_total(slot: uint8): coins { return PxStorage.load().ledger().owedTotal(slot); }
+get fun get_owed_next(): int { return PxStorage.load().ledger().debts; }
+get fun get_owed_journal(): int { return PxStorage.load().ledger().journal; }
+get fun get_owed_address(id: uint64): address { return jetton_owed_account(id).calculateAddress(); }
+get fun get_owed_claim_value(debt: cell): coins { return PxStorage.load().ledger().owedClaimValue(debt, PX_BOUNCE_GAS, 0); }
 get fun get_jetton_liabilities(slot: uint8): coins { return slot == 0 ? PxStorage.load().liabilities() : 0; }
 get fun get_unattributed_surplus(slot: uint8, balance: coins, protectedCredits: int?, acceptedTransfers: int?): (int, int, int) { val due = get_jetton_liabilities(slot) + PxStorage.load().jetton.load().recovery.excluded(slot, protectedCredits, acceptedTransfers); return (due, max(balance - due, 0), max(due - balance, 0)); }
 get fun get_sweep(slot: uint8): SweepSlot { return PxStorage.load().sweeps.load().get(slot); }
@@ -308,12 +346,12 @@ get fun get_request_check(owner: address, body: cell, deposit: coins): int {
     val s = PxStorage.load(); return px_request_status(s, s.book.load(), s.ledger(), owner, cmd!, deposit);
 }
 get fun get_rent_runway(): (coins, coins) {
-    val s = PxStorage.load(); val b = s.book.load(); val (bits, cells) = s.ledger().owedStorageBounds();
+    val s = PxStorage.load(); val b = s.book.load();
     // Bounds include code, four markets, recovery frontier and the complete prefix dictionary.
     // Record counts include both phases and history retained after a full close.
     return (max(contract.getOriginalBalance() - b.nativeKept, 0), calculateStorageFee(BASECHAIN, 31536000,
-        500000 + 3000 * b.pendingCount + 1600 * b.settleCount + 1500 * b.positionCount + bits,
-        2000 + 5 * b.pendingCount + 4 * b.settleCount + 4 * b.positionCount + cells));
+        500000 + 3000 * b.pendingCount + 1600 * b.settleCount + 1500 * b.positionCount,
+        2000 + 5 * b.pendingCount + 4 * b.settleCount + 4 * b.positionCount));
 }
 
 get fun get_recovery(slot: uint8): Cell<JettonRecovery>? { return PxStorage.load().jetton.load().recovery.get(slot); }
@@ -323,6 +361,5 @@ get fun get_min_recovery(certificate: cell): coins {
     return jetton_receipt_value(T3Receipt { key:evidence.key, payload:evidence.item.toCell() }.toCell());
 }
 get fun get_min_recovery_claim(receipt: Cell<T3Receipt>): coins {
-    JettonRecoveryItem.fromCell(receipt.load().payload);
-    return calculateGasFee(0, JETTON_RECEIPT_GAS) + jetton_recovery_rent();
+    return calculateGasFee(0, JETTON_RECEIPT_GAS) + jetton_recovery_open_value(JettonRecoveryItem.fromCell(receipt.load().payload));
 }
