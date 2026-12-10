@@ -58,8 +58,8 @@ const RECORDED: { name: string; file: string; case: string; route: 'jetton' | 'r
   { name: 'withdrawal', file: 'current-dlmm-native/pool-operations.json.gz', case: 'remove-default.json', route: 'remove' },
   ...(['t3-transfer', 't3-transfer-comment', 'v21-transfer', 'v21-transfer-comment', 'stablecoin-transfer', 'stablecoin-transfer-comment']
     .map((name, i) => ({ name, file: 'current-wallet-transfer/wallet-transfer-default.json.br', case: String(i), route: 'jetton' as const }))),
-  { name: 'stablecoin-reserve-swap', file: 'current-t3-basket/originals.json.gz', case: 'swap-success-default.json', route: 'jetton' },
-  { name: 'stablecoin-paired-mint', file: 'current-t3-basket/originals.json.gz', case: 'pair-success-default.json', route: 'jetton' },
+  { name: 'stablecoin-reserve-swap', file: 'current-t3-basket/originals.json.gz', case: 'direct-swap-default.json', route: 'jetton' },
+  { name: 'stablecoin-paired-mint', file: 'current-t3-basket/originals.json.gz', case: 'record-pair-default.json', route: 'jetton' },
 ];
 
 // The web's swap query id (tonswap_web services/spotSwapSubmission.ts encodeSwapExecutionQueryId).
