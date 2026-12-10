@@ -13,7 +13,7 @@ import type { PhysicalEvidenceStore } from './physicalEvidence';
 import { boundProductResponse, collectProductPhysicalGraph, productAddress, productCell, productDispatch, productUint, ProductEvidenceError, requireProduct, type ProductDispatch, type ProductPhysicalGraph } from './productEvidence';
 import { launchAddress, launchCheck, readLaunchChild, readLaunchFactory, readLaunchSaleConfig, readLaunchSaleNominee, readLaunchTerms, readLaunchpadProjectToken, type LaunchIdentity } from './launchpadEvidenceState';
 import { EVIDENCE_ANSWER_BYTES } from './evidenceSize';
-const kinds=['create','contribute','supply','vest-supply','claim','finalize','cancel','discover','lp-seed','lp-release','vest-claim','vest-return','vest-sync','owed','wallet-mark','wallet-retry','holder-claim','archive-claim'] as const;
+const kinds=['create','contribute','supply','vest-supply','claim','finalize','cancel','discover','lp-seed','lp-release','vest-claim','vest-return','vest-sync','holder-claim'] as const;
 export type LaunchpadAsset={root:string;masterCodeHash:string;walletCodeHash:string;amountRaw:string;recipient:string};
 export type CurrentLaunchpadEvidenceRequest={network:string;releaseId:string;manifestHash:string;kind:typeof kinds[number];owner:string;factory:string;sale:string;target:string;creator:string;nonce:string;model:0|1|2;
   queryId:string;tokenRoot:string|null;amountRaw:string;minTokensRaw:string|null;sourceWallet:string|null;assets:LaunchpadAsset[];bodyBoc:string;bodyHash:string;valueNano:string;createdAt:number;dispatch:ProductDispatch};
@@ -31,22 +31,13 @@ export function readLaunchpadOperationRequest(value:unknown,manifest:RuntimeRele
       productAddress(a.root);productAddress(a.recipient);productUint(a.amountRaw,120);requireProduct(/^[0-9a-f]{64}$/.test(a.masterCodeHash)&&/^[0-9a-f]{64}$/.test(a.walletCodeHash));
       const key=a.root+':'+a.recipient;requireProduct(!assetKeys.has(key));assetKeys.add(key);
     }
-    const body=productCell(v.bodyBoc,v.bodyHash,v.kind==='wallet-mark'?256:128),s=body.beginParse();let terms:ReturnType<typeof readLaunchTerms>|null=null,dispatchTarget=String(v.target),owedSlot:number|null=null;
+    const body=productCell(v.bodyBoc,v.bodyHash,128),s=body.beginParse();let terms:ReturnType<typeof readLaunchTerms>|null=null,dispatchTarget=String(v.target);
     const path=(proof:Cell)=>{let cell:Cell|null=proof;for(let i=0;i<64;i++){requireProduct(cell&&!cell.isExotic);const p=cell.beginParse();requireProduct(p.remainingBits===257);p.loadUintBig(256);cell=p.loadMaybeRef();p.endParse();requireProduct((cell===null)===(i===63));}};
-    if(v.kind==='wallet-mark'||v.kind==='wallet-retry'){
-      requireProduct(v.sourceWallet!==null&&v.tokenRoot===manifest.contracts.T3Hub!.address&&v.minTokensRaw===null&&amount>0n);dispatchTarget=String(v.sourceWallet);
-      requireProduct(s.loadUint(32)===(v.kind==='wallet-mark'?0x5433574b:0x54335759));const record=s.loadRef().beginParse(),failed=record.loadBit(),cancelled=record.loadBit(),attempt=t3Attempt(record.loadRef());record.endParse();path(s.loadRef());
-      requireProduct(!cancelled&&!attempt.burn&&attempt.owner===v.target&&attempt.amount===amount&&v.assets.length===1&&v.assets[0].root===v.tokenRoot&&v.assets[0].amountRaw===v.amountRaw&&v.assets[0].recipient===attempt.recipient);
-      if(v.kind==='wallet-retry')requireProduct(failed&&s.loadAddress().toRawString()===attempt.recipient);else{requireProduct(!failed);s.loadUintBig(64);path(s.loadRef());}s.endParse();
-    }else if(v.kind==='holder-claim'){
+    if(v.kind==='holder-claim'){
       requireProduct(s.loadUint(32)===0x4a52434d&&v.sourceWallet===null&&v.tokenRoot===manifest.contracts.T3Hub!.address&&v.minTokensRaw===null&&amount>0n);
       const receipt=s.loadRef().beginParse();receipt.loadUintBig(64);const record=receipt.loadRef().beginParse();receipt.endParse();record.loadBit();requireProduct(record.loadUint(8)===0&&record.loadCoins()===amount&&!record.loadBit());record.loadRef();record.endParse();path(s.loadRef());s.endParse();
       requireProduct(v.assets.length===1&&v.assets[0].root===v.tokenRoot&&v.assets[0].amountRaw===v.amountRaw);
-    }else if(v.kind==='archive-claim'){
-      requireProduct(s.loadUint(32)===0x434c4d41&&s.loadUintBig(64)===query&&v.sourceWallet===null&&v.minTokensRaw===null&&amount>0n);owedSlot=s.loadUint(8);requireProduct(owedSlot<=1);s.loadUintBig(64);
-      requireProduct(s.loadAddress().toRawString()===v.owner&&s.loadCoins()===amount);path(s.loadRef());s.endParse();requireProduct(v.assets.length===1&&v.assets[0].root===v.tokenRoot&&v.assets[0].amountRaw===v.amountRaw&&v.assets[0].recipient===v.owner);
     }else if(v.kind==='contribute'||v.kind==='supply'||v.kind==='vest-supply'){
-
       requireProduct(v.sourceWallet!==null&&v.tokenRoot!==null&&amount>0n);dispatchTarget=String(v.sourceWallet);
       requireProduct(s.loadUint(32)===0x0f8a7ea5&&s.loadUintBig(64)===query&&s.loadCoins()===amount&&s.loadAddress().toRawString()===v.target&&s.loadMaybeAddress()?.toRawString()===v.owner&&!s.loadMaybeRef()&&s.loadCoins()>0n);
       const referenced=s.loadBit(),payload=referenced?s.loadRef():beginCell().storeSlice(s).endCell();if(referenced)s.endParse();const p=payload.beginParse();
@@ -60,13 +51,12 @@ export function readLaunchpadOperationRequest(value:unknown,manifest:RuntimeRele
         if(v.tokenRoot!==null)requireProduct(v.tokenRoot===terms.project);
       }else if(v.kind==='lp-seed'){requireProduct(op===0x4c565344);s.loadCoins();s.loadCoins();}
       else if(v.kind==='lp-release'){requireProduct(op===0x4c56524c);s.loadCoins();s.loadCoins();s.loadBit();}
-      else if(v.kind==='owed'){requireProduct(op===0x434c4d4a&&amount>0n);owedSlot=s.loadUint(8);requireProduct(owedSlot<=1&&s.loadAddress().toRawString()===v.owner);}
       // VVSY: only the creator asks the vault to count tokens its wallet holds beyond the schedule's count.
       else if(v.kind==='vest-sync')requireProduct(op===0x56565359&&v.creator===v.owner&&s.loadCoins()===amount&&amount>0n&&v.tokenRoot===null&&v.assets.length===0);
       else requireProduct(op===({claim:0x53434c4d,finalize:0x5346494e,cancel:0x5343414e,discover:0x44534357,'vest-claim':0x5656434c,'vest-return':0x56565254} as Record<string,number>)[String(v.kind)]);
       s.endParse();
     }
-    return{request:structuredClone(v) as CurrentLaunchpadEvidenceRequest,body,dispatchTarget,terms,owedSlot};
+    return{request:structuredClone(v) as CurrentLaunchpadEvidenceRequest,body,dispatchTarget,terms};
   }catch(e){if(e instanceof ProductEvidenceError)throw e;throw new ProductEvidenceError(400,'bad_request');}
 }
 export type CurrentLaunchpadOperationEvidence=ProductPhysicalGraph&{schema:'tonswap-launchpad-operation-evidence-v1';releaseId:string;manifestHash:string;asOf:{masterchainSeqno:number;unixTime:number;blockRootHash:string};request:{kind:CurrentLaunchpadEvidenceRequest['kind'];owner:string;bodyHash:string}};
@@ -79,9 +69,7 @@ export async function readLaunchpadEvidenceContext(manifest:RuntimeReleaseManife
   requireProduct(p.sale===children[0].address);
   const targetRole=children.find(c=>c.address===p.target)?.role;
   if(p.kind==='create')requireProduct(p.target===p.factory);
-  else if(['wallet-mark','wallet-retry'].includes(p.kind))requireProduct(p.target===p.owner||targetRole===0||targetRole===1);
   else if(p.kind==='holder-claim')requireProduct(targetRole===0||targetRole===1);
-  else if(p.kind==='archive-claim')requireProduct(targetRole===0);
   else if(['contribute','supply','claim','finalize','cancel'].includes(p.kind))requireProduct(targetRole===0);
   else if(['lp-seed','lp-release'].includes(p.kind))requireProduct(targetRole===1);
   else if(['vest-supply','vest-claim','vest-return','vest-sync'].includes(p.kind))requireProduct(targetRole===2);
@@ -103,12 +91,11 @@ export async function readLaunchpadEvidenceContext(manifest:RuntimeReleaseManife
   const tokenPins=[t3,project];for(const a of p.assets){const pin=tokenPins.find(t=>t.root===a.root);requireProduct(pin&&a.masterCodeHash===pin.masterCodeHash&&a.walletCodeHash===pin.walletCodeHash);}
   for(const [role,child] of loaded)if(child.config){const expected=role===2?[project.root]:[t3.root,project.root];launchCheck(child.slots.size===expected.length&&expected.every((root,slot)=>child.slots.get(slot)?.master===root));}
   const wallets=createJettonWalletReader({source,tokens:tokenPins.map(t=>({master:t.root,masterCodeHash:t.masterCodeHash,walletCodeHash:t.walletCodeHash}))});
-  if(p.sourceWallet!==null){const recovery=p.kind==='wallet-mark'||p.kind==='wallet-retry',expectedRoot=p.kind==='contribute'||recovery?t3.root:project.root;requireProduct(p.tokenRoot===expectedRoot);const origin=await wallets.identity(expectedRoot,recovery?p.target:p.owner,{at:head,signal});requireProduct(origin.wallet===p.sourceWallet);(recovery?products:ownerAccounts).push(origin.wallet);}
+  if(p.sourceWallet!==null){const expectedRoot=p.kind==='contribute'?t3.root:project.root;requireProduct(p.tokenRoot===expectedRoot);const origin=await wallets.identity(expectedRoot,p.owner,{at:head,signal});requireProduct(origin.wallet===p.sourceWallet);ownerAccounts.push(origin.wallet);}
   // Request asset pins are checked against the installed release families and
   // canonical same-head masters; they never enroll a business decoder.
   for(const root of new Set(p.assets.map(a=>a.root)))await wallets.identity(root,p.owner,{at:head,signal});
   for(const [role,child] of loaded)for(const slot of child.slots.values())if(slot.wallet){const actual=await wallets.identity(slot.master,children[role].address,{at:head,signal});launchCheck(actual.wallet===slot.wallet);}
-  if(parsed.owedSlot!==null){const slot=loaded.get(targetRole!)?.slots.get(parsed.owedSlot);launchCheck(slot&&p.assets.some(a=>a.root===slot.master&&a.recipient===p.owner));}
   for(const [,child] of loaded)for(const slot of child.slots.values())if(slot.wallet)products.push(slot.wallet);
   // The sale's project wallet binds through its own first notification; until then the master's nominee carries the
   // supply, and only the sale's canonical project wallet is followed.
