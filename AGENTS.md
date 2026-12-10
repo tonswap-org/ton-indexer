@@ -357,12 +357,11 @@ library-reference executable code is valid; pruned/Merkle cells are not code
 identity. Run current product parser/API/graph checks and original native capture
 checks; synthetic source/head adapters never qualify a public deployment.
 
-Options wallet-claim discovery reuses the exact saved Options operation request.
-Only original causal vault commands and actual original source debits select
-non-burn failures. Reconstruct complete current claim/failure roots, preserve
-original recipient/WalletDetails, and return exact original transferTransaction.
-Do not select unrelated history by query ID or count a current sparse witness as
-payment. Faucet recovery reconstructs every holder receipt transition from full
+A failed Launchpad, Options, Pool or Perps payout is kept in a T3WalletRecord
+account; the product operation graph pins the records (and debt accounts) its
+causal transactions deploy and follows the record's retry, so the original
+settles only when the retried delivery credits its recipient. Do not select
+unrelated history by query ID. Faucet recovery reconstructs every holder receipt transition from full
 original faucet history and binds release supplyBase; direct refusal targets its
 same positive source transaction, while a lost bounce targets the later holder
 transaction. Raw transaction cells alone do not authenticate proof-session chain
