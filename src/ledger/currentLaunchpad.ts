@@ -1,8 +1,8 @@
-import { Address, beginCell, Cell, Dictionary } from '@ton/core';
+import { Address, Cell } from '@ton/core';
 import type { OrderTransactionEvidence } from '../orders/evidence';
 import { activeOrderAccount } from '../orders/evidence';
 import { decodeLaunchSale, decodeLaunchLp, decodeLaunchVesting, launchChildAddress, LAUNCH_OP } from './currentLaunchpadState';
-import { verifyLaunchOwedCreditedTx, verifyLaunchpadArchiveClaim, verifyLaunchpadHolderClaim } from './currentLaunchpadRecovery';
+import { verifyLaunchOwedCreditedTx, verifyLaunchpadHolderClaim } from './currentLaunchpadRecovery';
 export { decodeLaunchOwedCredited, launchOwedOpenRecord, verifyLaunchOwedCredit } from './currentLaunchpadRecovery';
 import { verifyManualLpAutomation, LP_SEED_REPLY, readSeedPreview } from './currentLaunchpadSeed';
 import { verifyCurrentLaunchpadLiquidity } from './currentLaunchpadLiquidity';
@@ -11,7 +11,7 @@ import { currentLaunchpadBindingFromManifest, descendants, launchpadChild, launc
 
 import { verifyVestingCount } from './currentLaunchpadVesting';
 
-export const CURRENT_LAUNCHPAD_USER_OPS = new Set<number>([...Object.values(LAUNCH_OP), 0x434c4d41, 0x4a52434d]);
+export const CURRENT_LAUNCHPAD_USER_OPS = new Set<number>([...Object.values(LAUNCH_OP), 0x4a52434d]);
 export type CurrentLaunchpadEconomics = {
   kind: string; outcome: 'unresolved' | 'accepted' | 'delivered' | 'refunded' | 'owed' | 'superseded' | 'bounced'; owner: string; factory: string; child: string;
   creator: string | null; nonce: string | null; model: number | null; role: number | null; queryId: string; requestBodyHash: string;
@@ -47,16 +47,6 @@ function token(root: string, at: Tx, b: CurrentLaunchpadBinding, txs: Tx[], evid
   if (!evidenceHashes.includes(master.hash)) evidenceHashes.push(master.hash);
   return { root, family, walletCodeHash: pin.wallet };
 }
-type OwedBook = { total: bigint; count: number; entries: Dictionary<Address, bigint>; archive: Cell | null };
-function owedBook(c: Pick<Child, 'owed'>, slot: number): OwedBook {
-  const empty = { total: 0n, count: 0, entries: Dictionary.empty(Dictionary.Keys.Address(), Dictionary.Values.BigVarUint(4)), archive: null };
-  if (!c.owed) return empty;
-  const slots = Dictionary.loadDirect(Dictionary.Keys.Uint(8), { serialize() { throw Error('Read only'); }, parse(s): OwedBook {
-    const book = { total: s.loadCoins(), count: s.loadUint(16), entries: s.loadDict(Dictionary.Keys.Address(), Dictionary.Values.BigVarUint(4)), archive: s.loadMaybeRef() }; s.endParse(); return book;
-  } }, c.owed);
-  return slots.get(slot) ?? empty;
-}
-function owed(c: Child, slot: number, owner: string) { return owedBook(c, slot).entries.get(Address.parse(owner)) ?? 0n; }
 function owedCredited(t: Tx, binding: CurrentLaunchpadBinding, slot: number, owner: string, amount: bigint, reason: number | null) {
   verifyLaunchOwedCreditedTx(t, launchpadChild(t, binding), launchpadChild(t, binding, true), slot, owner, amount, reason);
 }
@@ -121,8 +111,8 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
       executed = candidates[0] ?? null; child = executed ? maybe(() => launchpadChild(executed!, binding)) : known;
       kind = child?.identity.role === 2 ? 'vest-supply' : contribute ? 'contribute' : 'supply'; query = transfer.queryId;
     } else {
-      const names: Record<number, string> = { [LAUNCH_OP.CLAIM]: 'claim', [LAUNCH_OP.FINALIZE]: 'finalize', [LAUNCH_OP.CANCEL]: 'cancel', [LAUNCH_OP.OWED]: 'owed',
-        [LAUNCH_OP.LP_SEED]: 'lp-seed', [LAUNCH_OP.LP_RELEASE]: 'lp-release', [LAUNCH_OP.VEST_CLAIM]: 'vest-claim', [LAUNCH_OP.VEST_RETURN]: 'vest-return', [LAUNCH_OP.VEST_SYNC]: 'vest-sync', 0x434c4d41: 'archive-claim', 0x4a52434d: 'holder-claim' };
+      const names: Record<number, string> = { [LAUNCH_OP.CLAIM]: 'claim', [LAUNCH_OP.FINALIZE]: 'finalize', [LAUNCH_OP.CANCEL]: 'cancel',
+        [LAUNCH_OP.LP_SEED]: 'lp-seed', [LAUNCH_OP.LP_RELEASE]: 'lp-release', [LAUNCH_OP.VEST_CLAIM]: 'vest-claim', [LAUNCH_OP.VEST_RETURN]: 'vest-return', [LAUNCH_OP.VEST_SYNC]: 'vest-sync', 0x4a52434d: 'holder-claim' };
       kind = names[op]; if (!kind) continue;
       const parsed = maybe(() => { const s = message.body.beginParse(); s.loadUint(32); return op === 0x4a52434d ? 0n : s.loadUintBig(64); });
       if (parsed === null) continue; query = parsed;
@@ -225,12 +215,6 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
         const a = decodeLaunchSale(before), z = decodeLaunchSale(after); need(z.phase >= 2 && (a.phase === 1 || a.phase === z.phase));
         if (a.phase === 1 && z.phase === 2) { const fee = a.raised * BigInt(a.feeBps) / 10000n, net = a.raised - fee; e.feeAllocatedRaw = String(fee); e.lpFundingAllocatedRaw = String(net / 2n); e.creatorProceedsAllocatedRaw = String(net - net / 2n); need(z.tokDue === a.sold); }
         else if (a.phase === 1 && z.phase === 3) need(z.t3Due === a.raised);
-      } else if (kind === 'owed') {
-        const s = message.body.beginParse(); s.skip(96); const slot = s.loadUint(8), beneficiary = raw(s.loadAddress())!; s.endParse(); const amount = owed(before, slot, beneficiary);
-        need(before.slots.has(slot) && amount > 0n && owed(after, slot, beneficiary) === 0n); e.aggregateOwed = true; e.owedRetiredRaw = String(amount); e.recoveryBeneficiary = beneficiary;
-      } else if (kind === 'archive-claim') {
-        const claim = verifyLaunchpadArchiveClaim(message.body, executed.account, before, after);
-        e.aggregateOwed = true; e.owedRetiredRaw = claim.amountRaw; e.recoveryBeneficiary = claim.beneficiary;
       } else if (kind === 'holder-claim') {
         const claim = verifyLaunchpadHolderClaim(executed, before, after);
         if (before.identity.role === 0) {

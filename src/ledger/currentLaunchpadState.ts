@@ -14,7 +14,7 @@ function validateJettonWalletProfile(p: {walletGas:number;walletGram:bigint;budg
  if(!validJettonWalletProfile(p.walletGas,p.walletGram.toString(),p.budget))throw Error('Invalid current Launchpad wallet profile');
 }
 export const LAUNCH_OP = { CREATE:0x53464e57, CREATED:0x53464556, CONTRIBUTE:0x53434f4e, FINALIZE:0x5346494e, CLAIM:0x53434c4d, CANCEL:0x5343414e,
-  DISCOVER:0x44534357, OWED:0x434c4d4a, LP_SEED:0x4c565344, LP_RELEASE:0x4c56524c, VEST_CLAIM:0x5656434c, VEST_RETURN:0x56565254, VEST_SYNC:0x56565359, EVENT:0x53455654 } as const;
+  DISCOVER:0x44534357, LP_SEED:0x4c565344, LP_RELEASE:0x4c56524c, VEST_CLAIM:0x5656434c, VEST_RETURN:0x56565254, VEST_SYNC:0x56565359, EVENT:0x53455654 } as const;
 export type NativeSaleKind = 0 | 1 | 2;
 export type NativeLaunchRole = 0 | 1 | 2;
 export type NativeSaleIdentity = { factory:Address; creator:Address; nonce:bigint; kind:NativeSaleKind; role:NativeLaunchRole };
@@ -38,7 +38,6 @@ export const launchControlBody = (op:number,q:bigint) => query(op,q).endCell();
 export const launchContributeBody = (minTokens:bigint) => {if(minTokens<=0n)fail('Minimum token amount required');return beginCell().storeUint(LAUNCH_OP.CONTRIBUTE,32).storeCoins(minTokens).endCell();};
 export const launchSeedBody = (q:bigint,t3:bigint,x:bigint) => query(LAUNCH_OP.LP_SEED,q).storeCoins(t3).storeCoins(x).endCell();
 export const launchReleaseBody = (q:bigint,t3:bigint,x:bigint,remove:boolean) => query(LAUNCH_OP.LP_RELEASE,q).storeCoins(t3).storeCoins(x).storeBit(remove).endCell();
-export const launchOwedBody = (q:bigint,slot:0|1,owner:Address) => query(LAUNCH_OP.OWED,q).storeUint(slot,8).storeAddress(owner).endCell();
 export function launchPricingCell(p:NativeSalePricing):Cell {
   if(p.kind===0)return beginCell().storeCoins(p.price).endCell();
   if(p.kind===1)return beginCell().storeUint(p.curveKind,8).storeCoins(p.basePrice).storeCoins(p.slopeNumerator).storeCoins(p.slopeDenominator).endCell();
@@ -89,10 +88,10 @@ const slotCodec=codec<FreshJettonSlot>(s=>{const slot=end(s,{master:addr(s),wall
 export function decodeLaunchChild(c:Cell) {
   const s=ordinary(c),i=ordinary(s.loadRef()),identity=end(i,{factory:addr(i),creator:addr(i),nonce:i.loadUintBig(64),kind:kind(i.loadUint(8)),role:role(i.loadUint(8))});
   const config=s.loadMaybeRef(),m=ordinary(s.loadRef()),slots=m.loadDict(Dictionary.Keys.Uint(8),slotCodec),owedRoot=m.loadMaybeRef();
-  const debtJournal = m.remainingBits === 321 ? readDebtJournal(m, owedRoot, slots) : null;
+  const debtJournal = readDebtJournal(m, owedRoot, slots);
   const recovery = m.loadDict(Dictionary.Keys.Uint(8),Dictionary.Values.Cell());
   m.endParse();
-  return end(s,{identity,config,slots,owed:debtJournal ? null : owedRoot,debtJournal,recovery,book:s.loadRef()});
+  return end(s,{identity,config,slots,debtJournal,recovery,book:s.loadRef()});
 }
 export const launchEntryCodec=codec(s=>end(s,{paid:s.loadCoins(),tokens:s.loadCoins()}));
 export function decodeLaunchSale(child:ReturnType<typeof decodeLaunchChild>) {

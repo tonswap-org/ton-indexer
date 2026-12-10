@@ -15,26 +15,25 @@ async function run(){
   for(const holder of [...OWED_ROLES.flatMap(role=>manifest.contracts[role]?[manifest.contracts[role]!.address]:[]),...manifest.spotMarkets.map(m=>m.pool)]){assert.equal(readOwedRequest({...base,holder},manifest).holder,holder);count++;}
   for(const change of [{extra:1},{owner:'-1:'+'1'.repeat(64)},{owner:runtimeAddress(0)},{slot:-1},{slot:256},{slot:0.5},{slot:'0'},{holder:'0:'+'0'.repeat(64)},{manifestHash:'ff'.repeat(32)},{releaseId:'other'},{network:'mainnet'}]){assert.throws(()=>readOwedRequest({...base,...change},manifest),ProductEvidenceError);count++;}
   assert.equal(readOwedRequest({...base,holder:runtimeAddress(999)},manifest).holder,runtimeAddress(999),'Unknown pool is only a bounded candidate until canonical factory proof');count++;
-  const fixture=(kind:'direct'|'archive')=>{let proof:Cell|null=null;for(let i=0;i<64;i++)proof=beginCell().storeUint(i,256).storeMaybeRef(proof).endCell();const q=beginCell().storeUint(kind==='direct'?0x434c4d4a:0x434c4d41,32).storeUint(1,64).storeUint(0,8);if(kind==='archive')q.storeUint(0,64);q.storeAddress(Address.parse(owner));if(kind==='archive')q.storeCoins(17n).storeRef(proof!);const body=q.endCell();return{...base,kind,queryId:'1',amountRaw:'17',bodyBoc:body.toBoc().toString('base64'),bodyHash:body.hash().toString('hex'),valueNano:'1000',dispatch:{lt:'1',hash:'01'.repeat(32),valueNano:'1000'}};};
-  for(const kind of ['direct','archive'] as const){const p=fixture(kind);assert.equal(readOwedOperationRequest(p,manifest).request.kind,kind);count++;
-    for(const change of [{extra:true},{queryId:'2'},{owner:runtimeAddress(901)},{slot:1},{bodyHash:'ff'.repeat(32)},{bodyBoc:p.bodyBoc+'AA'},{amountRaw:'0'},{valueNano:'0'},{dispatch:null},{dispatch:{...p.dispatch,lt:'0'}},{dispatch:{...p.dispatch,valueNano:'1001'}}]){assert.throws(()=>readOwedOperationRequest({...p,...change},manifest),ProductEvidenceError);count++;}
-    if(kind==='archive'){assert.throws(()=>readOwedOperationRequest({...p,amountRaw:'18'},manifest),ProductEvidenceError);count++;}
-    const body=beginCell().storeSlice(Cell.fromBase64(p.bodyBoc).beginParse()).storeBit(false).endCell();assert.throws(()=>readOwedOperationRequest({...p,bodyBoc:body.toBoc().toString('base64'),bodyHash:body.hash().toString('hex')},manifest),ProductEvidenceError);count++;
-  }
-  const claim = beginCell().storeUint(0x4f57434c,32).storeAddress(Address.parse(owner)).endCell();
-  const accountRequest = {...fixture('direct'),kind:'account',debtId:'0',bodyBoc:claim.toBoc().toString('base64'),bodyHash:claim.hash().toString('hex')};
+  // A release owed claim: OWCL from the owner to one of the holder's debt accounts.
+  const claimBody=(who:string)=>beginCell().storeUint(0x4f57434c,32).storeAddress(Address.parse(who)).endCell(), claim=claimBody(owner);
+  const accountRequest={...base,kind:'account',debtId:'0',queryId:'1',amountRaw:'17',bodyBoc:claim.toBoc().toString('base64'),bodyHash:claim.hash().toString('hex'),
+    valueNano:'1000',dispatch:{lt:'1',hash:'01'.repeat(32),valueNano:'1000'}};
   for (const debtId of ['0','1','18446744073709551615']) {
     assert.equal(readOwedOperationRequest({...accountRequest,debtId},manifest).request.debtId,debtId); count++;
   }
-  const wrongOwner = beginCell().storeUint(0x4f57434c,32).storeAddress(Address.parse(runtimeAddress(901))).endCell();
-  for (const change of [{debtId:undefined},{debtId:'18446744073709551616'},{debtId:'01'},{kind:'direct'},
-    {bodyBoc:wrongOwner.toBoc().toString('base64'),bodyHash:wrongOwner.hash().toString('hex')}]) {
+  const wrongOwner=claimBody(runtimeAddress(901)), trailing=beginCell().storeSlice(claim.beginParse()).storeBit(false).endCell();
+  for (const change of [{extra:true},{owner:runtimeAddress(901)},{bodyHash:'ff'.repeat(32)},{bodyBoc:accountRequest.bodyBoc+'AA'},{amountRaw:'0'},{valueNano:'0'},{queryId:'01'},
+    {dispatch:null},{dispatch:{...accountRequest.dispatch,lt:'0'}},{dispatch:{...accountRequest.dispatch,valueNano:'1001'}},
+    {debtId:undefined},{debtId:'18446744073709551616'},{debtId:'01'},{kind:'direct'},{kind:'archive'},
+    {bodyBoc:wrongOwner.toBoc().toString('base64'),bodyHash:wrongOwner.hash().toString('hex')},
+    {bodyBoc:trailing.toBoc().toString('base64'),bodyHash:trailing.hash().toString('hex')}]) {
     assert.throws(()=>readOwedOperationRequest({...accountRequest,...change},manifest),ProductEvidenceError); count++;
   }
   const bundle=buildRuntimeManifestBundle(manifest),app=Fastify();let calls=0,unavailable=false;
   const collect=async(_p:any,signal?:AbortSignal)=>{calls++;assert(signal);if(unavailable)throw new ProductEvidenceError(503,'upstream_unavailable');return{coverage:{complete:false,gaps:[]}} as any;};
   registerRoutes(app,{network:'testnet'},{} as IndexerService,undefined,undefined,undefined,undefined,bundle.contracts,bundle.metadata,{source:{} as any,orders:{page:async()=>{throw Error();},owedEvidence:collect,owedOperationEvidence:collect}});
-  try{for(const[name,payload]of [['evidence',base],['operation-evidence',fixture('archive')]] as const){const url=`/api/indexer/v1/owed/${name}`;
+  try{for(const[name,payload]of [['evidence',base],['operation-evidence',accountRequest]] as const){const url=`/api/indexer/v1/owed/${name}`;
     for(let i=0;i<2;i++){const r=await app.inject({method:'POST',url,payload});assert.equal(r.statusCode,200,r.body);assert.equal(r.headers['cache-control'],'no-store');assert.equal(r.headers['x-tonswap-release'],manifest.manifestHash);}
     assert.equal((await app.inject({method:'POST',url:url+'?extra=1',payload})).statusCode,400);
     assert.equal((await app.inject({method:'POST',url,payload:{...payload,extra:true}})).statusCode,400);

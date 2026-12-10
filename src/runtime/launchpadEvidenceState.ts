@@ -43,7 +43,7 @@ export function readLaunchChild(data:Cell){
   launchCheck(id.model<=2&&id.role<=2);const config=s.loadMaybeRef(),managed=slice(s.loadRef());
   const slots=managed.loadDict(Dictionary.Keys.Uint(8),{serialize(){throw fail();},parse(q:Slice){const master=addr(q),wallet=q.loadMaybeAddress();launchCheck(!wallet||wallet.workChain===0);q.loadUint(32);q.loadCoins();const optional=q.loadBit();q.loadRef();q.endParse();return{master,wallet:wallet?.toRawString()??null,optional};}});
   const owedRoot=managed.loadMaybeRef();
-  const debtJournal = managed.remainingBits === 321 ? readDebtJournal(managed, owedRoot, slots) : null;
+  const debtJournal = readDebtJournal(managed, owedRoot, slots);
   managed.loadDict(Dictionary.Keys.Uint(8),Dictionary.Values.Cell());managed.endParse();const book=s.loadRef();s.endParse();return{id,config,slots,book,debtJournal};
 }
 /** The SaleBook's trailing nominee: the project wallet the master last named, null before nomination and after binding. */

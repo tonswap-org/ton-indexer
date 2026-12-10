@@ -271,10 +271,10 @@ export function packWebGovernance(o: WebNativePack, codeHash: (target: string) =
   return { records: records.length, states: states.length, sha256: sha256(readFileSync(file)) };
 }
 
-/** The spot, route, order and owed-claim wire cells the web codecs rebuild or read (services/spotContracts.ts,
- * services/spotOrderContracts.ts): SWP3, SWR3, SWO3, SWE3, RCT3, RTE3, OCRT, OEXE, OCNL, OKPD, OCLD, CLMJ. */
+/** The spot, route and order wire cells the web codecs rebuild or read (services/spotContracts.ts,
+ * services/spotOrderContracts.ts): SWP3, SWR3, SWO3, SWE3, RCT3, RTE3, OCRT, OEXE, OCNL, OKPD, OCLD. */
 const SPOT_WIRE_OPS = new Set([0x53575033, 0x53575233, 0x53574f33, 0x53574533, 0x52435433, 0x52544533,
-  0x4f435254, 0x4f455845, 0x4f434e4c, 0x4f4b5044, 0x4f434c44, 0x434c4d4a]);
+  0x4f435254, 0x4f455845, 0x4f434e4c, 0x4f4b5044, 0x4f434c44]);
 const SPOT_WIRES_PER_OP = 3;
 
 /**
@@ -468,11 +468,6 @@ export function packWebChainDegraded(o: WebNativePack) {
   return { sha256: sha256(readFileSync(file)), accounts: reads.accounts.length, getters: reads.getters.length };
 }
 
-/**
- * The web's owed archive appends (tests/fixtures/owed-archive-appends.json): the `owed` cells of the indexer's
- * contract-layouts fixture, which this run's contract-layouts-native-test.ts --refresh just wrote from the contracts
- * checkout, named with that checkout's commit.
- */
 /**
  * The release manifests the web installs: tests/fixtures/release-manifest.localnet.json is the exact localnet release the
  * owed producer's in-process sandbox apply wrote (the same bytes as the indexer's nativeLocalnetManifestText);

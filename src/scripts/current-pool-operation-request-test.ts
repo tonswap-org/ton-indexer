@@ -10,7 +10,7 @@ import { readPoolOperationRequest, type CurrentPoolEvidenceRequest } from '../ru
 import { ProductEvidenceError } from '../runtime/productEvidence';
 const owner=runtimeAddress(900),sourceWallet=runtimeAddress(901),queryId='42';
 export function poolRequestFixture(kind:CurrentPoolEvidenceRequest['kind']='add',side:0|1=0,overrides:{payload?:Cell;rows?:Array<{id:number;shares:bigint}>;action?:number;duration?:number;inline?:boolean}={}) {
-  const manifest=runtimeManifestFixture(),pool=manifest.spotMarkets[0].pool,amount=kind==='add'||kind==='farm-create'||kind==='owed'?10n:0n;
+  const manifest=runtimeManifestFixture(),pool=manifest.spotMarkets[0].pool,amount=kind==='add'||kind==='farm-create'?10n:0n;
   let body:Cell;
   if(kind==='add'||kind==='farm-create'){
     const payload=overrides.payload??(kind==='add'?beginCell().storeUint(0x4c514133,32).storeAddress(Address.parse(owner)).storeBit(true).storeUint(1,3)
@@ -19,7 +19,6 @@ export function poolRequestFixture(kind:CurrentPoolEvidenceRequest['kind']='add'
     const outer=beginCell().storeUint(0x0f8a7ea5,32).storeUint(BigInt(queryId),64).storeCoins(amount).storeAddress(Address.parse(pool)).storeAddress(Address.parse(owner)).storeBit(false).storeCoins(1n);
     body=(overrides.inline?outer.storeBit(false).storeSlice(payload.beginParse()):outer.storeBit(true).storeRef(payload)).endCell();
   }else if(kind==='farm-action')body=beginCell().storeUint(0x464d4133,32).storeUint(BigInt(queryId),64).storeUint(overrides.action??3,8).storeUint(1n,64).storeAddress(Address.parse(owner)).endCell();
-  else if(kind==='owed')body=beginCell().storeUint(0x434c4d4a,32).storeUint(BigInt(queryId),64).storeUint(side,8).storeAddress(Address.parse(owner)).endCell();
   else{
     const rows=overrides.rows??[{id:-1,shares:1n},{id:1,shares:(1n<<255n)+1n}];let tail:Cell|null=null;
     for(const r of [...rows].reverse())tail=beginCell().storeInt(r.id,32).storeUint(r.shares,256).storeMaybeRef(tail).endCell();
@@ -33,7 +32,7 @@ export function poolRequestFixture(kind:CurrentPoolEvidenceRequest['kind']='add'
 }
 async function run(){
   let count=0;
-  for(const kind of ['add','farm-create','farm-action','remove','owed'] as const)for(const side of [0,1] as const){
+  for(const kind of ['add','farm-create','farm-action','remove'] as const)for(const side of [0,1] as const){
     const {request,manifest}=poolRequestFixture(kind,side),parsed=readPoolOperationRequest(request,manifest).request;assert.equal(parsed.kind,kind);assert.equal(parsed.side,side);count+=2;
     for(const change of [{extra:1},{bodyHash:'0'.repeat(64)},{owner:runtimeAddress(902)},{side:2},{queryId:'43'},{kind:'legacy'},{network:'mainnet'},
       {manifestHash:'f'.repeat(64)},{releaseId:'other'},{createdAt:0},{dispatch:null},{dispatch:{...request.dispatch,lt:'0'}},{dispatch:{...request.dispatch,valueNano:'1000000001'}},
@@ -51,7 +50,6 @@ async function run(){
   for(const action of [0,6]){const f=poolRequestFixture('farm-action',0,{action});assert.throws(()=>readPoolOperationRequest(f.request,f.manifest),ProductEvidenceError);count++;}
   for(const rows of [[],[{id:0,shares:0n}],[{id:1,shares:1n},{id:1,shares:1n}],[{id:0,shares:1n},{id:1,shares:1n},{id:2,shares:1n}]]){const f=poolRequestFixture('remove',0,{rows});assert.throws(()=>readPoolOperationRequest(f.request,f.manifest),ProductEvidenceError);count++;}
   const farm=poolRequestFixture('farm-action');for(const change of [{amountRaw:'1'},{farmId:'0'},{binId:null},{action:null}]){assert.throws(()=>readPoolOperationRequest({...farm.request,...change},farm.manifest),ProductEvidenceError);count++;}
-  const owed=poolRequestFixture('owed');for(const change of [{amountRaw:'0'},{farmId:'1'},{binId:0},{action:1}]){assert.throws(()=>readPoolOperationRequest({...owed.request,...change},owed.manifest),ProductEvidenceError);count++;}
   for(const notify of [false]){const payload=beginCell().storeUint(0x4c514133,32).storeAddress(Address.parse(owner)).storeBit(notify).storeUint(1,3).storeRef(beginCell().storeInt(0,32).storeCoins(10).storeUint(1,256).storeBit(false).endCell()).endCell(),f=poolRequestFixture('add',0,{payload});assert.throws(()=>readPoolOperationRequest(f.request,f.manifest),ProductEvidenceError);count++;}
   const publicPool=poolRequestFixture('farm-action');assert.equal(readPoolOperationRequest({...publicPool.request,pool:runtimeAddress(903)},publicPool.manifest).market,null);count++;
   const remove=poolRequestFixture('remove',0,{rows:[{id:0,shares:1n}]});readPoolOperationRequest(remove.request,remove.manifest);count++;
@@ -69,6 +67,6 @@ async function run(){
     assert((buildOpenApi({network:'testnet'} as any) as any).paths[url]);
   }const farm=poolRequestFixture('farm-create').request;assert.equal((await app.inject({method:'POST',url:'/api/indexer/v1/pools/execution-evidence',payload:farm})).statusCode,400);assert.equal(calls,6);const info=(await app.inject('/api/indexer/v1/service-info')).json();assert(info.endpoints.poolExecutionEvidence&&info.endpoints.poolOperationEvidence);}finally{await app.close();}
   console.log('Current Pool API exact release/body fences, no-store/noncached reads, service discovery, bounds and typed refusals passed.');
-  console.log(`${count} current Pool operation request assertions passed: five operations, both sides, exact wires, original owner dispatch, release/null/row/duration bounds.`);
+  console.log(`${count} current Pool operation request assertions passed: four operations, both sides, exact wires, original owner dispatch, release/null/row/duration bounds.`);
 }
 if(require.main===module)run().catch(e=>{console.error(e);process.exitCode=1;});

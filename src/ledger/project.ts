@@ -129,7 +129,6 @@ const currentPerpsMessages = new Set<number>([
   ...Object.values(PERPS_OP), ...CURRENT_T3_OPS,
   0x4f515259, 0x4f524553, // OQRY / ORES
   0x52565447, 0x52565441, 0x52565354, 0x52565348, // RVTG / RVTA / RVST / RVSH
-  0x434c4d4a, // independently verified aggregate owed claim
 ]);
 function perpsRecoveryMessage(message: RawMessage): boolean {
   const cell = bodyCell(message);

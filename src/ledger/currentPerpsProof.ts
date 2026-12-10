@@ -57,14 +57,13 @@ export function decodeNativePerpsRiskState(data:Cell,b:NativePerpsProofBinding){
  const s=data.beginParse();check(s.loadAddress().equals(b.perps.governance),'risk governance');s.loadBit();check(s.loadAddress().equals(b.perps.treasury),'risk treasury');
  check(!data.isExotic,'ordinary risk state');
  const managed=s.loadRef().beginParse(),slots=managed.loadDict(Dictionary.Keys.Uint(8),currentPerpsSlotCodec),owedRoot=managed.loadMaybeRef();
- const debtJournal = managed.remainingBits === 321 ? readDebtJournal(managed, owedRoot, slots) : null;
- const owed = debtJournal ? null : owedRoot;
+ const debtJournal = readDebtJournal(managed, owedRoot, slots);
  managed.loadDict(Dictionary.Keys.Uint(8),cellCodec);managed.endParse();check(!s.loadRef().isExotic,'ordinary risk sweeps');
  const buckets=s.loadDict(Dictionary.Keys.Uint(16),{serialize(){throw Error('read only');},parse(q){const controller=q.loadAddress(),payoutHook=q.loadAddress(),floor=q.loadCoins(),c=q.loadRef();check(!c.isExotic&&controller.workChain===0&&payoutHook.workChain===0,'bucket identities');q.endParse();const v=c.beginParse(),value={controller,payoutHook,floor,locked:v.loadCoins(),reserved:v.loadCoins(),notional:v.loadCoins()};v.endParse();return value;}});
  const liabilities=s.loadDict(Dictionary.Keys.BigUint(256),{serialize(){throw Error('read only');},parse(q){const value={notional:q.loadCoins(),reserved:q.loadCoins(),actionId:q.loadUintBig(64),outcome:q.loadUint(8),reason:q.loadUint(16),paid:q.loadCoins(),applied:q.loadBit(),at:q.loadUint(32),deposit:q.loadCoins()};q.endParse();return value;}}),count=s.loadUint(16);
  const relay=s.loadAddress();s.endParse();
  check(relay.equals(b.perps.activityRelay),'risk activity relay');
- const bucket=buckets.get(1);check(bucket?.controller.equals(b.perps.engine)&&bucket.payoutHook.equals(b.perps.engine)&&slots.size===1&&slots.get(0)?.master.equals(b.perps.t3Root)&&!slots.get(0)?.optional&&count===liabilities.size&&count<=16384,'risk bucket or ledger');return{slots,owed,debtJournal,buckets,liabilities};
+ const bucket=buckets.get(1);check(bucket?.controller.equals(b.perps.engine)&&bucket.payoutHook.equals(b.perps.engine)&&slots.size===1&&slots.get(0)?.master.equals(b.perps.t3Root)&&!slots.get(0)?.optional&&count===liabilities.size&&count<=16384,'risk bucket or ledger');return{slots,debtJournal,buckets,liabilities};
 }
 function balance(t:CurrentT3Transaction,b:NativePerpsProofBinding,owner:string,after:boolean){
  const shard=after?t.after:t.before;if(!shard.account||shard.account.storage.state.type==='uninit')return 0n;
@@ -96,49 +95,20 @@ function payoutTarget(source:CurrentT3Transaction,request:ReturnType<typeof deco
  return findRecordPayment(source,first,b.perps.walletRecordHash,txs,(t,owner,amount)=>delta(t,b,owner,amount),used);
 }
 function payout(...args:Parameters<typeof payoutTarget>){return !!payoutTarget(...args);}
-function holderOwed(t:CurrentT3Transaction,b:NativePerpsProofBinding,holder:string,owner:string,after:boolean){
- const root=holder===raw(b.perps.engine)?currentPerpsEngineBoundary(t,b,after).ledger.owed:currentPerpsRiskBoundary(t,b,after).owed;return nativePerpsOwed(root,owner);
-}
-export function nativePerpsOwed(root:Cell|null,owner:string){
- if(!root)return 0n;
- const books=Dictionary.loadDirect(Dictionary.Keys.Uint(8),{serialize(){throw Error('read only');},parse(s){const total=s.loadCoins(),count=s.loadUint(16),entries=s.loadDict(Dictionary.Keys.Address(),Dictionary.Values.BigVarUint(4));s.loadMaybeRef();s.endParse();check(count===entries.size,'owed entry count');return{total,entries};}},root);
- return books.get(0)?.entries.get(Address.parse(owner))??0n;
-}
-function findOwedClaim(source:CurrentT3Transaction,request:ReturnType<typeof decodeSpotTokenTransfer>,b:NativePerpsProofBinding,holder:string,owner:string,txs:CurrentT3Transaction[],used?:Set<string>){
- used?.add(source.hash);
- if(source.succeeded)return null;
- const before=source.before.account?.storage.state,after=source.after.account?.storage.state;
- if(before?.type==='frozen')check(after?.type==='frozen'&&before.stateHash===after.stateHash,'frozen source preserved');else check(balance(source,b,holder,true)===balance(source,b,holder,false),'refused source did not debit');
- const bounce=one(txs.filter(t=>t.account===holder&&t.succeeded&&verifyCurrentT3MessageLink(source,t)&&t.tx.inMessage?.info.type==='internal'&&t.tx.inMessage.info.bounced&&maybe(()=>holderOwed(t,b,holder,owner,true)-holderOwed(t,b,holder,owner,false)===request.amount)===true));if(!bounce)return null;
- used?.add(bounce.hash);let previous=bounce;
- for(const t of txs.filter(t=>t.account===holder&&t.tx.lt>bounce.tx.lt).sort((a,b)=>a.tx.lt<b.tx.lt?-1:1)){
-  used?.add(t.hash);check(t.tx.prevTransactionLt===previous.tx.lt&&t.tx.prevTransactionHash===BigInt('0x'+previous.hash),'continuous owed liability history');previous=t;
-  const before=holderOwed(t,b,holder,owner,false),after=holderOwed(t,b,holder,owner,true);if(after>=before)continue;
-  const s=input(t).body.beginParse();check(s.loadUint(32)===0x434c4d4a,'owed claim');const query=s.loadUintBig(64);check(s.loadUint(8)===0&&raw(s.loadAddress())===owner,'owed owner');s.endParse();check(t.succeeded&&after===0n&&before>=request.amount,'whole owed debit');
-  const wallet=raw(holder===raw(b.perps.engine)?currentPerpsEngineBoundary(t,b).ledger.slots.get(0)?.wallet:currentPerpsRiskBoundary(t,b).slots.get(0)?.wallet);check(wallet,'owed wallet');return{t,wallet,before,query};
- }
- return null;
-}
 /** Follow one bounced transfer into its individual debt, then require the physical owner credit. */
 function individualDebtPayment(
  source:CurrentT3Transaction, request:ReturnType<typeof decodeSpotTokenTransfer>, b:NativePerpsProofBinding,
  holder:string, owner:string, txs:CurrentT3Transaction[],used?:Set<string>
 ) {
- const journal = (t:CurrentT3Transaction, after:boolean) => {
-  const state = holder===raw(b.perps.engine) ? currentPerpsEngineBoundary(t,b,after).ledger : currentPerpsRiskBoundary(t,b,after);
-  check(state.debtJournal,'individual debt ledger');
-  return state.debtJournal;
- };
+ const journal = (t:CurrentT3Transaction, after:boolean) =>
+  (holder===raw(b.perps.engine) ? currentPerpsEngineBoundary(t,b,after).ledger : currentPerpsRiskBoundary(t,b,after)).debtJournal;
  const holderHash=holder===raw(b.perps.engine)?b.perps.engineHash:b.riskVaultHash;
  return findIssuedPayment(source,request,holder,owner,txs,holderHash,b.perps.debtAccountHash,journal,
   (debit,transfer)=>payoutTarget(debit,transfer,b,holder,owner,txs,used),used);
 }
-function recoveredOwed(source:CurrentT3Transaction,request:ReturnType<typeof decodeSpotTokenTransfer>,b:NativePerpsProofBinding,holder:string,owner:string,txs:CurrentT3Transaction[],depth:number,used?:Set<string>):{delivered:boolean;cash:CurrentPerpsCashLeg[]}{
- if (b.perps.walletRecordHash) {
-  const result=individualDebtPayment(source,request,b,holder,owner,txs,used);
-  return {delivered:!!result,cash:result?[currentPerpsCash(result.debit,result.credited,holder,owner,request.amount,owner)]:[]};
- }
- if(depth>16)return {delivered:false,cash:[] as CurrentPerpsCashLeg[]};const claim=findOwedClaim(source,request,b,holder,owner,txs,used);if(!claim)return {delivered:false,cash:[] as CurrentPerpsCashLeg[]};const{t,wallet,before,query}=claim;const p=paid(t,wallet,holder,owner,query,beginCell().storeUint(0x4a434c52,32).endCell(),b,txs,depth+1,used);check(p.amount===before,'owed aggregate payout');return {delivered:p.delivered,cash:p.cash.map(leg=>({...leg,aggregateOwed:true}))};
+function recoveredOwed(source:CurrentT3Transaction,request:ReturnType<typeof decodeSpotTokenTransfer>,b:NativePerpsProofBinding,holder:string,owner:string,txs:CurrentT3Transaction[],used?:Set<string>):{delivered:boolean;cash:CurrentPerpsCashLeg[]}{
+ const result=individualDebtPayment(source,request,b,holder,owner,txs,used);
+ return {delivered:!!result,cash:result?[currentPerpsCash(result.debit,result.credited,holder,owner,request.amount,owner)]:[]};
 }
 function transfers(t:CurrentT3Transaction,wallet:string,from:string,to:string,query:bigint,marker:Cell,response=to){
  return t.tx.outMessages.values().flatMap(m=>{if(m.info.type!=='internal'||m.info.bounced||raw(m.info.dest)!==wallet||raw(m.info.src)!==from)return[];const q=maybe(()=>decodeSpotTokenTransfer(m.body));return q&&q.owner===to&&q.response===response&&q.query===query&&q.custom===null&&q.forwardValue===0n&&q.payload.equals(marker)?[{m,q}]:[];});
@@ -148,11 +118,11 @@ export function currentPerpsCash(source:CurrentT3Transaction,target:CurrentT3Tra
  const direction=from===owner?'out':'in',wallet=direction==='out'?source:target;
  return{direction,amountRaw:amount.toString(),ownerTransaction:wallet.hash,debitTransaction:source.hash,creditTransaction:target.hash,wallet:wallet.account,otherOwner:direction==='out'?to:from,aggregateOwed:false};
 }
-function paid(t:CurrentT3Transaction,wallet:string,from:string,to:string,query:bigint,marker:Cell,b:NativePerpsProofBinding,txs:CurrentT3Transaction[],depth=0,used?:Set<string>,response=to):{amount:bigint;delivered:boolean;cash:CurrentPerpsCashLeg[]}{
+function paid(t:CurrentT3Transaction,wallet:string,from:string,to:string,query:bigint,marker:Cell,b:NativePerpsProofBinding,txs:CurrentT3Transaction[],used?:Set<string>,response=to):{amount:bigint;delivered:boolean;cash:CurrentPerpsCashLeg[]}{
  used?.add(t.hash);const commands=transfers(t,wallet,from,to,query,marker,response);check(commands.length<=1,'unique payment');if(!commands.length)return{amount:0n,delivered:true,cash:[]};const{m,q}=commands[0];
  const source=one(txs.filter(s=>s.account===wallet&&verifyCurrentT3MessageLink(t,s)&&maybe(()=>input(s,from).body.equals(m.body))===true));
  if(!source)return{amount:q.amount,delivered:false,cash:[]};
- used?.add(source.hash);if(!source.succeeded)return{amount:q.amount,...recoveredOwed(source,q,b,from,to,txs,depth,used)};
+ used?.add(source.hash);if(!source.succeeded)return{amount:q.amount,...recoveredOwed(source,q,b,from,to,txs,used)};
  const target=payoutTarget(source,q,b,from,to,txs,used);
  return{amount:q.amount,delivered:!!target,cash:target?[currentPerpsCash(source,target,from,to,q.amount,to)]:[]};
 }
@@ -195,7 +165,7 @@ export function provePerpsRiskPayment(
    response = box?.info.type === 'internal' ? box.info.dest.toRawString() : '';
   }
  }
- return paid(execution, wallet, vault, owner, 0n, marker.endCell(), binding, transactions, 0, used, response);
+ return paid(execution, wallet, vault, owner, 0n, marker.endCell(), binding, transactions, used, response);
 }
 function rvSettle(c:Cell){const s=c.beginParse();check(s.loadUint(32)===0x52565354,'RVST');const v={actionId:s.loadUintBig(64),bucket:s.loadUint(16),key:s.loadUintBig(256),payout:s.loadCoins(),notional:s.loadCoins(),reserved:s.loadCoins(),recipient:s.loadAddress()};s.endParse();return v;}
 export function inspectNativePerpsEvidence(p:PerpsEvidenceRequest,b:NativePerpsProofBinding,evidence:readonly CurrentT3TransactionEvidence[]):PerpsEvidence{
@@ -261,7 +231,7 @@ export function inspectNativePerpsRecoveryOrigins(p:PerpsEvidenceRequest,b:Nativ
   if('transactionHash' in outcome){const terminal=txs.find(t=>t.hash===outcome.transactionHash),key=nativePerpsPositionKey(Address.parse(p.owner),p.marketId),record=terminal?currentPerpsEngineBoundary(terminal,b).book.settlements.get(key):null;
    if(record){const saved=settlement(record);for(const v of txs)if(v.account===p.riskVault&&v.succeeded&&maybe(()=>matchesPerpsSettlementDelivery(input(v,p.engine).body,saved.body,Boolean(b.perps.walletRecordHash)))===true&&txs.some(t=>t.account===p.engine&&t.succeeded&&verifyCurrentT3MessageLink(t,v)&&maybe(()=>currentPerpsEngineBoundary(t,b,false).book.settlements.get(key)?.equals(record))===true))for(const hash of reached(v,txs))graph.add(hash);}
   }
-  for(let round=0;round<16;round++){const beforeSize=graph.size;for(const t of txs){if(t.succeeded||!graph.has(t.hash))continue;const m=t.tx.inMessage;if(m?.info.type!=='internal'||m.info.bounced)continue;const holder=raw(m.info.src);if(holder!==p.engine&&holder!==p.riskVault)continue;const q=maybe(()=>decodeSpotTokenTransfer(m.body));if(!q||q.owner!==p.owner)continue;const claim=findOwedClaim(t,q,b,holder,p.owner,txs);if(claim)for(const hash of reached(claim.t,txs))graph.add(hash);}if(graph.size===beforeSize)break;}
+  for(let round=0;round<16;round++){const beforeSize=graph.size;for(const t of txs){if(t.succeeded||!graph.has(t.hash))continue;const m=t.tx.inMessage;if(m?.info.type!=='internal'||m.info.bounced)continue;const holder=raw(m.info.src);if(holder!==p.engine&&holder!==p.riskVault)continue;const q=maybe(()=>decodeSpotTokenTransfer(m.body));if(!q||q.owner!==p.owner)continue;const next=individualDebtPayment(t,q,b,holder,p.owner,txs)?.debit;if(next)for(const hash of reached(next,txs))graph.add(hash);}if(graph.size===beforeSize)break;}
   for(const t of txs){if(!t.succeeded||!graph.has(t.hash))continue;
    const m=t.tx.inMessage;if(m?.info.type!=='internal'||m.info.bounced)continue;const from=raw(m.info.src),role=from===p.engine?'engine':from===p.riskVault?'risk-vault':from===p.owner&&t.hash===first.hash?'owner':null;if(!role)continue;
    const q=maybe(()=>decodeSpotTokenTransfer(m.body));if(!q||q.owner!==(role==='owner'?p.engine:p.owner)||q.amount<=0n)continue;

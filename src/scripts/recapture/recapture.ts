@@ -430,7 +430,7 @@ const CONSUMERS = [
   'current-spot-route-evidence-test.ts', 'current-t3-basket-evidence-test.ts', 'current-t3-operation-request-test.ts',
   'ledger-current-launchpad-test.ts', 'ledger-current-launchpad-discovery-test.ts', 'ledger-current-launchpad-holder-test.ts',
   'ledger-current-launchpad-recovery-test.ts', 'ledger-current-launchpad-liquidity-test.ts',
-  'ledger-current-launchpad-automatic-test.ts', 'current-launchpad-token-evidence-test.ts', 'current-launchpad-owed-archive-test.ts',
+  'ledger-current-launchpad-automatic-test.ts', 'current-launchpad-token-evidence-test.ts',
   'current-owed-evidence-test.ts', 'current-owed-state-test.ts', 'current-owed-native-evidence-test.ts',
   'current-t3-wallet-frozen-history-test.ts', 'physical-evidence-chain-test.ts', 'ledger-current-t3-test.ts', 'ledger-flag-rule-test.ts',
   'current-ledger-bootstrap-test.ts', 'current-t3-config-binding-test.ts', 'ledger-graph-load-test.ts', 'ledger-dependency-refresh-test.ts',
