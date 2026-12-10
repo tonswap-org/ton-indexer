@@ -107,10 +107,10 @@ async function packDlmm(root: string, indexer: string) {
 
 async function packProducts(root: string, indexer: string) {
   const rows: unknown[] = [];
-  const add = async (name: string, from: { file: string; sha256?: string; source: string; generator: string }, input: ProjectionInput, match: (event: any) => boolean) => {
+  const add = async (name: string, from: { file: string; sha256: string; source: string; generator: string }, input: ProjectionInput, match: (event: any) => boolean) => {
     const events = (await projectOwnerLedger(input)).events, event = only(name, events, match);
     assertPhysicalMovementEvidence(name, input, [event]);
-    rows.push({ name, file: from.file, ...(from.sha256 ? { sha256: from.sha256 } : {}), source: from.source, generator: from.generator, indexer, command: COMMAND, event: plain(event) });
+    rows.push({ name, file: from.file, sha256: from.sha256, source: from.source, generator: from.generator, indexer, command: COMMAND, event: plain(event) });
   };
   // Options: a buy, a buy the vault refunded, and a buy refunded through a debt account.
   for (const [name, file, outcome, queryId] of [['options-buy', 'buy-default.json', 'accepted', '202'], ['options-refund', 'refund-default.json', 'refunded', '303'],
@@ -125,21 +125,23 @@ async function packProducts(root: string, indexer: string) {
     await add('perps-close', { ...r, source: `recapture run ${r.file}`, generator: 'currentPerpsProjectionFixture({...capture, binding: perpsCaptureBinding(capture)}) + projectOwnerLedger' },
       currentPerpsProjectionFixture({ ...c, binding: perpsCaptureBinding(c) }), e => e.settlement?.currentPerps?.kind === 'close' && e.settlement.queryId === c.request.queryId); }
   // Launchpad: the buyer's contribution to the default sale, and its refund claim in the refunded world.
-  const launchpad = new Map([...currentLaunchpadCaptures()].map(c => [c.file, c] as const));
+  const launchpad = new Map([...currentLaunchpadCaptures()].map(c => [c.file, c] as const)), fixtures = join(__dirname, '../fixtures');
+  const launchpadIndex = JSON.parse(readFileSync(join(fixtures, 'current-launchpad-native/index.json'), 'utf8'));
   for (const [name, file, kind, outcome] of [['launchpad-contribute', 'complete/0-default-complete.json', 'contribute', 'delivered'],
     ['launchpad-refund', 'refund/0-default-complete.json', 'claim', 'refunded']] as const) {
     const world = launchpad.get(file); assert(world, file);
     const owner = only(`${name} buyer`, world.requests, (r: any) => r.kind === 'contribute').owner;
-    await add(name, { file, source: `ton-indexer src/scripts/fixtures/current-launchpad-native/${file} (via currentLaunchpadCaptures)`,
+    const { originalSha256 } = only(`${name} capture`, launchpadIndex.files, (f: any) => f.originalFile === file);
+    await add(name, { file, sha256: originalSha256, source: `ton-indexer src/scripts/fixtures/current-launchpad-native/${file} (via currentLaunchpadCaptures)`,
       generator: 'currentLaunchpadProjectionFixture({...capture, binding: currentLaunchpadBindingFromManifest(capture.release), request: {owner: the contribute request owner}}) + projectOwnerLedger' },
       currentLaunchpadProjectionFixture({ ...world.capture, binding: currentLaunchpadBindingFromManifest(world.capture.release), request: { owner } }),
       e => e.settlement?.currentLaunchpad?.kind === kind && e.settlement.currentLaunchpad.outcome === outcome);
   }
   // T3: the pair mint (a basket of two reserves), the redemption, the refunded mint and the cancelled redemption of the
   // contracts recovery capture.
-  const t3 = currentT3MintFixture('case-01.json');
+  const t3 = currentT3MintFixture('case-01.json'), t3Sha256 = sha256(readFileSync(join(fixtures, 'current-t3/recovery/case-01.json')));
   for (const stage of ['minted', 'redeemed', 'refunded', 'cancelled'])
-    await add(`t3-${stage}`, { file: 'currentT3MintFixture(case-01.json)', source: 'ton-indexer src/scripts/fixtures/current-t3/recovery/case-01.json (via currentT3MintFixture)',
+    await add(`t3-${stage}`, { file: 'currentT3MintFixture(case-01.json)', sha256: t3Sha256, source: 'ton-indexer src/scripts/fixtures/current-t3/recovery/case-01.json (via currentT3MintFixture)',
       generator: "currentT3MintFixture('case-01.json').input + projectOwnerLedger" }, t3.input,
       e => e.settlement?.t3?.stage === stage && (stage !== 'minted' || e.settlement.t3.basketRaw.filter((raw: string) => raw !== '0').length === 2));
   return rows;
