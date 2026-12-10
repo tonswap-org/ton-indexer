@@ -186,8 +186,11 @@ export async function packWeb(o: WebPack) {
     scope: 'Original native sandbox transactions, states and getter answers of tests/wire/currentOrderDelayedInit.native.test.ts; synthetic localnet manifest and consensus labels. The indexer fixture current-order-delayed-init retains the source and artifact closure; no public-network claim.' }, null, 2) + '\n');
   repinWeb(o.web, 'tests/helpers/currentOrderDelayedFixture.ts', /digest\('hex'\) !== '[0-9a-f]{64}'\) throw Error\('Changed original delayed-init capture'\)/,
     `digest('hex') !== '${shaOf(join(delayed, 'originals.json.gz'))}') throw Error('Changed original delayed-init capture')`);
-  // T3 basket: the indexer originals and this run's completion receipt.
+  // T3 basket: the indexer originals, this run's completion receipt, and the T3 operation collector's response to each
+  // capture's original request (indexer-<capture>.json.gz, the indexer's answer the web settles from).
   copy(f('current-t3-basket/originals.json.gz'), w('current-t3-basket/originals.json.gz'));
+  for (const { file, response } of JSON.parse(readFileSync(join(o.root, 'collectors', 't3-basket.json'), 'utf8')).cases as { file: string; response: unknown }[])
+    writeFileSync(w(`current-t3-basket/indexer-${file.replace(/\.json$/, '')}.json.gz`), gzipSync(JSON.stringify(response), { level: 9 }));
   copy(join(o.runs('t3-basket'), 'completion.json'), w('current-t3-basket/completion.json'));
   const basketCases = JSON.parse(require('node:zlib').gunzipSync(readFileSync(w('current-t3-basket/originals.json.gz'))).toString('utf8')).cases.length;
   repinWeb(o.web, 'tests/helpers/currentT3BasketFixture.ts', /assert\.equal\(sha\(bytes\),'[0-9a-f]{64}'\);/, `assert.equal(sha(bytes),'${shaOf(w('current-t3-basket/originals.json.gz'))}');`);

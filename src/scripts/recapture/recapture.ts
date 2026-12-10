@@ -543,6 +543,9 @@ async function main() {
         await collector('launchpad wallet recovery collector', c('launchpad-wallet-recovery.json'),
           tsx('current-launchpad-wallet-recovery-capture-test.ts', join(runs('launchpad-wallet'), 'captures'), c('launchpad-wallet-recovery.json')));
       } },
+      // The web's T3 basket answers: the T3 operation collector's response to each basket capture's original request.
+      't3-basket-collector': { after: ['localnet-manifest', 't3-basket'], work: () => collector('T3 basket collector', join(root, 'collectors', 't3-basket.json'),
+        tsx('current-t3-basket-evidence-test.ts', join(runs('t3-basket'), 'captures'), join(root, 'collectors', 't3-basket.json'))) },
       // The web's wallet-transfer corpus is the indexer wallet-transfer collector's export over the wallet producer's captures.
       'wallet-transfer-collector': { after: ['localnet-manifest', 'wallet'], work: () => collector('wallet-transfer collector', join(root, 'collectors', 'wallet-transfer.json'),
         tsx('current-wallet-transfer-evidence-test.ts', join(runs('wallet'), 'captures'), join(root, 'collectors', 'wallet-transfer.json'))) },
