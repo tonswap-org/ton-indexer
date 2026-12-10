@@ -22,7 +22,6 @@ async function verifyCapture(path: string) {
     const result = await collect();
     assert.deepEqual(result.coverage.gaps, []);
     assert(result.coverage.complete);
-    assert.deepEqual(result.receipts, []);
     const returned = new Map(result.transactions.map(row => [verifyOrderTransaction(row).hash, row]));
     const sides = [request, request.counterpart];
     for (const side of sides) {

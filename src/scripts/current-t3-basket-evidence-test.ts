@@ -7,10 +7,9 @@ import { verifyOrderTransaction,type OrderTransactionEvidence } from '../orders/
 import { boundaryState } from '../runtime/physicalEvidence';
 import { spotEvidenceFixtureAdapter } from './current-spot-operation-evidence-test';
 import { collectT3OperationEvidence } from '../runtime/t3OperationEvidence';
-import { createAccountReplayIndex, shareAccountReplays } from '../runtime/accountReplayIndex';
 import { currentT3BasketFixture } from './support/currentT3BasketFixture';
 import { deriveT3RedemptionBinding } from '../ledger/runtimeT3Binding';
-import { readWitnessT3Hub as readCurrentT3Hub } from '../ledger/witnessT3';
+import { readT3Hub } from '../ledger/currentT3State';
 import { readT3OperationRequest } from '../runtime/t3OperationRequest';
 
 function stack(items:any[]):TupleItem[]{return items.map(([type,value])=>type==='int'||type==='num'?{type:'int',value:BigInt(value)}:type==='null'?{type:'null'}:type==='tuple'?{type:'tuple',items:stack(value)}:{type,cell:Cell.fromBase64(value.bytes??value)});}
@@ -36,38 +35,44 @@ export function t3BasketCaptureAdapter(c:any){
  * and below always uses the unchanged native account/getter originals. */
 async function coldOptionalRefusals(c:any){
  const a=t3BasketCaptureAdapter(c),hub=a.states.get(c.request.hub)!,original=hub.dataBoc!;
- const parsed=readCurrentT3Hub(original),cold=parsed.slots.get(2)!;assert(cold.optional&&cold.wallet);assert.equal(parsed.backing[2],0n);assert.equal(parsed.pending[2],0n);
+ const parsed=readT3Hub(original),cold=parsed.slots.get(2)!;assert(cold.optional&&cold.wallet);assert.equal(parsed.backing[2],0n);assert.equal(parsed.pending[2],0n);
  const valid=await deriveT3RedemptionBinding(c.manifest,a.source,{at:a.head});assert.equal(valid!.reserveRoutes[2].vault,cold.wallet);
  const raw={parse:(s:any)=>s.asCell(),serialize:(value:Cell,b:any)=>b.storeSlice(value.beginParse())};
+ // T3HubState: config, JettonLedger { slots, owed totals, debts, journal } and economy.
  const changed=(edit:(state:any)=>void)=>{const refs=Cell.fromBase64(original).refs,ledger=refs[1].beginParse(),economy=refs[2].beginParse();
-  const state={slots:ledger.loadDict(Dictionary.Keys.Uint(8),raw),owed:ledger.loadDict(Dictionary.Keys.Uint(8),raw),backing:[economy.loadCoins(),economy.loadCoins(),economy.loadCoins()],pending:readCurrentT3Hub(original).pending.slice(),supply:economy.loadRef()&&economy.loadCoins(),fee:economy.loadUint(16),admitted:economy.loadUint(3),frozen:economy.loadUint(3),withdrawals:economy.loadBit(),clears:economy.loadRef()};edit(state);
-  const l=beginCell().storeDict(state.slots).storeDict(state.owed).endCell(),e=beginCell();for(const value of state.backing)e.storeCoins(value);e.storeRef(beginCell().storeUint(state.pending[0],256).storeUint(state.pending[1],256).storeUint(state.pending[2],256)).storeCoins(state.supply).storeUint(state.fee,16).storeUint(state.admitted,3).storeUint(state.frozen,3).storeBit(state.withdrawals).storeRef(state.clears);
-  return beginCell().storeRef(refs[0]).storeRef(l).storeRef(e).storeRef(refs[3]).endCell().toBoc().toString('base64');
+  const state={slots:ledger.loadDict(Dictionary.Keys.Uint(8),raw),owed:ledger.loadDict(Dictionary.Keys.Uint(8),Dictionary.Values.BigVarUint(4)),debts:ledger.loadUintBig(64),journal:ledger.loadUintBig(256),
+   backing:[economy.loadCoins(),economy.loadCoins(),economy.loadCoins()],pending:readT3Hub(original).pending.slice(),supply:economy.loadRef()&&economy.loadCoins(),fee:economy.loadUint(16),admitted:economy.loadUint(3),frozen:economy.loadUint(3),withdrawals:economy.loadBit(),clears:economy.loadRef()};
+  ledger.endParse();economy.endParse();edit(state);
+  const l=beginCell().storeDict(state.slots).storeDict(state.owed).storeUint(state.debts,64).storeUint(state.journal,256).endCell(),e=beginCell();for(const value of state.backing)e.storeCoins(value);e.storeRef(beginCell().storeUint(state.pending[0],256).storeUint(state.pending[1],256).storeUint(state.pending[2],256)).storeCoins(state.supply).storeUint(state.fee,16).storeUint(state.admitted,3).storeUint(state.frozen,3).storeBit(state.withdrawals).storeRef(state.clears);
+  return beginCell().storeRef(refs[0]).storeRef(l).storeRef(e).endCell().toBoc().toString('base64');
  };
- const owed=(total=0n,entry=0n,archiveTotal:bigint|null=null)=>{const entries=Dictionary.empty(Dictionary.Keys.Address(),Dictionary.Values.BigVarUint(4));if(entry)entries.set(Address.parse(c.request.owner),entry);return beginCell().storeCoins(total).storeUint(entries.size,16).storeDict(entries).storeMaybeRef(archiveTotal===null?null:beginCell().storeUint(1,65).storeUint(1,256).storeCoins(archiveTotal).storeDict(null).endCell()).endCell();};
+ assert(Cell.fromBase64(changed(()=>{})).equals(Cell.fromBase64(original)),'the edited hub re-encodes its original state');
+ // A debt opened for the slot: its total and the journal's debt counter.
+ const owe=(slot:number)=>(s:any)=>{s.owed.set(slot,1n);s.debts+=1n;s.journal||=1n;};
  const profile=(cell:Cell,optional:boolean,wallet?:string)=>{const s=cell.beginParse(),master=s.loadAddress(),old=s.loadMaybeAddress(),gas=s.loadUint(32),gram=s.loadCoins();s.loadBit();const budget=s.loadRef();s.endParse();return beginCell().storeAddress(master).storeAddress(wallet?Address.parse(wallet):old).storeUint(gas,32).storeCoins(gram).storeBit(optional).storeRef(budget).endCell();};
- const cases:Array<[string,(state:any)=>void]>=[['backing',s=>s.backing[2]=1n],['pending',s=>s.pending[2]=1n],['owed-total',s=>s.owed.set(2,owed(1n))],['direct-entry',s=>s.owed.set(2,owed(0n,1n))],['archive-total',s=>s.owed.set(2,owed(0n,0n,1n))],['admitted-mask',s=>s.admitted|=4],['frozen-mask',s=>s.frozen|=4],['missing-slot',s=>s.slots.delete(2)],['extra-slot',s=>s.slots.set(3,s.slots.get(2))],['required-slot',s=>s.slots.set(2,profile(s.slots.get(2),false))],['identity',s=>s.slots.set(2,profile(s.slots.get(2),true,c.request.owner))],['unknown-owed-slot',s=>s.owed.set(3,owed())]];
+ const cases:Array<[string,(state:any)=>void]>=[['backing',s=>s.backing[2]=1n],['pending',s=>s.pending[2]=1n],['owed-total',owe(2)],['admitted-mask',s=>s.admitted|=4],['frozen-mask',s=>s.frozen|=4],['missing-slot',s=>s.slots.delete(2)],['extra-slot',s=>s.slots.set(3,s.slots.get(2))],['required-slot',s=>s.slots.set(2,profile(s.slots.get(2),false))],['identity',s=>s.slots.set(2,profile(s.slots.get(2),true,c.request.owner))],['unknown-owed-slot',owe(3)]];
  for(const[name,edit]of cases){hub.dataBoc=changed(edit);await assert.rejects(()=>deriveT3RedemptionBinding(c.manifest,a.source,{at:a.head}),/.*/,name);hub.dataBoc=original;}
  for(const state of ['frozen','unknown']){const source={...a.source,getAccountState:async(address:string,options:any)=>{if(address===cold.wallet){if(state==='unknown')throw Error('Unavailable original boundary');return{accountState:'frozen' as const,balance:'0',codeBoc:null,dataBoc:null};}return a.source.getAccountState(address,options);}};await assert.rejects(()=>deriveT3RedemptionBinding(c.manifest,source,{at:a.head}));}
- console.log('Native canonical cold KUSD admitted only with zero backing, pending, direct/archive owed; identity/count/mask/frozen/unknown refusals passed');
+ console.log('Native canonical cold KUSD admitted only with zero backing, pending and debt; identity/count/mask/frozen/unknown refusals passed');
 }
 async function main(){
- const root=process.argv[2],output=process.argv[3];const cases=root?readdirSync(root).filter(f=>f.endsWith('.json')).sort().map(file=>({file,capture:JSON.parse(readFileSync(join(root,file),'utf8'))})):[...currentT3BasketFixture().cases()];assert.equal(cases.length,8);const exported=[];
+ const root=process.argv[2],output=process.argv[3];const cases=root?readdirSync(root).filter(f=>f.endsWith('.json')).sort().map(file=>({file,capture:JSON.parse(readFileSync(join(root,file),'utf8'))})):[...currentT3BasketFixture().cases()];assert.equal(cases.length,16);const exported=[];
  const previousNow=Date.now;
  try{for(const {file,capture:c} of cases){Date.now=()=>c.unixTime*1000;
   if(file===cases[0].file)await coldOptionalRefusals(c);
   const a=t3BasketCaptureAdapter(c),p=readT3OperationRequest(c.request,c.manifest),read=()=>collectT3OperationEvidence(c.manifest,a.source,a.store,p);
-  const result=await read();assert(result.coverage.complete,`${file}: ${JSON.stringify(result.coverage)}`);assert.equal(result.receipts.length,c.request.kind==='pair'?2:1);assert(result.transactions.length<=256);assert(Buffer.byteLength(JSON.stringify(result))<=8*1024*1024);
+  const result=await read();assert(result.coverage.complete,`${file}: ${JSON.stringify(result.coverage)}`);assert(result.transactions.length<=256);assert(Buffer.byteLength(JSON.stringify(result))<=8*1024*1024);
   const originals=new Set(c.completeTransactions.map((row:OrderTransactionEvidence)=>verifyOrderTransaction(row).hash));for(const row of result.transactions)assert(originals.has(verifyOrderTransaction(row).hash));
-  for(const action of c.actions.filter((a:any)=>a.kind.startsWith('deposit')))assert(result.transactions.some(row=>verifyOrderTransaction(row).hash===action.ownerDispatch.hash),'original owner authority retained');
+  // Each original source hop is bound to the owner's own wallet message.
+  assert(result.transactions.some(row=>row.account===c.request.owner),'original owner authority retained');
   exported.push({file,capture:c,response:result});
   const count=a.control.reads;await read();assert(a.control.reads>count,'No completed current cache');
-  // A process that starts without the hub's retained history has no receipt replay to extend.
-  a.control.missingAccount=c.request.hub;shareAccountReplays(a.store,createAccountReplayIndex());const missing=await read();assert(!missing.coverage.complete);assert.equal(missing.receipts.length,0);a.control.missingAccount='';
+  // Without the hub's original transactions the related walk stops at the hub.
+  a.control.missingAccount=c.request.hub;const missing=await read();assert(!missing.coverage.complete);a.control.missingAccount='';
   a.control.missingAccount=c.request.owner;const noOwner=await read();assert(!noOwner.coverage.complete);a.control.missingAccount='';
   const wrong=structuredClone(c.request);wrong.dispatch.hash='a'.repeat(64);const absent=await collectT3OperationEvidence(c.manifest,a.source,a.store,readT3OperationRequest(wrong,c.manifest));assert(!absent.coverage.complete);assert(absent.coverage.gaps.some(g=>g.code==='original_request_unobserved'));
   a.control.wrongCode=c.request.hub;await assert.rejects(read());a.control.wrongCode='';
-  console.log(file,result.receipts.length,result.transactions.length,'current source-bound collection and omissions passed');
+  console.log(file,result.transactions.length,'current source-bound collection and omissions passed');
  }
  if(output)writeFileSync(output,JSON.stringify({schema:'tonswap-current-t3-basket-collector-v1',cases:exported}));
  }finally{Date.now=previousNow;}

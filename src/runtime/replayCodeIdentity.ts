@@ -8,9 +8,9 @@ import { runningLedgerBuild } from '../ledger/buildIdentity';
  * and store, every replay class, and every caller that binds one (its `make`,
  * binding or archive reader). Their local requires are followed transitively. */
 export const REPLAY_CODE_ROOTS = Object.freeze([
-  'dist/runtime/accountReplayIndex.js', 'dist/runtime/pgReplayStore.js', 'dist/ledger/currentT3Receipts.js',
+  'dist/runtime/accountReplayIndex.js', 'dist/runtime/pgReplayStore.js',
   'dist/runtime/launchpadHolderRecoveryEvidence.js', 'dist/runtime/launchpadOwedArchiveEvidence.js', 'dist/runtime/orderChain.js',
-  'dist/runtime/t3OperationEvidence.js', 'dist/runtime/owedEvidence.js',
+  'dist/runtime/owedEvidence.js',
 ]);
 const sha = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 

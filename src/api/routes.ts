@@ -40,7 +40,7 @@ import { currentNativeRuntime, resolveServiceMetadata, installReleaseIdentity } 
 import { errorDiagnostic, type Logger } from '../utils/logger';
 import { OrderPageError, type CurrentOrdersRuntime } from '../runtime/ordersRuntime';
 import { readT3OperationRequest, T3EvidenceError } from '../runtime/t3OperationRequest';
-import { readT3WalletClaimRequest } from '../runtime/t3WalletClaimEvidence';
+import { readT3WalletClaimRequest } from '../runtime/t3RecordBurnEvidence';
 import { readAccountStorage } from '../runtime/accountStorage';
 import { readPoolOperationRequest } from '../runtime/poolOperationEvidence';
 import { readLaunchpadOwedArchiveRequest } from '../runtime/launchpadOwedArchiveEvidence';

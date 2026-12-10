@@ -1,96 +1,39 @@
-import { MemoryReplayStore } from '../runtime/replayStore';
-/** Measures the kept T3 hub replay at scale: the cost of the first T3 answer after a restart (walk back over every
- * retained hub row, then replay them forward) on a synthetic hub history, the steady per-row cost, and the memory one
- * receipt holds. The history is the original native hub history of a T3 capture followed by `rows` synthetic hub
- * transactions that carry no receipt: each links to the previous one, commits its own before and after account
- * cells and keeps the hub's data, so every per-row check of the replay runs on it. Rows are read from an in-memory
- * store that returns a fresh copy per read, as the database does; nothing is read from a chain. Receipt memory is
- * measured by inserting synthetic receipts (original record cells, logical-time keys) into the replay's own maps
- * and trees. Synthetic rows are not consensus and qualify nothing; they only time the replay.
+/** Measures the kept order factory replay at scale: the cost of the first order collection after a restart (walk back
+ * over every retained factory row, then replay them forward) on a synthetic factory history, and the steady per-row
+ * cost. The history is the original native factory history of an expired-order capture followed by `rows` synthetic
+ * factory transactions that create no order: each links to the previous one, commits its own before and after
+ * account cells and keeps the factory's data, so every per-row check of the replay runs on it. Rows are read from an
+ * in-memory store that returns a fresh copy per read, as the database does; nothing is read from a chain. Synthetic
+ * rows are not consensus and qualify nothing; they only time the replay.
  *
- *   tsx --expose-gc src/scripts/account-replay-scale-bench.ts <rows> <receipts>
+ *   tsx src/scripts/account-replay-scale-bench.ts <rows>
  */
 import assert from 'node:assert/strict';
-import { beginCell, Cell, Dictionary, loadShardAccount, loadTransaction, storeAccount, storeTransaction, type Message } from '@ton/core';
 import type { AccountStateResponse, ChainHead, ChainSource } from '../data/dataSource';
-import { CurrentT3ReceiptReplay } from '../ledger/currentT3Receipts';
-import { t3ReceiptLog } from '../ledger/witnessT3';
-import type { OrderTransactionEvidence } from '../orders/evidence';
 import { createAccountReplayIndex } from '../runtime/accountReplayIndex';
-import { boundaryState, createPhysicalEvidenceReader, type PhysicalEvidenceStore } from '../runtime/physicalEvidence';
-import { currentT3Fixture } from './support/currentT3Fixture';
+import { OrderFactoryReplay } from '../runtime/orderChain';
+import { boundaryState, createPhysicalEvidenceReader } from '../runtime/physicalEvidence';
+import { MemoryReplayStore } from '../runtime/replayStore';
+import { factoryHistory, memoryStore } from './support/orderFactoryHistory';
 
-type Stored = { lt: string; hash: string; evidence: OrderTransactionEvidence; seqno: number };
 const cpu = () => { const u = process.cpuUsage(); return (u.user + u.system) / 1e6; };
-const heap = () => { (globalThis as { gc?: () => void }).gc?.(); return process.memoryUsage().heapUsed; };
-const hex = (cell: Cell) => cell.hash().toString('hex');
-
-/** The original hub rows of the capture up to its first sandbox balance injection (where one row's before state is
- * not the previous row's after state), then `count` synthetic hub rows after the last of them. */
-export function hubGenerator() {
-  const f = currentT3Fixture('case-01.json', 'recovery');
-  const all: OrderTransactionEvidence[] = f.hubRows.map((r: any) => ({ account: f.hub, transactionBoc: r.row.boc, beforeShardAccountBoc: r.row.before.originalShardAccount, afterShardAccountBoc: r.row.after.originalShardAccount }));
-  const linked = all.findIndex((row, i) => i > 0 && !Cell.fromBase64(row.beforeShardAccountBoc).equals(Cell.fromBase64(all[i - 1].afterShardAccountBoc)));
-  const rows = linked < 0 ? all : all.slice(0, linked);
-  const template = loadTransaction(Cell.fromBase64(rows.at(-1)!.transactionBoc).beginParse());
-  let previousBoc = rows.at(-1)!.afterShardAccountBoc, previous = loadShardAccount(Cell.fromBase64(previousBoc).beginParse());
-  let previousAccount = Cell.fromBase64(previousBoc).refs[0], lt = template.lt, hash = previous.lastTransactionHash, now = template.now;
-  function* generated(count: number) { for (let i = 0; i < count; i++) {
-    // About one hub transaction a second, a few million logical-time units apart.
-    lt += 3_000_000n + BigInt(i % 7919); now += 1;
-    const account = { ...previous.account!, storage: { ...previous.account!.storage, lastTransLt: lt + 1n } };
-    const accountCell = beginCell().storeBit(true).store(storeAccount(account)).endCell();
-    const tx = beginCell().store(storeTransaction({ ...template, lt, prevTransactionLt: previous.lastTransactionLt, prevTransactionHash: hash, now,
-      outMessagesCount: 0, outMessages: Dictionary.empty<number, Message>(), stateUpdate: { oldHash: previousAccount.hash(), newHash: accountCell.hash() } })).endCell();
-    const shard = { account, lastTransactionLt: lt, lastTransactionHash: BigInt('0x' + hex(tx)) };
-    const after = beginCell().storeRef(accountCell).storeUint(shard.lastTransactionHash, 256).storeUint(lt, 64).endCell().toBoc().toString('base64');
-    const evidence = { account: f.hub, transactionBoc: tx.toBoc().toString('base64'), beforeShardAccountBoc: previousBoc, afterShardAccountBoc: after };
-    previousBoc = after; previous = shard; previousAccount = accountCell; hash = shard.lastTransactionHash;
-    yield { evidence, lt: String(lt), hash: hex(tx), now };
-  } }
-  return { f, original: rows, generated, time: () => now };
-}
-export function hubHistory(count: number) {
-  const g = hubGenerator(), rows = [...g.original, ...Array.from(g.generated(count), row => row.evidence)];
-  return { f: g.f, rows, utime: g.time() };
-}
-
-/** Retained rows of one account in logical-time order, answered like the database answers them. */
-export function memoryStore(rows: OrderTransactionEvidence[]) {
-  const list: Stored[] = rows.map((evidence, index) => {
-    const tx = loadTransaction(Cell.fromBase64(evidence.transactionBoc).beginParse());
-    return { lt: tx.lt.toString(), hash: hex(Cell.fromBase64(evidence.transactionBoc)), evidence, seqno: Math.floor(index / 4) + 1 };
-  });
-  const position = new Map(list.map((row, index) => [`${row.lt}:${row.hash}`, index]));
-  const copy = (row: Stored) => ({ lt: row.lt, hash: row.hash, evidence: { ...row.evidence }, seqno: row.seqno });
-  // First index whose lt is above `lt`.
-  const above = (lt: bigint) => { let low = 0, high = list.length; while (low < high) { const mid = (low + high) >> 1; if (BigInt(list[mid].lt) <= lt) low = mid + 1; else high = mid; } return low; };
-  const stats = { reads: 0 };
-  const store: PhysicalEvidenceStore = {
-    async evidenceBoundary(_account, lt, hash) { stats.reads++; const i = position.get(`${lt}:${hash}`); return i === undefined ? null : copy(list[i]); },
-    async evidenceChain(_account, lt, limit) { stats.reads++; const end = above(BigInt(lt)); return list.slice(Math.max(0, end - limit), end).reverse().map(copy); },
-    async evidenceAfter(_account, lt, limit) { stats.reads++; const start = above(BigInt(lt)); return list.slice(start, start + limit).map(copy); },
-    async retain() {},
-  };
-  return { store, list, stats };
-}
 
 async function main() {
-  const count = Number(process.argv[2] ?? 100_000), receipts = Number(process.argv[3] ?? 100_000);
-  assert(Number.isSafeInteger(count) && count >= 0 && Number.isSafeInteger(receipts) && receipts >= 0);
+  const count = Number(process.argv[2] ?? 100_000);
+  assert(Number.isSafeInteger(count) && count >= 0);
   let t = cpu(), wall = Date.now();
-  const { f, rows, utime } = hubHistory(count), { store, list, stats } = memoryStore(rows);
-  console.log(JSON.stringify({ step: 'synthetic history', hubRows: rows.length, original: rows.length - count, cpuSeconds: +(cpu() - t).toFixed(2), wallSeconds: (Date.now() - wall) / 1000 }));
+  const { f, rows, utime } = factoryHistory(count), { store, list, stats } = memoryStore(rows);
+  console.log(JSON.stringify({ step: 'synthetic history', factoryRows: rows.length, original: rows.length - count, cpuSeconds: +(cpu() - t).toFixed(2), wallSeconds: (Date.now() - wall) / 1000 }));
   const headSeqno = list.at(-1)!.seqno, head: ChainHead = { workchain: -1, shard: '-9223372036854775808', seqno: headSeqno, rootHashHex: '0'.repeat(64), fileHashHex: '0'.repeat(64), utime };
   const source = new Proxy({}, { get: () => () => { throw Error('the bench reads no chain'); } }) as unknown as ChainSource;
-  const current = boundaryState(f.hub, list.at(-1)!.evidence.afterShardAccountBoc, headSeqno);
-  const key = `t3-receipts|${f.binding.hub}|${f.binding.hubCodeHash}|${f.binding.configHash}`, make = () => new CurrentT3ReceiptReplay(f.binding);
+  const current = boundaryState(f.factory, list.at(-1)!.evidence.afterShardAccountBoc, headSeqno);
+  const key = `orders|${f.release.factory}|${f.release.factoryCodeHash}|${f.release.orderCodeHash}`, make = () => new OrderFactoryReplay(f.release);
 
   // The walk back alone: what a restarted index reads before it can replay forward.
   let reader = createPhysicalEvidenceReader(source, store, head, { newTransactions: 64 });
   t = cpu(); wall = Date.now(); let walked = 0, from: AccountStateResponse = current.state;
   for (;;) {
-    const page = await reader.history(f.hub, from, 1024); walked += page.rows.length;
+    const page = await reader.history(f.factory, from, 1024); walked += page.rows.length;
     assert.deepEqual(page.gaps.filter(gap => gap.code !== 'archive_history_limit'), []);
     if (page.complete) break;
     from = { shardAccountBoc: page.rows.at(-1)!.evidence.beforeShardAccountBoc } as AccountStateResponse;
@@ -102,49 +45,24 @@ async function main() {
   const derived = new MemoryReplayStore(), index = createAccountReplayIndex(derived);
   reader = createPhysicalEvidenceReader(source, store, head, { newTransactions: 64 }); stats.reads = 0;
   t = cpu(); wall = Date.now();
-  const first = await index.at(key, f.hub, make, reader, current, replay => replay.settle(current));
+  const first = await index.at(key, f.factory, make, reader, current, () => {});
   assert(first.replay, JSON.stringify(first.gaps));
   const restart = { rows: rows.length, cpuSeconds: +(cpu() - t).toFixed(2), wallSeconds: (Date.now() - wall) / 1000, storeReads: stats.reads };
   console.log(JSON.stringify({ step: 'one-time migration', ...restart, rowsPerCpuSecond: Math.round(rows.length / restart.cpuSeconds) }));
 
   const reopened = createAccountReplayIndex(derived); stats.reads = 0;
   t = cpu(); wall = Date.now();
-  assert((await reopened.at(key, f.hub, make, reader, current, r => r.settle(current))).replay);
-  console.log(JSON.stringify({ step: 'first settled replay after reopening', cpuSeconds: cpu() - t, wallSeconds: (Date.now() - wall) / 1000, historyReads: stats.reads }));
+  assert((await reopened.at(key, f.factory, make, reader, current, () => {})).replay);
+  console.log(JSON.stringify({ step: 'first replay after reopening', cpuSeconds: cpu() - t, wallSeconds: (Date.now() - wall) / 1000, historyReads: stats.reads }));
 
   // Steady state: the kept replay extends by the last 1,000 rows only.
   const tail = Math.min(1000, count), cut = list.length - tail - 1, steadyIndex = createAccountReplayIndex(), partial = list.slice(0, cut + 1);
-  const early = memoryStore(partial.map(row => row.evidence)), earlyCurrent = boundaryState(f.hub, list[cut].evidence.afterShardAccountBoc, list[cut].seqno);
-  assert((await steadyIndex.at(key, f.hub, make, createPhysicalEvidenceReader(source, early.store, { ...head, seqno: list[cut].seqno }, { newTransactions: 64 }), earlyCurrent, replay => replay.settle(earlyCurrent))).replay);
+  const early = memoryStore(partial.map(row => row.evidence)), earlyCurrent = boundaryState(f.factory, list[cut].evidence.afterShardAccountBoc, list[cut].seqno);
+  assert((await steadyIndex.at(key, f.factory, make, createPhysicalEvidenceReader(source, early.store, { ...head, seqno: list[cut].seqno }, { newTransactions: 64 }), earlyCurrent, () => {})).replay);
   t = cpu(); wall = Date.now();
-  const steady = await steadyIndex.at(key, f.hub, make, createPhysicalEvidenceReader(source, store, head, { newTransactions: 64 }), current, replay => replay.settle(current));
+  const steady = await steadyIndex.at(key, f.factory, make, createPhysicalEvidenceReader(source, store, head, { newTransactions: 64 }), current, () => {});
   assert(steady.replay, JSON.stringify(steady.gaps));
   const step = { rows: tail, cpuSeconds: +(cpu() - t).toFixed(3), wallSeconds: (Date.now() - wall) / 1000 };
   console.log(JSON.stringify({ step: 'kept replay extends', ...step, rowsPerCpuSecond: Math.round(tail / step.cpuSeconds) }));
-
-  // Original hub rows with receipts, replayed whole: the per-row cost of receipt-bearing traffic.
-  const original = f.hubRows.map((r: any) => r.raw), withLogs = original.filter((raw: any) => raw.outMessages.some((m: any) => t3ReceiptLog(m))).length;
-  const last = f.hubRows.at(-1)!, originalCurrent = (await f.stateAt(f.hub, last.raw.lt, last.raw.hash))!;
-  t = cpu(); const rounds = 20;
-  for (let i = 0; i < rounds; i++) { const replay = make(); await replay.extend(original, f.stateAt, originalCurrent.seqno); replay.settle(originalCurrent); }
-  const receiptRows = { rows: original.length * rounds, receiptRows: withLogs * rounds, cpuSeconds: +(cpu() - t).toFixed(3) };
-  console.log(JSON.stringify({ step: 'original hub rows', ...receiptRows, rowsPerCpuSecond: Math.round(receiptRows.rows / receiptRows.cpuSeconds) }));
-
-  // Same sparse keys and native receipt payloads as the previous benchmark.
-  // Include external Buffer allocations separately from V8 heap accounting.
-  const replay = make(), logs = original.flatMap((raw: any) => raw.outMessages.map(t3ReceiptLog)).filter(Boolean) as { slot: number; cell: Cell }[];
-  assert(logs.length);
-  const before = heap(), external = process.memoryUsage().arrayBuffers;
-  t = cpu();
-  let keyId = 40_000_000_000_000n;
-  for (let i = 0; i < receipts; i++) {
-    keyId += 3_000_000n + BigInt(i % 7919);
-    const r = logs[i % logs.length];
-    await replay['putReceipt'](r.slot, keyId, r.cell, String(keyId + 1n), hex(r.cell), 0);
-  }
-  const used = heap() - before;
-  console.log(JSON.stringify({ step: 'standalone receipt memory', receipts, heapBytesPerReceipt: used / receipts,
-    arrayBufferBytesPerReceipt: (process.memoryUsage().arrayBuffers - external) / receipts, cpuSeconds: cpu() - t }));
-  assert(replay['trees'][0]);
 }
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

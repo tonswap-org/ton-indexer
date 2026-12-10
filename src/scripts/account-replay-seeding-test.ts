@@ -1,6 +1,6 @@
 /** First seeding and restarts of kept replays (evidence-review-2, FINDINGS item 5):
  *
- * - A hub seeding cut by the request deadline over and over, with a restart
+ * - An order factory seeding cut by the request deadline over and over, with a restart
  *   between requests, continues from committed progress: no original row is
  *   read more than a constant number of times, so finishing costs O(H) reads,
  *   not H^2 / (2 * rows per request). Two workers seeding together likewise.
@@ -14,13 +14,12 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import type { ChainHead, ChainSource } from '../data/dataSource';
 import { orderHash, type OrderRelease } from '../orders/discovery';
-import { CurrentT3ReceiptReplay } from '../ledger/currentT3Receipts';
-import { collectCurrentOrders, ORDER_COLLECTION_LIMITS } from '../runtime/orderChain';
+import { collectCurrentOrders, ORDER_COLLECTION_LIMITS, OrderFactoryReplay } from '../runtime/orderChain';
 import { verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { ACCOUNT_REPLAY_LIMITS, createAccountReplayIndex } from '../runtime/accountReplayIndex';
 import { boundaryState, createPhysicalEvidenceReader, type PhysicalEvidenceStore } from '../runtime/physicalEvidence';
 import { PostgresReplayStore } from '../runtime/pgReplayStore';
-import { hubHistory, memoryStore } from './account-replay-scale-bench';
+import { factoryHistory, memoryStore } from './support/orderFactoryHistory';
 import { embeddedReplayDatabase, nativeReplayDatabase, replayNamespace, retainedInPostgres, type ReplayDatabase } from './support/replayStoreBackends';
 import { syntheticBlockChain } from './support/syntheticBlockChain';
 
@@ -39,11 +38,11 @@ function durable(database: ReplayDatabase) {
 
 async function deadlineCutSeeding(database: ReplayDatabase) {
   const rowsPerRequest = 40, count = Number(process.env.SEEDING_ROWS ?? 320);
-  const { f, rows, utime } = hubHistory(count), { store: memory, list } = memoryStore(rows), latest = list.length - 1;
+  const { f, rows, utime } = factoryHistory(count), { store: memory, list } = memoryStore(rows), latest = list.length - 1;
   const source = new Proxy({}, { get: () => () => { throw Error('Unexpected chain access'); } }) as unknown as ChainSource;
   const head: ChainHead = { workchain: -1, seqno: list[latest].seqno, utime, shard: '-9223372036854775808', rootHashHex: '0'.repeat(64), fileHashHex: '1'.repeat(64) };
-  const current = boundaryState(f.hub, list[latest].evidence.afterShardAccountBoc, list[latest].seqno);
-  const make = () => new CurrentT3ReceiptReplay(f.binding);
+  const current = boundaryState(f.factory, list[latest].evidence.afterShardAccountBoc, list[latest].seqno);
+  const make = () => new OrderFactoryReplay(f.release);
   for (const workers of [1, 2]) {
     const space = durable(database), reads = new Map<string, number>();
     let indexes = Array.from({ length: workers }, () => space.index()), requests = 0, answered = false;
@@ -67,7 +66,7 @@ async function deadlineCutSeeding(database: ReplayDatabase) {
         };
         const reader = createPhysicalEvidenceReader(source, space.physical(counted), head, { newTransactions: 0, signal: controller.signal });
         try {
-          const result = await replays.at('seeding/' + f.hub, f.hub, make, reader, current, replay => { replay.settle(current); }, controller.signal);
+          const result = await replays.at('seeding/' + f.factory, f.factory, make, reader, current, () => {}, controller.signal);
           if (result.replay) return true;
           assert.deepEqual(result.gaps.map((g: { code: string }) => g.code), ['replay_ahead_of_head'], 'only a racing worker can be ahead');
           return false;
@@ -79,7 +78,7 @@ async function deadlineCutSeeding(database: ReplayDatabase) {
       answered = results.some(Boolean);
     }
     const most = Math.max(...reads.values()), total = [...reads.values()].reduce((a, b) => a + b, 0);
-    console.log(`${workers} worker(s), ${list.length} hub rows, ${rowsPerRequest} rows per request: ${requests} rounds, ${total} row reads, at most ${most} of one row`);
+    console.log(`${workers} worker(s), ${list.length} factory rows, ${rowsPerRequest} rows per request: ${requests} rounds, ${total} row reads, at most ${most} of one row`);
     // Backward once and forward once, each possibly repeated by one cut page, per worker.
     assert(most <= 4 * workers, `an original row was read ${most} times: seeding re-walks history`);
     assert(total <= 4 * workers * list.length, `${total} row reads for ${list.length} rows`);

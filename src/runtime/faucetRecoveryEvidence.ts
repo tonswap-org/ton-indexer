@@ -3,7 +3,7 @@ import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainSource } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
 import { createJettonWalletReader } from '../data/jettonWallet';
-import { currentT3ReceiptWitness, SparseT3Tree } from '../ledger/currentT3Receipts';
+import { T3ReceiptTree } from '../ledger/t3ReceiptTree';
 import { t3PathRoot } from '../ledger/currentT3Wire';
 import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { canonicalPhysicalMessage, createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
@@ -34,7 +34,7 @@ const unavailable = () => new ProductEvidenceError(503, 'upstream_unavailable');
 function check(value: unknown): asserts value { if (!value) throw unavailable(); }
 const hex = (n: bigint) => n.toString(16).padStart(64, '0');
 const cell = (c: Cell) => { check(!c.isExotic); return c.beginParse(); };
-const emptyRoot = currentT3ReceiptWitness(new Map(), 0n).root;
+const emptyRoot = T3ReceiptTree.emptyRoot;
 function receipt(c: Cell) {
   const s = cell(c), key = s.loadUintBig(64), item = cell(s.loadRef()); s.endParse();
   const incoming = item.loadBit(), slot = item.loadUint(8), amount = item.loadCoins(), claimed = item.loadBit(), body = item.loadRef(); item.endParse();
@@ -130,7 +130,7 @@ export async function collectFaucetRecoveryEvidence(manifest: RuntimeReleaseMani
     const bounces = history.rows.filter(r => linked(failure, r) && tx(r).tx.inMessage?.info.type === 'internal' && (tx(r).tx.inMessage!.info as { bounced?: boolean }).bounced); const outgoing = tx(failure).tx.outMessages.values().filter(m => m.info.type === 'internal');
     check(bounces.length === 1 && !tx(bounces[0]).succeeded || bounces.length === 0 && outgoing.length === 0);
     const target = bounces[0] ?? failure; add(target);
-    const records = [new Map<bigint, Cell>(), new Map<bigint, Cell>(), new Map<bigint, Cell>()], trees = [new SparseT3Tree(), new SparseT3Tree(), new SparseT3Tree()], lastKeys = [0n, 0n, 0n];
+    const records = [new Map<bigint, Cell>(), new Map<bigint, Cell>(), new Map<bigint, Cell>()], trees = [new T3ReceiptTree(), new T3ReceiptTree(), new T3ReceiptTree()], lastKeys = [0n, 0n, 0n];
     const put = (slot: number, key: bigint, record: Cell) => { records[slot].set(key, record); trees[slot].set(key, record); if (key > lastKeys[slot]) lastKeys[slot] = key; };
     const checkRoots = (s: ReturnType<typeof state>) => {
       check(s.config.equals(now.config));

@@ -16,8 +16,7 @@ import { T3EvidenceError, type readT3OperationRequest } from './t3OperationReque
 import { collectSpotOperationEvidence, type CurrentSpotOperationEvidence } from './spotOperationEvidence';
 import { SpotEvidenceError, type ParsedSpotOperationRequest } from './spotOperationRequest';
 import { createOperationEvidenceGate } from './operationEvidenceGate';
-import { collectT3RecordBurnEvidence, type T3RecordBurnEvidence } from './t3RecordBurnEvidence';
-import { collectT3WalletClaimEvidence, type CurrentT3WalletClaimEvidence, type readT3WalletClaimRequest } from './t3WalletClaimEvidence';
+import { collectT3RecordBurnEvidence, type T3RecordBurnEvidence, type readT3WalletClaimRequest } from './t3RecordBurnEvidence';
 import { collectOrderWalletClaimEvidence, type CurrentOrderWalletClaimEvidence, type readOrderWalletClaimRequest } from './orderWalletClaimEvidence';
 import { collectOptionsOperationEvidence, type CurrentOptionsOperationEvidence, type readOptionsOperationRequest } from './optionsOperationEvidence';
 import { collectFaucetOperationEvidence, type CurrentFaucetOperationEvidence, type readFaucetOperationRequest } from './faucetOperationEvidence';
@@ -42,7 +41,7 @@ export class OrderPageError extends Error {
 export type CurrentOrdersRuntime = { start(): void; stop(): Promise<void>; status(): 'disabled' | 'connecting' | 'ready' | 'unavailable';
   page(options: { cursor?: string; limit?: number; owner?: string }): Promise<ReturnType<typeof pageOpenOrders>>;
   operationEvidence(request: ReturnType<typeof readT3OperationRequest>, signal?: AbortSignal): Promise<CurrentT3OperationEvidence>;
-  walletClaimEvidence(request: ReturnType<typeof readT3WalletClaimRequest>, signal?: AbortSignal): Promise<CurrentT3WalletClaimEvidence | T3RecordBurnEvidence>;
+  walletClaimEvidence(request: ReturnType<typeof readT3WalletClaimRequest>, signal?: AbortSignal): Promise<T3RecordBurnEvidence>;
   orderWalletClaimEvidence(request: ReturnType<typeof readOrderWalletClaimRequest>, signal?: AbortSignal): Promise<CurrentOrderWalletClaimEvidence>;
   poolExecutionEvidence(request: ReturnType<typeof readPoolOperationRequest>, signal?: AbortSignal): Promise<CurrentPoolExecutionEvidence>;
   poolOperationEvidence(request: ReturnType<typeof readPoolOperationRequest>, signal?: AbortSignal): Promise<CurrentPoolOperationEvidence>;
@@ -173,9 +172,7 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
         () => new T3EvidenceError(503, 'upstream_unavailable'), signal);
     },
     walletClaimEvidence(request, signal) {
-      return evidence<CurrentT3WalletClaimEvidence | T3RecordBurnEvidence>((store, active) => native.templates.T3WalletRecord
-        ? collectT3RecordBurnEvidence(native, source, store, request, active)
-        : collectT3WalletClaimEvidence(native, source, store, request, active),
+      return evidence((store, active) => collectT3RecordBurnEvidence(native, source, store, request, active),
         () => new T3EvidenceError(503, 'upstream_unavailable'), signal);
     },
     orderWalletClaimEvidence(request, signal) {

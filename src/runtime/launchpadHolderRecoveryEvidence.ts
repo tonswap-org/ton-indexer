@@ -6,7 +6,7 @@ import { assertFreshHeadTime } from '../data/freshHead';
 import { decodeLaunchChild } from '../ledger/currentLaunchpadState';
 import { currentT3WalletAddress, readCurrentT3Wallet } from '../ledger/currentT3State';
 import { t3Attempt, t3PathRoot } from '../ledger/currentT3Wire';
-import { SparseT3Tree } from '../ledger/currentT3Receipts';
+import { T3ReceiptTree } from '../ledger/t3ReceiptTree';
 import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { canonicalLedgerHash } from '../ledger/normalize';
 import type { ProjectionInput } from '../ledger/project';
@@ -48,7 +48,7 @@ export function readHolderReceipt(c: Cell) {
 export function readHolderRecoveryState(data: Cell) {
   const { recovery } = decodeLaunchChild(data);
   const c=recovery.get(0); if(!c)return null; const r=ordinary(c); r.loadUintBig(256); r.loadUintBig(256); const pending=r.loadCoins(),tree=r.loadMaybeRef(); r.loadUintBig(256); r.endParse();
-  if(!tree)return {pending,root:new SparseT3Tree().root,initialized:false,lastKey:0n};
+  if(!tree)return {pending,root:T3ReceiptTree.emptyRoot,initialized:false,lastKey:0n};
   const t=ordinary(tree),root=t.loadUintBig(256),initialized=t.loadBit(),lastKey=t.loadUintBig(64); t.loadUintBig(256); t.loadMaybeRef(); t.endParse(); return {pending,root,initialized,lastKey};
 }
 function protectedSlot(data: Cell) {
@@ -82,10 +82,10 @@ export class HolderReceiptReplay implements AccountReplay {
   private lastKey = 0n;
   private page = new ReplayPage();
   private count = 0;
-  private tree = new SparseT3Tree(3, this.page);
+  private tree = new T3ReceiptTree(this.page);
   private key(id: bigint) { return 'record/' + replayId(id); }
   async open(page: ReplayPage, checkpoint?: Buffer) {
-    this.page = page; this.tree = new SparseT3Tree(3, page);
+    this.page = page; this.tree = new T3ReceiptTree(page);
     await page.load([this.tree.storage.rootKey()]);
     if (checkpoint) {
       const meta = readReplayJson<ReplayMetadata & { count: number; lastKey: string }>(checkpoint);
