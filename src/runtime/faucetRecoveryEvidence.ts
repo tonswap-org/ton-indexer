@@ -53,7 +53,8 @@ function state(shard: ShardAccount, codeHash: string) {
     const b = cell(budget); b.skip(32 * 8 + 16 * 4 + 8 * 3); const creditProtection = b.loadBit(); b.endParse();
     return { master, wallet, creditProtection };
   } });
-  managed.loadMaybeRef(); const recovery = managed.loadDict(Dictionary.Keys.Uint(8), Dictionary.Values.Cell()); managed.endParse();
+  // The shared jetton ledger's owed totals, next debt id and issuance journal, then the holder recovery dictionary.
+  managed.loadMaybeRef(); managed.loadUintBig(64); managed.loadUintBig(256); const recovery = managed.loadDict(Dictionary.Keys.Uint(8), Dictionary.Values.Cell()); managed.endParse();
   const available = [s.loadCoins(), s.loadCoins(), s.loadCoins()]; s.loadCoins(); const nextWire = s.loadUintBig(65), count = s.loadUint(16);
   const claimers = s.loadDict(Dictionary.Keys.Address(), { serialize() { throw unavailable(); }, parse(p) { return { last: [p.loadUint(32), p.loadUint(32), p.loadUint(32)], wire: [p.loadUintBig(64), p.loadUintBig(64), p.loadUintBig(64)] }; } }); s.endParse();
   check(slots.size === 3 && count === claimers.size && cooldown > 0 && grants.every(n => n > 0n));
