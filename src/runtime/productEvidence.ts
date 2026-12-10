@@ -6,9 +6,7 @@ import { assertFreshHeadTime } from '../data/freshHead';
 import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { canonicalPhysicalMessage, createPhysicalEvidenceReader, PhysicalLookupGap, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
 import { EVIDENCE_ANSWER_BYTES, EVIDENCE_TOO_LARGE_MESSAGE, evidenceAnswerBytes, evidenceRowBytes } from './evidenceSize';
-import { t3Attempt, t3SameRequest, T3_WALLET_DELIVERY } from '../ledger/currentT3Wire';
-
-const T3_WALLET_RETRY = 0x54335759;
+import { t3Attempt, t3SameRequest, T3_WALLET_DELIVERY, T3_WALLET_DISPATCH } from '../ledger/currentT3Wire';
 
 /** A canonical wallet can be discovered before any transfer deploys it. Only a
  * proven empty account at the requested head may be omitted as an optional seed. */
@@ -98,10 +96,9 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
     /** Product accounts whose own chain is returned whole between a bounce this operation sent them and the
      * latest returned row of that account (the web requires that owed-liability interval to be gap-free). */
     continuity?: readonly string[];
-    /** The release's T3 wallet code hash. When set, a T3 wallet's retry of a delivery that a causal row sent is
-     * followed like the original delivery (the rule is at the walk below). */
+    /** The release's T3 wallet and T3WalletRecord code hashes. When both are set, a T3 wallet's retry of a delivery
+     * that a causal row sent is followed like the original delivery (the rule is at the walk below). */
     t3WalletCodeHash?: string;
-    /** Current wallets accept a retry dispatch from their per-transfer record. */
     t3WalletRecordHash?: string;
     /** Set when the rows are returned: collection stops with evidence_too_large as soon as the selected rows alone
      * exceed this many JSON bytes, since reading on cannot make the answer fit. */
@@ -219,13 +216,14 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
     }
   } };
   await walk();
-  // A T3 wallet keeps a failed delivery as a record that a later T3_WALLET_RETRY re-sends; the retry's consumers (the
-  // destination wallet's credit, its transfer_notification to a product account, what that transaction sends) are
-  // this operation's, as for the original delivery. A retry is taken only from rows already returned (an owner or
-  // recipient wallet read back to the dispatch, or a product sender below), only in an account running the release's
-  // T3 wallet code (whose retry handler re-sends a failed record's own attempt), only for the record of a delivery
-  // that a causal row of that account sent as its original attempt, and only when it re-sends the same request to the
-  // same recipient and destination (a retry the owner redirected is a recovery, not this delivery). Its consumers are
+  // A failed T3 delivery is kept in its own T3WalletRecord account, which dispatches it again to the wallet
+  // (T3_WALLET_DISPATCH) when retried; the retry's consumers (the destination wallet's credit, its transfer_notification
+  // to a product account, what that transaction sends) are this operation's, as for the original delivery. A retry is
+  // taken only from rows already returned (an owner or recipient wallet read back to the dispatch, or a product sender
+  // below), only in an account running the release's T3 wallet code, only for a dispatch from an account the pins name
+  // as a T3WalletRecord, only for the record of a delivery that a causal row of that account sent as its original
+  // attempt, and only when it re-sends the same request to the same recipient and destination (a retry the owner
+  // redirected is a recovery, not this delivery). Its consumers are
   // then found exactly like the original's (each at the block that holds the message, never a walk of a shared
   // account), within the same transaction, edge and answer limits.
   const deliveries = new Map<PhysicalBoundary, { attempt: ReturnType<typeof t3Attempt>; to: string } | null>();
@@ -246,8 +244,8 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
       || state.state.code?.hash().toString('hex') !== input.t3WalletCodeHash) return false;
     const message = loadMessage(incoming.beginParse());
     if (message.info.type !== 'internal' || message.info.bounced || message.body.isExotic || message.body.bits.length < 32
-      || message.body.beginParse().preloadUint(32) !== (input.t3WalletRecordHash ? 0x54335750 : T3_WALLET_RETRY)) return false;
-    if (input.t3WalletRecordHash && input.pins.get(message.info.src.toRawString()) !== input.t3WalletRecordHash) return false;
+      || message.body.beginParse().preloadUint(32) !== T3_WALLET_DISPATCH
+      || input.pins.get(message.info.src.toRawString()) !== input.t3WalletRecordHash) return false;
     const resent = delivery(row); if (!resent || resent.attempt.attempt === 0n) return false;
     return causal.some(original => {
       const first = original.evidence.account === row.evidence.account && tx(original).tx.lt === resent.attempt.originLt
@@ -257,7 +255,7 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
     });
   };
   const followRetries = async (rows: Iterable<PhysicalBoundary>) => {
-    if (!input.t3WalletCodeHash) return [];
+    if (!input.t3WalletCodeHash || !input.t3WalletRecordHash) return [];
     for (const row of rows) if (retryOfCausal(row)) queue.push(row);
     const before = causal.length; if (queue.length) await walk(); return causal.slice(before);
   };

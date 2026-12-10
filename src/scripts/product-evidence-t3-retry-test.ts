@@ -3,21 +3,22 @@ import { Address, beginCell, Cell, Dictionary, storeMessage, storeShardAccount, 
 import { collectProductPhysicalGraph } from '../runtime/productEvidence';
 import { canonicalPhysicalMessage, PhysicalLookupGap, type PhysicalBoundary } from '../runtime/physicalEvidence';
 import { orderShard, verifyOrderTransaction } from '../orders/evidence';
-import { T3_WALLET_DELIVERY } from '../ledger/currentT3Wire';
+import { T3_WALLET_DELIVERY, T3_WALLET_DISPATCH } from '../ledger/currentT3Wire';
 
-// A T3 wallet keeps a failed delivery as a record that a later T3_WALLET_RETRY re-sends. When the retry is delivered,
-// the destination wallet's credit and the transfer_notification it sends to the product (the sale's contribution, the
-// pool's mint) settle the operation, so the operation graph follows a retry of its own delivery like the original:
-// only from rows it returns anyway, only in an account running the release's T3 wallet code, only for the record of a
-// delivery a causal row of that account sent as its original attempt, and only when the retry re-sends the same request
-// to the same recipient and destination; every consumer is found at the block that holds its message (never by reading
-// a shared account's history). Every cell below is built here; no recording.
+// A failed T3 delivery is kept in its own T3WalletRecord account, which dispatches it again to the wallet
+// (T3_WALLET_DISPATCH) when retried. When the retry is delivered, the destination wallet's credit and the
+// transfer_notification it sends to the product (the sale's contribution, the pool's mint) settle the operation, so the
+// operation graph follows a retry of its own delivery like the original: only from rows it returns anyway, only in an
+// account running the release's T3 wallet code, only for a dispatch from a pinned T3WalletRecord, only for the record of
+// a delivery a causal row of that account sent as its original attempt, and only when the retry re-sends the same
+// request to the same recipient and destination; every consumer is found at the block that holds its message (never by
+// reading a shared account's history). Every cell below is built here; no recording.
 function check(name: string, run: () => void | Promise<void>) {
   return Promise.resolve(run()).then(() => console.log('PASS', name));
 }
 const address = (n: number) => Address.parse(`0:${n.toString(16).padStart(64, '0')}`);
 const T3_CODE = beginCell().storeUint(0x7433, 16).endCell(), OTHER_CODE = beginCell().storeUint(0xc0de, 16).endCell();
-const T3_WALLET_RETRY = 0x54335759, NOTIFY = 0x7362d09c;
+const RECORD_CODE = beginCell().storeUint(0x7752, 16).endCell(), NOTIFY = 0x7362d09c;
 function chainRow(at: Address, code: Cell, lt: bigint, inMessage: Message, outMessages: Message[], ok = true): PhysicalBoundary {
   const account = (lastTransLt: bigint): Account => ({ addr: at, storageStats: { used: { cells: 1n, bits: 1n }, storageExtra: null, lastPaid: 0, duePayment: null },
     storage: { lastTransLt, balance: { coins: 1_000_000_000n }, state: { type: 'active', state: { code, data: beginCell().storeUint(lt, 64).endCell() } } } });
@@ -52,14 +53,14 @@ const internal = (src: Address, dest: Address, createdLt: bigint, body: Cell, bo
 const external = (dest: Address): Message => ({ info: { type: 'external-in', src: null, dest, importFee: 0n }, init: null, body: beginCell().storeUint(2, 32).endCell() });
 
 // owner O dispatches B to its T3 wallet W, which delivers to the destination T3 wallet D; D notifies the product P.
-const [O, W, D, P, D2, P2, Q] = [0x10, 0x20, 0x30, 0x40, 0x31, 0x41, 0x50].map(address);
+const [O, W, D, P, D2, P2, Q, R, R2] = [0x10, 0x20, 0x30, 0x40, 0x31, 0x41, 0x50, 0x70, 0x71].map(address), RECORDS = [R, R2];
 const body = beginCell().storeUint(0x0f8a7ea5, 32).storeUint(7, 64).endCell();
 const details = beginCell().storeUint(7, 64).storeMaybeRef(null).storeBit(0).storeCoins(1n).storeRef(beginCell().storeUint(0xc0, 8).endCell()).storeMaybeRef(null).endCell();
-const attempt = (originLt: bigint, n: bigint, recipient = P) => beginCell().storeUint(1, 64).storeUint(originLt, 64).storeUint(n, 64)
+const attempt = (originLt: bigint, n: bigint, recipient = P) => beginCell().storeUint(1, 64).storeUint(originLt, 64).storeUint(n, 64).storeUint(1_800_000_000, 32)
   .storeRef(beginCell().storeAddress(O).storeAddress(recipient).storeBit(false).storeCoins(1000n).storeRef(details).endCell()).endCell();
 const deliver = (originLt: bigint, n: bigint, recipient = P) => beginCell().storeUint(T3_WALLET_DELIVERY, 32).storeRef(attempt(originLt, n, recipient)).endCell();
-const retryCommand = (originLt: bigint, recipient: Address) => beginCell().storeUint(T3_WALLET_RETRY, 32).storeRef(attempt(originLt, 0n))
-  .storeRef(beginCell().endCell()).storeAddress(recipient).endCell();
+// The record's dispatch of the attempt the wallet then delivers.
+const dispatchOf = (resent: Cell) => beginCell().storeUint(T3_WALLET_DISPATCH, 32).storeRef(resent.refs[0]).endCell();
 const bounceOf = (m: Message) => beginCell().storeUint(0xffffffff, 32).storeSlice(m.body.beginParse()).endCell();
 const notify = beginCell().storeUint(NOTIFY, 32).storeUint(7, 64).endCell();
 
@@ -84,8 +85,9 @@ async function graph(world: World, t3WalletCodeHash: string | null = T3_CODE.has
   };
   const dispatch = tx(world.rows[0]), target = world.target ?? W;
   const result = await collectProductPhysicalGraph({} as never, {} as never, { utime: Math.floor(Date.now() / 1000) } as never, {
-    owner: O.toRawString(), target: target.toRawString(), body, pins: new Map(), reader: reader as never, includeAccounts: world.included.map(a => a.toRawString()),
-    products: world.products?.map(a => a.toRawString()), dispatch: { lt: dispatch.tx.lt.toString(), hash: dispatch.hash, valueNano: '1000000' }, t3WalletCodeHash: t3WalletCodeHash ?? undefined });
+    owner: O.toRawString(), target: target.toRawString(), body, pins: new Map(RECORDS.map(r => [r.toRawString(), RECORD_CODE.hash().toString('hex')])), reader: reader as never, includeAccounts: world.included.map(a => a.toRawString()),
+    products: world.products?.map(a => a.toRawString()), dispatch: { lt: dispatch.tx.lt.toString(), hash: dispatch.hash, valueNano: '1000000' }, t3WalletCodeHash: t3WalletCodeHash ?? undefined,
+    t3WalletRecordHash: RECORD_CODE.hash().toString('hex') });
   const returned = new Set(result.transactions.map(row => `${row.account}:${verifyOrderTransaction(row).tx.lt}`));
   return { result, has: (account: Address, lt: bigint) => returned.has(`${account.toRawString()}:${lt}`), consumers, histories };
 }
@@ -98,9 +100,9 @@ const opening = (delivered: boolean) => {
   else { const back = internal(D, W, 301n, bounceOf(first), true); rows.push(chainRow(D, T3_CODE, 300n, first, [back], false), chainRow(W, T3_CODE, 400n, back, [])); }
   return rows;
 };
-// A retry at W (from O, created at LT 500) that re-sends `resent` to `to`, and its outcome there.
-const retried = (resent: Cell, to: Address, product: Address, delivered: boolean, code = T3_CODE) => {
-  const command = internal(O, W, 500n, retryCommand(200n, to.equals(D2) ? Q : P)), again = internal(W, to, 601n, resent);
+// A retry at W (dispatched by its record R, created at LT 500) that re-sends `resent` to `to`, and its outcome there.
+const retried = (resent: Cell, to: Address, product: Address, delivered: boolean, code = T3_CODE, from = R) => {
+  const command = internal(from, W, 500n, dispatchOf(resent)), again = internal(W, to, 601n, resent);
   const rows = [chainRow(W, code, 600n, command, [again])];
   if (delivered) { const n = internal(to, product, 701n, notify); rows.push(chainRow(to, T3_CODE, 700n, again, [n]), chainRow(product, OTHER_CODE, 800n, n, [])); }
   else { const back = internal(to, W, 701n, bounceOf(again), true); rows.push(chainRow(to, T3_CODE, 700n, again, [back], false), chainRow(W, code, 800n, back, [])); }
@@ -133,7 +135,7 @@ async function main() {
     assert.equal(g.result.transactions.length, 7);
   });
   await check('a retry delivered to another product account than the original named is not this delivery', async () => {
-    // The owner redirected the record to Q: W's retry delivers to Q's wallet D2, which notifies P2.
+    // The owner redirected the record to Q: its dispatch makes W deliver to Q's wallet D2, which notifies P2.
     const redirected = await graph({ rows: [...opening(false), ...retried(deliver(200n, 1n, Q), D2, P2, true)], included: [W] });
     // The same request (recipient P) sent to another destination, as only a wallet outside the release code could.
     const elsewhere = await graph({ rows: [...opening(false), ...retried(deliver(200n, 1n), D2, P2, true)], included: [W] });
@@ -142,7 +144,7 @@ async function main() {
       assert(g.has(W, 600n) && !g.has(D2, 700n) && !g.has(P2, 800n)); assert(!g.consumers.includes(D2.toRawString()));
     }
   });
-  await check('a retry of a record this operation did not create, or one in a wallet outside the release code, is not followed', async () => {
+  await check('a retry of a record this operation did not create, in a wallet outside the release code, or not from a record, is not followed', async () => {
     // W re-sends the record of its delivery at LT 150 (before this dispatch): the account's history, not this operation.
     const other = await graph({ rows: [...opening(false), ...retried(deliver(150n, 1n), D, P, true)], included: [W] });
     assert(other.has(W, 600n) && !other.has(D, 700n) && !other.has(P, 800n));
@@ -151,12 +153,15 @@ async function main() {
     assert(!zero.has(D, 700n) && !zero.has(P, 800n));
     const foreign = await graph({ rows: [...opening(false), ...retried(deliver(200n, 1n), D, P, true, OTHER_CODE)], included: [W] });
     assert(!foreign.has(D, 700n) && !foreign.has(P, 800n));
+    // The same dispatch from an account that is not a pinned T3WalletRecord (here the owner).
+    const unpinned = await graph({ rows: [...opening(false), ...retried(deliver(200n, 1n), D, P, true, T3_CODE, O)], included: [W] });
+    assert(unpinned.has(W, 600n) && !unpinned.has(D, 700n) && !unpinned.has(P, 800n));
   });
   await check('a retry sent by a product wallet (an LP payout re-sent to the pool) continues from the product sender', async () => {
     // O dispatches B to the product T, whose wallet PW delivers to the pool's wallet D (returned whole); D notifies the pool P.
     const [T, PW] = [0x60, 0x61].map(address), toT = internal(O, T, 101n, body), toWallet = internal(T, PW, 201n, beginCell().storeUint(0x0f8a7ea5, 32).endCell());
     const original = internal(PW, D, 301n, deliver(300n, 0n)), back = internal(D, PW, 401n, bounceOf(original), true);
-    const command = internal(O, PW, 550n, retryCommand(300n, P)), again = internal(PW, D, 601n, deliver(300n, 1n)), n = internal(D, P, 701n, notify);
+    const command = internal(R2, PW, 550n, dispatchOf(deliver(300n, 1n))), again = internal(PW, D, 601n, deliver(300n, 1n)), n = internal(D, P, 701n, notify);
     const rows = [chainRow(O, OTHER_CODE, 100n, external(O), [toT]), chainRow(T, OTHER_CODE, 200n, toT, [toWallet]), chainRow(PW, T3_CODE, 300n, toWallet, [original]),
       chainRow(D, T3_CODE, 400n, original, [back], false), chainRow(PW, T3_CODE, 500n, back, []), chainRow(PW, T3_CODE, 600n, command, [again]),
       chainRow(D, T3_CODE, 700n, again, [n]), chainRow(P, OTHER_CODE, 800n, n, [])];
