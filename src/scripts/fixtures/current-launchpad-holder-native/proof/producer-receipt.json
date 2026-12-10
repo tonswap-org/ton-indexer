@@ -12,35 +12,35 @@
     "--testTimeout=3600000",
     "--hookTimeout=3600000"
   ],
-  "cwd": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/rc/tonswap_web",
-  "startedAt": "2026-12-10T07:24:53.024307+00:00",
-  "completedAt": "2026-12-10T07:25:15.974732+00:00",
+  "cwd": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web",
+  "startedAt": "2026-12-10T14:04:12.764868+00:00",
+  "completedAt": "2026-12-10T14:04:32.536793+00:00",
   "exitCode": 0,
-  "sourceLockSha256": "c98de8bfcd23d2b1eed49ab51b3e2b4868fda3918f4c80057e4de1fb42850743",
+  "sourceLockSha256": "bdf069f3bf7a4ae35760f309a823aa5db4a96d548cba1f2338797d9e3fb98b5f",
   "changedSources": [],
   "outputs": [
     {
       "path": "captures/lost-bounce-default.json",
-      "bytes": 582019,
-      "sha256": "3588cd66d03d21c62f82ab1efc99e9960c1485525f63c38ea1677e7a70130cb1"
+      "bytes": 584791,
+      "sha256": "f0139ced83c4aba2743c0d23b6c37ce41e9ecb92027da8e01ff9b62dede1d91b"
     },
     {
       "path": "captures/lost-bounce-x6.json",
-      "bytes": 582078,
-      "sha256": "4014d0b9998e5f5f7c22644952064a761fc4b3d420b1ac01814f762efef31a6e"
+      "bytes": 584850,
+      "sha256": "12fa12699c67567d83acc72fb41b58edbfe597eebaa4255646dcd552dda59131"
     },
     {
       "path": "captures/notification-default.json",
-      "bytes": 582928,
-      "sha256": "54cfc2842a17a2928d0471ed7e06b6e691c7cc58f865315df1a00252ab288da8"
+      "bytes": 585700,
+      "sha256": "b62efc238c98ecc0b98e92caca649bcc6c76e7a834b5fb05b3b3a2324139e8bb"
     },
     {
       "path": "captures/notification-x6.json",
-      "bytes": 582951,
-      "sha256": "d5c1bdc61c4474082fe34fa416040367a380df9643c3499a42807a4568ad53fd"
+      "bytes": 585723,
+      "sha256": "99787764d1768f3e368dda17496d8ce3f9495abd53bfede4a723d2b4b916a90d"
     }
   ],
-  "logSha256": "08531a0b3a6ba59702a18c024d1a596ca0d59d23c644811777bdccf2d388f2c2",
+  "logSha256": "265606159b1bb921e51b6646423b6a798b8ac5e0da6903a4bcad8fb19d202448",
   "patches": [],
   "timeoutScale": 12
 }
