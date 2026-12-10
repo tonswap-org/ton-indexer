@@ -5,7 +5,7 @@ import { currentT3HubBoundary, currentT3ReceiptCommitted, currentT3WalletDelta }
 import { t3ReceiptLog, t3PathRoot, t3Attempt, t3SameRequest } from '../ledger/currentT3Wire';
 import { CurrentT3ReceiptReplay, currentT3ReceiptWitness, reconstructCurrentT3WalletClaims } from '../ledger/currentT3Receipts';
 import { projectOwnerLedger, type Node, type ProjectionInput } from '../ledger/project';
-import { readCurrentT3Wallet } from '../ledger/currentT3State';
+import { readCurrentRecordT3Wallet } from '../ledger/currentT3State';
 import { bodyCell, tokenWire } from '../ledger/wire';
 import { assertPhysicalMovementEvidence } from './support/ledgerMovementEvidence';
 import type { LedgerT3RedemptionBinding } from '../ledger/bindings';
@@ -93,7 +93,7 @@ async function main() {
         await assert.rejects(replayReceipts({ ...source, currentState: { ...currentState, seqno: -1 } }));
         const walletAccounts = new Set<string>(f.rows.filter((r: any) => r.row.after.codeBoc && Cell.fromBase64(r.row.after.codeBoc).hash().toString('hex') === f.binding.walletCodeHash).map((r: any) => r.account));
         for (const wallet of walletAccounts) {
-            const rows = f.rows.filter((r: any) => r.account === wallet), last = rows.at(-1)!, state = readCurrentT3Wallet(last.row.after.dataBoc);
+            const rows = f.rows.filter((r: any) => r.account === wallet), last = rows.at(-1)!, state = readCurrentRecordT3Wallet(last.row.after.dataBoc);
             if (index === 1)
                 await assert.rejects(reconstructCurrentT3WalletClaims({ binding: f.binding, wallet, owner: state.owner, transactions: rows.map((r: any) => r.raw), currentState: (await f.stateAt(wallet, last.raw.lt, last.raw.hash))!, stateAt: f.stateAt, signal: AbortSignal.abort() }), { name: 'AbortError' });
             const claims = await reconstructCurrentT3WalletClaims({ binding: f.binding, wallet, owner: state.owner, transactions: rows.map((r: any) => r.raw), currentState: (await f.stateAt(wallet, last.raw.lt, last.raw.hash))!, stateAt: f.stateAt });
@@ -159,7 +159,7 @@ async function main() {
             const thawed = f.rows.filter((r: any) => loadShardAccount(Cell.fromBase64(r.row.before.originalShardAccount).beginParse()).account?.storage.state.type === 'frozen'
                 && loadShardAccount(Cell.fromBase64(r.row.after.originalShardAccount).beginParse()).account?.storage.state.type === 'active');
             assert.equal(thawed.length, 1);
-            const r = thawed[0], owner = readCurrentT3Wallet(r.row.after.dataBoc).owner;
+            const r = thawed[0], owner = readCurrentRecordT3Wallet(r.row.after.dataBoc).owner;
             const restored = await currentT3WalletDelta(f.input, { account: r.account, raw: r.raw, id: r.raw.lt }, f.binding, owner, 0n);
             assert(restored?.frozenData, 'frozen account must restore the exact committed current StateInit');
             assert.equal(restored.beforeState!.balance, restored.afterState.balance, 'unfreeze is not a mint');
@@ -187,7 +187,7 @@ async function main() {
     const ownT3 = [...f.input.wallets.values()].find(a => a.owner === f.input.owner && a.master === f.hub)!;
     const finalWallet = f.rows.filter((r: any) => r.account === ownT3.wallet).at(-1)!;
     const t3Net = projected.events.flatMap(e => e.movements).filter(m => m.asset.master === f.hub).reduce((n, m) => n + (m.direction === 'in' ? 1n : -1n) * BigInt(m.amountRaw), 0n);
-    assert.equal(t3Net, readCurrentT3Wallet(finalWallet.row.after.dataBoc).balance, 'original debits, delivered credits and cancellation restore conserve physical T3');
+    assert.equal(t3Net, readCurrentRecordT3Wallet(finalWallet.row.after.dataBoc).balance, 'original debits, delivered credits and cancellation restore conserve physical T3');
     const cancel = settled.find(e => e.settlement?.t3?.stage === 'cancelled')!.settlement!.t3!.walletRecovery!;
     assert.notEqual(cancel.requestBodyHash, cancel.recoveryBodyHash);
     // A send to oneself, plain and as the JETTON_SNAPSHOT_REQUEST a sweep probe sends
@@ -214,7 +214,7 @@ async function main() {
     }
     const selfWallet = self.rows.filter((r: any) => r.account === self.provenance.wallet).at(-1)!;
     const selfNet = selfProjection.events.flatMap(e => e.movements).filter(m => m.asset.master === self.hub).reduce((n, m) => n + (m.direction === 'in' ? 1n : -1n) * BigInt(m.amountRaw), 0n);
-    assert.equal(selfNet, readCurrentT3Wallet(selfWallet.row.after.dataBoc).balance, 'sends to oneself conserve the physical T3 balance');
+    assert.equal(selfNet, readCurrentRecordT3Wallet(selfWallet.row.after.dataBoc).balance, 'sends to oneself conserve the physical T3 balance');
     const missing = currentT3MintFixture(), wallet = [...missing.input.wallets.values()].find(a => a.owner === missing.input.owner && a.master === missing.hub)!;
     missing.input.chains.get(wallet.wallet!)!.transactions = [];
     const incomplete = await projectOwnerLedger(missing.input);

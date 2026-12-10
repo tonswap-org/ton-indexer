@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { Address, Cell, beginCell, contractAddress } from '@ton/core';
 import { decodeOriginalTransaction } from '../../data/transactionEvidence';
 import { verifyOrderTransaction } from '../../orders/evidence';
-import { readCurrentT3Hub, readCurrentT3Wallet } from '../../ledger/currentT3State';
+import { readHubFields, readCurrentRecordT3Wallet } from '../../ledger/currentT3State';
 import { T3_WALLET_DELIVERY, t3Attempt, t3ReceiptLog } from '../../ledger/currentT3Wire';
 import type { ProjectionInput, LedgerChain } from '../../ledger/project';
 import type { LedgerAsset } from '../../ledger/types';
@@ -61,10 +61,12 @@ function authenticatedT3Rows(captured: any) {
  * qualified wallet code: the vendored stablecoin, or Jetton v2.1 where the build has it. */
 function capturedT3Hub(rows: any[], hubCodeHash: string, jettonV21: { walletCodeHash?: string; minterCodeHash: () => string; walletCode: () => Cell } | null) {
     const hubRows = rows.filter((r: any) => r.row.after.codeBoc && Cell.fromBase64(r.row.after.codeBoc).hash().toString('hex') === hubCodeHash), hub = hubRows[0].account;
-    const state = readCurrentT3Hub(hubRows.at(-1)!.row.after.dataBoc), v21 = jettonV21?.walletCodeHash;
+    // The release hub keeps no receipt trees; its config names the T3WalletRecord code it deploys.
+    const state = readHubFields(hubRows.at(-1)!.row.after.dataBoc, true), v21 = jettonV21?.walletCodeHash;
+    assert(state.recordCodeHash, 'release T3 hub names its wallet record code');
     const stablecoinWallet = Cell.fromBoc(readFileSync(join(__dirname, '../fixtures/current-t3/stablecoin/JettonWallet.code.boc')))[0];
     const stablecoinMaster = Cell.fromBoc(readFileSync(join(__dirname, '../fixtures/current-t3/stablecoin/JettonMinter.code.boc')))[0];
-    const t3Binding: LedgerT3RedemptionBinding = { network: 'localnet', hub, root: hub, governance: state.governance, hubCodeHash, walletCodeHash: state.walletCodeHash, proofCodeHash: state.proofCodeHash, configHash: state.configHash, immutableConfigHash: state.immutableConfigHash, activity: state.activity,
+    const t3Binding: LedgerT3RedemptionBinding = { network: 'localnet', hub, root: hub, governance: state.governance, hubCodeHash, walletRecordHash: state.recordCodeHash, walletCodeHash: state.walletCodeHash, proofCodeHash: state.proofCodeHash, configHash: state.configHash, immutableConfigHash: state.immutableConfigHash, activity: state.activity,
         reserveRoutes: [0, 1, 2].map(slot => {
             const profile = state.slots.get(slot)!, policy = state.policies.get(slot)!;
             const walletStorage = policy.codeHash === v21 ? 'jetton-v21' : policy.codeHash === stablecoinWallet.hash().toString('hex') ? 'stablecoin' : null;
@@ -127,7 +129,7 @@ export function currentT3SelfSendFixture(name = 'case-01.json') {
     }
     const TEP74_TRANSFER = 0x0f8a7ea5, inbound = (r: any) => { const m = verifyOrderTransaction({ account: r.account, transactionBoc: r.row.boc, beforeShardAccountBoc: r.row.before.originalShardAccount, afterShardAccountBoc: r.row.after.originalShardAccount }).tx.inMessage;
         return m?.info.type === 'internal' && m.body.bits.length >= 32 ? { src: m.info.src.toRawString(), body: m.body } : null; };
-    const walletOf = (r: any) => r.row.after.codeBoc && Cell.fromBase64(r.row.after.codeBoc).hash().toString('hex') === f.binding.walletCodeHash ? readCurrentT3Wallet(r.row.after.dataBoc) : null;
+    const walletOf = (r: any) => r.row.after.codeBoc && Cell.fromBase64(r.row.after.codeBoc).hash().toString('hex') === f.binding.walletCodeHash ? readCurrentRecordT3Wallet(r.row.after.dataBoc) : null;
     const sends: { label: string; queryId: string; amountRaw: string; dispatchLt: string; receiveLt: string }[] = [];
     let owner: string | undefined, wallet: string | undefined;
     for (const r of f.rows) {
@@ -159,7 +161,7 @@ function currentT3LedgerFixture(f: ReturnType<typeof currentT3Fixture>, owner: s
             continue;
         const codeHash = Cell.fromBase64(boc).hash().toString('hex');
         if (codeHash === f.binding.walletCodeHash) {
-            const state = readCurrentT3Wallet(data);
+            const state = readCurrentRecordT3Wallet(data);
             assert.equal(state.master, f.hub);
             wallets.set(account, { kind: 'jetton', id: `localnet:jetton:${f.hub}`, master: f.hub, owner: state.owner, wallet: account, decimals: 9, symbol: 'T3' });
             continue;
