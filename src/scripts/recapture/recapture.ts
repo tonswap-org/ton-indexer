@@ -14,9 +14,10 @@
  *    contract-layouts-native-test.ts --refresh (after packing, step 4) rewrites the storage cells the contracts' own code writes. The contracts
  *    checkout must contain the `t3Recovery` producer (tests/system/T3RecoveryCapture.spec.ts), the `t3SelfSend`
  *    producer (tests/system/T3SelfSendCapture.spec.ts) and the `routeRefund` producer (tests/dex/RouteRefundCapture.spec.ts).
- * 3. Localnet manifest: the owed producer's in-process sandbox release (deployment-default/manifest.json) becomes
- *    fixtures/runtimeManifest.ts nativeLocalnetManifestText as soon as that producer finishes, before any collector of
- *    step 2 runs (the collectors build their manifests on it).
+ * 3. Localnet manifest: the release producer's in-process sandbox release (the owed suite's deployment-default/manifest.json)
+ *    becomes fixtures/runtimeManifest.ts nativeLocalnetManifestText and the web's tests/fixtures/release-manifest.localnet.json
+ *    as soon as that producer finishes, before any other web producer or collector of step 2 runs (the web worlds bind
+ *    its code hashes; the collectors build their manifests on it).
  * 4. Packers rewrite each committed corpus from its run and re-pin the loaders (digests, test and case counts); packWeb.ts
  *    then rewrites the web's own native fixtures (tests/fixtures) from the same run and re-pins the web loaders.
  * 5. The consuming tests run (indexer, platform and web); the summary is <run>/tests.txt and the exit code is non-zero if
@@ -146,6 +147,10 @@ const SPECS: Record<string, Spec> = {
   'faucet-proof': { tests: ['tests/wire/parity.t3-proof-session.test.ts'], env: { TONSWAP_T3_PROOF_OUTPUT: 'captures' },
     inputs: { TONSWAP_FAUCET_DIRECT_CAPTURE: join(runs('faucet'), 'captures/direct-recovery.json'), TONSWAP_FAUCET_DIRECT_COLLECTOR: join(root, `collectors/${FAUCET_COLLECTORS['direct-recovery']}.json`) },
     lockSchema: 'current-faucet-source-lock-v1', receiptSchema: 'current-faucet-native-run-v1', log: 'native.log' },
+  // The localnet release: the owed suite's default deployment alone (its deployment-default/manifest.json). It runs
+  // first, and every other web producer starts once localnet-manifest has installed this release in the web checkout.
+  release: { tests: ['tests/wire/currentOwedRecovery.native.test.ts'], command: vitest(['tests/wire/currentOwedRecovery.native.test.ts'], '-t', 'deployment layouts .default.'),
+    env: { TONSWAP_OWED_CAPTURE_DIR: 'captures' }, lockSchema: 'current-owed-source-lock-v1', receiptSchema: 'current-owed-native-run-v1', log: 'native.log' },
   owed: { tests: ['tests/wire/currentOwedRecovery.native.test.ts'], env: { TONSWAP_OWED_CAPTURE_DIR: 'captures' }, lockSchema: 'current-owed-source-lock-v1', receiptSchema: 'current-owed-native-run-v1', log: 'native.log' },
   route: { tests: ['tests/wire/currentSpotRoute.native.test.ts'], env: { TONSWAP_ROUTE_NATIVE_OUTPUT: 'captures' }, lockSchema: 'current-route-source-lock-v1', receiptSchema: 'current-route-native-run-v1', log: 'native.log' },
   // The basket's record-account flows: a two-reserve pair through its credit records, a direct swap, a single-reserve
@@ -348,12 +353,12 @@ async function captureBuild() {
 }
 
 /**
- * The owed producer's sandbox release becomes the indexer's exact native localnet manifest fixture and the web's
+ * The release producer's sandbox release becomes the indexer's exact native localnet manifest fixture and the web's
  * (tests/fixtures/release-manifest.localnet.json, which the web worlds bind; the pack step writes it again with its
  * testnet-named browser copy).
  */
 function localnetManifest() {
-  const bytes = readFileSync(join(runs('owed'), 'captures/deployment-default/manifest.json'), 'utf8'), manifest = JSON.parse(bytes);
+  const bytes = readFileSync(join(runs('release'), 'captures/deployment-default/manifest.json'), 'utf8'), manifest = JSON.parse(bytes);
   writeFileSync(join(web, 'tests/fixtures/release-manifest.localnet.json'), bytes);
   const file = 'fixtures/runtimeManifest.ts';
   repin(file, /export const nativeLocalnetManifestText = ".*";\n/, () => `export const nativeLocalnetManifestText = ${JSON.stringify(bytes)};\n`);
@@ -502,12 +507,12 @@ async function main() {
       'contracts-protocol': { work: async () => { for (const n of [...PROTOCOL, ORDERS]) await contractsCapture(n); } },
       'contracts-governance-t3': { work: async () => { for (const n of [GOVERNANCE, ...T3, ROUTE_REFUND]) await contractsCapture(n); } },
       // The web worlds require the build's code to be the release the web's localnet manifest names, so every web
-      // producer but owed (which makes that release) starts once localnet-manifest has installed it.
+      // producer but release (which makes that release) starts once localnet-manifest has installed it.
       ...Object.fromEntries(Object.keys(SPECS).filter(n => !['holder-proof', 'faucet-proof'].includes(n)).map(n => [n,
-        { ...(n === 'owed' || SPECS[n].repo === 'contracts' ? {} : { after: ['localnet-manifest'] }), work: () => producer(n) }])),
+        { ...(n === 'release' || SPECS[n].repo === 'contracts' ? {} : { after: ['localnet-manifest'] }), work: () => producer(n) }])),
       // Every indexer collector builds its manifests on the localnet manifest text (fixtures/runtimeManifest.ts
-      // runtimeManifestFixture), so the owed producer's sandbox release replaces that text before any collector runs.
-      'localnet-manifest': { after: ['owed'], work: async () => localnetManifest() },
+      // runtimeManifestFixture), so the release producer's sandbox release replaces that text before any collector runs.
+      'localnet-manifest': { after: ['release'], work: async () => localnetManifest() },
       'pool-collector': { after: ['localnet-manifest', 'liquidity'], work: () => collector('pool operation collector', join(root, 'collectors/pool-collector.json'),
         tsx('current-pool-operation-evidence-test.ts', join(runs('liquidity'), 'captures'), join(root, 'collectors/pool-collector.json'), '^(add|farm|remove|public-outside)-')) },
       'holder-collector': { after: ['localnet-manifest', 'holder-capture'], work: () => collector('holder recovery collector', join(root, 'collectors/holder-collector.json'),

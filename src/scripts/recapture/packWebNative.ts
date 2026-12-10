@@ -383,12 +383,12 @@ export function packWebChainDegraded(o: WebNativePack) {
  */
 /**
  * The release manifests the web installs: tests/fixtures/release-manifest.localnet.json is the exact localnet release the
- * owed producer's in-process sandbox apply wrote (the same bytes as the indexer's nativeLocalnetManifestText);
+ * release producer's in-process sandbox apply wrote (the same bytes as the indexer's nativeLocalnetManifestText);
  * e2e/fixtures/release-manifest.testnet.json, which the Playwright suite serves, is that release named for testnet
  * (network ton:testnet, releaseId testnet-browser-fixture-<build>), rehashed and validated by the web's own codec.
  */
 export function packWebRelease(o: WebNativePack) {
-  const bytes = readFileSync(join(o.runs('owed'), 'captures/deployment-default/manifest.json')), local = JSON.parse(bytes.toString('utf8'));
+  const bytes = readFileSync(join(o.runs('release'), 'captures/deployment-default/manifest.json')), local = JSON.parse(bytes.toString('utf8'));
   writeFileSync(join(o.web, 'tests/fixtures/release-manifest.localnet.json'), bytes);
   const script = `import { manifestHash, validateReleaseManifest } from ${JSON.stringify(join(o.web, 'releaseManifestCodec.mjs'))};
 const m = JSON.parse(process.argv[1]), local = JSON.parse(process.argv[2]);
