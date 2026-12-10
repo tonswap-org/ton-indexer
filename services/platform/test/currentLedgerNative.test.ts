@@ -41,7 +41,7 @@ function optionsCapture(name: string) {
   const indexBytes = readFileSync(resolve(root, 'index.json')), index = JSON.parse(indexBytes.toString());
   assert.equal(sha(indexBytes), '275faa7b411fed4ea7d7a1cb1fa21aafc628ab472505cc4e106f530425953d40');
   const snapshot = readCurrentCaptureManifest({ nativeRoot: resolve(build, 'source'), artifactRoot: resolve(build, 'artifacts'),
-    manifestPath: resolve(build, 'manifest.json'), expectedManifestSha256: 'b424de7d9b48415db420a5944fe7b52fe020c42dd55a6c4a5e5adf7955b6dd30' });
+    manifestPath: resolve(build, 'manifest.json'), expectedManifestSha256: '8a1cd22f36ffb5f754d09a4d2ec25971b6f5b4ba045c1ee99baa55c1265de0d0' });
   assertCurrentCaptureTargets(snapshot, Object.keys(snapshot.manifest.targets));
   assert.equal(index.manifestSha256, snapshot.sha256);
   const receiptBytes = readFileSync(resolve(root, 'producer-receipt.json')), receipt = JSON.parse(receiptBytes.toString());
@@ -142,7 +142,7 @@ describe('current native ledger platform consumption', () => {
       }
     }
     for (const stage of ['minted', 'redeemed', 'refunded']) {
-      const selected = samples.filter(s => s.event.settlement?.t3?.receipt && s.event.settlement.t3.stage === stage);
+      const selected = samples.filter(s => s.event.settlement?.t3?.identity && s.event.settlement.t3.stage === stage);
       expect(selected.length, stage).toBeGreaterThan(0);
       for (const { event } of selected) expect(ledgerNotification(event)?.category, stage).toBe('activity');
     }
@@ -247,12 +247,12 @@ describe('current native ledger platform consumption', () => {
     expect(ledgerNotification(event)).toBeNull();
   });
 
-  it('refuses contradictory current T3 receipt stages and missing original cash', () => {
-    for (const { event: original } of samples.filter(s => s.event.settlement?.t3?.receipt && s.event.settlement.status === 'confirmed')) {
+  it('refuses contradictory current T3 identities and stages and missing original cash', () => {
+    for (const { event: original } of samples.filter(s => s.event.settlement?.t3?.identity && s.event.settlement.status === 'confirmed')) {
       for (const mutate of [
         (event: LedgerEvent) => { event.movements = event.movements.filter(m => m.direction !== 'out'); },
-        (event: LedgerEvent) => { event.settlement!.t3!.receipt!.hash = '00'.repeat(32); },
-        (event: LedgerEvent) => { event.settlement!.t3!.receipt!.request.amountRaw = '0'; },
+        (event: LedgerEvent) => { event.settlement!.t3!.identity!.request.sourceWallet = null; },
+        (event: LedgerEvent) => { event.settlement!.t3!.identity!.request.amountRaw = '0'; },
         (event: LedgerEvent) => { event.settlement!.t3!.stage = 'claimable'; },
       ]) {
         const event = structuredClone(original); mutate(event); expect(ledgerNotification(event)).toBeNull();

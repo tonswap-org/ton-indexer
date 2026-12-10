@@ -1,4 +1,3 @@
-import { Cell } from '@ton/core';
 import type { LedgerEvent } from './ledger.js';
 import type { NewNotification } from './store.js';
 import { stageTime } from './notificationEvidence.js';
@@ -63,11 +62,10 @@ function currentT3Notification(event: LedgerEvent, common: Common): NewNotificat
     title = 'T3 redemption cancelled'; body = 'The failed burn was cancelled and your T3 balance was restored.';
     identity = `${recovery.wallet}:${recovery.id}:${recovery.recoveryBodyHash}`;
   } else {
-    const r = t.receipt;
+    const r = t.identity;
     if (!r || !r.request.bodyHash || !r.request.sourceWallet || r.request.owner !== t.owner || r.request.queryId !== t.queryId ||
       r.request.amountRaw !== t.amountRaw || !s.evidence.some(ref => ref.account === t.hub) ||
       new Set(t.reserveRoots).size !== 3) return null;
-    try { if (Cell.fromBase64(r.recordBoc).hash().toString('hex') !== r.hash) return null; } catch { return null; }
     const sums = (purpose: string, direction: 'in' | 'out', roots: string[]) => roots.map(root =>
       event.movements.filter(m => m.purpose === purpose && m.direction === direction && token(m, root))
         .reduce((n, m) => n + BigInt(m.amountRaw), 0n));
@@ -78,7 +76,7 @@ function currentT3Notification(event: LedgerEvent, common: Common): NewNotificat
         m.purpose === 't3_collateral' && t.reserveRoots.some(root => token(m, root))));
     if (!originalDebit) return null;
     if (t.stage === 'minted') {
-      if (s.operation !== 't3_mint' || !positive(t.mintedRaw) || r.phase !== 2 ||
+      if (s.operation !== 't3_mint' || !positive(t.mintedRaw) ||
         event.movements.filter(m => token(m, t.root) && m.direction === 'in' && m.purpose === 't3_mint' &&
           m.amountRaw === t.mintedRaw && m.evidence?.kind === 't3_mint').length !== 1 ||
         !sums('t3_collateral', 'out', t.reserveRoots).every((n, i) => n === BigInt(t.basketRaw[i]!))) return null;
@@ -88,13 +86,13 @@ function currentT3Notification(event: LedgerEvent, common: Common): NewNotificat
       if (t.stage === 'redeemed' && (s.operation !== 't3_redeem' ||
         event.movements.filter(m => token(m, t.root) && m.direction === 'out' && m.purpose === 't3_burn' &&
           m.amountRaw === t.amountRaw && m.evidence?.kind === 't3_burn').length !== 1)) return null;
-      if (t.stage === 'refunded' && (r.phase !== 3 || !event.movements.some(m => m.direction === 'out' &&
+      if (t.stage === 'refunded' && (!event.movements.some(m => m.direction === 'out' &&
         m.purpose === 't3_collateral' && t.reserveRoots.some(root => token(m, root)) && positive(m.amountRaw)))) return null;
-      if (t.stage === 'swapped' && (s.operation !== 'swap' || r.phase !== 2)) return null;
+      if (t.stage === 'swapped' && s.operation !== 'swap') return null;
       title = t.stage === 'redeemed' ? 'T3 redemption confirmed' : t.stage === 'refunded' ? 'T3 refund confirmed' : 'Reserve swap confirmed';
       body = t.stage === 'refunded' ? 'Your reserve refund was credited to your wallet.' : 'Your reserve tokens were credited to your wallet.';
     } else return null;
-    // Receipt identity survives retries and projection generations.
+    // The hub identity survives retries and projection generations.
     identity = `${t.hub}:${r.slot}:${r.key}`;
   }
   const timed = stageTime(common, s.evidence);

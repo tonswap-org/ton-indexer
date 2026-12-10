@@ -89,13 +89,15 @@ export const currentLaunchpadSchema = z.object({
     debitTransaction: hash, creditTransaction: hash, sourceWallet: address, targetWallet: address }).strict()).max(1000),
   issues: z.array(z.string().max(2048)).max(100),
 }).strict();
-export const currentT3ReceiptSchema = z.object({
-  slot: z.number().int().min(0).max(3), key: uint, hash, recordBoc: z.string().min(1).max(65536),
+/** The hub's identity of a T3 operation: a deposit's slot (0..2) and vault transaction key, or slot 3 and the hub's
+ * burn transaction of a redemption, with the owner's original request. */
+export const currentT3IdentitySchema = z.object({
+  slot: z.number().int().min(0).max(3), key: uint,
   request: z.object({ sourceWallet: address.nullable(), bodyHash: hash.nullable(), owner: address,
     queryId: uint, amountRaw: uint, intentHash: hash.nullable() }).strict(),
-  root: hash, phase: z.number().int().min(0).max(3).nullable(), committed: z.literal(true),
 }).strict();
+/** A burn the owner cancelled: its T3WalletRecord restored the amount to the wallet. */
 export const currentT3RecoverySchema = z.object({
-  wallet: address, id: uint, attempt: uint, originLt: uint, recordHash: hash, rootBefore: hash, rootAfter: hash,
+  wallet: address, record: address, id: uint, originLt: uint,
   status: z.literal('cancelled'), restoredRaw: uint, requestBodyHash: hash.nullable(), recoveryBodyHash: hash,
 }).strict();
