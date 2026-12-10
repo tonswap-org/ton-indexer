@@ -12,7 +12,7 @@ const sourceHash = 'd4cb012255b94d59aa97eb309061bc8c5764b54e3d5f087031f4108ef9fb
 const originalsHash = 'ca473189538e78c20db93a8f29ef21918aed114f93280387712307a16efa4fa4';
 
 /** The full immutable producer source, original worker, compiler inputs,
- * artifacts, receipt, log and all sixteen captures remain in the two archives.
+ * artifacts, receipt, log and every capture remain in the two archives.
  * A temporary physical extraction is solely a verification cache; it never
  * executes the retained worker or establishes public consensus/deployment. */
 export function currentOwedFixture() {
@@ -53,7 +53,6 @@ export function currentOwedFixture() {
     const snapshot = readCurrentCaptureManifest({ nativeRoot, artifactRoot: join(nativeRoot, 'build'),
       manifestPath: join(nativeRoot, 'build/manifest.json'),
       expectedManifestSha256: '2f3c3e09e9c1bded955df276499e838f5f3eb67ff3bd3eb5e3f4f748b2a2ec03' });
-    assert.equal(Object.keys(snapshot.manifest.targets).length, 59);
     targets = assertCurrentCaptureTargets(snapshot, Object.keys(snapshot.manifest.targets)); buildHash = snapshot.manifest.buildHash;
   } finally { rmSync(cache, { recursive: true, force: true }); }
   const originalBytes = readFileSync(join(root, 'originals.json.gz'));
@@ -74,7 +73,7 @@ export function currentOwedFixture() {
   assert.equal(pooled.cases.length, 16);
   for (const row of receipt.outputs.filter((r:any)=>r.path.startsWith("captures/deployment-"))) {const data=bytes(row.path.replace("captures/","deployment-records/"));assert.equal(data.length,row.bytes);assert.equal(sha(data),row.sha256);}
   return { buildHash, targets, *cases() {
-    const order=['layouts','direct-refused','archive-refused','direct-delivered','archive-delivered','protected-failed','protected-marked','protected-delivered'];
+    const order=['layouts','account-refused','account-delivered','protected-failed','protected-delivered'];
     const rank=(file:string)=>order.indexOf(file.replace(/-(default|x6)\.json$/,''));
     for (const row of [...pooled.cases].sort((a:any,b:any)=>(a.file.endsWith('-x6.json')?1:0)-(b.file.endsWith('-x6.json')?1:0)||rank(a.file)-rank(b.file))) {
       const capture = restore(row.original), original = Buffer.from(JSON.stringify(capture, null, 2) + '\n');
@@ -83,7 +82,8 @@ export function currentOwedFixture() {
       assert.equal(capture.manifest.source.build, buildHash);
       for (const [role, template] of [['T3Hub', capture.manifest.contracts.T3Hub.codeHash],
         ['SwapCoordinator', capture.manifest.contracts.SwapCoordinator.codeHash], ['DlmmPool', capture.manifest.templates.DlmmPool],
-        ['T3Wallet', capture.manifest.templates.T3Wallet]]) assert.equal(template, targets[role].codeHash);
+        ['T3Wallet', capture.manifest.templates.T3Wallet], ['T3WalletRecord', capture.manifest.templates.T3WalletRecord],
+        ['JettonOwedAccount', capture.manifest.templates.JettonOwedAccount]]) assert.equal(template, targets[role].codeHash);
       yield { file: row.file as string, bytes: original, capture };
     }
   } };

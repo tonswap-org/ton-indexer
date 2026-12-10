@@ -36,8 +36,7 @@ import { readPerpsOperationRequest } from '../runtime/perpsOperationEvidence';
 import { collectLaunchpadWalletClaimEvidence, readLaunchpadWalletClaimRequest } from '../runtime/launchpadWalletClaimEvidence';
 import { collectLaunchpadHolderRecoveryEvidence, readLaunchpadHolderRecoveryRequest } from '../runtime/launchpadHolderRecoveryEvidence';
 import { collectLaunchpadOwedArchiveEvidence, readLaunchpadOwedArchiveRequest } from '../runtime/launchpadOwedArchiveEvidence';
-import { collectOwedEvidence } from '../runtime/owedEvidence';
-import { collectOwedWalletClaimEvidence, readOwedWalletClaimRequest } from '../runtime/owedWalletClaimEvidence';
+import { collectOwedOperationEvidence, collectReleaseOwedEvidence, readOwedOperationRequest } from '../runtime/owedEvidence';
 import { collectCurrentOrders } from '../runtime/orderChain';
 import { embeddedReplayDatabase, nativeReplayDatabase, replayNamespace, retainedInPostgres, type ReplayDatabase } from './support/replayStoreBackends';
 import { atReplayTime, realTimeReplayPool, withReplayClock } from './account-replay-clock';
@@ -66,15 +65,7 @@ function replayStore(store: PhysicalEvidenceStore, kept = session()) {
 }
 
 async function compare(name: string, unixTime: number, run: () => Promise<unknown>) {
-  let bytes: string;
-  try { bytes = JSON.stringify(await atReplayTime(unixTime, run)); }
-  catch (error) {
-    // This recorded refusal is part of the public result. An unexpected error
-    // (including a fixture or adapter bug) must fail the case.
-    if (name !== 'owed wallet archive-refused-default.json' || !(error instanceof Error)) throw error;
-    assert.equal((error as { status?: number }).status, 503);
-    bytes = JSON.stringify({ error: error.message, status: 503 });
-  }
+  const bytes = JSON.stringify(await atReplayTime(unixTime, run));
   const hash = createHash('sha256').update(bytes).digest('hex');
   const coverage = JSON.parse(bytes)?.coverage;
   const partial = coverage?.complete === false ? ' partial ' + [...new Set(coverage.gaps.map((g: {code: string}) => g.code))].join(',') : '';
@@ -147,14 +138,13 @@ async function groups() {
   }
   if (enabled('owed')) {
     for (const { file, capture: c } of currentOwedFixture().cases()) {
-      if (!['archive-refused-default.json', 'protected-marked-default.json'].includes(file)) continue;
-      for (const kind of ['discovery', 'wallet']) {
+      if (!['account-refused-default.json', 'protected-failed-default.json'].includes(file)) continue;
+      for (const kind of ['discovery', 'operation']) {
         const a = currentOwedNativeAdapter(c), p = c.plan, store = replayStore(a.store);
         await compare('owed ' + kind + ' ' + file, a.head.utime, async () => {
-          if (kind === 'discovery') return collectOwedEvidence(a.manifest, a.source, store, p.scope);
-          const req = readOwedWalletClaimRequest({ ...p.scope, kind: p.kind, queryId: p.queryId,
-            amountRaw: p.amountRaw, bodyBoc: p.bodyBoc, bodyHash: p.bodyHash, valueNano: p.valueNano, dispatch: c.dispatch }, a.manifest);
-          return collectOwedWalletClaimEvidence(a.manifest, a.source, store, req);
+          if (kind === 'discovery') return collectReleaseOwedEvidence(a.manifest, a.source, store, { ...p.scope, cursor: p.account.id });
+          return collectOwedOperationEvidence(a.manifest, a.source, store, readOwedOperationRequest({ ...p.scope, kind: 'account', debtId: p.account.id, queryId: p.queryId,
+            amountRaw: p.amountRaw, bodyBoc: p.bodyBoc, bodyHash: p.bodyHash, valueNano: p.valueNano, dispatch: c.dispatch }, a.manifest));
         });
       }
     }
