@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { brotliCompressSync, brotliDecompressSync, constants as zlib, gzipSync } from 'node:zlib';
+import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { Cell } from '@ton/core';
 import { poolStrings, sha256, writeGzipJson } from './pool';
 import { packWebChainDegraded, packWebGovernance, packWebOptions, packWebPerps, packWebPrices, packWebRelease, packWebRoute, packWebSpot, packWebSpotSignedV5, packWebSpotWires, packWebWalletTransfer } from './packWebNative';
@@ -46,20 +46,19 @@ export function capturedHub(cases: string[], hubCodeHash: string, reserveWalletC
   return { description: 'Reduced offline wire/state fixtures from preserved sandbox captures; not live-chain proof or qualification.', cases: out, reserveWalletCodeBoc: [...reserve][0] };
 }
 
-/** The TWAP families the web producer order-physical writes, and the indexer collector exports over them the web reads. */
-export function twapFamilies(recordWallet: boolean) {
-  const refund = recordWallet ? 'record-refund-recovery' : 'recovery';
-  const firstLeg = recordWallet ? 'record-firstleg-recovery' : 'firstleg-recovery';
+/** The TWAP families the web producer order-physical writes, and the indexer collector exports over them the web reads.
+ * A failed order transfer is kept in its own T3WalletRecord account (record-refund-recovery, record-firstleg-recovery);
+ * record-pool-claim: slice payouts parked as the pool's individual debts, each claimed by the owner. */
+export function twapFamilies() {
   return {
     settlement: { physical: 'collector', permissionless: 'permissionless-collector', 'recovery-gaps': 'controls-collector',
-      [refund + '-native']: refund + '-operation-collector', [firstLeg + '-native']: firstLeg + '-operation-collector' },
-    claims: { [refund + '-native']: refund + '-claims-collector', [firstLeg + '-native']: firstLeg + '-claims-collector' },
+      'record-refund-recovery-native': 'record-refund-recovery-operation-collector',
+      'record-firstleg-recovery-native': 'record-firstleg-recovery-operation-collector',
+      'record-pool-claim-native': 'record-pool-claim-collector' },
+    claims: { 'record-refund-recovery-native': 'record-refund-recovery-claims-collector',
+      'record-firstleg-recovery-native': 'record-firstleg-recovery-claims-collector' },
   };
 }
-/** Families only the indexer's settlement collector reads in the re-capture (kept in the run, never packed into the web).
- * pool-claim: slice payouts parked as the pool's owed debt, then claimed by the owner. How an order card counts such an
- * output is an open owner decision (p2-wp3 I7), so no web fixture or test carries it until that decision lands. */
-export const TWAP_INDEXER_FAMILIES = { 'pool-claim': 'pool-claim-collector' } as const;
 
 /** `producerCommit` names the web commit a producer ran from (run.json). */
 type WebPack = { web: string; producerCommit: (name: string) => string; runs: (name: string) => string; root: string; fixtures: string; manifest: { buildHash: string; targets: Record<string, { codeHash: string }> } };
@@ -198,25 +197,16 @@ export function packWeb(o: WebPack) {
   // settlement and wallet-claim collector exports over them, each stored brotli-compressed as <name>.json.br;
   // tests/helpers/orderCorpus.ts pins the length and digest of every uncompressed original.
   const twap = join(o.runs('order-physical'), 'captures');
-  const families = twapFamilies(!!o.manifest.targets.T3WalletRecord);
+  const families = twapFamilies();
   const originals: [string, string][] = [
     ...Object.keys(families.settlement).map(family => [family, join(twap, `${family}.json`)] as [string, string]),
-    ...[...Object.values(families.settlement), ...Object.values(families.claims)].map(name => [name, join(o.root, 'collectors', 'twap', `${name}.json`)] as [string, string])];
-  if (o.manifest.targets.T3WalletRecord) {
-    originals.push(['record-recovery-claims-collector',join(o.root,'collectors','twap','record-recovery-claims-collector.json')]);
-  }
-  // Keep previously pinned captures consumed by archived-wallet tests. Only files in this run
-  // acquire a new digest. Verify each inherited pin against its existing compressed original.
-  const renewed = new Set(originals.map(([name]) => name));
-  const loader = readFileSync(join(o.web,'tests/helpers/orderCorpus.ts'),'utf8');
+    ...[...Object.values(families.settlement), ...Object.values(families.claims), 'record-recovery-claims-collector']
+      .map(name => [name, join(o.root, 'collectors', 'twap', `${name}.json`)] as [string, string])];
+  // Every corpus tests/helpers/orderCorpus.ts loads is one this run renews: none is carried over from an earlier build.
+  const loader = readFileSync(join(o.web, 'tests/helpers/orderCorpus.ts'), 'utf8');
+  assert.deepEqual([...loader.matchAll(/^  "([a-z-]+)": \[\d+, '[0-9a-f]{64}'\],$/gm)].map(m => m[1]).sort(), originals.map(([name]) => name).sort(),
+    'tests/helpers/orderCorpus.ts loads exactly the TWAP corpora this run renews');
   const pins: string[] = [];
-  for (const match of loader.matchAll(/^  "([a-z-]+)": \[(\d+), '([0-9a-f]{64})'\],$/gm)) {
-    const [, name, length, digest] = match;
-    if (renewed.has(name)) continue;
-    const retained = brotliDecompressSync(readFileSync(w(`fresh-order/${name}.json.br`)));
-    assert(retained.length === Number(length) && sha256(retained) === digest, 'Invalid archived order capture ' + name);
-    pins.push(match[0]);
-  }
   for (const [name, source] of originals.sort(([a], [b]) => a.localeCompare(b))) {
     const bytes = readFileSync(source);
     writeFileSync(w(`fresh-order/${name}.json.br`), brotliCompressSync(bytes, { params: { [zlib.BROTLI_PARAM_QUALITY]: 11, [zlib.BROTLI_PARAM_SIZE_HINT]: bytes.length } }));

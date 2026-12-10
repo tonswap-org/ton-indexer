@@ -57,7 +57,7 @@ import { packOrderExpired } from './packOrderExpired';
 import { packOrderRecovery } from './packOrderRecovery';
 import { packPoolFactory } from './packPoolFactory';
 import { packGovernance, packProtocol, packRouteRefund } from './packProtocol';
-import { twapFamilies, TWAP_INDEXER_FAMILIES, packWeb } from './packWeb';
+import { twapFamilies, packWeb } from './packWeb';
 import { FAUCET_COLLECTORS, FAUCET_WORLDS } from './packWebFaucet';
 import { spotPhysical } from './packWebNative';
 import { SCRIPTS, repin, repinArchiveLoader, repinCount, repinDigest, repinLiteral, repinTests } from './pins';
@@ -129,7 +129,8 @@ const SPECS: Record<string, Spec> = {
   'order-delayed-init': { tests: ['tests/wire/currentOrderDelayedInit.native.test.ts'], env: { TONSWAP_ORDER_DELAYED_INIT_OUTPUT: 'captures' }, lockSchema: 'current-order-delayed-init-source-lock-v1', receiptSchema: 'current-order-delayed-init-native-run-v1', log: 'native.log' },
   'order-expired': { tests: ['tests/wire/currentOrderExpiredRecovery.native.test.ts'], env: { TONSWAP_ORDER_EXPIRED_RECOVERY_OUTPUT: 'captures' }, lockSchema: 'order-expired-recovery-source-lock-v1', receiptSchema: 'order-expired-recovery-native-run-v1', log: 'native.log' },
   'order-recovery': { tests: ['tests/wire/currentOrderLedgerRecovery.native.test.ts'], env: { TONSWAP_ORDER_LEDGER_RECOVERY_OUTPUT: 'captures' }, lockSchema: 'order-ledger-source-lock-v1', receiptSchema: 'order-ledger-native-run-v1', log: 'native.log' },
-  // The web's TWAP settlement corpora (tests/fixtures/fresh-order/{physical,permissionless,recovery-gaps,recovery-native,firstleg-recovery-native}.json).
+  // The web's TWAP settlement corpora (tests/fixtures/fresh-order/{physical,permissionless,recovery-gaps,record-refund-recovery-native,
+  // record-firstleg-recovery-native,record-pool-claim-native}.json).
   'order-physical': { tests: ['tests/wire/nativeTwapPhysical.native.test.ts'], env: { TONSWAP_ORDER_PHYSICAL_OUTPUT: 'captures' }, lockSchema: 'order-physical-source-lock-v1', receiptSchema: 'order-physical-native-run-v1', log: 'native.log' },
   launchpad: { tests: ['tests/wire/currentLaunchpad.test.ts', 'tests/wire/launchpadRecovery.wire.test.ts'],
     env: { TONSWAP_LAUNCHPAD_CAPTURE_DIR: 'captures', TONSWAP_LAUNCHPAD_COMPLETE_DIR: 'complete', TONSWAP_LAUNCHPAD_RECOVERY_COMPLETE_DIR: 'refund' },
@@ -523,17 +524,13 @@ async function main() {
       'twap-collectors': { after: ['localnet-manifest', 'order-physical', 'order-recovery'], work: async () => {
         const captures = join(runs('order-physical'), 'captures'), c = (name: string) => join(root, 'collectors', 'twap', `${name}.json`), build = { TONSWAP_CONTRACT_BUILD_DIR: join(contracts, 'build') };
         mkdirSync(join(root, 'collectors', 'twap'), { recursive: true });
-        const { targets } = JSON.parse(readFileSync(join(build.TONSWAP_CONTRACT_BUILD_DIR,'manifest.json'),'utf8'));
-        const families = twapFamilies(!!targets.T3WalletRecord);
-        if (targets.T3WalletRecord) {
-          const out = c('record-recovery-claims-collector');
-          await collector('TWAP record wallet-claim collector', out,
-            tsx('current-order-wallet-claim-evidence-test.ts','--records',join(runs('order-recovery'),'captures'),out), build);
-        }
+        const families = twapFamilies(), records = c('record-recovery-claims-collector');
+        await collector('TWAP record wallet-claim collector', records,
+          tsx('current-order-wallet-claim-evidence-test.ts', '--records', join(runs('order-recovery'), 'captures'), records), build);
         // A failed-delivery family's settlement is collectable only once the frozen recipient is restored: its recovered cases.
         const selected = (family: string) => family.endsWith('recovery-native') ? [JSON.parse(readFileSync(join(captures, `${family}.json`), 'utf8')).cases
           .flatMap((x: { scenario: string }, i: number) => x.scenario.endsWith('-recovered') ? [i] : []).join(',')] : [];
-        for (const [family, out] of Object.entries({ ...families.settlement, ...TWAP_INDEXER_FAMILIES }))
+        for (const [family, out] of Object.entries(families.settlement))
           await collector(`TWAP settlement collector ${family}`, c(out), tsx('current-order-settlement-evidence-test.ts', join(captures, `${family}.json`), c(out), ...selected(family)), build);
         for (const [family, out] of Object.entries(families.claims))
           await collector(`TWAP wallet-claim collector ${family}`, c(out), tsx('current-order-wallet-claim-evidence-test.ts', join(captures, `${family}.json`), c(out)), build);

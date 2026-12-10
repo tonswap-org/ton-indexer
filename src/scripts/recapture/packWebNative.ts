@@ -308,7 +308,7 @@ export function spotPhysical(spotRun: string, fixtures: string) {
       tokens: [token(identity.t3, 'T3'), token(identity.x, 'X')], market: { ...market, xMaster: identity.x.root }, wallets,
       minimum: swap.minOut.toString(), expectedOutput: c.expectedOutput, transactions: c.transactions };
   });
-  const children = ['T3WalletRecord', 'T3HubRecord', 'JettonOwedAccount'].filter(name => build.targets[name]);
+  const children = ['T3WalletRecord', 'T3HubRecord', 'JettonOwedAccount'];
   return { schema: 'tonswap-direct-spot-physical-sandbox-v1',
     qualification: 'Release pool, T3Hub and wallets of the web spot producer (tests/wire/parity.spot.test.ts) in the sandbox; complete original boundaries for each requested swap; synthetic consensus labels and getter answers from original storage. No claim of public release or full account history.',
     nativeTransactions, artifacts: Object.fromEntries([...SPOT_ARTIFACTS, ...children].map(target => {
