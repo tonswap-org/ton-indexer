@@ -6,6 +6,7 @@ import { brotliCompressSync, brotliDecompressSync, constants as zlib, gzipSync }
 import { Cell } from '@ton/core';
 import { poolStrings, sha256, writeGzipJson } from './pool';
 import { packWebChainDegraded, packWebGovernance, packWebOptions, packWebPerps, packWebPrices, packWebRelease, packWebRoute, packWebSpot, packWebSpotWires, packWebWalletTransfer } from './packWebNative';
+import { packWebFaucet } from './packWebFaucet';
 
 /**
  * The web's own copies of native corpora (tonswap_web tests/fixtures). The web loaders (tests/helpers) define the
@@ -164,7 +165,8 @@ export function packWebLaunchpadCaptures(o: WebPack) {
  * web's own packer over this run's pool withdrawal retry captures, the Launchpad operation corpus, the
  * T3Hub reduction of the contracts `hub` capture, and the route, wallet-transfer,
  * Options, Governance-family, spot wire, direct-spot physical and collector, chain-degraded read,
- * T3 operation, platform price and release-manifest fixtures (packWebNative.ts). Returns digests.
+ * T3 operation, platform price and release-manifest fixtures (packWebNative.ts), and the faucet corpora (packWebFaucet.ts).
+ * Returns digests.
  */
 export function packWeb(o: WebPack) {
   const w = (file: string) => join(o.web, 'tests/fixtures', file), f = (file: string) => join(o.fixtures, file), out: Record<string, unknown> = {};
@@ -251,6 +253,7 @@ export function packWeb(o: WebPack) {
   out.chainDegraded = packWebChainDegraded(o);
   out.prices = packWebPrices(o);
   out.release = packWebRelease(o);
+  out.faucet = packWebFaucet(o);
   return out;
 }
 
