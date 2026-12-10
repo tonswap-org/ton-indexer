@@ -1,13 +1,13 @@
 
  RUN  v5.0.5 /Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web
 
- ✓ tests/wire/currentOrderLedgerRecovery.native.test.ts (2 tests) 124387ms
+ ✓ tests/wire/currentOrderLedgerRecovery.native.test.ts (2 tests) 53844ms
    ✓ current production Hub Order recovery ledger boundaries (2)
-     ✓ retains unfunded closure and exact failed T3 delivery recovery (default) 64455ms
-     ✓ retains unfunded closure and exact failed T3 delivery recovery (x6) 59931ms
+     ✓ retains unfunded closure and exact failed T3 delivery recovery (default) 27683ms
+     ✓ retains unfunded closure and exact failed T3 delivery recovery (x6) 26160ms
 
  Test Files  1 passed (1)
       Tests  2 passed (2)
-   Start at  22:43:58
-   Duration  126.33s (tests 99%, transform 1%)
+   Start at  01:37:55
+   Duration  55.06s (tests 98%, transform 2%)
 
