@@ -10,19 +10,25 @@ const { Address, Cell, beginCell, external, internal, loadShardAccount, loadTran
 const { Blockchain } = require('@ton/sandbox');
 const { read, freezeWallet, walletOf } = require('./launchpadReviewWorld.cjs');
 const { verifyLaunchpadTransaction, tokenTransfer } = require('../../ledger/currentLaunchpadProof');
+const { decodeLaunchOwedCredited } = require('../../ledger/currentLaunchpad');
 
 const contracts = resolve(process.env.TONSWAP_TOLK_DIR || '../tonswap_tolk');
 const nativeCore = require(join(contracts, 'node_modules/@ton/core'));
 const { originalProductCaptureAdapter } = require('../current-launchpad-native-evidence-test');
 const { collectLaunchpadOperationEvidence, readLaunchpadOperationRequest } = require('../../runtime/launchpadOperationEvidence');
-const commit = 'db772b9121bd06e25e372c9967ea2c23a1971fa0';
+const commit = '4ae3359602d9e30e4c2b94ef64f172027172f93d';
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const out = process.argv[2];
-const VVSY = 0x56565359, CLMJ = 0x434c4d4a;
+const VVSY = 0x56565359;
 const arg = value => ({ type: 'int', value: BigInt(value) });
 const who = address => ({ type: 'slice', cell: beginCell().storeAddress(address).endCell() });
 const get = async (chain, address, method, args) => (await chain.runGetMethod(address, method, args)).stackReader.readBigNumber();
 const finish = async queue => { for await (const _ of queue) { /* drain this message chain */ } };
+// What the sale's debt log (OwedCredited) credits `owner` in `slot` across the recorded transactions.
+const owedTo = (rows, sale, slot, owner) => rows.map(verifyLaunchpadTransaction).filter(t => t.account === sale.toRawString())
+  .flatMap(t => t.tx.outMessages.values().filter(m => m.info.type === 'external-out' && m.body.bits.length >= 32
+    && m.body.beginParse().preloadUint(32) === 0x4a4f5743).map(m => decodeLaunchOwedCredited(m.body)))
+  .filter(log => log.slot === slot && log.owner === owner.toRawString()).reduce((n, log) => n + log.amount, 0n);
 function transfer(q, amount, to, response, forward, payload = Cell.EMPTY) {
   return beginCell().storeUint(0x0f8a7ea5, 32).storeUint(q, 64).storeCoins(amount).storeAddress(to).storeAddress(response)
     .storeMaybeRef(null).storeCoins(forward).storeBit(true).storeRef(payload).endCell();
@@ -84,8 +90,12 @@ async function purchase(profile, native, bounced) {
   const { chain, c, saved, start, record } = await world(profile, native, 'contribute');
   const owner = Address.parse(saved.owner), sale = Address.parse(saved.sale), wallet = Address.parse(saved.sourceWallet);
   const original = tokenTransfer(Cell.fromBase64(saved.bodyBoc)), amount = original.amount;
-  const forward = bounced ? original.forward : original.forward / 4n;
+  // Half the purchase forward is below get_min_forward, so the sale refuses the purchase; it is too little for the
+  // refund transfer but enough to open a debt account, so the sale owes the payment. This holds in both fee profiles
+  // (in x6 a quarter cannot open the debt and three quarters pays the refund).
+  const forward = bounced ? original.forward : original.forward / 2n;
   const payload = beginCell().storeUint(0x53434f4e, 32).storeCoins(1n).endCell();
+  const owedTotal = () => get(chain, sale, 'get_owed_total', [arg(0)]), before = await owedTotal();
   const queue = await start(owner, wallet, BigInt(saved.valueNano) + toNano('0.5'), transfer(801, amount, sale, owner, forward, payload), 'purchase');
   let frozen = false;
   for await (const t of queue) {
@@ -94,13 +104,10 @@ async function purchase(profile, native, bounced) {
     if (payout) { await freezeWallet(chain, payout.info.dest, owner); frozen = true; }
   }
   assert.equal(frozen, bounced);
-  const owed = await get(chain, sale, 'get_owed', [arg(0), who(owner)]);
-  assert.equal(owed, bounced ? 1n : amount, profile + ' purchase claim');
-  if (!bounced) {
-    const body = beginCell().storeUint(CLMJ, 32).storeUint(802, 64).storeUint(0, 8).storeAddress(owner).endCell();
-    await finish(await start(owner, sale, await get(chain, sale, 'get_min_claim', [arg(0)]), body, 'claim'));
-    assert.equal(await get(chain, sale, 'get_owed', [arg(0), who(owner)]), 0n);
-  }
+  // The sale opens a debt account (JettonOwedAccount) for what it could not deliver; its owner claims it there.
+  const owed = owedTo(record.rows, sale, 0, owner);
+  assert.equal(owed, bounced ? 1n : amount, profile + ' purchase debt');
+  assert.equal(await owedTotal() - before, owed);
   return { ...record, mode: bounced ? 'bounced-change' : 'refused-purchase', root: c.bindings.t3Root, owed: String(owed) };
 }
 async function finalize(profile, native) {
@@ -111,11 +118,11 @@ async function finalize(profile, native) {
   const wallets = new Set(intake.outMessages.values().filter(m => m.info.type === 'internal' && m.body.bits.length >= 32
     && m.body.beginParse().preloadUint(32) === 0x0f8a7ea5).map(m => m.info.dest.toRawString()));
   assert.equal(wallets.size, 2);
+  // The sale's own wallets are frozen, so every payout comes back and is owed; the creator's part is recorded.
   for (const wallet of wallets) await freezeWallet(chain, Address.parse(wallet), creator);
   await finish(queue);
   const owed = {};
-  for (const [slot, root] of [c.bindings.t3Root, c.bindings.projectRoot].entries())
-    owed[root] = String(await get(chain, sale, 'get_owed', [arg(slot), who(creator)]));
+  for (const [slot, root] of [c.bindings.t3Root, c.bindings.projectRoot].entries()) owed[root] = String(owedTo(record.rows, sale, slot, creator));
   assert(Object.values(owed).every(v => BigInt(v) > 0n));
   return { ...record, mode: 'creator-finalize', owed };
 }
