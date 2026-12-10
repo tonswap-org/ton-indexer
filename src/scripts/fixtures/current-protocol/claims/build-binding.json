@@ -4,14 +4,14 @@
   "suite": "tests/system/ReleaseGovernance.spec.ts",
   "tolkVersion": "1.5.0",
   "sandboxVersion": "0.45.0",
-  "manifestSha256": "8a1cd22f36ffb5f754d09a4d2ec25971b6f5b4ba045c1ee99baa55c1265de0d0",
-  "buildHash": "bfae80bc7108292631909b7e68e7d228457e813d47d06c843524cf9a82d10565",
+  "manifestSha256": "a663e5e4fe14cecb47a128b64c87111683744f97e9b2b7f9e0926a0153599317",
+  "buildHash": "0a3606f3a124783fa3231ea1cc7c63430e7be3c24e6d68db1871c93def31f041",
   "targets": {
     "EmissionsSplitter": {
       "source": "contracts/referral/emissions_splitter.tolk",
-      "codeHash": "25c5d5680d194e126cf0156175d8d47aa20c3855961d6256f041824e21419c55",
+      "codeHash": "5892c750efb1f29c680427be974311a00831436ecfd7f1375e71b50454f52ebf",
       "artifact": "build/EmissionsSplitter.boc",
-      "artifactSha256": "f2d63c9ad55d7b1e6f24b1530f6cd3d31a2301acdc5e18c7d5a11b4e8fd2803b",
+      "artifactSha256": "ca63d3b553a13512557793d808115a6102e44e68cd252e90fa69dedb9b648759",
       "inputs": {
         "contracts/generated/op/jetton.tolk": "56ee62889e9265b30494423ea2d7e68857214620a3ee9ee75ec9f7bfca18564d",
         "contracts/generated/op/referral.tolk": "88b91539fde0e5b339adbc6b508bf460a6edb9144051860b515cd7d0ecdcd9ff",
@@ -19,8 +19,8 @@
         "contracts/generated/op/tep.tolk": "711f959aa6dd9f308b6e72ce02fc1712080c715d07c826163b6c5aa7fbeeeeea",
         "contracts/generated/owed_account_code.tolk": "1dfde90bfad78fb316355390b372d6e1e1f6b026d39d41ee17e6014349300a1f",
         "contracts/referral/emissions_splitter.tolk": "06c9b96f0760bae0bfdb71405b599ab661b0dfd6e8d85419b944054f19f64494",
-        "contracts/shared/jetton/jetton_quotes.tolk": "c19452d7365f1d848227a7f80c102178a20e6714f60efcc846bac72bc3811216",
-        "contracts/shared/jetton/jetton_slots.tolk": "4bcb2f94dfba9f1002040599f44d17e85d6a6977a1a486af7d76ac4a3ec30ceb",
+        "contracts/shared/jetton/jetton_quotes.tolk": "88a3a26f7e208d0919bd13f0e2f0f9698bfd63a0e979a624608392873f5e92e1",
+        "contracts/shared/jetton/jetton_slots.tolk": "6ff0ac8e38ef6e93d99dd490703d8af950ae11c979fd7b10af3f856283367fa8",
         "contracts/shared/jetton/jetton_sweep.tolk": "7688d9fb43ff7013484a7a653a68befb8c370abdf15fb31a3e6f15d4a7d5f8b6",
         "contracts/shared/jetton/owed_types.tolk": "a9e04403b493551711e3e58f5b3a9142d8417d57d6ae99e0013aef6c8f1cf9e3",
         "contracts/shared/jetton/protected_credit.tolk": "0d113a601016bd796d02375da47208a7d54739276fe4380b0b61eafe3053f48f",
@@ -29,13 +29,13 @@
         "contracts/shared/utils/error_codes.tolk": "41e97c1b13af73d7d21259d21700617a528a3811c5ecb3b4b82558a456006aec",
         "contracts/shared/utils/rich_bounce.tolk": "9a335a6e60b06384a7b39d716472438d5846e06affcdf5f07bb74159ae07cfd8"
       },
-      "inputsSha256": "441dae314d18cc3218bba1931f229687c6d9b34c727accec39d5da354c626a62"
+      "inputsSha256": "6e319b43b37a066a7ba8ad962858a829563f5f71b5afce8b6ce97d42709b51d4"
     },
     "MerkleClaim": {
       "source": "contracts/governance/merkle_claim.tolk",
-      "codeHash": "7c91e3874116b5fc83e288b8be54a3a42633c6b32c42bc2e859c9648068bcd30",
+      "codeHash": "ae20aa2cefb223cbd2964061264934f6457343f69a8a1ff19fe329261f7158b0",
       "artifact": "build/MerkleClaim.boc",
-      "artifactSha256": "5ef438f3d00c345947bc4b362502e8c476a5b1685617172de32404a2d7eb6bb4",
+      "artifactSha256": "dd3efb9740bbe594a47f6744504ff8b690447c82c18d90038dcb5d1e7e618738",
       "inputs": {
         "contracts/generated/op/governance.tolk": "b89a10c4be65459d7f29e1b018a9509a7a01219f584bad71e72ec2738f43d3b1",
         "contracts/generated/op/jetton.tolk": "56ee62889e9265b30494423ea2d7e68857214620a3ee9ee75ec9f7bfca18564d",
@@ -44,8 +44,8 @@
         "contracts/generated/owed_account_code.tolk": "1dfde90bfad78fb316355390b372d6e1e1f6b026d39d41ee17e6014349300a1f",
         "contracts/governance/genesis_types.tolk": "c4ededdb4db60e6ec19c64cb96f0cc5863c4b07e329499e25d534325916e1af8",
         "contracts/governance/merkle_claim.tolk": "610d0f8c825f0b7db862eff2903a8f626c5a0d4abc67e4b4da19424a07990741",
-        "contracts/shared/jetton/jetton_quotes.tolk": "c19452d7365f1d848227a7f80c102178a20e6714f60efcc846bac72bc3811216",
-        "contracts/shared/jetton/jetton_slots.tolk": "4bcb2f94dfba9f1002040599f44d17e85d6a6977a1a486af7d76ac4a3ec30ceb",
+        "contracts/shared/jetton/jetton_quotes.tolk": "88a3a26f7e208d0919bd13f0e2f0f9698bfd63a0e979a624608392873f5e92e1",
+        "contracts/shared/jetton/jetton_slots.tolk": "6ff0ac8e38ef6e93d99dd490703d8af950ae11c979fd7b10af3f856283367fa8",
         "contracts/shared/jetton/jetton_sweep.tolk": "7688d9fb43ff7013484a7a653a68befb8c370abdf15fb31a3e6f15d4a7d5f8b6",
         "contracts/shared/jetton/owed_types.tolk": "a9e04403b493551711e3e58f5b3a9142d8417d57d6ae99e0013aef6c8f1cf9e3",
         "contracts/shared/jetton/protected_credit.tolk": "0d113a601016bd796d02375da47208a7d54739276fe4380b0b61eafe3053f48f",
@@ -54,7 +54,7 @@
         "contracts/shared/utils/error_codes.tolk": "41e97c1b13af73d7d21259d21700617a528a3811c5ecb3b4b82558a456006aec",
         "contracts/shared/utils/rich_bounce.tolk": "9a335a6e60b06384a7b39d716472438d5846e06affcdf5f07bb74159ae07cfd8"
       },
-      "inputsSha256": "a16b49475d6a7b861f20704d9666a36c19d7fabaf507b3aeb874b25cec7df18e"
+      "inputsSha256": "f059f75d661511ac658db6b5b4d221e55fe9be95577642669c4d61c2cb69b357"
     },
     "Treasury": {
       "source": "contracts/governance/treasury.tolk",
@@ -69,9 +69,9 @@
         "contracts/generated/op/tep.tolk": "711f959aa6dd9f308b6e72ce02fc1712080c715d07c826163b6c5aa7fbeeeeea",
         "contracts/generated/owed_account_code.tolk": "1dfde90bfad78fb316355390b372d6e1e1f6b026d39d41ee17e6014349300a1f",
         "contracts/governance/treasury.tolk": "e009f4eb4379ec3a70d7370ce853f8b74cc4fca1f91154a14052aab2994bf308",
-        "contracts/shared/jetton/holder_recovery.tolk": "c676f25d42c4f418e484cd05c917f9a5ab0e0d60e9b4ceac526f82475eb90341",
-        "contracts/shared/jetton/jetton_quotes.tolk": "c19452d7365f1d848227a7f80c102178a20e6714f60efcc846bac72bc3811216",
-        "contracts/shared/jetton/jetton_slots.tolk": "4bcb2f94dfba9f1002040599f44d17e85d6a6977a1a486af7d76ac4a3ec30ceb",
+        "contracts/shared/jetton/holder_recovery.tolk": "e65324c1bd40eab9af392f92847544a19f22d59d76c6005f04dff0362cbb0725",
+        "contracts/shared/jetton/jetton_quotes.tolk": "88a3a26f7e208d0919bd13f0e2f0f9698bfd63a0e979a624608392873f5e92e1",
+        "contracts/shared/jetton/jetton_slots.tolk": "6ff0ac8e38ef6e93d99dd490703d8af950ae11c979fd7b10af3f856283367fa8",
         "contracts/shared/jetton/owed_types.tolk": "a9e04403b493551711e3e58f5b3a9142d8417d57d6ae99e0013aef6c8f1cf9e3",
         "contracts/shared/jetton/protected_credit.tolk": "0d113a601016bd796d02375da47208a7d54739276fe4380b0b61eafe3053f48f",
         "contracts/shared/jetton/tep74_codec.tolk": "aa5bb6af5d7374fbf269d564d41408b79ebe350a998188ff12f1b54854be2148",
@@ -83,7 +83,7 @@
         "contracts/t3/wallet_budget.tolk": "91fc3d648d9aef1b79af897318c17322e9b15cca545a3706949bdbf98f25a8a2",
         "contracts/t3/wallet_types.tolk": "00ad2bfc9b97147bdd9ae90ecd50d4f47ddc55e035a8dde1a183eff43d8f3f04"
       },
-      "inputsSha256": "a10859454508128587f7a83b49f3c3680423ebd9222fc3e3fb2e74256d844967"
+      "inputsSha256": "3313ed5c5166e8e88d8961af41607ba817e0060336c37957da869410e5b7fdb1"
     }
   },
   "captures": {

@@ -1,11 +1,11 @@
 Capture timeout scale: 12 (every Jest test and hook time limit x12)
-62 targets, 0 compiled, buildHash bfae80bc7108292631909b7e68e7d228457e813d47d06c843524cf9a82d10565
+62 targets, 0 compiled, buildHash 0a3606f3a124783fa3231ea1cc7c63430e7be3c24e6d68db1871c93def31f041
   console.info
     fresh T3 route {
       callerSpend: '36657867',
       fee: 'default',
-      forward: '216000573',
-      attached: '219384678',
+      forward: '216067240',
+      attached: '219451345',
       transactions: 22,
       hop2: '79604120',
       coordinator: '139585903',
@@ -43,8 +43,8 @@ Capture timeout scale: 12 (every Jest test and hook time limit x12)
     fresh T3 route {
       callerSpend: '151733844',
       fee: 'stress',
-      forward: '651341210',
-      attached: '659425314',
+      forward: '651741210',
+      attached: '659825314',
       transactions: 22,
       hop2: '277011434',
       coordinator: '420326547',
@@ -82,8 +82,8 @@ Capture timeout scale: 12 (every Jest test and hook time limit x12)
     fresh T3 route {
       callerSpend: '219947108',
       fee: 'x6',
-      forward: '1296003322',
-      attached: '1316307933',
+      forward: '1296403322',
+      attached: '1316707933',
       transactions: 22,
       hop2: '477624681',
       coordinator: '837515349',
@@ -121,10 +121,10 @@ Capture timeout scale: 12 (every Jest test and hook time limit x12)
     amount-aware route {
       callerSpend: '151733844',
       allFees: '142300405',
-      secondForward: '223811434',
-      coordinatorForward: '367126547',
-      firstForward: '583530210',
-      attached: '591614314'
+      secondForward: '224211434',
+      coordinatorForward: '367526547',
+      firstForward: '584330210',
+      attached: '592414314'
     }
 
       at Object.<anonymous> (tests/dex/FreshT3Route.spec.ts:87:13)
@@ -139,18 +139,18 @@ Capture timeout scale: 12 (every Jest test and hook time limit x12)
 
       at tests/dex/FreshT3Route.spec.ts:137:277
 
-PASS default tests/dex/FreshT3Route.spec.ts (70.91 s)
-  ✓ uses the fresh T3 wallet and exact caller funding through two real pools: default (10079 ms)
-  ✓ uses the fresh T3 wallet and exact caller funding through two real pools: stress (9163 ms)
-  ✓ uses the fresh T3 wallet and exact caller funding through two real pools: x6 (9152 ms)
-  ✓ measures the amount-aware route floor with current pool funding guards (10508 ms)
-  ✓ refunds fresh T3 after a real second-hop notification is delayed beyond its deadline: default (6814 ms)
-  ✓ refunds fresh T3 after a real second-hop notification is delayed beyond its deadline: x6 (7276 ms)
-  ✓ bounds coordinator execution with its complete seven-cell inner request and pending probe false (7947 ms)
-  ✓ bounds coordinator execution with its complete seven-cell inner request and pending probe true (8131 ms)
+PASS default tests/dex/FreshT3Route.spec.ts (64.111 s)
+  ✓ uses the fresh T3 wallet and exact caller funding through two real pools: default (9273 ms)
+  ✓ uses the fresh T3 wallet and exact caller funding through two real pools: stress (8433 ms)
+  ✓ uses the fresh T3 wallet and exact caller funding through two real pools: x6 (8383 ms)
+  ✓ measures the amount-aware route floor with current pool funding guards (9386 ms)
+  ✓ refunds fresh T3 after a real second-hop notification is delayed beyond its deadline: default (6145 ms)
+  ✓ refunds fresh T3 after a real second-hop notification is delayed beyond its deadline: x6 (6166 ms)
+  ✓ bounds coordinator execution with its complete seven-cell inner request and pending probe false (6800 ms)
+  ✓ bounds coordinator execution with its complete seven-cell inner request and pending probe true (7697 ms)
 
 Test Suites: 1 passed, 1 total
 Tests:       8 passed, 8 total
 Snapshots:   0 total
-Time:        70.95 s, estimated 220 s
+Time:        64.152 s
 Ran all test suites within paths "tests/dex/FreshT3Route.spec.ts".

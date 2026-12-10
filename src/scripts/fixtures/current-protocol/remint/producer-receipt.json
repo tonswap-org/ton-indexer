@@ -3,19 +3,19 @@
   "producer": "remint",
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/recapture-3/contracts/remint",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/recapture-0a3606f3/contracts/remint",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "0efb38ecc54972046b06111c23e397a009b7f060bce50b59fc60a3e5c68c1c02",
+  "logSha256": "2efb332268bc15f7db5c57bd32329cc8279cef04db7f773faa76e7246053e8c8",
   "build": {
     "file": "build-binding.json",
-    "sha256": "8feb514dc4e6e431a2b827ca2c854d6589858d563e09f32fa46ee1f1b093a37d",
-    "manifestSha256": "8a1cd22f36ffb5f754d09a4d2ec25971b6f5b4ba045c1ee99baa55c1265de0d0",
-    "buildHash": "bfae80bc7108292631909b7e68e7d228457e813d47d06c843524cf9a82d10565"
+    "sha256": "4ed9dcd749bab6acc9b49b2c89de95bd8cac354d0e2e2ccc6e717d3631a46a06",
+    "manifestSha256": "a663e5e4fe14cecb47a128b64c87111683744f97e9b2b7f9e0926a0153599317",
+    "buildHash": "0a3606f3a124783fa3231ea1cc7c63430e7be3c24e6d68db1871c93def31f041"
   },
   "compiled": {
     "JettonV21Minter": {
@@ -48,9 +48,9 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "8feb514dc4e6e431a2b827ca2c854d6589858d563e09f32fa46ee1f1b093a37d",
-    "case-01.json": "733850740f021184cc8acb45ca4217be3df51b9bf1d068a827c540de3fe7fb8c",
-    "case-02.json": "b4b0a9fe91c6e0d69e27d8c8c85f3b14e8e0c0782e08dceccc540114470915d5",
+    "build-binding.json": "4ed9dcd749bab6acc9b49b2c89de95bd8cac354d0e2e2ccc6e717d3631a46a06",
+    "case-01.json": "721b60b0801aa0e70fcffcae91a022343812646e4322ab41c78e2cd6db464d05",
+    "case-02.json": "be3b8f1ed89e367929b0b0c49343a4b7643946a754e85cf19739df6de2325a31",
     "compiler/JettonV21Minter.boc": "e6e9ca2348b06b4414b966592fd895f4fcd7bbfc0ca3290bf9ad3c0722292234",
     "compiler/JettonV21Wallet.boc": "332b673ea75b5d30f7b467299ea8c6b8814dc6f439f573184843ee3ed640152c",
     "compiler/Remint.boc": "2661319fedcecc612f6f3ae3927b6b2e6053f4636b647a2cc09d8d249309402d",

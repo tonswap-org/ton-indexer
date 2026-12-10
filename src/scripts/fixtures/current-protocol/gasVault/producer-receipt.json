@@ -3,27 +3,27 @@
   "producer": "gasVault",
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/recapture-3/contracts/gasVault",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/recapture-0a3606f3/contracts/gasVault",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "eaa549e095fa469c88256f15db6fe66b2fe527c6be9570b985c94ed49a3f2cc4",
+  "logSha256": "36cb6ac1ee4af1610e6d074ea4c335d81b3f9416c00ffdd353d5530d1052a8cb",
   "build": {
     "file": "build-binding.json",
-    "sha256": "9b6f099352e8ca25afbab8ee09793c936246bc4d4b761d1b87b71c98d64b8995",
-    "manifestSha256": "8a1cd22f36ffb5f754d09a4d2ec25971b6f5b4ba045c1ee99baa55c1265de0d0",
-    "buildHash": "bfae80bc7108292631909b7e68e7d228457e813d47d06c843524cf9a82d10565"
+    "sha256": "d168432cc75a6bf35773a4e94627bc5d7f8351d95ceaaf0b2b84e95f3f26e4d3",
+    "manifestSha256": "a663e5e4fe14cecb47a128b64c87111683744f97e9b2b7f9e0926a0153599317",
+    "buildHash": "0a3606f3a124783fa3231ea1cc7c63430e7be3c24e6d68db1871c93def31f041"
   },
   "compiled": {
     "FeeRouter": {
       "file": "current-compiled/FeeRouter.json",
-      "sha256": "778114994f0cd21ccc250afb645d998473e8bf68daf4856146cfe34f1f602d90",
-      "codeHash": "86ac2d428816f6c897c17fffccef543686bedcaf206d0e596f6eac33a61915ed",
+      "sha256": "61eda9ddf4a560ba5e52c31b03ba9c67852140e41098ec9feb4c561002251c90",
+      "codeHash": "5cb6c8302e86c5d6759d32e8d4f358c26a2f061ee3d8395f764e9ecff40ee518",
       "boc": "compiler/FeeRouter.boc",
-      "bocSha256": "9dc97ec0096ef318a1493fa8c9536886f4cc20953cdc5847029402d4f2fcf65d"
+      "bocSha256": "7e98c79cb11a266d1b159d1948aee98ec45cf9d54eaf626c08b25d7a32e4c065"
     },
     "GasVault": {
       "file": "current-compiled/GasVault.json",
@@ -34,12 +34,12 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "9b6f099352e8ca25afbab8ee09793c936246bc4d4b761d1b87b71c98d64b8995",
-    "case-01.json": "8e0740d753ad5e74181e72ca5253a6e70a3872e20ec295c0c6a631038faf44e1",
-    "case-02.json": "d0cea9d9b0e7b3b86765e94cfce61ea61111ac01edced1be30510bbf4ce2d970",
-    "compiler/FeeRouter.boc": "9dc97ec0096ef318a1493fa8c9536886f4cc20953cdc5847029402d4f2fcf65d",
+    "build-binding.json": "d168432cc75a6bf35773a4e94627bc5d7f8351d95ceaaf0b2b84e95f3f26e4d3",
+    "case-01.json": "94353f15a4d3aafd6bc3f62ae68bf6be8c66980f3993d087033a942f9eb1e257",
+    "case-02.json": "d6281ac39f065d8bb080f0b0a813d4d4fbd7e46041c51baaf0a890fe52b47c40",
+    "compiler/FeeRouter.boc": "7e98c79cb11a266d1b159d1948aee98ec45cf9d54eaf626c08b25d7a32e4c065",
     "compiler/GasVault.boc": "ef28eb9d7ce2236af73380a5dc1910fc9e9bd910a7f7da2577ad8c571a661a07",
-    "current-compiled/FeeRouter.json": "778114994f0cd21ccc250afb645d998473e8bf68daf4856146cfe34f1f602d90",
+    "current-compiled/FeeRouter.json": "61eda9ddf4a560ba5e52c31b03ba9c67852140e41098ec9feb4c561002251c90",
     "current-compiled/GasVault.json": "b0b0dd1327caecf5c0f45004e55943be3206fb2f0e457760ae53259b086d93c0"
   }
 }

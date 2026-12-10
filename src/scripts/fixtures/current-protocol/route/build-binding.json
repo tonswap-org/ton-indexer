@@ -4,16 +4,16 @@
   "suite": "tests/dex/FreshT3Route.spec.ts",
   "tolkVersion": "1.5.0",
   "sandboxVersion": "0.45.0",
-  "manifestSha256": "8a1cd22f36ffb5f754d09a4d2ec25971b6f5b4ba045c1ee99baa55c1265de0d0",
-  "buildHash": "bfae80bc7108292631909b7e68e7d228457e813d47d06c843524cf9a82d10565",
+  "manifestSha256": "a663e5e4fe14cecb47a128b64c87111683744f97e9b2b7f9e0926a0153599317",
+  "buildHash": "0a3606f3a124783fa3231ea1cc7c63430e7be3c24e6d68db1871c93def31f041",
   "targets": {
     "DlmmPool": {
       "source": "contracts/dlmm/pool.tolk",
-      "codeHash": "647a0f4b0c5d415c1e13d7dda108e1f1acb21cc408bdc19566d44d693a3c5d1d",
+      "codeHash": "fd73d63e63517bfbca201caeaebd6c567b2055f1c9b9cf10ba6238bba983629e",
       "artifact": "build/DlmmPool.boc",
-      "artifactSha256": "f9381da87c85e424e478856da7d990a03975662733877afa22b7c4902643122f",
+      "artifactSha256": "fc5d8535c681191d771d31d87e0ce443cefffbbde32b916db2f2780a67270ba8",
       "inputs": {
-        "contracts/dlmm/constants.tolk": "476122e75eb2678402a16e5fa4ef8550fbaac83b4c158a59fe1069101fb546d4",
+        "contracts/dlmm/constants.tolk": "96e88057ab22a614898dbcf2ca6d0bb3ff77e0d1ab93a9585035c5edcfacb7c6",
         "contracts/dlmm/farming.tolk": "8a3b61d3527910c519e8d20ad3ad2b8e79c4c944a107dba79638be0ec07c8861",
         "contracts/dlmm/math.tolk": "860d0629c26624d1eee0db49e2818e4256b51d096773388364e384a2908fe76e",
         "contracts/dlmm/option_mark_policy.tolk": "456ce254db8cd9cb0e3d75fff324731c9773862db49e79cc5a3aca315361ec96",
@@ -38,8 +38,8 @@
         "contracts/options/child_types.tolk": "4c81fea2216ea2c24015ceaf03c93662a24e38c8863f1bf36b57464627d8d8f3",
         "contracts/options/option_messages.tolk": "b5cdc87dfbb87656dd7d267c5327c050381b4fc93dfb4d1340d3c67c9ed91612",
         "contracts/shared/dex/swap_payload.tolk": "91446b8c38b02df668167f86568560e0c448fb92eb6a53a58abaee22831c3e0b",
-        "contracts/shared/jetton/jetton_quotes.tolk": "c19452d7365f1d848227a7f80c102178a20e6714f60efcc846bac72bc3811216",
-        "contracts/shared/jetton/jetton_slots.tolk": "4bcb2f94dfba9f1002040599f44d17e85d6a6977a1a486af7d76ac4a3ec30ceb",
+        "contracts/shared/jetton/jetton_quotes.tolk": "88a3a26f7e208d0919bd13f0e2f0f9698bfd63a0e979a624608392873f5e92e1",
+        "contracts/shared/jetton/jetton_slots.tolk": "6ff0ac8e38ef6e93d99dd490703d8af950ae11c979fd7b10af3f856283367fa8",
         "contracts/shared/jetton/jetton_sweep.tolk": "7688d9fb43ff7013484a7a653a68befb8c370abdf15fb31a3e6f15d4a7d5f8b6",
         "contracts/shared/jetton/owed_types.tolk": "a9e04403b493551711e3e58f5b3a9142d8417d57d6ae99e0013aef6c8f1cf9e3",
         "contracts/shared/jetton/protected_credit.tolk": "0d113a601016bd796d02375da47208a7d54739276fe4380b0b61eafe3053f48f",
@@ -56,15 +56,15 @@
         "contracts/t3/recovery_types.tolk": "8985e0572cfefb4f43fa2c40b3eea71331b80a44c615d2cb560db94a81a96b2d",
         "contracts/t3/wallet_types.tolk": "00ad2bfc9b97147bdd9ae90ecd50d4f47ddc55e035a8dde1a183eff43d8f3f04"
       },
-      "inputsSha256": "abbf33e3565fb773c9f33ce1f72902b790ed9101529055fcc8d769b3f6fb12ed"
+      "inputsSha256": "3c5f24165c834d27dd41addac2b5cee15c8b311e54279a39ef81467a18e8eabe"
     },
     "SwapCoordinator": {
       "source": "contracts/dex/swap_coordinator.tolk",
-      "codeHash": "4f85de1bb6a6a530df494f352a68010bef9ddab0baf8949a3e16573f3df6d995",
+      "codeHash": "18c64cba77b81e25353955e77134ddee53b93c7c95a867b1f0fd0b107438da4b",
       "artifact": "build/SwapCoordinator.boc",
-      "artifactSha256": "6e8f1aed3c6409c5fe05391b1ee3d6210c8396cd8935f40939f1e4bba10f2d73",
+      "artifactSha256": "b1e4c93c306068aba63805e763ec5a5796bfd432a6287186d797af25c9be020a",
       "inputs": {
-        "contracts/dex/swap_coordinator.tolk": "f84c52af7ec5084962fc2d740ebe2b4c9b1e207b49d7a1b811f7e9e4e2e54460",
+        "contracts/dex/swap_coordinator.tolk": "d936c825f7ddd64563f5f05eacbefd279609e36e893b7751f294cf72a99c777c",
         "contracts/generated/op/dex.tolk": "4ed97ec9523a730296b34cf11c2a6fa5b1ac8caa917b117db35829b5a8d2526b",
         "contracts/generated/op/jetton.tolk": "56ee62889e9265b30494423ea2d7e68857214620a3ee9ee75ec9f7bfca18564d",
         "contracts/generated/op/restricted_owed_claim_receipt.tolk": "8c433430184767520aa04e22aea3632fd7af17163e4b945d05accc9cf6217447",
@@ -72,9 +72,9 @@
         "contracts/generated/op/tep.tolk": "711f959aa6dd9f308b6e72ce02fc1712080c715d07c826163b6c5aa7fbeeeeea",
         "contracts/generated/owed_account_code.tolk": "1dfde90bfad78fb316355390b372d6e1e1f6b026d39d41ee17e6014349300a1f",
         "contracts/shared/dex/swap_payload.tolk": "91446b8c38b02df668167f86568560e0c448fb92eb6a53a58abaee22831c3e0b",
-        "contracts/shared/jetton/holder_recovery.tolk": "c676f25d42c4f418e484cd05c917f9a5ab0e0d60e9b4ceac526f82475eb90341",
-        "contracts/shared/jetton/jetton_quotes.tolk": "c19452d7365f1d848227a7f80c102178a20e6714f60efcc846bac72bc3811216",
-        "contracts/shared/jetton/jetton_slots.tolk": "4bcb2f94dfba9f1002040599f44d17e85d6a6977a1a486af7d76ac4a3ec30ceb",
+        "contracts/shared/jetton/holder_recovery.tolk": "e65324c1bd40eab9af392f92847544a19f22d59d76c6005f04dff0362cbb0725",
+        "contracts/shared/jetton/jetton_quotes.tolk": "88a3a26f7e208d0919bd13f0e2f0f9698bfd63a0e979a624608392873f5e92e1",
+        "contracts/shared/jetton/jetton_slots.tolk": "6ff0ac8e38ef6e93d99dd490703d8af950ae11c979fd7b10af3f856283367fa8",
         "contracts/shared/jetton/jetton_sweep.tolk": "7688d9fb43ff7013484a7a653a68befb8c370abdf15fb31a3e6f15d4a7d5f8b6",
         "contracts/shared/jetton/owed_types.tolk": "a9e04403b493551711e3e58f5b3a9142d8417d57d6ae99e0013aef6c8f1cf9e3",
         "contracts/shared/jetton/protected_credit.tolk": "0d113a601016bd796d02375da47208a7d54739276fe4380b0b61eafe3053f48f",
@@ -87,7 +87,7 @@
         "contracts/t3/wallet_budget.tolk": "91fc3d648d9aef1b79af897318c17322e9b15cca545a3706949bdbf98f25a8a2",
         "contracts/t3/wallet_types.tolk": "00ad2bfc9b97147bdd9ae90ecd50d4f47ddc55e035a8dde1a183eff43d8f3f04"
       },
-      "inputsSha256": "e237e94f0ec83aac0ebefa1e4afd998cb729ca3ff102523a4fa82a6f40755218"
+      "inputsSha256": "01bb89a7a3d789713437b962d2c68d76a82a55fff56c793a8deba24921899fd3"
     }
   },
   "captures": {
