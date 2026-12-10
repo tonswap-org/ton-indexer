@@ -256,7 +256,18 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
   };
   const followRetries = async (rows: Iterable<PhysicalBoundary>) => {
     if (!input.t3WalletCodeHash || !input.t3WalletRecordHash) return [];
-    for (const row of rows) if (retryOfCausal(row)) queue.push(row);
+    for (const row of rows) {
+      if (!retryOfCausal(row)) continue;
+      queue.push(row);
+      // The record's own transaction that sent the dispatch: the retry command (RECORD_RETRY) and the record state
+      // that admits this attempt, found at the block of the dispatch.
+      const message = loadMessage(tx(row).incoming!.beginParse()), record = message.info.type === 'internal' ? message.info.src.toRawString() : '';
+      try { if (!add(pinned(await reader.sender(record, row)))) break; }
+      catch (error) {
+        if (signal?.aborted || error instanceof ProductEvidenceError) throw error;
+        gaps.push(error instanceof PhysicalLookupGap ? { code: error.code, account: record, ...(error.lt ? { lt: error.lt } : {}) } : { code: 'current_or_historical_account_unavailable', account: record });
+      }
+    }
     const before = causal.length; if (queue.length) await walk(); return causal.slice(before);
   };
   await followRetries([...selected.values()]);

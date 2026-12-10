@@ -61,6 +61,8 @@ const attempt = (originLt: bigint, n: bigint, recipient = P) => beginCell().stor
 const deliver = (originLt: bigint, n: bigint, recipient = P) => beginCell().storeUint(T3_WALLET_DELIVERY, 32).storeRef(attempt(originLt, n, recipient)).endCell();
 // The record's dispatch of the attempt the wallet then delivers.
 const dispatchOf = (resent: Cell) => beginCell().storeUint(T3_WALLET_DISPATCH, 32).storeRef(resent.refs[0]).endCell();
+// The owner's command to the record: the same terms to the same recipient.
+const retryOf = (resent: Cell, recipient = P) => beginCell().storeUint(0x54335852, 32).storeRef(resent.refs[0].refs[0]).storeAddress(recipient).endCell();
 const bounceOf = (m: Message) => beginCell().storeUint(0xffffffff, 32).storeSlice(m.body.beginParse()).endCell();
 const notify = beginCell().storeUint(NOTIFY, 32).storeUint(7, 64).endCell();
 
@@ -104,6 +106,8 @@ const opening = (delivered: boolean) => {
 const retried = (resent: Cell, to: Address, product: Address, delivered: boolean, code = T3_CODE, from = R) => {
   const command = internal(from, W, 500n, dispatchOf(resent)), again = internal(W, to, 601n, resent);
   const rows = [chainRow(W, code, 600n, command, [again])];
+  // The record's own transaction: the owner's retry command, which sends the dispatch.
+  if (RECORDS.includes(from)) rows.push(chainRow(from, RECORD_CODE, 499n, internal(O, from, 498n, retryOf(resent)), [command]));
   if (delivered) { const n = internal(to, product, 701n, notify); rows.push(chainRow(to, T3_CODE, 700n, again, [n]), chainRow(product, OTHER_CODE, 800n, n, [])); }
   else { const back = internal(to, W, 701n, bounceOf(again), true); rows.push(chainRow(to, T3_CODE, 700n, again, [back], false), chainRow(W, code, 800n, back, [])); }
   return rows;
@@ -119,8 +123,8 @@ async function main() {
     const world = { rows: [...opening(false), ...retried(deliver(200n, 1n), D, P, true)], included: [W] };
     const g = await graph(world);
     assert.equal(g.result.coverage.complete, true, JSON.stringify(g.result.coverage));
-    for (const [account, lt] of [[W, 200n], [D, 300n], [W, 400n], [W, 600n], [D, 700n], [P, 800n]] as const) assert(g.has(account, lt), `${account.toRawString()} ${lt}`);
-    assert.equal(g.result.transactions.length, 7);
+    for (const [account, lt] of [[W, 200n], [D, 300n], [W, 400n], [R, 499n], [W, 600n], [D, 700n], [P, 800n]] as const) assert(g.has(account, lt), `${account.toRawString()} ${lt}`);
+    assert.equal(g.result.transactions.length, 8);
     // D and P are shared accounts: each row was found at the block holding its message; only the owner's wallet was read back.
     assert.deepEqual(g.histories, [W.toRawString()]); assert.deepEqual(g.consumers.sort(), [D, D, P].map(a => a.toRawString()).sort());
     // Without the release's T3 wallet code (or with another code) the retry is not followed: other collectors keep their graphs.
@@ -131,8 +135,8 @@ async function main() {
   await check('the retry also fails: its failed credit and the bounce back are returned, no product transaction', async () => {
     const g = await graph({ rows: [...opening(false), ...retried(deliver(200n, 1n), D, P, false)], included: [W] });
     assert.equal(g.result.coverage.complete, true, JSON.stringify(g.result.coverage));
-    assert(g.has(W, 600n) && g.has(D, 700n) && g.has(W, 800n)); assert(!g.result.transactions.some(row => row.account === P.toRawString()));
-    assert.equal(g.result.transactions.length, 7);
+    assert(g.has(R, 499n) && g.has(W, 600n) && g.has(D, 700n) && g.has(W, 800n)); assert(!g.result.transactions.some(row => row.account === P.toRawString()));
+    assert.equal(g.result.transactions.length, 8);
   });
   await check('a retry delivered to another product account than the original named is not this delivery', async () => {
     // The owner redirected the record to Q: its dispatch makes W deliver to Q's wallet D2, which notifies P2.
@@ -141,7 +145,7 @@ async function main() {
     const elsewhere = await graph({ rows: [...opening(false), ...retried(deliver(200n, 1n), D2, P2, true)], included: [W] });
     for (const g of [redirected, elsewhere]) {
       assert.equal(g.result.coverage.complete, true, JSON.stringify(g.result.coverage));
-      assert(g.has(W, 600n) && !g.has(D2, 700n) && !g.has(P2, 800n)); assert(!g.consumers.includes(D2.toRawString()));
+      assert(g.has(W, 600n) && !g.has(R, 499n) && !g.has(D2, 700n) && !g.has(P2, 800n)); assert(!g.consumers.includes(D2.toRawString()));
     }
   });
   await check('a retry of a record this operation did not create, in a wallet outside the release code, or not from a record, is not followed', async () => {
@@ -163,12 +167,13 @@ async function main() {
     const original = internal(PW, D, 301n, deliver(300n, 0n)), back = internal(D, PW, 401n, bounceOf(original), true);
     const command = internal(R2, PW, 550n, dispatchOf(deliver(300n, 1n))), again = internal(PW, D, 601n, deliver(300n, 1n)), n = internal(D, P, 701n, notify);
     const rows = [chainRow(O, OTHER_CODE, 100n, external(O), [toT]), chainRow(T, OTHER_CODE, 200n, toT, [toWallet]), chainRow(PW, T3_CODE, 300n, toWallet, [original]),
-      chainRow(D, T3_CODE, 400n, original, [back], false), chainRow(PW, T3_CODE, 500n, back, []), chainRow(PW, T3_CODE, 600n, command, [again]),
+      chainRow(D, T3_CODE, 400n, original, [back], false), chainRow(PW, T3_CODE, 500n, back, []),
+      chainRow(R2, RECORD_CODE, 549n, internal(O, R2, 548n, retryOf(deliver(300n, 1n))), [command]), chainRow(PW, T3_CODE, 600n, command, [again]),
       chainRow(D, T3_CODE, 700n, again, [n]), chainRow(P, OTHER_CODE, 800n, n, [])];
     const g = await graph({ rows, included: [D], products: [T, PW], target: T });
     assert.equal(g.result.coverage.complete, true, JSON.stringify(g.result.coverage));
-    assert(g.has(PW, 600n) && g.has(D, 700n) && g.has(P, 800n)); assert.equal(g.result.transactions.length, 8); assert.deepEqual(g.histories, [D.toRawString()]);
+    assert(g.has(R2, 549n) && g.has(PW, 600n) && g.has(D, 700n) && g.has(P, 800n)); assert.equal(g.result.transactions.length, 9); assert.deepEqual(g.histories, [D.toRawString()]);
   });
-  console.log('T3 retries: an operation graph follows a retry of its own failed delivery to the product transaction it notifies, and nothing else.');
+  console.log('T3 retries: an operation graph follows a retry of its own failed delivery, with the record command that sent it, to the product transaction it notifies, and nothing else.');
 }
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
