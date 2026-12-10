@@ -78,7 +78,7 @@ export function packPoolOperations(collectors: string[], output: string) {
     const bytes = readFileSync(path), c = JSON.parse(bytes.toString('utf8'));
     assert.equal(c.schema, 'tonswap-native-pool-collector-test-v1');
     sources.push({ path, sha256: sha256(bytes), qualification: c.qualification });
-    for (const x of c.cases) cases.push({ file: x.file, sourceSha256: x.sourceSha256, request: x.request, binding: x.binding, nativeHead: x.nativeHead, response: x.response, walletClaims: x.walletClaims });
+    for (const x of c.cases) cases.push({ file: x.file, sourceSha256: x.sourceSha256, request: x.request, binding: x.binding, nativeHead: x.nativeHead, response: x.response });
   }
   const order = ['add-0', 'add-1', 'add-refused-0', 'add-refused-1', 'farm-claim', 'farm-create', 'farm-refund', 'remove', 'remove-retry-before-mark', 'remove-retry-delivered', 'remove-retry-marked', 'public-outside-add-0', 'public-outside-add-1', 'public-outside-remove-0'];
   const rank = (file: string) => order.indexOf(file.replace(/-(default|x6)\.json$/, ''));

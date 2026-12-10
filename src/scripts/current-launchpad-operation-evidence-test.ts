@@ -8,7 +8,6 @@ import { buildOpenApi } from '../api/openapi';
 import type { IndexerService } from '../indexerService';
 import { ProductEvidenceError } from '../runtime/productEvidence';
 import { readLaunchpadOperationRequest,type CurrentLaunchpadEvidenceRequest } from '../runtime/launchpadOperationEvidence';
-import { readLaunchpadWalletClaimRequest } from '../runtime/launchpadWalletClaimEvidence';
 export function launchpadRequestFixture(kind:CurrentLaunchpadEvidenceRequest['kind']='create'){
   const manifest=runtimeManifestFixture(),owner=runtimeAddress(900),sale=runtimeAddress(901),lp=runtimeAddress(902),vesting=runtimeAddress(903),sourceWallet=runtimeAddress(904);
   const t3=manifest.tokens.find(t=>t.symbol==='T3')!,project=manifest.tokens.find(t=>t.symbol==='USDT')!;
@@ -40,8 +39,6 @@ export function launchpadRequestFixture(kind:CurrentLaunchpadEvidenceRequest['ki
 async function main(){
   for(const kind of ['create','contribute','supply','vest-supply','claim','finalize','cancel','discover','lp-seed','lp-release','vest-claim','vest-return','vest-sync','owed','wallet-mark','wallet-retry','holder-claim','archive-claim'] as const){
     const {manifest,request}=launchpadRequestFixture(kind);assert.equal(readLaunchpadOperationRequest(request,manifest).request.kind,kind);
-    assert.equal(readLaunchpadWalletClaimRequest,readLaunchpadOperationRequest);
-    assert.deepEqual(readLaunchpadWalletClaimRequest(request,manifest).request,readLaunchpadOperationRequest(request,manifest).request);
     for(const change of [{extra:1},{model:3},{nonce:'01'},{bodyHash:'0'.repeat(64)},{dispatch:{...request.dispatch,valueNano:'1000000001'}},{assets:[{root:request.owner}]}])assert.throws(()=>readLaunchpadOperationRequest({...request,...change},manifest),ProductEvidenceError);
     assert.throws(()=>readLaunchpadOperationRequest({...request,manifestHash:'f'.repeat(64)},manifest),(e:any)=>e.code==='release_mismatch');
   }
@@ -60,14 +57,12 @@ async function main(){
   };
   registerRoutes(app,{network:'testnet'},{} as IndexerService,undefined,undefined,undefined,undefined,bundle.contracts,bundle.metadata,
     {source:{} as any,orders:{page:async()=>{throw Error();},
-      launchpadOperationEvidence:async(parsed,signal)=>({...response(parsed,signal),schema:'tonswap-launchpad-operation-evidence-v1',transactions:[]}),
-      launchpadWalletClaimEvidence:async(parsed,signal)=>({...response(parsed,signal),schema:'tonswap-launchpad-wallet-claim-evidence-v1',wallets:[]})}});
-  try{for(const [service,path] of [['launchpadOperationEvidence','operation-evidence'],['launchpadWalletClaimEvidence','wallet-claim-evidence']]){
-    const url='/api/indexer/v1/launchpad/'+path;unavailable=false;const start=reads;
+      launchpadOperationEvidence:async(parsed,signal)=>({...response(parsed,signal),schema:'tonswap-launchpad-operation-evidence-v1',transactions:[]})}});
+  try{const url='/api/indexer/v1/launchpad/operation-evidence';
     for(let i=0;i<2;i++){const r=await app.inject({method:'POST',url,payload:request});assert.equal(r.statusCode,200,r.body);assert.equal(r.headers['cache-control'],'no-store');assert.equal(r.headers['x-tonswap-release'],manifest.manifestHash);}
     assert.equal((await app.inject({method:'POST',url:url+'?extra=1',payload:request})).statusCode,400);assert.equal((await app.inject({method:'POST',url,payload:{...request,extra:1}})).statusCode,400);
     assert.equal((await app.inject({method:'POST',url,headers:{'x-tonswap-release':'f'.repeat(64)},payload:request})).statusCode,409);assert.equal((await app.inject({method:'POST',url,payload:{...request,bodyBoc:'a'.repeat(192*1024)}})).statusCode,413);
-    unavailable=true;assert.equal((await app.inject({method:'POST',url,payload:request})).statusCode,503);assert.equal(reads-start,3);assert.equal((await app.inject('/api/indexer/v1/service-info')).json().endpoints[service],url);assert((buildOpenApi({network:'testnet'} as any) as any).paths[url]);
-  }}finally{await app.close();}console.log('All18 native Launchpad request shapes and both operation/wallet-claim release/cache/body/asset/API bounds passed.');
+    unavailable=true;assert.equal((await app.inject({method:'POST',url,payload:request})).statusCode,503);assert.equal(reads,3);assert.equal((await app.inject('/api/indexer/v1/service-info')).json().endpoints.launchpadOperationEvidence,url);assert((buildOpenApi({network:'testnet'} as any) as any).paths[url]);
+  }finally{await app.close();}console.log('All18 native Launchpad request shapes and the operation release/cache/body/asset/API bounds passed.');
 }
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1;});

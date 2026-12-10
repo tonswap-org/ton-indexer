@@ -67,9 +67,9 @@ async function main() {
     return {schema:request.kind==='claim'?'tonswap-faucet-operation-evidence-v1':'tonswap-options-operation-evidence-v1',releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,
       asOf:{masterchainSeqno:1,unixTime:1800000000,blockRootHash:'1'.repeat(64)},request:{kind:request.kind,owner:request.owner,bodyHash:request.bodyHash},coverage:{complete:false,gaps:[{code:'original_request_unobserved',account:request.owner}]},transactions:[]};};
   const app=Fastify();registerRoutes(app,{network:'testnet'},{} as IndexerService,
-    undefined,undefined,undefined,undefined,bundle.contracts,bundle.metadata,{source:{} as any,orders:{page:async()=>{throw Error();},optionsOperationEvidence:collect as any,faucetOperationEvidence:collect as any,optionsWalletClaimEvidence:collect as any,faucetRecoveryEvidence:collect as any}});
+    undefined,undefined,undefined,undefined,bundle.contracts,bundle.metadata,{source:{} as any,orders:{page:async()=>{throw Error();},optionsOperationEvidence:collect as any,faucetOperationEvidence:collect as any,faucetRecoveryEvidence:collect as any}});
   try {
-    for(const [product,request] of [['options/operation-evidence',optionsRequestFixture().request],['faucet/operation-evidence',faucet.request],['options/wallet-claim-evidence',optionsRequestFixture().request],['faucet/recovery-evidence',faucet.request]] as const) {
+    for(const [product,request] of [['options/operation-evidence',optionsRequestFixture().request],['faucet/operation-evidence',faucet.request],['faucet/recovery-evidence',faucet.request]] as const) {
       const url=`/api/indexer/v1/${product}`;
       for(let i=0;i<2;i++){const r=await app.inject({method:'POST',url,payload:request});assert.equal(r.statusCode,200,r.body);assert.equal(r.headers['cache-control'],'no-store');assert.equal(r.headers['x-tonswap-release'],manifest.manifestHash);}
       assert.equal((await app.inject({method:'POST',url:url+'?extra=1',payload:request})).statusCode,400);
@@ -79,8 +79,8 @@ async function main() {
       unavailable=true;assert.equal((await app.inject({method:'POST',url,payload:request})).statusCode,503);unavailable=false;
       assert((buildOpenApi({ network: 'testnet' } as any) as any).paths[url]);
     }
-    assert.equal(count,12,'completed evidence is not cached, rejected requests never enter collector');
-    const service=(await app.inject('/api/indexer/v1/service-info')).json();assert(service.endpoints.optionsOperationEvidence&&service.endpoints.faucetOperationEvidence&&service.endpoints.optionsWalletClaimEvidence&&service.endpoints.faucetRecoveryEvidence);
+    assert.equal(count,9,'completed evidence is not cached, rejected requests never enter collector');
+    const service=(await app.inject('/api/indexer/v1/service-info')).json();assert(service.endpoints.optionsOperationEvidence&&service.endpoints.faucetOperationEvidence&&service.endpoints.faucetRecoveryEvidence);
   } finally {await app.close();}
   const path=process.argv[2];if(path){
     assert(isAbsolute(path));const capture=JSON.parse(readFileSync(path,'utf8')),c=capture.cases[2],rows=c.transactions as OrderTransactionEvidence[];

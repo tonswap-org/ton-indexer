@@ -9,7 +9,6 @@ import { decodeNativePerpsRiskState, type NativePerpsProofBinding } from '../led
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 import { readCurrentPerpsEngine, readCurrentPerpsRiskVault } from '../runtime/perpsEvidenceState';
 import { collectPerpsExecutionEvidence, collectPerpsOperationEvidence, readPerpsOperationRequest } from '../runtime/perpsOperationEvidence';
-import { collectPerpsWalletClaimEvidence } from '../runtime/perpsWalletClaimEvidence';
 import { originalProductCaptureAdapter } from './current-launchpad-native-evidence-test';
 
 export function perpsNativeManifest(c: any) {
@@ -75,7 +74,7 @@ async function main() {
           if (engine) readCurrentPerpsEngine(data, manifest); else readCurrentPerpsRiskVault(data, manifest); states++;
         }
       }
-      assert(states > 0); let response: unknown = null, claims: unknown = null;
+      assert(states > 0); let response: unknown = null;
       if (mode !== '--state-only') {
         const a = c.head ? originalProductCaptureAdapter(c) : perpsOriginalAdapter(c); Date.now = () => a.head.utime * 1000;
         const operation = await collectPerpsOperationEvidence(manifest, a.source, a.store, parsed).catch(error => { console.error(file, a.control, a.refusedAccounts); throw error; }); assert(operation.coverage.complete, JSON.stringify(operation.coverage)); response = operation;
@@ -90,7 +89,6 @@ async function main() {
           const incomplete = await collectPerpsExecutionEvidence(manifest, a.source, a.store, wrong);
           assert(!incomplete.coverage.complete && incomplete.transactions.length === 0);
         }
-        const recovery = await collectPerpsWalletClaimEvidence(manifest, a.source, a.store, parsed).catch(error => { console.error(file, a.control, a.refusedAccounts); throw error; }); assert(recovery.coverage.complete, JSON.stringify(recovery.coverage)); claims = recovery;
         // Withholding an account the operation reaches makes its evidence incomplete. An addMargin whose T3 meets the
         // engine's frozen T3 wallet (incoming-before-mark, incoming-marked) stops at that wallet and never reaches the
         // engine, so there each account the evidence carries is withheld instead; every other operation reaches the engine.
@@ -105,11 +103,11 @@ async function main() {
         assert(!(await collectPerpsOperationEvidence(manifest, a.source, a.store, wrong)).coverage.complete);
         const abort = new AbortController(); abort.abort(); await assert.rejects(collectPerpsOperationEvidence(manifest, a.source, a.store, parsed, abort.signal));
       }
-      cases.push({ file, sourceSha256: createHash('sha256').update(bytes).digest('hex'), request: c.request, manifest, states, response, claims }); console.log(file, states, 'original current product states', mode ?? 'operation and recovery');
+      cases.push({ file, sourceSha256: createHash('sha256').update(bytes).digest('hex'), request: c.request, manifest, states, response }); console.log(file, states, 'original current product states', mode ?? 'operation');
     }
     if (output) { assert(isAbsolute(output)); writeFileSync(output, JSON.stringify({ schema: 'tonswap-native-perps-collector-test-v1',
-      qualification: 'Original native cells with explicitly synthetic sandbox release/head binding. State-only mode does not qualify operation collection or current witness completeness. No deployment/consensus authority.',
-      scope: mode === '--state-only' ? 'original-product-state-only' : 'operation-and-current-claims', directory, cases }, null, 2) + '\n', { flag: 'wx' }); }
+      qualification: 'Original native cells with explicitly synthetic sandbox release/head binding. State-only mode does not qualify operation collection. No deployment/consensus authority.',
+      scope: mode === '--state-only' ? 'original-product-state-only' : 'operation', directory, cases }, null, 2) + '\n', { flag: 'wx' }); }
   } finally { Date.now = now; }
 }
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

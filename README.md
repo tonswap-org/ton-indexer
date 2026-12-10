@@ -1470,14 +1470,6 @@ explicit incomplete coverage. No completed response cache is used. Run
 `npm run test:current-product-evidence`; the capture commands accept original
 native capture paths and an optional fresh absolute evidence-output path.
 
-Current recovery discovery uses `POST /api/indexer/v1/options/wallet-claim-evidence`
-with the same saved Options operation request. It returns the canonical vault T3
-wallet and current sparse claim/failure witnesses only after full wallet history
-and the original request's causal vault debit authenticate. Each selected record
-retains its original `transferTransaction`; retries preserve recipient and all
-immutable terms. Mark a journal-backed unmarked failure and resolve that operation
-before retrying. The shared work limits remain explicit incomplete coverage.
-
 `POST /api/indexer/v1/faucet/recovery-evidence` accepts the saved faucet claim and
 returns current holder receipt membership or absence, original faucet/source
 accounts and exact source/target failure descriptors. The direct refusal branch
@@ -1566,12 +1558,8 @@ tens of GiB at 100,000 rows and are removed on completion.
 
 `POST /api/indexer/v1/pools/operation-evidence` accepts current one-bin liquidity
 adds, farm creation/actions, bounded removal and owed claims. Its original owner
-dispatch and release pool identity bind the physical graph. The same saved
-request at `/api/indexer/v1/pools/wallet-claim-evidence` selects only causal failed
-pool-owned T3 attempts, retaining original recipient and current sparse witnesses.
-Either requested side is supported because an operation may produce both assets.
-Membership is recovery authority; actual recipient credit still requires the
-independent operation graph. Both endpoints preserve explicit bounds and gaps.
+dispatch and release pool identity bind the physical graph. The endpoint
+preserves explicit bounds and gaps.
 
 `POST /api/indexer/v1/launchpad/token-evidence` accepts the original creator mint
 and StateInit with its resolved owner TON wallet dispatch. The installed V21
@@ -1585,17 +1573,13 @@ Run `npm run test:current-launchpad-token` and original native capture checks.
 the signed dispatch and its original, successful causal transactions. The server authenticates
 current-to-dispatch account intervals and the browser independently verifies the engine
 and RiskVault accounting, collateral delivery and any payouts. An incomplete result
-leaves the full operation and recovery routes available.
+leaves the full operation route available.
 
 `POST /api/indexer/v1/perps/operation-evidence` accepts current open, increase,
 margin, close and funding requests with the exact owner TON dispatch. The current
 engine/RiskVault layouts, installed peers/market pools and canonical T3 wallets
 bind complete product histories and original message links. Explicit recipient
 intervals retain later retry credits from the same current head.
-`POST /api/indexer/v1/perps/wallet-claim-evidence` uses the same saved request and
-returns at most three server-derived engine, RiskVault and owner wallet groups.
-Each sparse proof retains its original causal debit and immutable transfer terms;
-aggregate limits are 10,000 history rows, 32 records, 32 failures and 8 MiB.
 This evidence does not qualify public deployment or missing history. Run
 `npm run test:current-perps-evidence` and original native execution/recovery checks.
 
@@ -1852,11 +1836,7 @@ state). No partial witness or getter-only claim is returned.
 the original owner-wallet dispatch and causal holder/token-wallet graph. The
 web independently checks book consumption and actual token debit/credit before
 showing delivery. Consumed archives and wallet approval are not financial
-completion. `POST /api/indexer/v1/owed/wallet-claim-evidence` reconstructs
-the exact holder-owned T3 wallet debit and both current sparse trees. It returns
-only original-debit-selected MARK/RETRY witnesses for the fixed owner recipient;
-a mark, retry acceptance or sparse membership never proves physical delivery.
-All three routes use the shared current-evidence gate, release header,
+completion. Both routes use the shared current-evidence gate, release header,
 no-store semantics and 192 KiB/8 MiB request/response bounds. Missing originals,
 unsupported current identity or exceeded bounds remain unavailable.
 

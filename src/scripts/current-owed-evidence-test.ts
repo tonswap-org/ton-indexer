@@ -33,8 +33,8 @@ async function run(){
   }
   const bundle=buildRuntimeManifestBundle(manifest),app=Fastify();let calls=0,unavailable=false;
   const collect=async(_p:any,signal?:AbortSignal)=>{calls++;assert(signal);if(unavailable)throw new ProductEvidenceError(503,'upstream_unavailable');return{coverage:{complete:false,gaps:[]}} as any;};
-  registerRoutes(app,{network:'testnet'},{} as IndexerService,undefined,undefined,undefined,undefined,bundle.contracts,bundle.metadata,{source:{} as any,orders:{page:async()=>{throw Error();},owedEvidence:collect,owedOperationEvidence:collect,owedWalletClaimEvidence:collect}});
-  try{for(const[name,payload]of [['evidence',base],['operation-evidence',fixture('archive')],['wallet-claim-evidence',fixture('direct')]] as const){const url=`/api/indexer/v1/owed/${name}`;
+  registerRoutes(app,{network:'testnet'},{} as IndexerService,undefined,undefined,undefined,undefined,bundle.contracts,bundle.metadata,{source:{} as any,orders:{page:async()=>{throw Error();},owedEvidence:collect,owedOperationEvidence:collect}});
+  try{for(const[name,payload]of [['evidence',base],['operation-evidence',fixture('archive')]] as const){const url=`/api/indexer/v1/owed/${name}`;
     for(let i=0;i<2;i++){const r=await app.inject({method:'POST',url,payload});assert.equal(r.statusCode,200,r.body);assert.equal(r.headers['cache-control'],'no-store');assert.equal(r.headers['x-tonswap-release'],manifest.manifestHash);}
     assert.equal((await app.inject({method:'POST',url:url+'?extra=1',payload})).statusCode,400);
     assert.equal((await app.inject({method:'POST',url,payload:{...payload,extra:true}})).statusCode,400);
@@ -42,7 +42,7 @@ async function run(){
     assert.equal((await app.inject({method:'POST',url,payload:{...payload,extra:'a'.repeat(192*1024)}})).statusCode,413);
     unavailable=true;assert.equal((await app.inject({method:'POST',url,payload})).statusCode,503);unavailable=false;
     assert((buildOpenApi({network:'testnet'} as any) as any).paths[url]);
-  }assert.equal(calls,9);const info=(await app.inject('/api/indexer/v1/service-info')).json();assert(info.endpoints.owedEvidence&&info.endpoints.owedOperationEvidence&&info.endpoints.owedWalletClaimEvidence);
+  }assert.equal(calls,6);const info=(await app.inject('/api/indexer/v1/service-info')).json();assert(info.endpoints.owedEvidence&&info.endpoints.owedOperationEvidence);
   }finally{await app.close();}
   console.log(`${count} exact current owed request assertions, API release/size/no-store/deadline/service-discovery gates passed.`);
 }

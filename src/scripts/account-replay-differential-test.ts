@@ -7,18 +7,13 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { brotliDecompressSync, gunzipSync } from 'node:zlib';
+import { gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { t3OperationFixture } from './current-t3-operation-evidence-test';
 import { currentT3BasketFixture } from './support/currentT3BasketFixture';
 import { t3BasketCaptureAdapter } from './current-t3-basket-evidence-test';
-import { currentDlmmRecoveryOriginals } from './support/currentDlmmFixture';
-import { poolCaptureAdapter } from './current-pool-operation-evidence-test';
-import { optionsCaptureAdapter } from './current-options-operation-evidence-test';
 import { currentLaunchpadCaptures } from './support/currentLaunchpadCaptures';
 import { launchpadCaptureAdapter } from './current-launchpad-native-evidence-test';
-import { perpsOriginalAdapter, perpsNativeManifest } from './current-perps-native-evidence-test';
-import { currentPerpsCaptures } from './support/currentPerpsCaptures';
 import { currentOwedFixture } from './support/currentOwedFixture';
 import { currentOwedNativeAdapter } from './support/currentOwedNativeAdapter';
 import { syntheticBlockChain } from './support/syntheticBlockChain';
@@ -29,11 +24,6 @@ import type { PhysicalEvidenceStore } from '../runtime/physicalEvidence';
 import { collectT3OperationEvidence } from '../runtime/t3OperationEvidence';
 import { readT3OperationRequest } from '../runtime/t3OperationRequest';
 import { collectT3WalletClaimEvidence, readT3WalletClaimRequest } from '../runtime/t3WalletClaimEvidence';
-import { collectPoolWalletClaimEvidence, readPoolWalletClaimRequest } from '../runtime/poolWalletClaimEvidence';
-import { collectOptionsWalletClaimEvidence, readOptionsWalletClaimRequest } from '../runtime/optionsWalletClaimEvidence';
-import { collectPerpsWalletClaimEvidence } from '../runtime/perpsWalletClaimEvidence';
-import { readPerpsOperationRequest } from '../runtime/perpsOperationEvidence';
-import { collectLaunchpadWalletClaimEvidence, readLaunchpadWalletClaimRequest } from '../runtime/launchpadWalletClaimEvidence';
 import { collectLaunchpadHolderRecoveryEvidence, readLaunchpadHolderRecoveryRequest } from '../runtime/launchpadHolderRecoveryEvidence';
 import { collectLaunchpadOwedArchiveEvidence, readLaunchpadOwedArchiveRequest } from '../runtime/launchpadOwedArchiveEvidence';
 import { collectOwedOperationEvidence, collectReleaseOwedEvidence, readOwedOperationRequest } from '../runtime/owedEvidence';
@@ -102,29 +92,12 @@ async function groups() {
       await compare(file, c.unixTime, () => collectT3OperationEvidence(c.manifest, a.source, replayStore(a.store), p));
     }
   }
-  if (enabled('wallets')) {
-    for (const c of currentDlmmRecoveryOriginals().filter(c => c.file.includes('default'))) {
-      const a = poolCaptureAdapter(c), p = readPoolWalletClaimRequest(c.request, a.manifest);
-      await compare('pool ' + c.file, c.unixTime, () => collectPoolWalletClaimEvidence(a.manifest, a.source, replayStore(a.store), p));
-    }
-    for (const file of ['retry-before-mark-default', 'retry-marked-default', 'retry-default'])
-      await optionsWallet(file, 'options ' + file, session());
-    let close: { capture: any } | undefined;
-    for (const entry of currentPerpsCaptures()) {
-      if (entry.file === 'close-default.json') { close = entry; break; }
-    }
-    assert(close, 'retained Perps close capture');
-    const c = close.capture, a = perpsOriginalAdapter(c), manifest = perpsNativeManifest(c);
-    const p = readPerpsOperationRequest(c.request, manifest);
-    await compare('perps close', a.head.utime, () => collectPerpsWalletClaimEvidence(manifest, a.source, replayStore(a.store), p));
-  }
   if (enabled('launchpad')) {
     const { capture: c, requests } = currentLaunchpadCaptures().next().value!;
     const request = requests.find((p: any) => p.kind === 'finalize') ?? requests[0];
-    for (const kind of ['holder', 'wallet', 'archive']) {
+    for (const kind of ['holder', 'archive']) {
       const a = launchpadCaptureAdapter(c, request), store = replayStore(a.store);
       await compare('launchpad ' + kind, a.head.utime, async () => {
-        if (kind === 'wallet') return collectLaunchpadWalletClaimEvidence(a.manifest, a.source, store, readLaunchpadWalletClaimRequest(request, a.manifest));
         if (kind === 'holder') return collectLaunchpadHolderRecoveryEvidence(a.manifest, a.source, store, readLaunchpadHolderRecoveryRequest(request, a.manifest));
         const { network, releaseId, manifestHash, owner, factory, sale, creator, nonce, model } = request;
         const p = readLaunchpadOwedArchiveRequest({ network, releaseId, manifestHash, owner, factory, sale, creator, nonce, model, target: sale, slot: 0 }, a.manifest);
@@ -196,16 +169,7 @@ async function groups() {
           () => collectT3OperationEvidence(f.manifest, f.source, replayStore(f.store, kept), p));
       }
     }
-    const kept = session();
-    for (const [file, suffix] of [['retry-before-mark-default', ''], ['retry-marked-default', ''], ['retry-default', ''], ['retry-before-mark-default', ' superseded']])
-      await optionsWallet(file, 'options kept ' + file + suffix, kept);
   }
-}
-
-async function optionsWallet(file: string, name: string, use: ReturnType<typeof session>) {
-  const c = JSON.parse(brotliDecompressSync(fixture('current-options-native/' + file + '.json.br')).toString());
-  const a = optionsCaptureAdapter(c), p = readOptionsWalletClaimRequest(c.request, a.manifest);
-  await compare(name, c.unixTime, () => collectOptionsWalletClaimEvidence(a.manifest, a.source, replayStore(a.store, use), p));
 }
 
 withReplayClock(main).catch(error => { console.error(error); process.exitCode = 1; });

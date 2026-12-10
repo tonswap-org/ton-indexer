@@ -10,9 +10,7 @@ import { runningLedgerBuild } from '../ledger/buildIdentity';
 export const REPLAY_CODE_ROOTS = Object.freeze([
   'dist/runtime/accountReplayIndex.js', 'dist/runtime/pgReplayStore.js', 'dist/ledger/currentT3Receipts.js',
   'dist/runtime/launchpadHolderRecoveryEvidence.js', 'dist/runtime/launchpadOwedArchiveEvidence.js', 'dist/runtime/orderChain.js',
-  'dist/runtime/t3OperationEvidence.js', 'dist/runtime/currentWalletClaimSelection.js', 'dist/runtime/optionsWalletClaimEvidence.js',
-  'dist/runtime/poolWalletClaimEvidence.js', 'dist/runtime/perpsWalletClaimEvidence.js', 'dist/runtime/launchpadWalletClaimEvidence.js',
-  'dist/runtime/owedWalletClaimEvidence.js', 'dist/runtime/owedEvidence.js',
+  'dist/runtime/t3OperationEvidence.js', 'dist/runtime/owedEvidence.js',
 ]);
 const sha = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 

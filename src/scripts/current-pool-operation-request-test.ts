@@ -7,7 +7,6 @@ import type { IndexerService } from '../indexerService';
 import { Address, Cell, beginCell } from '@ton/core';
 import { runtimeManifestFixture, runtimeAddress } from './fixtures/runtimeManifest';
 import { readPoolOperationRequest, type CurrentPoolEvidenceRequest } from '../runtime/poolOperationEvidence';
-import { readPoolWalletClaimRequest } from '../runtime/poolWalletClaimEvidence';
 import { ProductEvidenceError } from '../runtime/productEvidence';
 const owner=runtimeAddress(900),sourceWallet=runtimeAddress(901),queryId='42';
 export function poolRequestFixture(kind:CurrentPoolEvidenceRequest['kind']='add',side:0|1=0,overrides:{payload?:Cell;rows?:Array<{id:number;shares:bigint}>;action?:number;duration?:number;inline?:boolean}={}) {
@@ -35,7 +34,7 @@ export function poolRequestFixture(kind:CurrentPoolEvidenceRequest['kind']='add'
 async function run(){
   let count=0;
   for(const kind of ['add','farm-create','farm-action','remove','owed'] as const)for(const side of [0,1] as const){
-    const {request,manifest}=poolRequestFixture(kind,side);assert.equal(readPoolOperationRequest(request,manifest).request.kind,kind);assert.equal(readPoolWalletClaimRequest(request,manifest).request.side,side);count+=2;
+    const {request,manifest}=poolRequestFixture(kind,side),parsed=readPoolOperationRequest(request,manifest).request;assert.equal(parsed.kind,kind);assert.equal(parsed.side,side);count+=2;
     for(const change of [{extra:1},{bodyHash:'0'.repeat(64)},{owner:runtimeAddress(902)},{side:2},{queryId:'43'},{kind:'legacy'},{network:'mainnet'},
       {manifestHash:'f'.repeat(64)},{releaseId:'other'},{createdAt:0},{dispatch:null},{dispatch:{...request.dispatch,lt:'0'}},{dispatch:{...request.dispatch,valueNano:'1000000001'}},
       {bodyBoc:request.bodyBoc+'AA'},{amountRaw:'-1'},{queryId:'01'},{owner:'-1:'+'1'.repeat(64)}]){
@@ -59,8 +58,8 @@ async function run(){
   const legacy=beginCell().storeUint(0x464d4333,32).storeUint(42n,64).storeInt(0,32).storeUint(3600,32).endCell(),bad=poolRequestFixture('farm-create',0,{payload:legacy});assert.throws(()=>readPoolOperationRequest(bad.request,bad.manifest),ProductEvidenceError);count++;
   const {manifest,request}=poolRequestFixture(),bundle=buildRuntimeManifestBundle(manifest);let calls=0,unavailable=false;
   const collect=async({request}:any,signal?:AbortSignal)=>{calls++;assert(signal);if(unavailable)throw new ProductEvidenceError(503,'upstream_unavailable');return{schema:'tonswap-pool-operation-evidence-v1',releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,asOf:{masterchainSeqno:1,unixTime:1800000000,blockRootHash:'1'.repeat(64)},request:{kind:request.kind,owner:request.owner,bodyHash:request.bodyHash},coverage:{complete:false,gaps:[{code:'original_request_unobserved',account:request.owner}]},transactions:[]};};
-  const app=Fastify();registerRoutes(app,{network:'testnet'},{} as IndexerService,undefined,undefined,undefined,undefined,bundle.contracts,bundle.metadata,{source:{} as any,orders:{page:async()=>{throw Error();},poolExecutionEvidence:collect as any,poolOperationEvidence:collect as any,poolWalletClaimEvidence:collect as any}});
-  try{for(const name of ['operation-evidence','wallet-claim-evidence','execution-evidence']){const url=`/api/indexer/v1/pools/${name}`;
+  const app=Fastify();registerRoutes(app,{network:'testnet'},{} as IndexerService,undefined,undefined,undefined,undefined,bundle.contracts,bundle.metadata,{source:{} as any,orders:{page:async()=>{throw Error();},poolExecutionEvidence:collect as any,poolOperationEvidence:collect as any}});
+  try{for(const name of ['operation-evidence','execution-evidence']){const url=`/api/indexer/v1/pools/${name}`;
     for(let i=0;i<2;i++){const r=await app.inject({method:'POST',url,payload:request});assert.equal(r.statusCode,200,r.body);assert.equal(r.headers['cache-control'],'no-store');assert.equal(r.headers['x-tonswap-release'],manifest.manifestHash);}
     assert.equal((await app.inject({method:'POST',url:url+'?extra=1',payload:request})).statusCode,400);
     assert.equal((await app.inject({method:'POST',url,payload:{...request,extra:true}})).statusCode,400);
@@ -68,8 +67,8 @@ async function run(){
     assert.equal((await app.inject({method:'POST',url,payload:{...request,bodyBoc:'a'.repeat(192*1024)}})).statusCode,413);
     unavailable=true;assert.equal((await app.inject({method:'POST',url,payload:request})).statusCode,503);unavailable=false;
     assert((buildOpenApi({network:'testnet'} as any) as any).paths[url]);
-  }const farm=poolRequestFixture('farm-create').request;assert.equal((await app.inject({method:'POST',url:'/api/indexer/v1/pools/execution-evidence',payload:farm})).statusCode,400);assert.equal(calls,9);const info=(await app.inject('/api/indexer/v1/service-info')).json();assert(info.endpoints.poolExecutionEvidence&&info.endpoints.poolOperationEvidence&&info.endpoints.poolWalletClaimEvidence);}finally{await app.close();}
+  }const farm=poolRequestFixture('farm-create').request;assert.equal((await app.inject({method:'POST',url:'/api/indexer/v1/pools/execution-evidence',payload:farm})).statusCode,400);assert.equal(calls,6);const info=(await app.inject('/api/indexer/v1/service-info')).json();assert(info.endpoints.poolExecutionEvidence&&info.endpoints.poolOperationEvidence);}finally{await app.close();}
   console.log('Current Pool API exact release/body fences, no-store/noncached reads, service discovery, bounds and typed refusals passed.');
-  console.log(`${count} current Pool operation/wallet request assertions passed: five operations, both sides, exact wires, original owner dispatch, release/null/row/duration bounds.`);
+  console.log(`${count} current Pool operation request assertions passed: five operations, both sides, exact wires, original owner dispatch, release/null/row/duration bounds.`);
 }
 if(require.main===module)run().catch(e=>{console.error(e);process.exitCode=1;});

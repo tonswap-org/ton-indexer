@@ -9,7 +9,6 @@ import { boundaryState } from '../runtime/physicalEvidence';
 import { verifyOrderTransaction,type OrderTransactionEvidence } from '../orders/evidence';
 import { spotEvidenceFixtureAdapter } from './current-spot-operation-evidence-test';
 import { collectPoolOperationEvidence,readPoolOperationRequest } from '../runtime/poolOperationEvidence';
-import { collectPoolWalletClaimEvidence,readPoolWalletClaimRequest } from '../runtime/poolWalletClaimEvidence';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 const sha=(b:Buffer)=>createHash('sha256').update(b).digest('hex');
 function stack(items:any[]):TupleItem[]{return items.map(([type,value])=>{
@@ -57,28 +56,22 @@ async function main(){
   const a=poolCaptureAdapter(c),parsed=readPoolOperationRequest(c.request,a.manifest),response=await collectPoolOperationEvidence(a.manifest,a.source,a.store,parsed);
   assert(response.coverage.complete,`${file}: ${JSON.stringify(response.coverage)}`);response.transactions.forEach(verifyOrderTransaction);
   assert(response.transactions.some(row=>row.account===c.request.owner&&verifyOrderTransaction(row).hash===c.request.dispatch.hash));
-  const walletClaims=a.manifest.templates.T3WalletRecord ? undefined : await collectPoolWalletClaimEvidence(a.manifest,a.source,a.store,readPoolWalletClaimRequest(c.request,a.manifest));
-  if(walletClaims){
-    assert(walletClaims.coverage.complete,`${file} claims: ${JSON.stringify(walletClaims.coverage)}`);
-    assert.equal(walletClaims.claims.records.length,c.expectedClaimCount??0);
-  }else{
-    const expected=inspectPoolOperation(c.request,c.binding,c.transactions);
-    const actual=inspectPoolOperation(c.request,c.binding,response.transactions);
-    assert.notEqual(expected.status,'unavailable');
-    assert.deepEqual(actual,expected);
-    if(file.includes('retry-record-')){
-      assert.equal(expected.status,c.expectedClaimCount===1?'pending':'delivered');
-      if(expected.status==='delivered')assert(BigInt(expected.recoveredT3Raw??0)>0n);
-    }
+  const expected=inspectPoolOperation(c.request,c.binding,c.transactions);
+  const actual=inspectPoolOperation(c.request,c.binding,response.transactions);
+  assert.notEqual(expected.status,'unavailable');
+  assert.deepEqual(actual,expected);
+  if(file.includes('retry-record-')){
+    assert.equal(expected.status,c.expectedClaimCount===1?'pending':'delivered');
+    if(expected.status==='delivered')assert(BigInt(expected.recoveredT3Raw??0)>0n);
   }
   a.control.missingAccount=c.request.pool;const missing=await collectPoolOperationEvidence(a.manifest,a.source,a.store,parsed);assert(!missing.coverage.complete);a.control.missingAccount='';
   const wrong=readPoolOperationRequest({...c.request,dispatch:{...c.request.dispatch,hash:'0'.repeat(64)}},a.manifest);assert(!(await collectPoolOperationEvidence(a.manifest,a.source,a.store,wrong)).coverage.complete);
   const abort=new AbortController();abort.abort();await assert.rejects(collectPoolOperationEvidence(a.manifest,a.source,a.store,parsed,abort.signal));
-  exported.push({file,sourceSha256:sha(bytes),request:c.request,manifest:a.manifest,binding:c.binding,nativeHead:a.nativeHead,response,walletClaims});console.log(file,response.transactions.length,walletClaims?.claims.records.length??'record wallet');
+  exported.push({file,sourceSha256:sha(bytes),request:c.request,manifest:a.manifest,binding:c.binding,nativeHead:a.nativeHead,response});console.log(file,response.transactions.length,expected.status);
  }
  assert(exported.length>0,'No selected native cases');
  if(output){assert(isAbsolute(output));writeFileSync(output,JSON.stringify({schema:'tonswap-native-pool-collector-test-v1',qualification:'Original complete native transaction/account cells plus actual final-head pool/wallet-address getter observations. Synthetic source/head and generic jetton metadata adapter are explicitly outside consensus/deployment qualification.',sourceDirectory:dir,cases:exported},null,2)+'\n',{flag:'wx'});}
- console.log('Native current Pool operation and wallet claims, original owner dispatch, current identities and missing/wrong/abort refusals passed.');
+ console.log('Native current Pool operations, original owner dispatch, current identities and missing/wrong/abort refusals passed.');
  }finally{Date.now=originalNow;}
 }
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1;});

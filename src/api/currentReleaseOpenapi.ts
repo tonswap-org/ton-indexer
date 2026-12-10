@@ -26,12 +26,6 @@ const spotEvidence = { schema: { const: 'tonswap-spot-operation-evidence-v1' }, 
   coverage: object({ complete: { type: 'boolean' }, gaps: { type: 'array', maxItems: 256, items: gap } }), pool: pinnedAccount,
   accounts: { type: 'array', maxItems: 16, items: object({ address, shardAccountBoc: { type: 'string' } }) },
   transactions: { type: 'array', maxItems: 256, items: object({ account: address, transactionBoc: { type: 'string' }, beforeShardAccountBoc: { type: 'string' }, afterShardAccountBoc: { type: 'string' } }) } };
-const currentWalletClaims = object({ root: hash, count: uint, failureRoot: hash, failureCount: uint,
-      records: { type: 'array', maxItems: 32, items: object({ id: uint, recordBoc: { type: 'string' }, recordHash: hash,
-        proofBoc: { type: 'string' }, failed: { type: 'boolean' }, cancelled: { type: 'boolean' }, attempt: uint,
-        originLt: uint, owner: address, recipient: address, queryId: uint, amountRaw: uint, burn: { const: false },
-        transferTransaction: object({ account: address, transactionBoc: { type: 'string' }, beforeShardAccountBoc: { type: 'string' }, afterShardAccountBoc: { type: 'string' } }) }) },
-      failures: { type: 'array', maxItems: 32, items: object({ index: uint, evidenceBoc: { type: 'string' }, proofBoc: { type: 'string' }, attemptHash: hash }) } });
 const owedRequest = { network:{enum:['mainnet','testnet','localnet']},releaseId:{type:'string'},manifestHash:hash,owner:address,holder:address,slot:{type:'integer',minimum:0,maximum:255} };
 const originalBoundary = object({account:address,transactionBoc:{type:'string'},beforeShardAccountBoc:{type:'string'},afterShardAccountBoc:{type:'string'}});
 export const currentReleaseSchemas = {
@@ -51,12 +45,9 @@ export const currentReleaseSchemas = {
   }),
   OwedArchiveEvidenceResponse: object({schema:{const:'tonswap-owed-evidence-v1'},...identity,request:object({owner:address,holder:address,slot:owedRequest.slot}),coverage:object({complete:{const:true},gaps:{type:'array',maxItems:0}}),holder:object({address,shardAccountBoc:{type:'string'}}),tokenRoot:address,holderWallet:address,ownerWallet:address,directRaw:uint,minimumNano:uint,archiveMinimumNano:uint,archive:object({count:uint,root:hash,total:uint,records:{type:'array',maxItems:32,items:object({id:uint,owner:address,amountRaw:uint,proofBoc:{type:'string'},appendTransaction:originalBoundary})}})}),
   OwedOperationEvidenceResponse: object({...productEvidence('tonswap-owed-operation-evidence-v1',['direct','archive']).properties,request:{oneOf:[object({kind:{enum:['direct','archive']},owner:address,holder:address,slot:owedRequest.slot,bodyHash:hash}),object({kind:{const:'account'},debtId:uint,owner:address,holder:address,slot:owedRequest.slot,bodyHash:hash})]}}),
-  OwedWalletClaimEvidenceResponse: object({schema:{const:'tonswap-owed-wallet-claim-evidence-v1'},...identity,request:object({kind:{enum:['direct','archive']},owner:address,holder:address,slot:owedRequest.slot,bodyHash:hash}),coverage:object({complete:{type:'boolean'},gaps:{type:'array',maxItems:256,items:gap}}),wallet:pinnedAccount,claims:currentWalletClaims}),
   CurrentPerpsEvidenceRequest: object({...productRequestIdentity,kind:{enum:['open','increase','addMargin','removeMargin','close','funding']},engine:address,riskVault:address,marketId:{type:'integer',minimum:1,maximum:4},queryId:uint,gen:nullable(uint),depositRaw:uint,sourceWallet:nullable(address)}),
   PerpsExecutionEvidenceResponse: productEvidence('tonswap-perps-execution-evidence-v1',['open','close']),
   PerpsOperationEvidenceResponse: productEvidence('tonswap-perps-operation-evidence-v1',['open','increase','addMargin','removeMargin','close','funding']),
-  PerpsWalletClaimEvidenceResponse: object({schema:{const:'tonswap-perps-wallet-claim-evidence-v1'},...identity,request:object({kind:{enum:['open','increase','addMargin','removeMargin','close','funding']},owner:address,bodyHash:hash}),
-    coverage:object({complete:{type:'boolean'},gaps:{type:'array',maxItems:256,items:gap}}),wallets:{type:'array',maxItems:3,items:object({role:{enum:['engine','risk-vault','owner']},wallet:pinnedAccount,claims:currentWalletClaims})}}),
   CurrentWalletTransferEvidenceRequest: object({...productRequestIdentity,recipient:address,root:address,senderWallet:address,recipientWallet:address,queryId:uint,amountRaw:uint}),
   WalletTransferEvidenceResponse: object({schema:{const:'tonswap-wallet-transfer-evidence-v1'},...identity,request:object({owner:address,recipient:address,root:address,senderWallet:address,recipientWallet:address,bodyHash:hash}),
     coverage:object({complete:{type:'boolean'},gaps:{type:'array',maxItems:256,items:gap}}),transactions:{type:'array',maxItems:256,items:object({account:address,transactionBoc:{type:'string'},beforeShardAccountBoc:{type:'string'},afterShardAccountBoc:{type:'string'}})}}),
@@ -83,10 +74,6 @@ export const currentReleaseSchemas = {
     factory:address,sale:address,target:address,creator:address,nonce:uint,model:{enum:[0,1,2]},queryId:uint,tokenRoot:nullable(address),amountRaw:uint,minTokensRaw:nullable(uint),sourceWallet:nullable(address),
     assets:{type:'array',maxItems:16,items:object({root:address,masterCodeHash:hash,walletCodeHash:hash,amountRaw:uint,recipient:address})}}),
   LaunchpadOperationEvidenceResponse: productEvidence('tonswap-launchpad-operation-evidence-v1',['create','contribute','supply','vest-supply','claim','finalize','cancel','discover','lp-seed','lp-release','vest-claim','vest-return','vest-sync','owed','wallet-mark','wallet-retry','holder-claim','archive-claim']),
-  LaunchpadWalletClaimEvidenceResponse: object({schema:{const:'tonswap-launchpad-wallet-claim-evidence-v1'},...identity,
-    request:object({kind:{enum:['create','contribute','supply','vest-supply','claim','finalize','cancel','discover','lp-seed','lp-release','vest-claim','vest-return','vest-sync','owed','wallet-mark','wallet-retry','holder-claim','archive-claim']},owner:address,bodyHash:hash}),
-    coverage:object({complete:{type:'boolean'},gaps:{type:'array',maxItems:256,items:gap}}),
-    wallets:{type:'array',maxItems:2,items:object({role:{enum:['source','holder']},wallet:pinnedAccount,claims:currentWalletClaims})}}),
   CurrentLaunchpadOwedArchiveRequest: object({network:{enum:['mainnet','testnet','localnet']},releaseId:{type:'string'},manifestHash:hash,
     owner:address,factory:address,sale:address,target:address,creator:address,nonce:uint,model:{enum:[0,1,2]},slot:{enum:[0,1]}}),
   LaunchpadOwedArchiveEvidenceResponse: object({schema:{const:'tonswap-launchpad-owed-archive-evidence-v1'},...identity,
@@ -108,24 +95,6 @@ export const currentReleaseSchemas = {
   OptionsOperationEvidenceResponse: productEvidence('tonswap-options-operation-evidence-v1', ['buy','fund','withdraw','payout','owed']),
   CurrentFaucetEvidenceRequest: object({ ...productRequestIdentity, kind: { const:'claim' }, faucet: address, asset:{enum:[0,1,2]},queryId:uint }),
   FaucetOperationEvidenceResponse: productEvidence('tonswap-faucet-operation-evidence-v1', ['claim']),
-  PoolWalletClaimEvidenceResponse: object({ schema: { const: 'tonswap-pool-wallet-claim-evidence-v1' }, ...identity,
-    request: object({ kind: { enum: ['add','farm-create','farm-action','remove','owed'] }, owner: address, bodyHash: hash }),
-    coverage: object({ complete: { type: 'boolean' }, gaps: { type: 'array', items: gap } }), wallet: pinnedAccount,
-    claims: object({ root: hash, count: uint, failureRoot: hash, failureCount: uint,
-      records: { type: 'array', maxItems: 32, items: object({ id: uint, recordBoc: { type: 'string' }, recordHash: hash,
-        proofBoc: { type: 'string' }, failed: { type: 'boolean' }, cancelled: { type: 'boolean' }, attempt: uint,
-        originLt: uint, owner: address, recipient: address, queryId: uint, amountRaw: uint, burn: { const: false },
-        transferTransaction: object({ account: address, transactionBoc: { type: 'string' }, beforeShardAccountBoc: { type: 'string' }, afterShardAccountBoc: { type: 'string' } }) }) },
-      failures: { type: 'array', maxItems: 32, items: object({ index: uint, evidenceBoc: { type: 'string' }, proofBoc: { type: 'string' }, attemptHash: hash }) } }) }),
-  OptionsWalletClaimEvidenceResponse: object({ schema: { const: 'tonswap-options-wallet-claim-evidence-v1' }, ...identity,
-    request: object({ kind: { enum: ['buy','fund','withdraw','payout','owed'] }, owner: address, bodyHash: hash }),
-    coverage: object({ complete: { type: 'boolean' }, gaps: { type: 'array', items: gap } }), wallet: pinnedAccount,
-    claims: object({ root: hash, count: uint, failureRoot: hash, failureCount: uint,
-      records: { type: 'array', maxItems: 32, items: object({ id: uint, recordBoc: { type: 'string' }, recordHash: hash,
-        proofBoc: { type: 'string' }, failed: { type: 'boolean' }, cancelled: { type: 'boolean' }, attempt: uint,
-        originLt: uint, owner: address, recipient: address, queryId: uint, amountRaw: uint, burn: { const: false },
-        transferTransaction: object({ account: address, transactionBoc: { type: 'string' }, beforeShardAccountBoc: { type: 'string' }, afterShardAccountBoc: { type: 'string' } }) }) },
-      failures: { type: 'array', maxItems: 32, items: object({ index: uint, evidenceBoc: { type: 'string' }, proofBoc: { type: 'string' }, attemptHash: hash }) } }) }),
   FaucetRecoveryEvidenceResponse: object({ schema: { const:'tonswap-faucet-recovery-evidence-v1' }, ...identity,
     request: object({ kind: { const:'claim' }, owner: address, bodyHash: hash }),
     coverage: object({ complete: { type:'boolean' }, gaps: { type:'array', items: gap } }),
@@ -222,12 +191,6 @@ const response = (name: string, description: string) => ({ description,
   headers: { 'x-tonswap-release': { schema: hash }, 'Cache-Control': { schema: { const: 'no-store' } } },
   content: { 'application/json': { schema: { $ref: `#/components/schemas/${name}` } } } });
 export const currentReleasePaths = {
-  '/api/indexer/v1/pools/wallet-claim-evidence': { post: {
-    summary:'Read current failed pool T3 transfer witnesses',description:'Exact saved Pool operation selects only causally linked original pool-owned T3 debits. Accepts either requested side; selected claims preserve original recipient and terms. Full current wallet history authenticates both sparse roots. Maximum32 claims/32 failures/8MiB, explicit incomplete gaps and shared work bounds. Mark and retry are separate resolved actions; membership never proves payment.',
-    requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentPoolEvidenceRequest'}}}},
-    responses:{200:response('PoolWalletClaimEvidenceResponse','Current original evidence and explicit coverage'),400:error('Invalid exact native Pool request'),409:error('Release mismatch'),413:error('Request exceeds192KiB'),503:error('Original current evidence unavailable')},
-  } },
-
   '/api/indexer/v1/pools/execution-evidence': { post: {
     summary:'Verify a credited deposit or delivered liquidity withdrawal',description:'The exact signed dispatch and contiguous authenticated history bind the original mint or removal and all required wallet credits. Incomplete evidence cannot establish refund, absence or payment.',
     requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentPoolEvidenceRequest'}}}},
@@ -264,12 +227,6 @@ export const currentReleasePaths = {
     requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentPerpsEvidenceRequest'}}}},
     responses:{200:response('PerpsOperationEvidenceResponse','Original evidence and explicit coverage'),400:error('Invalid exact request'),409:error('Release mismatch'),413:error('Request exceeds192KiB'),422:error('evidence_too_large: the original evidence exceeds one 8 MiB answer; final for this operation'),503:error('Original evidence unavailable')},
   } },
-  '/api/indexer/v1/perps/wallet-claim-evidence': { post: {
-    summary:'Read original current Perps wallet claim evidence',
-    description:'Read-only. The same saved Perps request selects original causal engine, RiskVault or owner T3 transfers. Each returned role has its canonical wallet current roots and immutable original debit; no client authority is accepted. At most3 unique roles/wallets, aggregate32 records/32 failures and10000 history rows. Witness membership authorizes recovery, never payment. Shared live gate, exact release header, no cache,192KiB request/8MiB response and explicit incomplete gaps.',
-    requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentPerpsEvidenceRequest'}}}},
-    responses:{200:response('PerpsWalletClaimEvidenceResponse','Original evidence and explicit coverage'),400:error('Invalid exact request'),409:error('Release mismatch'),413:error('Request exceeds192KiB'),503:error('Original evidence unavailable')},
-  } },
   '/api/indexer/v1/wallet/transfers/evidence': { post: {
     summary:'Read original current wallet transfer evidence',
     description:'Read-only. Exact original owner TON dispatch and manifest token pins bind canonical source/recipient wallet identities, uninterrupted current-to-dispatch original histories and full outgoing-to-incoming messages. Browser separately authenticates actual sender debit and recipient credit. Shared live gate, exact release header, no cache,192KiB request/8MiB response and explicit incomplete gaps.',
@@ -282,12 +239,6 @@ export const currentReleasePaths = {
     requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentLaunchpadTokenRequest'}}}},
     responses:{200:response('LaunchpadTokenEvidenceResponse','Original creation and mint boundaries'),400:error('Invalid exact creator request'),409:error('Release or code pair mismatch'),413:error('Request exceeds192KiB'),422:error('evidence_too_large: the original evidence exceeds one 8 MiB answer; final for this operation'),503:error('Original current evidence unavailable')},
   } },
-  '/api/indexer/v1/launchpad/wallet-claim-evidence': { post: {
-    summary:'Read current causal Launchpad T3 wallet claims',
-    description:'Read-only. The original saved operation derives up to two canonical T3 source/holder wallets. Every selected attempt binds its original debit and immutable recipient, complete current sparse roots and original transaction history. No project or vesting wallet enrollment. Aggregate32 records/32 failures/10000 history rows,192KiB request/8MiB response, shared live gate, exact release header, no-store and explicit incomplete gaps.',
-    requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentLaunchpadEvidenceRequest'}}}},
-    responses:{200:response('LaunchpadWalletClaimEvidenceResponse','Current original causal claims and explicit coverage'),400:error('Invalid exact request'),409:error('Release mismatch'),413:error('Request exceeds192KiB'),503:error('Original current evidence unavailable')},
-  } },
   '/api/indexer/v1/owed/evidence': { post: {
     summary:'Discover current owed and archived tokens for a pinned holder',
     description:'Read-only. Native current holder storage authenticates the direct book and archive roots; canonical master getters bind holder/owner wallets. Every archive append/consume is reconstructed from complete original history with immutable checkpoints (64 new boundaries per 8-second slice, 10000 history rows). No partial-ready answers or getter-only owner labels. At most32 owner archive candidates/8MiB response, shared20-second live gate, exact release header, no-store and retryable503 on incomplete history.',
@@ -299,12 +250,6 @@ export const currentReleasePaths = {
     description:'Read-only. Exact CLMJ or CLMA request, original owner external dispatch, native holder code and canonical token wallets bind a bounded physical graph. Book consumption alone is never payment. Browser independently verifies the native book transition, full linked transfer and recipient balance credit. Shared live gate, no-store, release header,192KiB request/8MiB response and explicit incomplete coverage.',
     requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentOwedOperationRequest'}}}},
     responses:{200:response('OwedOperationEvidenceResponse','Original claim graph and explicit coverage'),400:error('Invalid exact claim request'),409:error('Release mismatch'),413:error('Request exceeds192KiB'),422:error('evidence_too_large: the original evidence exceeds one 8 MiB answer; final for this operation'),503:error('Original claim evidence unavailable')},
-  } },
-  '/api/indexer/v1/owed/wallet-claim-evidence': { post: {
-    summary:'Read current fixed-recipient T3 recovery witnesses for an original owed claim',
-    description:'Read-only. Exact CLMJ or CLMA request, original owner external dispatch, native holder code and canonical token wallets bind a bounded physical graph. Complete original source-wallet history authenticates current claim/failure roots under one10000-row budget and64 new boundaries. Select at most32 current records/failures tied to the exact claim debit. Witnesses authorize permissionless MARK or immutable-recipient RETRY, never payment. Browser independently verifies the native book transition, full linked transfer and recipient balance credit. Shared live gate, no-store, release header,192KiB request/8MiB response and explicit incomplete coverage.',
-    requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentOwedOperationRequest'}}}},
-    responses:{200:response('OwedWalletClaimEvidenceResponse','Original claim graph and explicit coverage'),400:error('Invalid exact claim request'),409:error('Release mismatch'),413:error('Request exceeds192KiB'),503:error('Original claim evidence unavailable')},
   } },
   '/api/indexer/v1/launchpad/owed-archive-evidence': { post: {
     summary:'Discover current original Sale owed archive witnesses',
@@ -341,12 +286,6 @@ export const currentReleasePaths = {
     description:'Read-only. Exact FCLM request and original owner TON wallet dispatch bind the operation. Browser derives allocated wire and grant from original pinned faucet boundaries, then independently verifies source wallet debit and recipient wallet credit. Current claimer state or balance delta alone does not certify delivery. Complete bounded original faucet/token-wallet histories and linked outgoing/incoming messages share the Options graph limits, current release/head fence, live request cap and no completed cache.',
     requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentFaucetEvidenceRequest'}}}},
     responses:{200:response('FaucetOperationEvidenceResponse','Original boundaries and explicit coverage'),400:error('Invalid original claim'),409:error('Release mismatch'),413:error('Request exceeds 192 KiB'),422:error('evidence_too_large: the original evidence exceeds one 8 MiB answer; final for this operation'),503:error('Original evidence unavailable')},
-  } },
-  '/api/indexer/v1/options/wallet-claim-evidence': { post: {
-    summary:'Read current failed vault transfer witnesses for an exact Options operation',
-    description:'Read-only. Accepts the same exact current Options request and owner TON wallet dispatch. Original causal message links bind a successful vault command and actual source debit at originLt; unrelated vault history is never selected by query alone. The canonical vault T3 wallet and complete linked history reconstruct both current sparse trees. Selected non-burn failures retain original recipient and all immutable request terms, with original transferTransaction. An unmarked journal witness requires a resolved mark before retry. Witnesses never prove payment. Shared 64 new archive boundaries, aggregate 10000 history rows, 32 claims/32 failure witnesses, 8 MiB, explicit incomplete coverage and no completed cache.',
-    requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentOptionsEvidenceRequest'}}}},
-    responses:{200:response('OptionsWalletClaimEvidenceResponse','Current request-bound original vault transfer and sparse witnesses'),400:error('Invalid original Options request'),409:error('Release mismatch'),413:error('Request exceeds 192 KiB'),503:error('Original current evidence unavailable')},
   } },
   '/api/indexer/v1/faucet/recovery-evidence': { post: {
     summary:'Read current faucet holder receipt and original source failure evidence',

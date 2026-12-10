@@ -1,4 +1,3 @@
-import { collectOwedWalletClaimEvidence } from './owedWalletClaimEvidence';
 import { collectReleaseOwedEvidence, collectOwedOperationEvidence, type OwedRequest, type readOwedOperationRequest } from './owedEvidence';
 import { bindOrderRelease, type OrderRelease } from '../orders/discovery';
 import { pageOpenOrders } from '../orders/openOrders';
@@ -22,18 +21,14 @@ import { collectT3WalletClaimEvidence, type CurrentT3WalletClaimEvidence, type r
 import { collectOrderWalletClaimEvidence, type CurrentOrderWalletClaimEvidence, type readOrderWalletClaimRequest } from './orderWalletClaimEvidence';
 import { collectOptionsOperationEvidence, type CurrentOptionsOperationEvidence, type readOptionsOperationRequest } from './optionsOperationEvidence';
 import { collectFaucetOperationEvidence, type CurrentFaucetOperationEvidence, type readFaucetOperationRequest } from './faucetOperationEvidence';
-import { collectOptionsWalletClaimEvidence, type CurrentOptionsWalletClaimEvidence, type readOptionsWalletClaimRequest } from './optionsWalletClaimEvidence';
 import { collectFaucetRecoveryEvidence, type CurrentFaucetRecoveryEvidence, type readFaucetRecoveryRequest } from './faucetRecoveryEvidence';
 import { collectFaucetProofSession, type FaucetProofSessionEvidence, type readFaucetProofSessionRequest } from './t3ProofSession';
 import { collectLaunchpadOperationEvidence, type CurrentLaunchpadOperationEvidence, type readLaunchpadOperationRequest } from './launchpadOperationEvidence';
 import { collectLaunchpadSalesEvidence, type CurrentLaunchpadSalesEvidence, type CurrentLaunchpadSalesRequest } from './launchpadSalesEvidence';
 import { collectPoolExecutionEvidence, type CurrentPoolExecutionEvidence, collectPoolOperationEvidence, type CurrentPoolOperationEvidence, type readPoolOperationRequest } from './poolOperationEvidence';
-import { collectPoolWalletClaimEvidence, type CurrentPoolWalletClaimEvidence, type readPoolWalletClaimRequest } from './poolWalletClaimEvidence';
 import { collectLaunchpadTokenEvidence, type CurrentLaunchpadTokenEvidence, type readLaunchpadTokenRequest } from './launchpadTokenEvidence';
 import { collectPerpsExecutionEvidence, collectPerpsOperationEvidence, type CurrentPerpsExecutionEvidence, type CurrentPerpsOperationEvidence, type readPerpsOperationRequest } from './perpsOperationEvidence';
-import { collectPerpsWalletClaimEvidence, type CurrentPerpsWalletClaimEvidence, type readPerpsWalletClaimRequest } from './perpsWalletClaimEvidence';
 import { collectWalletTransferEvidence, type CurrentWalletTransferEvidence, type readWalletTransferEvidenceRequest } from './walletTransferEvidence';
-import { collectLaunchpadWalletClaimEvidence, type CurrentLaunchpadWalletClaimEvidence, type readLaunchpadWalletClaimRequest } from './launchpadWalletClaimEvidence';
 import { collectLaunchpadOwedArchiveEvidence, type CurrentLaunchpadOwedArchiveEvidence, type CurrentLaunchpadOwedArchiveRequest } from './launchpadOwedArchiveEvidence';
 import { collectLaunchpadHolderRecoveryEvidence, type CurrentLaunchpadHolderRecoveryEvidence, type readLaunchpadHolderRecoveryRequest } from './launchpadHolderRecoveryEvidence';
 import { collectLaunchpadHolderProofSession, type LaunchpadHolderProofSessionEvidence, type readLaunchpadHolderProofSessionRequest } from './launchpadHolderProofSession';
@@ -51,15 +46,11 @@ export type CurrentOrdersRuntime = { start(): void; stop(): Promise<void>; statu
   orderWalletClaimEvidence(request: ReturnType<typeof readOrderWalletClaimRequest>, signal?: AbortSignal): Promise<CurrentOrderWalletClaimEvidence>;
   poolExecutionEvidence(request: ReturnType<typeof readPoolOperationRequest>, signal?: AbortSignal): Promise<CurrentPoolExecutionEvidence>;
   poolOperationEvidence(request: ReturnType<typeof readPoolOperationRequest>, signal?: AbortSignal): Promise<CurrentPoolOperationEvidence>;
-  poolWalletClaimEvidence(request: ReturnType<typeof readPoolWalletClaimRequest>, signal?: AbortSignal): Promise<CurrentPoolWalletClaimEvidence>;
   launchpadTokenEvidence(request: ReturnType<typeof readLaunchpadTokenRequest>, signal?: AbortSignal): Promise<CurrentLaunchpadTokenEvidence>;
   perpsExecutionEvidence(request: ReturnType<typeof readPerpsOperationRequest>, signal?: AbortSignal): Promise<CurrentPerpsExecutionEvidence>;
   perpsOperationEvidence(request: ReturnType<typeof readPerpsOperationRequest>, signal?: AbortSignal): Promise<CurrentPerpsOperationEvidence>;
-  perpsWalletClaimEvidence(request: ReturnType<typeof readPerpsWalletClaimRequest>, signal?: AbortSignal): Promise<CurrentPerpsWalletClaimEvidence>;
   walletTransferEvidence(request: ReturnType<typeof readWalletTransferEvidenceRequest>, signal?: AbortSignal): Promise<CurrentWalletTransferEvidence>;
-  launchpadWalletClaimEvidence(request: ReturnType<typeof readLaunchpadWalletClaimRequest>, signal?: AbortSignal): Promise<CurrentLaunchpadWalletClaimEvidence>;
   owedEvidence(request: OwedRequest, signal?: AbortSignal): Promise<Awaited<ReturnType<typeof collectReleaseOwedEvidence>>>;
-  owedWalletClaimEvidence(request: ReturnType<typeof readOwedOperationRequest>, signal?: AbortSignal): Promise<Awaited<ReturnType<typeof collectOwedWalletClaimEvidence>>>;
   owedOperationEvidence(request: ReturnType<typeof readOwedOperationRequest>, signal?: AbortSignal): Promise<Awaited<ReturnType<typeof collectOwedOperationEvidence>>>;
   launchpadOwedArchiveEvidence(request: CurrentLaunchpadOwedArchiveRequest, signal?: AbortSignal): Promise<CurrentLaunchpadOwedArchiveEvidence>;
   launchpadHolderRecoveryEvidence(request: ReturnType<typeof readLaunchpadHolderRecoveryRequest>, signal?: AbortSignal): Promise<CurrentLaunchpadHolderRecoveryEvidence>;
@@ -68,7 +59,6 @@ export type CurrentOrdersRuntime = { start(): void; stop(): Promise<void>; statu
   launchpadOperationEvidence(request: ReturnType<typeof readLaunchpadOperationRequest>, signal?: AbortSignal): Promise<CurrentLaunchpadOperationEvidence>;
   optionsOperationEvidence(request: ReturnType<typeof readOptionsOperationRequest>, signal?: AbortSignal): Promise<CurrentOptionsOperationEvidence>;
   faucetOperationEvidence(request: ReturnType<typeof readFaucetOperationRequest>, signal?: AbortSignal): Promise<CurrentFaucetOperationEvidence>;
-  optionsWalletClaimEvidence(request: ReturnType<typeof readOptionsWalletClaimRequest>, signal?: AbortSignal): Promise<CurrentOptionsWalletClaimEvidence>;
   faucetProofSession(request: ReturnType<typeof readFaucetProofSessionRequest>, signal?: AbortSignal): Promise<FaucetProofSessionEvidence>;
   faucetRecoveryEvidence(request: ReturnType<typeof readFaucetRecoveryRequest>, signal?: AbortSignal): Promise<CurrentFaucetRecoveryEvidence>;
   spotOperationEvidence(request: ParsedSpotOperationRequest, signal?: AbortSignal): Promise<CurrentSpotOperationEvidence> };
@@ -204,10 +194,6 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
       return evidence((store, active) => collectPoolOperationEvidence(native, source, store, request, active),
         () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
     },
-    poolWalletClaimEvidence(request, signal) {
-      return evidence((store, active) => collectPoolWalletClaimEvidence(native, source, store, request, active),
-        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
-    },
     launchpadTokenEvidence(request, signal) {
       return evidence((store, active) => collectLaunchpadTokenEvidence(native, source, store, request, active),
         () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
@@ -220,21 +206,12 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
       return evidence((store, active) => collectPerpsOperationEvidence(native, source, store, request, active),
         () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
     },
-    perpsWalletClaimEvidence(request, signal) {
-      return evidence((store, active) => collectPerpsWalletClaimEvidence(native, source, store, request, active),
-        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
-    },
     walletTransferEvidence(request, signal) {
       return evidence((store, active) => collectWalletTransferEvidence(native, source, store, request, active),
         () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
     },
-    launchpadWalletClaimEvidence(request, signal) {
-      return evidence((store, active) => collectLaunchpadWalletClaimEvidence(native, source, store, request, active),
-        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
-    },
     owedEvidence(request, signal) { return evidence((store, active) => collectReleaseOwedEvidence(native, source, store, request, active), () => new ProductEvidenceError(503, 'upstream_unavailable'), signal); },
     owedOperationEvidence(request, signal) { return evidence((store, active) => collectOwedOperationEvidence(native, source, store, request, active), () => new ProductEvidenceError(503, 'upstream_unavailable'), signal); },
-    owedWalletClaimEvidence(request, signal) { return evidence((store, active) => collectOwedWalletClaimEvidence(native, source, store, request, active), () => new ProductEvidenceError(503, 'upstream_unavailable'), signal); },
     launchpadOwedArchiveEvidence(request, signal) {
       return evidence((store, active) => collectLaunchpadOwedArchiveEvidence(native, source, store, request, active),
         () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
@@ -257,10 +234,6 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
     },
     optionsOperationEvidence(request, signal) {
       return evidence((store, active) => collectOptionsOperationEvidence(native, source, store, request, active),
-        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
-    },
-    optionsWalletClaimEvidence(request, signal) {
-      return evidence((store, active) => collectOptionsWalletClaimEvidence(native, source, store, request, active),
         () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
     },
     faucetProofSession(request, signal) {
