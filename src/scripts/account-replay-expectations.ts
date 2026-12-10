@@ -1,8 +1,7 @@
-/** SHA-256 of the full serialized response on each retained capture and head.
- * Order digests come from the native PostgreSQL comparison after 574b76e
- * introduced creationsComplete. They include every creation field and snapshotId.
- * Re-recorded on the bfae80bc captures after the witness hub replay, the receipt field and the archive, T3 wallet-claim
- * and hub-boundary groups were removed (memory store; ACCOUNT_REPLAY_DUMP holds each full response). */
+/** SHA-256 of the full serialized response on each retained capture and head. Order digests include every creation
+ * field and snapshotId. The recapture records them on the memory store from the corpora it packs
+ * (account-replay-differential-test.ts with ACCOUNT_REPLAY_RECORD; its run directory keeps each full response under
+ * account-replay/); the native and embedded stores must answer the same bytes. */
 export const replayExpectations: Readonly<Record<string, string>> = {
   'hub mint': 'd723611f779835a427ad8805b06f6f3f2a79733a6cdac0798b2ade1727f56742',
   'hub redeem': 'c442ffe385bed262aafaff5804ad2639586988f10afa4758b778d88272c69c94',

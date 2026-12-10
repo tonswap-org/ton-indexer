@@ -62,15 +62,21 @@ async function races(backend: Awaited<ReturnType<typeof replayBackendFromEnv>>) 
     evidenceAfter: async (a, lt, n) => (buckets.get(a) ?? []).filter(r => BigInt(r.lt) > BigInt(lt)).slice(0,n),
     evidenceChain: async (a, lt, n) => (buckets.get(a) ?? []).filter(r => BigInt(r.lt) <= BigInt(lt)).reverse().slice(0,n),
   };
-  const early = '484525c94c73ed8ff6e97a05dd22890dc98010d86be93e2a4fa8487397870a7f';
-  const last = '127a6ac20ccf844df20b8cacb5caa4d66d7221d994d029c03701d29869e15312';
-  const behind = '8b0ba7173ebb12a0503bd20c81f8f08b615d6ddfb6ec4b07ff3edf0352d57f31';
+  // The recorded answers' digests over the retained corpus. ACCOUNT_REPLAY_RECORD=<file> takes each from its first answer
+  // instead and writes the three there (the recapture re-records them from the corpus it packs); every later answer of
+  // the same kind must still match it.
+  const pins: Record<'early' | 'last' | 'behind', string> = {
+    early: '484525c94c73ed8ff6e97a05dd22890dc98010d86be93e2a4fa8487397870a7f',
+    last: '127a6ac20ccf844df20b8cacb5caa4d66d7221d994d029c03701d29869e15312',
+    behind: '8b0ba7173ebb12a0503bd20c81f8f08b615d6ddfb6ec4b07ff3edf0352d57f31',
+  };
   // ACCOUNT_REPLAY_DUMP=<directory> writes each full answer there as <name>.json and lists every answer that differs
   // from its recorded digest before failing (as the differential does), so a re-record can be checked field by field.
-  const dump = process.env.ACCOUNT_REPLAY_DUMP, mismatched: string[] = [];
-  const matches = (actual: string, recorded: string, name: string) => {
-    if (dump && actual !== recorded) { mismatched.push(name); return; }
-    assert.equal(actual, recorded, name);
+  const dump = process.env.ACCOUNT_REPLAY_DUMP, record = process.env.ACCOUNT_REPLAY_RECORD, mismatched: string[] = [], taken = new Set<string>();
+  const matches = (actual: string, kind: keyof typeof pins, name: string) => {
+    if (record && !taken.has(kind)) { taken.add(kind); pins[kind] = actual; }
+    if (dump && actual !== pins[kind]) { mismatched.push(name); return; }
+    assert.equal(actual, pins[kind], name);
   };
   const collect = async (name: string, size: number, physical: PhysicalEvidenceStore, gate?: () => Promise<void>) => {
     const bytes = JSON.stringify(await atReplayTime(utime(latest), () => collectCurrentOrders(source(size, gate), f.release, physical,
@@ -86,7 +92,7 @@ async function races(backend: Awaited<ReturnType<typeof replayBackendFromEnv>>) 
   };
   const fresh = () => backend ? backend.store() : new MemoryReplayStore();
   const shared = fresh(), races = await Promise.all([collect('early-a', from, worker(shared)), collect('early-b', from, worker(shared))]);
-  races.forEach((result, i) => matches(result, early, `early answer on cold worker ${i}`));
+  races.forEach((result, i) => matches(result, 'early', `early answer on cold worker ${i}`));
   // On a new store the held request is the first collection, so it reads every recorded order account; the later
   // collection then retires the ended ones at its own head.
   const held = fresh(), reached = latch(), resume = latch();
@@ -94,10 +100,11 @@ async function races(backend: Awaited<ReturnType<typeof replayBackendFromEnv>>) 
   const first = await Promise.race([reached.promise.then(() => 'gate'), inFlight.then(() => 'answered', () => 'failed')]);
   assert.equal(first, 'gate', 'the earlier request is held at its first order account read');
   publish(latest);
-  try { matches(await collect('last', latest, worker(held)), last, 'later answer'); } finally { resume.release(); }
-  matches(await inFlight, early, 'earlier answer held during the append');
-  matches(await collect('behind', from, worker(held)), behind, 'answer on the superseded head');
+  try { matches(await collect('last', latest, worker(held)), 'last', 'later answer'); } finally { resume.release(); }
+  matches(await inFlight, 'early', 'earlier answer held during the append');
+  matches(await collect('behind', from, worker(held)), 'behind', 'answer on the superseded head');
   assert.deepEqual(mismatched, [], `answers that differ from their recorded digest (dumped to ${dump})`);
+  if (record) writeFileSync(record, JSON.stringify(pins, null, 2) + '\n');
   console.log('Full order snapshot JSON matched the recorded answers on both cold workers, at the earlier and later heads, after appending during the earlier request, and on an already superseded head.');
 }
 withReplayClock(main).catch(error => { console.error(error); process.exitCode = 1; });

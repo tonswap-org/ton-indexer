@@ -3,7 +3,9 @@
  * PostgreSQL. ACCOUNT_REPLAY_PAGE can force the SQL replay to reopen every row.
  * ACCOUNT_REPLAY_DUMP=<directory> writes every full response there as <name>.json and
  * lists every response that differs from its expectation before failing, so a
- * re-record can be justified field by field against the previous responses. */
+ * re-record can be justified field by field against the previous responses.
+ * ACCOUNT_REPLAY_RECORD=<file> (memory store, every group) writes each response's digest there instead of checking it:
+ * the recapture re-records the expectations from the corpora it packs. */
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -41,7 +43,8 @@ const mode = process.env.ACCOUNT_REPLAY_STORE ?? 'memory', page = Number(process
 assert(['memory', 'native', 'embedded'].includes(mode) && (mode !== 'memory' || page === ACCOUNT_REPLAY_LIMITS.walk), 'Unknown replay store mode');
 let database: ReplayDatabase | undefined;
 const checked = new Set<string>(), dump = process.env.ACCOUNT_REPLAY_DUMP, mismatched: string[] = [];
-const filter = process.argv[2] ?? 'all';
+const filter = process.argv[2] ?? 'all', record = process.env.ACCOUNT_REPLAY_RECORD, recorded: Record<string, string> = {};
+assert(!record || (mode === 'memory' && filter === 'all'), 'ACCOUNT_REPLAY_RECORD records every group on the memory store');
 const enabled = (group: string) => filter === 'all' || filter.split(',').includes(group);
 
 const session = () => ({ namespace: replayNamespace(), index: createAccountReplayIndex() });
@@ -58,10 +61,12 @@ async function compare(name: string, unixTime: number, run: () => Promise<unknow
   const coverage = JSON.parse(bytes)?.coverage;
   const partial = coverage?.complete === false ? ' partial ' + [...new Set(coverage.gaps.map((g: {code: string}) => g.code))].join(',') : '';
   console.log(name, Buffer.byteLength(bytes), hash + partial);
-  if (dump) {
-    writeFileSync(join(dump, name.replace(/[^\w.-]+/g, '_') + '.json'), bytes);
-    if (hash !== replayExpectations[name]) { mismatched.push(name); checked.add(name); return bytes; }
+  if (dump) writeFileSync(join(dump, name.replace(/[^\w.-]+/g, '_') + '.json'), bytes);
+  if (record) {
+    assert(!(name in recorded) || recorded[name] === hash, name + ' answers the same bytes each time');
+    recorded[name] = hash; checked.add(name); return bytes;
   }
+  if (dump && hash !== replayExpectations[name]) { mismatched.push(name); checked.add(name); return bytes; }
   assert.equal(hash, replayExpectations[name], name + ' full response bytes');
   checked.add(name);
   return bytes;
@@ -73,6 +78,10 @@ async function main() {
     database.pool = realTimeReplayPool(database.pool);
   }
   try { await groups(); } finally { await database?.close(); }
+  if (record) {
+    writeFileSync(record, JSON.stringify(recorded, null, 2) + '\n');
+    return console.log(Object.keys(recorded).length, 'full responses recorded to', record);
+  }
   assert.deepEqual(mismatched, [], `full responses that differ from their expectation (dumped to ${dump})`);
   assert(checked.size, 'the selected groups must exercise a collector');
   if (filter === 'all') assert.deepEqual([...checked].sort(), Object.keys(replayExpectations).sort(), 'every recorded expectation is exercised');
