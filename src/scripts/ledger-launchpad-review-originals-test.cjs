@@ -18,6 +18,7 @@ assert.equal(sha(bytes), '4c886e9dd71d3c151f00af411220cff7b706aa260262f8d23d77d8
 const corpus = JSON.parse(gunzipSync(bytes));
 assert.equal(corpus.contractsCommit, '4ae3359602d9e30e4c2b94ef64f172027172f93d');
 assert.equal(corpus.workerSha256, '971e65ce610d21fe5fa662f2c7e7e6f5bba4d1eae93927bef31400794897e91f');
+assert.equal(corpus.buildHash, JSON.parse(readFileSync(join(dir, '../current-capture-build/manifest.json'))).buildHash);
 assert.equal(corpus.producerSha256, sha(readFileSync(join(__dirname, 'support/recordLaunchpadReviewCases.cjs'))));
 const indexBytes = readFileSync(join(dir, 'index.json'));
 assert.equal(corpus.baseIndexSha256, sha(indexBytes));

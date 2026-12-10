@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { Cell } from '@ton/core';
 import { poolStrings, sha256, writeGzipJson } from './pool';
-import { packWebChainDegraded, packWebGovernance, packWebOptions, packWebPerps, packWebPerpsTransport, packWebPoolEvidence, packWebPrices, packWebTaxMarket, packWebRelease, packWebRoute, packWebSpot, packWebSpotSignedV5, packWebSpotWires, packWebWalletTransfer } from './packWebNative';
+import { packWebChainDegraded, packWebGovernance, packWebOptions, packWebPerps, packWebPerpsTransport, packWebPoolEvidence, packWebPrices, packWebTaxMarket, packWebRelease, packWebRoute, packWebSpot, packWebSpotSignedV5, packWebSpotWires, packWebT3BurnRecord, packWebWalletTransfer } from './packWebNative';
 import { packWebFaucet } from './packWebFaucet';
 
 /**
@@ -176,7 +176,8 @@ export async function packWeb(o: WebPack) {
   copy(f('current-order-expired-native/provenance.json'), w('fresh-order/expired-recovery/provenance.json'));
   repinWeb(o.web, 'tests/helpers/currentOrderExpiredFixture.ts', /digest\('hex'\) !== '[0-9a-f]{64}'\) throw Error\('Changed expired recovery originals'\)/,
     `digest('hex') !== '${shaOf(w('fresh-order/expired-recovery/originals.json.gz'))}') throw Error('Changed expired recovery originals')`);
-  const delayed = w('fresh-order/delayed-init');
+  // The directory currentOrderDelayedFixture.ts reads (the record-wallet recordings).
+  const delayed = w('fresh-order/delayed-init-records');
   rmSync(delayed, { recursive: true, force: true });
   copy(f('current-order-delayed-init/originals.json.gz'), join(delayed, 'originals.json.gz'));
   const delayedRun = JSON.parse(readFileSync(join(o.runs('order-delayed-init'), 'completion.json'), 'utf8'));
@@ -192,6 +193,21 @@ export async function packWeb(o: WebPack) {
   for (const { file, response } of JSON.parse(readFileSync(join(o.root, 'collectors', 't3-basket.json'), 'utf8')).cases as { file: string; response: unknown }[])
     writeFileSync(w(`current-t3-basket/indexer-${file.replace(/\.json$/, '')}.json.gz`), gzipSync(JSON.stringify(response), { level: 9 }));
   copy(join(o.runs('t3-basket'), 'completion.json'), w('current-t3-basket/completion.json'));
+  // <family>-inputs.json: the fields of each basket capture the web's settlement tests read, keyed as they read them.
+  const basketCaptures = join(o.runs('t3-basket'), 'captures'), fees = ['default', 'x6'];
+  const basketInputs: [string, string[], [string, string][]][] = [
+    ['direct-swap-inputs.json', ['binding', 'head', 'unixTime', 'request', 'expected'], fees.map(fee => [`direct-swap-${fee}`, `direct-swap-${fee}`])],
+    ['record-pair-inputs.json', ['binding', 'request', 'expected', 'head', 'unixTime'], fees.map(fee => [fee, `record-pair-${fee}`])],
+    ['record-refund-inputs.json', ['binding', 'request', 'head', 'expected', 'unixTime'], ['record-pair-refund-full', 'record-pair-refund-partial', 'record-swap-refund-full']
+      .flatMap(name => fees.map(fee => [`${name}-${fee}`, `${name}-${fee}`] as [string, string]))],
+    ['redeem-inputs.json', ['binding', 'request', 'unixTime', 'expected'], ['single', 'proportional'].flatMap(kind => fees.map(fee => [`${kind}-${fee}`, `redeem-${kind}-${fee}`] as [string, string]))],
+    ['single-mint-inputs.json', ['binding', 'request', 'unixTime', 'expected'], fees.map(fee => [fee, `single-mint-${fee}`])],
+  ];
+  for (const [file, fields, cases] of basketInputs) writeFileSync(w(`current-t3-basket/${file}`), JSON.stringify(Object.fromEntries(cases.map(([key, capture]) => {
+    const c = JSON.parse(readFileSync(join(basketCaptures, `${capture}.json`), 'utf8'));
+    for (const field of fields) assert(c[field] !== undefined, `${capture}.json: ${field}`);
+    return [key, Object.fromEntries(fields.map(field => [field, c[field]]))];
+  })), null, 2) + '\n');
   const basketCases = JSON.parse(require('node:zlib').gunzipSync(readFileSync(w('current-t3-basket/originals.json.gz'))).toString('utf8')).cases.length;
   repinWeb(o.web, 'tests/helpers/currentT3BasketFixture.ts', /assert\.equal\(sha\(bytes\),'[0-9a-f]{64}'\);/, `assert.equal(sha(bytes),'${shaOf(w('current-t3-basket/originals.json.gz'))}');`);
   repinWeb(o.web, 'tests/helpers/currentT3BasketFixture.ts', /assert\.equal\(sha\(receiptBytes\),'[0-9a-f]{64}'\);/, `assert.equal(sha(receiptBytes),'${shaOf(w('current-t3-basket/completion.json'))}');`);
@@ -243,6 +259,7 @@ export async function packWeb(o: WebPack) {
   out.options = packWebOptions(o);
   out.perps = packWebPerps(o, o.producerCommit('perps'));
   out.perpsTransport = packWebPerpsTransport(o);
+  out.t3BurnRecord = packWebT3BurnRecord(o);
   out.governance = packWebGovernance(o, target => o.manifest.targets[target].codeHash);
   out.spotWires = packWebSpotWires(o, o.manifest.buildHash);
   out.spot = packWebSpot(o);

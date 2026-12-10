@@ -49,6 +49,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { packArchiveCorpus } from './packArchive';
 import { packOptions, packPerps, packWalletTransfer } from './packCaptureProducer';
 import { packCurrentT3 } from './packCurrentT3';
@@ -158,6 +159,9 @@ const SPECS: Record<string, Spec> = {
   // mint, single and proportional redemptions, and pair and swap refunds of open credits.
   't3-basket': { tests: ['tests/wire/currentT3BasketBatch.native.test.ts'], env: { TONSWAP_T3_BASKET_OUTPUT: 'captures' },
     lockSchema: 'current-t3-basket-source-lock-v1', receiptSchema: 'current-t3-basket-native-run-v1', log: 'native.log' },
+  // The web's record-account burn recovery captures (tests/fixtures/t3-burn-record: failed and restored, at both fee profiles).
+  't3-burn-record': { tests: ['tests/wire/t3BurnRecord.native.test.ts'], env: { TONSWAP_T3_BURN_RECORD_OUTPUT: 'captures' },
+    lockSchema: 't3-burn-record-source-lock-v1', receiptSchema: 't3-burn-record-native-run-v1', log: 'native.log' },
   options: { tests: ['tests/wire/parity.options.test.ts', 'tests/wire/parity.options-writer.test.ts'], env: { TONSWAP_OPTIONS_EVIDENCE_OUTPUT: 'captures' }, lockSchema: 'current-options-source-lock-v1', receiptSchema: 'current-options-native-run-v1', log: 'producer.log' },
   perps: { tests: ['tests/wire/perps.native.test.ts'], env: { TONSWAP_PERPS_EVIDENCE_OUTPUT: 'captures' }, lockSchema: 'current-perps-source-lock-v1', receiptSchema: 'current-perps-native-run-v1', log: 'producer.log' },
   wallet: { tests: ['tests/wire/parity.wallet.test.ts'], env: { TONSWAP_WALLET_TRANSFER_EVIDENCE_OUTPUT: 'captures' }, lockSchema: 'wallet-transfer-source-lock-v1', receiptSchema: 'wallet-transfer-native-run-v1', log: 'native.log' },
@@ -370,6 +374,46 @@ function localnetManifest() {
   say(`localnet manifest ${manifest.releaseId} (${manifest.schema}), manifestHash ${manifest.manifestHash}`);
 }
 
+/**
+ * current-launchpad-review: the Launchpad review continuations (support/recordLaunchpadReviewCases.cjs) continue the
+ * launchpad worlds just packed (current-launchpad-native) in the contracts checkout's native sandbox. Recorded after every
+ * pack, since the corpus names the packed index by digest; its loader pins the corpus, the contracts commit and the worker.
+ */
+async function launchpadReview() {
+  const out = join(root, 'launchpad-review'), file = join(FIXTURES, 'current-launchpad-review', 'launchpad-review-originals.json.gz');
+  rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true });
+  await must('launchpad review continuations', ['node', '--require', 'tsx/cjs', join(SCRIPTS, 'support/recordLaunchpadReviewCases.cjs'), out], INDEXER,
+    join(root, 'logs', 'launchpad-review.log'), { TONSWAP_TOLK_DIR: contracts });
+  mkdirSync(dirname(file), { recursive: true }); cpSync(join(out, 'launchpad-review-originals.json.gz'), file);
+  const corpus = JSON.parse(gunzipSync(readFileSync(file)).toString('utf8')), loader = 'ledger-launchpad-review-originals-test.cjs';
+  repin(loader, /assert\.equal\(sha\(bytes\), '[0-9a-f]{64}'\);/, `assert.equal(sha(bytes), '${sha256(readFileSync(file))}');`);
+  repin(loader, /assert\.equal\(corpus\.contractsCommit, '[0-9a-f]{40}'\);/, `assert.equal(corpus.contractsCommit, '${corpus.contractsCommit}');`);
+  repin(loader, /assert\.equal\(corpus\.workerSha256, '[0-9a-f]{64}'\);/, `assert.equal(corpus.workerSha256, '${corpus.workerSha256}');`);
+  say(`launchpad review continuations: ${corpus.cases.length} cases on contracts ${corpus.contractsCommit.slice(0, 8)}`);
+}
+
+/**
+ * The account-replay expectations (account-replay-expectations.ts) and the route race's three answers: the digest of each
+ * full collector response over the corpora just packed, recorded on the memory store. The native and embedded stores
+ * must answer the same bytes (test:account-replay-differential under ACCOUNT_REPLAY_STORE). <run>/account-replay keeps
+ * every response, to compare field by field with the previous run's.
+ */
+async function accountReplay() {
+  const dir = join(root, 'account-replay'), loader = 'account-replay-expectations.ts', race = 'account-replay-route-race-test.ts';
+  rmSync(dir, { recursive: true, force: true }); mkdirSync(join(dir, 'differential'), { recursive: true }); mkdirSync(join(dir, 'route-race'), { recursive: true });
+  await must('account replay responses', tsx('account-replay-differential-test.ts'), INDEXER, join(root, 'logs', 'account-replay.log'),
+    { ACCOUNT_REPLAY_RECORD: join(dir, 'differential.json'), ACCOUNT_REPLAY_DUMP: join(dir, 'differential') });
+  const before = readFileSync(join(SCRIPTS, loader), 'utf8'), recorded: Record<string, string> = JSON.parse(readFileSync(join(dir, 'differential.json'), 'utf8'));
+  for (const name of Object.keys(recorded)) assert(!name.includes("'") && !name.includes('\\'), name);
+  repin(loader, /= \{\n[\s\S]*?\n\};/, `= {\n${Object.entries(recorded).map(([name, hash]) => `  '${name}': '${hash}',`).join('\n')}\n};`);
+  const moved = Object.entries(recorded).filter(([name, hash]) => !before.includes(`'${name}': '${hash}'`)).length;
+  await must('account replay route race', tsx(race), INDEXER, join(root, 'logs', 'account-replay-route-race.log'),
+    { ACCOUNT_REPLAY_RECORD: join(dir, 'route-race.json'), ACCOUNT_REPLAY_DUMP: join(dir, 'route-race') });
+  const pins = JSON.parse(readFileSync(join(dir, 'route-race.json'), 'utf8'));
+  for (const kind of ['early', 'last', 'behind']) repin(race, new RegExp(`${kind}: '[0-9a-f]{64}'`), `${kind}: '${pins[kind]}'`);
+  say(`account replay: ${Object.keys(recorded).length} responses recorded (${moved} moved); route race answers re-pinned`);
+}
+
 /** `producerCommit` names the web commit a producer ran from (run.json). */
 function pack(manifestSha256: string, contractsCommit: string, producerCommit: (name: string) => string) {
   const f = (name: string) => join(FIXTURES, name), shaOf = (file: string) => sha256(readFileSync(file));
@@ -578,6 +622,8 @@ async function main() {
       'chain-degraded-probe': { after: ['spot-collector', 'contracts-governance-t3'], work: chainDegradedProbe },
     });
     pack(manifestSha256, run.contracts, producerCommit);
+    await launchpadReview();
+    await accountReplay();
     // Storage cells the contracts' own code writes (contract-layouts-native.json.gz), from the checkout the capture build
     // just built. After packing: its check also decodes the packed current-launchpad-lp-v2 states
     // (support/currentReleaseLayoutCases.ts), which must be this run's when a contract layout changed.

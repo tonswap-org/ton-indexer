@@ -16,7 +16,7 @@ const contracts = resolve(process.env.TONSWAP_TOLK_DIR || '../tonswap_tolk');
 const nativeCore = require(join(contracts, 'node_modules/@ton/core'));
 const { originalProductCaptureAdapter } = require('../current-launchpad-native-evidence-test');
 const { collectLaunchpadOperationEvidence, readLaunchpadOperationRequest } = require('../../runtime/launchpadOperationEvidence');
-const commit = '4ae3359602d9e30e4c2b94ef64f172027172f93d';
+const commit = execFileSync('git', ['-C', contracts, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const out = process.argv[2];
 const VVSY = 0x56565359;
@@ -181,7 +181,10 @@ async function vesting(profile, native) {
 }
 async function main() {
   assert(out, 'Expected a new output directory');
-  assert.equal(execFileSync('git', ['-C', contracts, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), commit);
+  // The base worlds (current-launchpad-native) were captured on the retained capture build: continue them only on it.
+  const buildHash = JSON.parse(readFileSync(join(contracts, 'build/manifest.json'), 'utf8')).buildHash;
+  assert.equal(buildHash, JSON.parse(readFileSync(join(__dirname, '../fixtures/current-capture-build/manifest.json'), 'utf8')).buildHash,
+    'the contracts checkout is not the capture build of current-launchpad-native');
   const { createNativeTransactionExecutor } = require(join(contracts, 'tests/helpers/nativeTransactionExecutor.ts'));
   const native = await createNativeTransactionExecutor({ nativeGetters: true });
   try {
@@ -194,7 +197,7 @@ async function main() {
       }
     }
     const worker = JSON.parse(readFileSync(join(contracts, 'tests/fixtures/native/transaction-worker-build.json')));
-    const receipt = { contractsCommit: commit, workerSha256: worker.binary.sha256, producerSha256: sha(readFileSync(__filename)),
+    const receipt = { contractsCommit: commit, buildHash, workerSha256: worker.binary.sha256, producerSha256: sha(readFileSync(__filename)),
       baseIndexSha256: sha(readFileSync(join(__dirname, '../fixtures/current-launchpad-native/index.json'))),
       qualification: 'Native sandbox continuations. The head is synthetic. Frozen wallet cases inject rent between the original dispatch and its delivery.',
       cases };

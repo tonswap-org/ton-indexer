@@ -34,6 +34,21 @@ const output = (completion: any, run: string, file: string) => {
   return { bytes, digest, capture: JSON.parse(bytes.toString('utf8')) };
 };
 
+/** t3-burn-record: the record-account burn recovery captures of tests/wire/t3BurnRecord.native.test.ts, byte for byte. */
+export function packWebT3BurnRecord(o: WebNativePack) {
+  const run = o.runs('t3-burn-record'), completion = completed(run), dir = join(o.web, 'tests/fixtures/t3-burn-record');
+  const files = readdirSync(join(run, 'captures')).sort();
+  assert.deepEqual(files, ['failed-default.json.gz', 'failed-x6.json.gz', 'restored-default.json.gz', 'restored-x6.json.gz']);
+  rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
+  const digests: Record<string, string> = {};
+  for (const file of files) {
+    const bytes = readFileSync(join(run, 'captures', file)); digests[file] = sha256(bytes);
+    assert.equal(completion.outputs.find((x: { path: string }) => x.path === `captures/${file}`)?.sha256, digests[file], `${file}: completion receipt`);
+    writeFileSync(join(dir, file), bytes);
+  }
+  return digests;
+}
+
 /** Preserve the case order used by the web's native Perps evidence tests. */
 export function packWebPerps(o: WebNativePack, producerCommit: string) {
   const run = o.runs('perps');
