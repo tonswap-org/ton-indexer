@@ -414,6 +414,40 @@ async function accountReplay() {
   say(`account replay: ${Object.keys(recorded).length} responses recorded (${moved} moved); route race answers re-pinned`);
 }
 
+/**
+ * The native terminal pair: the indexer's fixtures/native-terminal-failed-bounce.json (a creator wallet's FactoryNewSale
+ * the SaleFactory rejects and bounces, and the wallet's receipt, from the create-recovery producer's sale capture) and
+ * the web's tests/fixtures/nativeTerminalLedger.json: the same transactions with the indexer's own projections of them,
+ * as test:ledger:native-terminal exports them over the fixture just written.
+ */
+async function nativeTerminal() {
+  const fixture = join(FIXTURES, 'native-terminal-failed-bounce.json'), dir = join(root, 'native-terminal');
+  rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
+  await must('native terminal fixture', ['node', join(SCRIPTS, 'support/recordNativeTerminal.cjs'), root, contracts,
+    join(FIXTURES, 'current-capture-build/manifest.json'), fixture], INDEXER, join(root, 'logs', 'native-terminal-record.log'));
+  await must('native terminal projections', tsx('ledger-native-terminal-test.ts'), INDEXER, join(root, 'logs', 'native-terminal.log'),
+    { NATIVE_TERMINAL_EXPORT_DIR: dir });
+  const bytes = readFileSync(fixture), source = JSON.parse(bytes.toString('utf8'));
+  const records = JSON.parse(readFileSync(join(dir, 'native-terminal-ledger.json'), 'utf8'));
+  assert.equal(records.fixtureSha256, sha256(bytes));
+  const failed = source.boundaries.find((row: { account: string }) => row.account === source.accounts.contract);
+  writeFileSync(join(web, 'tests/fixtures/nativeTerminalLedger.json'), JSON.stringify({
+    schema: 'native-terminal-ledger-v2',
+    network: source.network,
+    scope: 'Original Sandbox BOCs of the current contracts build (a rejected FactoryNewSale bounced to its sender), projected by the indexer of this checkout pair: account-local, and an expressly constructed sender-controls-contract grouping. No individual tax ownership, new TVM execution or mainnet qualification.',
+    contracts: source.contracts,
+    indexerFixture: { path: 'ton-indexer/src/scripts/fixtures/native-terminal-failed-bounce.json', sha256: sha256(bytes) },
+    accounts: source.accounts,
+    transactions: source.transactions,
+    boundary: { before: failed.before, after: failed.after },
+    accountLocalProjection: records.failedAccountProjection,
+    mixedSuccessAnchor: records.mixedSuccessAnchor,
+    mixedFailureAnchor: records.mixedFailureAnchor,
+    mixedBalance: records.mixedBalance,
+  }, null, 2) + '\n');
+  say(`native terminal: ${source.accounts.contract} bounced to ${source.accounts.sender} on contracts ${source.contracts.commit.slice(0, 8)}`);
+}
+
 /** `producerCommit` names the web commit a producer ran from (run.json). */
 function pack(manifestSha256: string, contractsCommit: string, producerCommit: (name: string) => string) {
   const f = (name: string) => join(FIXTURES, name), shaOf = (file: string) => sha256(readFileSync(file));
@@ -624,6 +658,7 @@ async function main() {
     pack(manifestSha256, run.contracts, producerCommit);
     await launchpadReview();
     await accountReplay();
+    await nativeTerminal();
     // Storage cells the contracts' own code writes (contract-layouts-native.json.gz), from the checkout the capture build
     // just built. After packing: its check also decodes the packed current-launchpad-lp-v2 states
     // (support/currentReleaseLayoutCases.ts), which must be this run's when a contract layout changed.
