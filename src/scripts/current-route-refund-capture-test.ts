@@ -37,7 +37,7 @@ function withRefundReceipt(txs: CurrentT3Transaction[], debit: CurrentT3Transact
   const details = beginCell().storeUint(a.queryId, 64).storeAddress(a.response ? Address.parse(a.response) : null).storeCoins(forwardValue)
     .storeRef(beginCell().storeBit(1).storeRef(payload)).storeMaybeRef(a.customPayload).endCell();
   const terms = beginCell().storeAddress(Address.parse(a.owner)).storeAddress(Address.parse(a.recipient)).storeBit(a.burn).storeCoins(a.amount).storeRef(details).endCell();
-  const attempt = beginCell().storeUint(a.id, 64).storeUint(a.originLt, 64).storeUint(a.attempt, 64).storeRef(terms).endCell();
+  const attempt = beginCell().storeUint(a.id, 64).storeUint(a.originLt, 64).storeUint(a.attempt, 64).storeUint(a.sentAt, 32).storeRef(terms).endCell();
   const cell = beginCell().store(storeMessage({ ...delivery, body: beginCell().storeUint(op, 32).storeRef(attempt).endCell() })).endCell();
   const outgoing = Dictionary.empty(Dictionary.Keys.Uint(15), Dictionary.Values.Cell());
   // The capture's sandbox re-serialises a message between its sender and its consumer; the link is the canonical form.
