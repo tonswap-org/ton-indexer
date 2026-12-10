@@ -39,7 +39,7 @@ function optionsCapture(name: string) {
   const root = resolve(__dirname, '../../../src/scripts/fixtures/current-options-native');
   const build = resolve(root, '../current-capture-build');
   const indexBytes = readFileSync(resolve(root, 'index.json')), index = JSON.parse(indexBytes.toString());
-  assert.equal(sha(indexBytes), '3fd77aa1326b6d17db2f7cf1e03be5aaf4f6923c21043f20025b1604ec3597b2');
+  assert.equal(sha(indexBytes), '275faa7b411fed4ea7d7a1cb1fa21aafc628ab472505cc4e106f530425953d40');
   const snapshot = readCurrentCaptureManifest({ nativeRoot: resolve(build, 'source'), artifactRoot: resolve(build, 'artifacts'),
     manifestPath: resolve(build, 'manifest.json'), expectedManifestSha256: 'b424de7d9b48415db420a5944fe7b52fe020c42dd55a6c4a5e5adf7955b6dd30' });
   assertCurrentCaptureTargets(snapshot, Object.keys(snapshot.manifest.targets));
