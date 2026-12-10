@@ -12,35 +12,35 @@
     "--testTimeout=3600000",
     "--hookTimeout=3600000"
   ],
-  "cwd": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web",
-  "startedAt": "2026-12-08T12:10:41.307494+00:00",
-  "completedAt": "2026-12-08T12:10:56.736852+00:00",
+  "cwd": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/rc/tonswap_web",
+  "startedAt": "2026-12-10T07:24:53.024307+00:00",
+  "completedAt": "2026-12-10T07:25:15.974732+00:00",
   "exitCode": 0,
-  "sourceLockSha256": "1ecb3416f06be909e162cf5d1795a46d2c0fe520720738120dd5abdef1a912ac",
+  "sourceLockSha256": "c98de8bfcd23d2b1eed49ab51b3e2b4868fda3918f4c80057e4de1fb42850743",
   "changedSources": [],
   "outputs": [
     {
       "path": "captures/lost-bounce-default.json",
-      "bytes": 521339,
-      "sha256": "2bf645ad52afd1eafea550a15fb2a9d113b46de0ea727cfa87c1a69aaca79ff2"
+      "bytes": 582019,
+      "sha256": "3588cd66d03d21c62f82ab1efc99e9960c1485525f63c38ea1677e7a70130cb1"
     },
     {
       "path": "captures/lost-bounce-x6.json",
-      "bytes": 521394,
-      "sha256": "4068de656538176f434ec2e8389278ec03d74d485c0738617fb61f5b2c1430f7"
+      "bytes": 582078,
+      "sha256": "4014d0b9998e5f5f7c22644952064a761fc4b3d420b1ac01814f762efef31a6e"
     },
     {
       "path": "captures/notification-default.json",
-      "bytes": 522252,
-      "sha256": "133eecb5ac647dd1d29e8bfc19fee5a2077e4f2af39a166ff394cdceb7b98367"
+      "bytes": 582928,
+      "sha256": "54cfc2842a17a2928d0471ed7e06b6e691c7cc58f865315df1a00252ab288da8"
     },
     {
       "path": "captures/notification-x6.json",
-      "bytes": 522255,
-      "sha256": "8046a434969955fce5155794ef40328a994287e65dd6f99d1319c5e0e05ebbde"
+      "bytes": 582951,
+      "sha256": "d5c1bdc61c4474082fe34fa416040367a380df9643c3499a42807a4568ad53fd"
     }
   ],
-  "logSha256": "77c41a34b46cc43a293da85681d5230b778d5440443663b8a2c7a66baed67b9d",
+  "logSha256": "08531a0b3a6ba59702a18c024d1a596ca0d59d23c644811777bdccf2d388f2c2",
   "patches": [],
   "timeoutScale": 12
 }

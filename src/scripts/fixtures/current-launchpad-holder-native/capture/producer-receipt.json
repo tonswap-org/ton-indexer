@@ -12,55 +12,55 @@
     "--testTimeout=3600000",
     "--hookTimeout=3600000"
   ],
-  "cwd": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/p2/x1i/tonswap_web",
-  "startedAt": "2026-12-08T11:48:54.698543+00:00",
-  "completedAt": "2026-12-08T11:50:23.507761+00:00",
+  "cwd": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/rc/tonswap_web",
+  "startedAt": "2026-12-10T07:19:10.371987+00:00",
+  "completedAt": "2026-12-10T07:20:22.126246+00:00",
   "exitCode": 0,
-  "sourceLockSha256": "0eeba9da9ba9bb06ca463b4f9356f423845c1d046d0db0531a799d550e491185",
+  "sourceLockSha256": "2358a0ec46d18097f68340e3c1b6669428cc020ea18dbd4a78eca0b4ffddc2af",
   "changedSources": [],
   "outputs": [
     {
       "path": "captures/lost-bounce-default/0-default-complete.json",
-      "bytes": 11055549,
-      "sha256": "aebe26235f054d4fe6028f28ce08f15b1a46e42fc1fb4f380bd7dd000ef77332"
+      "bytes": 11659380,
+      "sha256": "ce9990bfe0a4265c9005e52016cfd3fb9bd66952e3b53453b9441f5eea9c81ce"
     },
     {
       "path": "captures/lost-bounce-default/original.json",
-      "bytes": 1732201,
-      "sha256": "f67348b8a08b95106751b82850ca5a46f07e7306316c9f21489618ce9b857bce"
+      "bytes": 1866821,
+      "sha256": "1c76c3dd0a9bf7fe260ad1db346a863769b80e1307e9d15e90417f2e94935485"
     },
     {
       "path": "captures/lost-bounce-x6/0-x6-complete.json",
-      "bytes": 11056927,
-      "sha256": "3b68e99b5429410389a56d2354d4c1efd2b16cffd07353b50686ab2953dc699f"
+      "bytes": 11660750,
+      "sha256": "4023e0b5f63ed51d5593fa0885a6319877d2760edb48696668a35c37f7000fa4"
     },
     {
       "path": "captures/lost-bounce-x6/original.json",
-      "bytes": 1732851,
-      "sha256": "2d3230b1db3d01aa36058657281f9d3fc81aa2c994d387cbac5a6e9f518b4e08"
+      "bytes": 1867499,
+      "sha256": "0a8568c5ae4269f03144e80a02262049d86a32ce40d4de7c1ef3c811e9cd9001"
     },
     {
       "path": "captures/notification-default/0-default-complete.json",
-      "bytes": 9292163,
-      "sha256": "6a5cb72abcdf5741cb3c9c45a723277397353b577142a8c041e4f03725cb99d5"
+      "bytes": 9716277,
+      "sha256": "95bc92c1af7b28379d0dde65ad558c1e2a999b7b5002b647215e09b5c4657f50"
     },
     {
       "path": "captures/notification-default/original.json",
-      "bytes": 131053,
-      "sha256": "f0bd826c524f2d4bec61b9c88044a2f8360c335b5776c50e154f49abfd03f143"
+      "bytes": 143161,
+      "sha256": "e5313227091633e3435921b11ee93a6c35df2ad36d7a897a5eb9ec1d5591831e"
     },
     {
       "path": "captures/notification-x6/0-x6-complete.json",
-      "bytes": 9293093,
-      "sha256": "fa1605c57e5305d5f50b1fadae284e2ea1a95b0efead57419d35e237414d35f8"
+      "bytes": 9717199,
+      "sha256": "004661d7af0f5dc1b255b9e251545333aa27e9635ae442cbbf4aea755961b821"
     },
     {
       "path": "captures/notification-x6/original.json",
-      "bytes": 131051,
-      "sha256": "3010fd01678be739d42fb2f3f3b3dac757109280cfec19493377100eb05dca2c"
+      "bytes": 143167,
+      "sha256": "cff4a4e3b33d7dfa1b67c813c2b07b0af9ec351ca6bee85c048b6b89f051ed0e"
     }
   ],
-  "logSha256": "a41435483a33fd3ad1a2ec7cb3fcdc391db92b58059c3663f1a0b10201ce4775",
+  "logSha256": "79d8e3b54291804e7df7ad652ba4f7b35b50f8cb19058d256c90e684e663c338",
   "patches": [],
   "timeoutScale": 12
 }
