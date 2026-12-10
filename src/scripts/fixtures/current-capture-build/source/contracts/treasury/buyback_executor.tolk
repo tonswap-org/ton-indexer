@@ -63,7 +63,7 @@ fun bb_apply_credit(mutate st:BuybackStorage,amount:coins) {
 }
 fun bb_apply_source_failure(mutate st:BuybackStorage,mutate ledger:JettonLedger,slot:uint8,command:JettonSourceFailure,value:coins):int {
     if (!command.claimReceipt) { st.t3Balance+=command.amount; jetton_bounce_excess(command.excessTo,command.queryId,value,0); return 1; }
-    val opened=ledger.owedAgain(slot,command);
+    val opened=ledger.owedAgain(slot,command,jetton_owed_at_hand(value));
     assert(opened || st.jetton.load().recovery.get(slot)==null) throw ERR_JETTON_RECOVERY;
     jetton_bounce_excess(command.excessTo,command.queryId,value,0); return opened?3:0;
 }

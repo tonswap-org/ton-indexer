@@ -226,7 +226,7 @@ fun vault_source_failure(mutate st:VaultStorage,mutate l:JettonLedger,c:JettonSo
         b.totals=t.toCell(); st.book=b.toCell();
         jetton_bounce_excess(c.excessTo,c.queryId,value,0);
     }else{
-        assert(l.owedFailure(0,c.destination,c,3)) throw ERR_JETTON_RECOVERY;
+        assert(l.owedFailure(0,c.destination,c,3,jetton_owed_at_hand(value))) throw ERR_JETTON_RECOVERY;
         jetton_bounce_excess(c.excessTo,c.queryId,value,0);
     }
 }
@@ -250,7 +250,7 @@ fun vault_recovery_claim(sender:address,value:coins,body:slice){
         // Admission never committed. Do not buy later at different terms or time.
         val c=jetton_parse_notification(item.slot,item.body.beginParse());
         assert(c!=null&&!c!.claimReceipt&&c!.amount==item.amount) throw ERR_JETTON_RECOVERY;
-        assert(l.owedCredit(item.slot,c!.from,item.amount,c!.queryId,0,null,4)) throw ERR_JETTON_RECOVERY;
+        assert(l.owedCredit(item.slot,c!.from,item.amount,c!.queryId,0,null,4,jetton_owed_at_hand(value))) throw ERR_JETTON_RECOVERY;
         jetton_bounce_excess(sender,c!.queryId,value,0);
     }else{
         val c=jetton_source_failure(item.body); assert(c.amount==item.amount) throw ERR_JETTON_RECOVERY;

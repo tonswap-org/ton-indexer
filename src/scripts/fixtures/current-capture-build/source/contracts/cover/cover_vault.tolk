@@ -80,9 +80,9 @@ fun cover_recovery_claim(sender:address,value:coins,body:slice){
     var st=CoverVaultStorage.load();var managed=st.jetton.load();val item=managed.recovery.claim(msg.receipt,msg.proof);var ledger=managed.ledger;
     var queryId:uint64;var opened:bool;
     if(item.incoming){val credit=jetton_parse_notification(item.slot,item.body.beginParse());assert(credit!=null&&credit!.amount==item.amount&&!credit!.claimReceipt) throw ERR_JETTON_RECOVERY;queryId=credit!.queryId;
-        opened=ledger.owedCredit(item.slot,credit!.from,item.amount,queryId,0,null,4);}
+        opened=ledger.owedCredit(item.slot,credit!.from,item.amount,queryId,0,null,4,jetton_owed_at_hand(value));}
     else{val command=jetton_source_failure(item.body);assert(command.amount==item.amount) throw ERR_JETTON_RECOVERY;queryId=command.queryId;
-        opened=ledger.owedFailure(item.slot,command.destination,command,3);}
+        opened=ledger.owedFailure(item.slot,command.destination,command,3,jetton_owed_at_hand(value));}
     assert(opened) throw ERR_JETTON_RECOVERY;managed.ledger=ledger;st.jetton=managed.toCell();st.save();
     jetton_bounce_excess(sender,queryId,value,0);
 }

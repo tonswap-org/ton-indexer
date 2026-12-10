@@ -52,7 +52,7 @@ fun fr_apply_credit(mutate st:FeeRouterStorage,amount:coins) {
 }
 fun fr_apply_source_failure(mutate st:FeeRouterStorage,mutate ledger:JettonLedger,slot:uint8,command:JettonSourceFailure,value:coins):int {
     if (!command.claimReceipt) { st.balance+=command.amount; jetton_bounce_excess(command.excessTo,command.queryId,value,0); return 1; }
-    val opened=ledger.owedAgain(slot,command);
+    val opened=ledger.owedAgain(slot,command,jetton_owed_at_hand(value));
     assert(opened || st.jetton.load().recovery.get(slot)==null) throw ERR_JETTON_RECOVERY;
     jetton_bounce_excess(command.excessTo,command.queryId,value,0); return opened?3:0;
 }

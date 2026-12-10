@@ -206,11 +206,11 @@ fun route_recovery_claim(sender:address,value:coins,body:slice){
     if(item.incoming){
         val c=jetton_parse_notification(item.slot,item.body.beginParse());assert(c!=null && c.amount==item.amount && !c.claimReceipt) throw ERR_COORD;
         val owner=route_recovery_owner(ledger,c);assert(ledger.canPay(owner)) throw ERR_COORD;
-        opened=ledger.owedCredit(item.slot,owner,item.amount,c.queryId,0,null,3);
+        opened=ledger.owedCredit(item.slot,owner,item.amount,c.queryId,0,null,3,jetton_owed_at_hand(value));
     }else{
         val command=jetton_source_failure(item.body);assert(command.amount==item.amount) throw ERR_COORD;
         val owner=command.claimReceipt?command.destination:command.excessTo;assert(command.claimReceipt || ledger.canPay(owner)) throw ERR_COORD;
-        opened=ledger.owedFailure(item.slot,owner,command,3);
+        opened=ledger.owedFailure(item.slot,owner,command,3,jetton_owed_at_hand(value));
     }
     assert(opened) throw ERR_JETTON_RECOVERY;
     managed.ledger=ledger;st.setManaged(managed);st.save();route_return(sender,value,0);

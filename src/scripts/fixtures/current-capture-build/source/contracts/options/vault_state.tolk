@@ -12,7 +12,7 @@ const OV_CREDIT_GAS = 160000
 const OV_PAY_GAS = 180000
 const OV_ADMIN_GAS = 60000
 const OV_WITHDRAW_GAS = 85000
-const OV_EXPIRE_GAS = 65000
+const OV_EXPIRE_GAS = 66000
 struct WriterAmounts {
     funded:coins;
     available:coins;

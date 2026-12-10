@@ -173,7 +173,7 @@ fun handleHarnessPlain(sender: address, value: coins, body: slice) {
         val forward = r.loadCoins();
         val payload = r.loadMaybeRef();
         r.assertEnd();
-        st.marker = ledger.owedCredit(msg.slot, owner, amount, msg.queryId, forward, payload, 1) ? 1 : 0;
+        st.marker = ledger.owedCredit(msg.slot, owner, amount, msg.queryId, forward, payload, 1, jetton_owed_at_hand(value)) ? 1 : 0;
     } else if (msg.kind == 5) {
         // The test minter is derived by the same helper as product minters.
         val recipient = r.loadAddress();

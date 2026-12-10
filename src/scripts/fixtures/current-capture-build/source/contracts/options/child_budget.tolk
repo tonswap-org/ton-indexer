@@ -8,7 +8,7 @@ import "./option_limits";
 const CHILD_REQUEST_GAS = 60000;
 const CHILD_REPLY_GAS = 120000;
 // Full Factory commit/settlement plus the Vault continuation, each with margin.
-const CHILD_SETTLEMENT_TAIL_GAS = 300000;
+const CHILD_SETTLEMENT_TAIL_GAS = 301000;
 // The factory records a terminal notice and schedules payouts.
 const CHILD_NOTICE_GAS = 60000;
 // Bounced expiry queries from a bound pool before the series voids; a healthy pool never bounces one.

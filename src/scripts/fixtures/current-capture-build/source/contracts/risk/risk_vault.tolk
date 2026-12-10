@@ -219,7 +219,7 @@ fun rv_apply_source_failure(mutate st: RiskVaultStorage,mutate ledger: JettonLed
             }
         }
     }
-    val opened = ledger.owedFailure(slot,command.destination,command,3);
+    val opened = ledger.owedFailure(slot,command.destination,command,3,jetton_owed_at_hand(value));
     assert (opened || st.jetton.load().recovery.get(slot) == null) throw ERR_JETTON_RECOVERY;
     jetton_bounce_excess(command.excessTo,command.queryId,value,0); return opened ? 1 : 0;
 }

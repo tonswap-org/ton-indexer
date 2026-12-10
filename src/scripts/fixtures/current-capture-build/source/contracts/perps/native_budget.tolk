@@ -4,9 +4,9 @@ import "../shared/jetton/jetton_slots"
 import "@stdlib/gas-payments"
 import "../shared/risk/change_box"
 
-// At least 1.2 times the costliest measured handler: a full-state targeted liquidation that refunds a pending deposit
-// and pays a trader remainder in two transfers (tests/perps/PerpsStateGas.spec.ts).
-const PX_HANDLER_GAS = 260000;
+// At least 1.22 times the costliest measured handler, rounded up to the next 1,000: a full-state targeted liquidation
+// that refunds a pending deposit and pays a trader remainder in two transfers (tests/perps/PerpsStateGas.spec.ts).
+const PX_HANDLER_GAS = 265000;
 const PX_BOUNCE_GAS = 250000;
 // Refresh reply that evaluates at most PX_SWEEP_SPAN positions from the market's persisted cursor.
 const PX_SWEEP_GAS = 150000;

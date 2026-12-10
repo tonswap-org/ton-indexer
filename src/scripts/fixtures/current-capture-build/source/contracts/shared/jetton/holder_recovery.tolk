@@ -80,13 +80,13 @@ fun jetton_recovery_open_value(item: JettonRecoveryItem): coins {
 }
 // Owes a failed transfer to `owner` as the payout it was: its query id, forward value and payload (the
 // original inside a claim receipt, so a debt's payout comes back as the same debt).
-fun JettonLedger.owedFailure(mutate self,slot: uint8,owner: address,f: JettonSourceFailure,reason: uint8): bool {
-    return self.owedCredit(slot,owner,f.amount,f.queryId,f.forward,f.claimReceipt ? f.payload!.beginParse().preloadRef() : f.payload,reason);
+fun JettonLedger.owedFailure(mutate self,slot: uint8,owner: address,f: JettonSourceFailure,reason: uint8,atHand: int): bool {
+    return self.owedCredit(slot,owner,f.amount,f.queryId,f.forward,f.claimReceipt ? f.payload!.beginParse().preloadRef() : f.payload,reason,atHand);
 }
 // A failed payout of a debt (it carried the claim receipt): the identical debt again, under a new id, owed to
 // the payout's destination whatever that address has become since.
-fun JettonLedger.owedAgain(mutate self,slot: uint8,f: JettonSourceFailure): bool {
-    return self.owedFailure(slot,f.destination,f,3);
+fun JettonLedger.owedAgain(mutate self,slot: uint8,f: JettonSourceFailure,atHand: int): bool {
+    return self.owedFailure(slot,f.destination,f,3,atHand);
 }
 // The holder selects a configured slot; a caller cannot introduce a wallet or token.
 fun jetton_recovery_authenticate(ledger: JettonLedger,slot: uint8,sender: address,body: slice): JettonRecoveryEvidence {
