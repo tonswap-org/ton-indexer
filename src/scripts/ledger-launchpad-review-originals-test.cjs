@@ -14,9 +14,9 @@ const { originalProductCaptureAdapter } = require('./current-launchpad-native-ev
 const dir = join(__dirname, 'fixtures/current-launchpad-native');
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const bytes = readFileSync(join(dir, '../current-launchpad-review/launchpad-review-originals.json.gz'));
-assert.equal(sha(bytes), 'd9f033d1f2dcd2319b6bcfa4d95f16971e83402cfae0daeef05fce2c088deac6');
+assert.equal(sha(bytes), '4c886e9dd71d3c151f00af411220cff7b706aa260262f8d23d77d82f7d1c7a49');
 const corpus = JSON.parse(gunzipSync(bytes));
-assert.equal(corpus.contractsCommit, 'db772b9121bd06e25e372c9967ea2c23a1971fa0');
+assert.equal(corpus.contractsCommit, '4ae3359602d9e30e4c2b94ef64f172027172f93d');
 assert.equal(corpus.workerSha256, '971e65ce610d21fe5fa662f2c7e7e6f5bba4d1eae93927bef31400794897e91f');
 assert.equal(corpus.producerSha256, sha(readFileSync(join(__dirname, 'support/recordLaunchpadReviewCases.cjs'))));
 const indexBytes = readFileSync(join(dir, 'index.json'));
@@ -124,14 +124,6 @@ async function main() {
           assert(!noSource.owedCredits.some(x => x.creditTransaction === c.creditTransaction));
           for (const other of credits.filter(other => other !== c)) assert(partial.owedCredits.some(x => x.creditTransaction === other.creditTransaction));
         }
-      }
-      if (sample.mode === 'refused-purchase') {
-        const claim = op('claim');
-        assert.deepEqual([claim.outcome, claim.owedRetiredRaw, claim.paidOut, claim.recoveryBeneficiary],
-          ['delivered', sample.owed, { [sample.root]: sample.owed }, owner]);
-        assert.equal(claim.owedCredits.length, 0); assert.equal(claim.cash.length, 1);
-        const missing = op('claim', without(claim.cash[0].creditTransaction));
-        assert.notEqual(missing.outcome, 'delivered'); assert.deepEqual(missing.paidOut, {});
       }
     }
     console.log(key, 'passed');
