@@ -2,11 +2,10 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { brotliCompressSync, constants as zlib, gunzipSync, gzipSync } from 'node:zlib';
+import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { Cell, loadShardAccount, loadTransaction } from '@ton/core';
 import { decodeSwap } from '../../ledger/currentDlmmState';
 import { decodeJettonTransfer } from '../../utils/txClassifier';
-import { verifyOrderTransaction } from '../../orders/evidence';
 import { poolStrings, sha256, writeGzipJson } from './pool';
 
 /**
@@ -152,31 +151,6 @@ export function packWebPrices(o: WebNativePack) {
   mkdirSync(join(file, '..'), { recursive: true }); rmSync(file, { force: true });
   execFileSync(join(platform, 'node_modules/.bin/tsx'), [join(__dirname, 'webPrices.mts'), file], { cwd: platform, stdio: 'inherit' });
   return { sha256: sha256(readFileSync(file)) };
-}
-
-/** The contracts t3Recovery capture's cases, each read by the indexer T3 collector (collectors/t3/<name>.json). */
-export const T3_OPERATION_CASES = [['case-01.json', 'cancelled'], ['case-02.json', 'case-02']] as const;
-
-/**
- * fresh-t3/operation-evidence.json.gz: the indexer T3 collector's operation responses (every original mint and the first
- * redeem) over both t3Recovery cases, unchanged, each with the collector's request and release binding, and named
- * <case>-<kind>-<query id>-<receipt phase> (phase 2 credited, 3 refunded, null for a burn).
- */
-export function packWebT3Operations(o: WebNativePack) {
-  const cases = T3_OPERATION_CASES.flatMap(([file, name]) => {
-    const exported = json(join(o.root, 'collectors', 't3', `${name}.json`));
-    assert.equal(exported.schema, 'tonswap-t3-collector-test-v1'); assert.equal(exported.case, file); assert.equal(exported.originalPrefixBeforeLt, null, `${name}: complete history`);
-    const operations = (exported.cases as any[]).filter(c => c.request);
-    assert(operations.some(c => c.request.kind === 'mint') && operations.filter(c => c.request.kind === 'redeem').length === 1, `${name}: mints and one redeem`);
-    return operations.map(c => { assert.equal(c.response.receipts.length, 1, `${name}: one receipt per operation`);
-      return { name: `${file}-${c.request.kind}-${c.request.queryId}-${c.response.receipts[0].phase}`, binding: c.binding, request: c.request, bundle: c.response }; });
-  });
-  const file = join(o.web, 'tests/fixtures/fresh-t3/operation-evidence.json.gz');
-  const value = { schema: 'tonswap-t3-operation-evidence-fixture-v1',
-    note: 'ton-indexer src/scripts/current-t3-operation-evidence-test.ts over the contracts t3Recovery capture (tests/system/T3RecoveryCapture.spec.ts), both cases: original native transaction and shard-account cells; synthetic consensus head and getter adapter.',
-    cases };
-  mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, gzipSync(Buffer.from(JSON.stringify(value)), { level: 9 }));
-  return { cases: cases.map(c => c.name), sha256: sha256(readFileSync(file)) };
 }
 
 /** The Governance, MerkleClaim and Remint contracts' captures (contracts producers `governance`, `claims`, `remint`). */
