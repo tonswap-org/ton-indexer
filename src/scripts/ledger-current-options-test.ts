@@ -58,7 +58,7 @@ async function main() {
         assert(op, `${f.file}: original owner request must be independently discovered`);
         const e = op.economics;
         const name = f.originalFile.replace(/-(default|x6)\.json$/, '');
-        const outcomes: Record<string, string> = { buy: 'accepted', 'real-pool-buy': 'accepted', fund: 'delivered', withdraw: 'delivered', owed: 'delivered', payout: 'delivered', 'zero-payout': 'delivered', 'exercise-refused': 'rejected', refund: 'refunded', 'refund-closed': 'refunded', 'refund-owed': 'refunded', 'retry-before-mark': 'accepted', 'retry-marked': 'accepted', retry: 'delivered' };
+        const outcomes: Record<string, string> = { buy: 'accepted', 'real-pool-buy': 'accepted', fund: 'delivered', withdraw: 'delivered', owed: 'delivered', payout: 'delivered', 'zero-payout': 'delivered', 'exercise-refused': 'rejected', refund: 'refunded', 'refund-closed': 'refunded', 'refund-owed': 'refunded', 'retry-failed-record': 'accepted', retry: 'delivered' };
         const expected = outcomes[name];
         assert(expected);
         assert.equal(e.outcome, expected, f.file);
