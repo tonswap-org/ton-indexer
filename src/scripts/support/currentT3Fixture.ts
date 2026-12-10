@@ -19,14 +19,14 @@ import { assertCurrentCaptureProducer, readCurrentCaptureManifest } from '../cur
 const sha = (v: Buffer) => createHash('sha256').update(v).digest('hex');
 const producers = {
     hub: { producer: 'hub', suite: 'tests/system/ReleaseUserSmoke.spec.ts', tests: 2,
-        receiptSha256: 'bd7c413e4abdbdfe55a16c59f2af3e916f38d31df6ecaf12b514471516b94e0d',
-        bindingSha256: '0dc2abfad07f0a09a4fd64d15aed756253cef3615538299bb7068f7ab71e31c5' },
+        receiptSha256: '1b7e1f90671a5c347ddb739a3e242e19c906864eaa32667581ab72bbef1a9b71',
+        bindingSha256: 'f300b59cb5024dea1811e04c0704fb1bfb3183e32de35cdd4ce4016c75d288fa' },
     recovery: { producer: 't3Recovery', suite: 'tests/system/T3RecoveryCapture.spec.ts', tests: 6,
-        receiptSha256: '8067484245b81ea713559334a9062edb904ee154b25ac8dfbe0901c268d8fb23',
-        bindingSha256: 'f4c98619a45dba9836880d13570b1085ee3c7f63fcbc0182ac8a9f804a3402c1' },
+        receiptSha256: '99f4e0efc480f5f4fb8588cefdfc553533ae7a17a1d7d93723f10b6a0d6b779d',
+        bindingSha256: '66bffd9a5095b8cd19b535c74a2b3a59028b763bc1d521cb24bfb78aa859a2cf' },
     'self-send': { producer: 't3SelfSend', suite: 'tests/system/T3SelfSendCapture.spec.ts', tests: 2,
-        receiptSha256: 'f16e425f40359f371285adf5ab2202aadf7507034db4a830f5112d62c61685d9',
-        bindingSha256: '63c2db8dbd347d60f6d23033731a7631e598ebc4ea0682251ca4cb766bc8f324' },
+        receiptSha256: 'c2803d3c6cdc2f50f14fa27179abdaf8d694ecc70077a2a73a4c0ebb04f1d00e',
+        bindingSha256: '6bee81ae7e807413cce4d5b3ca30e443be3d2948f9c7e53481fc6a46afbec2a8' },
 } as const;
 /** Every row authenticates against its own original before/after ShardAccount. */
 function authenticatedT3Rows(captured: any) {
@@ -82,7 +82,7 @@ export function currentT3Fixture(name = 'case-01.json', directory: keyof typeof 
     assert(Object.hasOwn(producers, directory), 'Unknown current T3 producer');
     const root = join(__dirname, '../fixtures/current-t3', directory), bytes = (name: string) => readFileSync(join(root, name));
     const closure = join(root, '../source-closure'), inventoryBytes = readFileSync(join(closure, 'inventory.json'));
-    assert.equal(sha(inventoryBytes), '8eec26d6029cee4b9655bc0165bc318e46c283a4efbeb1b48294d9ef4cdc5dcf');
+    assert.equal(sha(inventoryBytes), '69e30005a87bf3b8b72e048008e5e659e290e399659b9639017a583fc93ee587');
     const inventory = JSON.parse(inventoryBytes.toString());
     for (const entry of inventory.files) {
         const original = readFileSync(join(closure, entry.file));
@@ -91,7 +91,7 @@ export function currentT3Fixture(name = 'case-01.json', directory: keyof typeof 
     }
     const snapshot = readCurrentCaptureManifest({ nativeRoot: join(closure, 'source'),
         manifestPath: join(closure, 'manifest.json'), artifactRoot: join(closure, 'artifacts'),
-        expectedManifestSha256: '2f3c3e09e9c1bded955df276499e838f5f3eb67ff3bd3eb5e3f4f748b2a2ec03' });
+        expectedManifestSha256: '8a1cd22f36ffb5f754d09a4d2ec25971b6f5b4ba045c1ee99baa55c1265de0d0' });
     const { binding } = assertCurrentCaptureProducer(snapshot, { ...producers[directory], directory: root, log: bytes('producer.log') });
     assert(Object.hasOwn(binding.captures, name), 'T3 case must belong to the authenticated original producer');
     const captured = JSON.parse(bytes(name).toString()), { rows, states, ambiguousStates, key, stateAt } = authenticatedT3Rows(captured);

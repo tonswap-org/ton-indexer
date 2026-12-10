@@ -12,10 +12,10 @@ import { assertCurrentCaptureTargets, currentCaptureSha256 as sha, readCurrentCa
 export function currentPoolFactoryFixture(directory?: string) {
   const root=join(__dirname,'../fixtures/current-pool-factory/v3'),build=join(__dirname,'../fixtures/current-capture-build');
   const snapshot=readCurrentCaptureManifest({nativeRoot:join(build,'source'),artifactRoot:join(build,'artifacts'),manifestPath:join(build,'manifest.json'),
-    expectedManifestSha256:'2f3c3e09e9c1bded955df276499e838f5f3eb67ff3bd3eb5e3f4f748b2a2ec03'});
+    expectedManifestSha256:'8a1cd22f36ffb5f754d09a4d2ec25971b6f5b4ba045c1ee99baa55c1265de0d0'});
   assertCurrentCaptureTargets(snapshot,['DlmmPoolFactory','DlmmPool']);
   const indexBytes=directory?null:readFileSync(join(root,'index.json'));
-  if(indexBytes)assert.equal(sha(indexBytes),'74d5db23e0c0c8155b4868f0ac8b2bb63b2dac290b2e3779e4b19e81cff5426a');
+  if(indexBytes)assert.equal(sha(indexBytes),'45f25ed8cd3b329df46d6708cc780cd8c0b8ffebde91b761d61bfb5d37217a2c');
   const index=indexBytes?JSON.parse(indexBytes.toString()):null;
   if(index){
     assert.equal(index.schema,'tonswap-current-pool-factory-fixtures-v3');assert.equal(index.manifestSha256,snapshot.sha256);

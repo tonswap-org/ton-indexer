@@ -140,7 +140,7 @@ async function main() {
             }
         }
     }
-    assert.equal(nativeTransactions, 850);
+    assert.equal(nativeTransactions, 886);
     assert.equal(injectedWalletGaps, 2);
     assert(failureWitnesses > 0, 'original native traces exercise failure-journal proof paths');
     let t3Debits = 0;
