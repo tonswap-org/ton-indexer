@@ -343,16 +343,18 @@ fun JettonLedger.owedCanCredit(self, slot: uint8, amount: coins): bool {
 // forward value and forward payload. False (nothing done) only for a zero amount, an unknown slot, a
 // total past the coin range or an owner off the basechain. The owner is otherwise taken as given: a
 // destination that has since become one of this holder's slot wallets keeps its debt (no claim pays it).
-// The opening is sent from this holder's balance; callers budget jetton_owed_open_value for it.
+// `atHand` is the value the handler has for the opening after its own gas and other sends. The opening sends
+// the full rent when that covers it and never less than the five-year term (jetton_owed_account_value); only
+// that term can come from this holder's own balance.
 fun JettonLedger.owedCredit(mutate self, slot: uint8, owner: address, amount: coins, queryId: uint64,
-    forward: coins, payload: cell?, reason: uint8): bool {
+    forward: coins, payload: cell?, reason: uint8, atHand: int): bool {
     if (!self.owedCanCredit(slot, amount) || owner.getWorkchain() != BASECHAIN || owner == contract.getAddress()) { return false; }
     val original = payload ?? createEmptyCell();
     val (cells, bits, _) = original.calculateSizeStrict(255);
     // The payout of a debt always notifies its owner, so the debt records the forward it will carry; a refused
     // payout then reopens the identical debt.
     self.owedOpen(OwedDebt { slot, owner, amount, queryId, forward: max(forward, jetton_notify_value()), payload: original },
-        reason, jetton_owed_account_value(bits, cells), SEND_MODE_PAY_FEES_SEPARATELY);
+        reason, jetton_owed_account_value(bits, cells, atHand), SEND_MODE_PAY_FEES_SEPARATELY);
     return true;
 }
 
@@ -428,7 +430,7 @@ fun JettonLedger.bounceToOwed(mutate self, b: JettonBounce, beneficiary: address
     if (b.kind != 1 || b.destination == null) { return 0; }
     val who = b.claimReceipt ? b.destination! : beneficiary;
     val payload = b.claimReceipt ? b.payload!.beginParse().preloadRef() : b.payload;
-    val opened = self.owedCredit(b.slot, who, b.amount, b.queryId, b.forwardGram, payload, 3);
+    val opened = self.owedCredit(b.slot, who, b.amount, b.queryId, b.forwardGram, payload, 3, jetton_owed_at_hand(inValue));
     jetton_bounce_excess(b.excessTo, b.queryId, inValue, 0);
     return opened ? 1 : 0;
 }
@@ -461,8 +463,10 @@ fun JettonLedger.refundApply(mutate self, c: JettonCredit, p: JettonRefundPlan, 
     val sr = self.slots.get(c.slot);
     if (!sr.isFound || sr.loadValue().wallet == null) { return; }
     if (p.result == 3) {
-        // The debt records the refund it replaces: its query id, forward value and payload.
-        self.owedCredit(c.slot, p.dst!, c.amount, c.queryId, r.forwardGram, r.payload, reason);
+        // The debt records the refund it replaces: its query id, forward value and payload. The plan set the full
+        // opening aside.
+        self.owedCredit(c.slot, p.dst!, c.amount, c.queryId, r.forwardGram, r.payload, reason,
+            jetton_owed_open_value(r.payloadBits, max(r.payloadCells, 1)));
     } else if ((p.result == 1 || p.result == 2) && self.canPay(p.dst!)) {
         reserveGramsOnBalance(max(contract.getOriginalBalance() - inValue, 0) + r.keep, RESERVE_MODE_AT_MOST);
         self.sendTransfer(c.slot, { queryId: c.queryId, amount: c.amount, destination: p.dst!, excessTo: p.dst!,
