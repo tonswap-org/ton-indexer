@@ -109,6 +109,10 @@ const runs = (name: string) => join(root, 'runs', name);
 /** Every web/contracts producer suite, with the environment variable its capture hook reads. */
 const SPECS: Record<string, Spec> = {
   spot: { tests: ['tests/wire/parity.spot.test.ts'], env: { TONSWAP_SPOT_EVIDENCE_OUTPUT: 'captures' }, lockSchema: 'current-spot-source-lock-v1', receiptSchema: 'current-spot-native-run-v1', log: 'native.log' },
+  // The browser's signed-V5 direct swap: a V5R1 wallet signs the app-prepared T3 to USDT request in the release pool world,
+  // and the testnet-named release it binds (the web's e2e spot-signed-v5 fixtures, packWebSpotSignedV5).
+  'spot-signed-v5': { tests: ['tests/wire/currentSpotSignedV5.native.test.ts'], env: { TONSWAP_SPOT_SIGNED_V5_OUTPUT: 'captures' },
+    lockSchema: 'current-spot-signed-v5-source-lock-v1', receiptSchema: 'current-spot-signed-v5-native-run-v1', log: 'native.log' },
   liquidity: { tests: ['tests/wire/parity.liquidity.test.ts'], env: { TONSWAP_POOL_EVIDENCE_OUTPUT: 'captures' }, lockSchema: 'current-pool-source-lock-v1', receiptSchema: 'current-pool-native-run-v1', log: 'native.log' },
   order: { tests: ['tests/wire/currentOrderLedger.native.test.ts'], env: { TONSWAP_ORDER_LEDGER_OUTPUT: 'captures' }, lockSchema: 'order-ledger-source-lock-v1', receiptSchema: 'order-ledger-native-run-v1', log: 'native.log' },
   // The market corpus prices T3 with the decimals a real deployment writes on chain (deploy/contracts.ts); the

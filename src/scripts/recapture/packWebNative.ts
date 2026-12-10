@@ -334,6 +334,33 @@ export function packWebSpot(o: WebNativePack) {
 }
 
 /**
+ * The browser's signed-V5 direct swap (e2e/support/currentSpotOriginal.ts): e2e/fixtures/spot-signed-v5.json is the
+ * spot-signed-v5 producer's capture (tonswap_web tests/wire/currentSpotSignedV5.native.test.ts) with the run that made it,
+ * and e2e/fixtures/spot-signed-v5-release.testnet.json the testnet-named release it binds, the producer's bytes after
+ * the web's own codec checked its hash and validated it again.
+ */
+export function packWebSpotSignedV5(o: WebNativePack, producerCommit: string) {
+  const run = o.runs('spot-signed-v5'), completion = completed(run);
+  assert.deepEqual(completion.outputs.map((x: { path: string }) => x.path).sort(), ['captures/release.testnet.json', 'captures/signed-v5.json'], 'spot-signed-v5 outputs');
+  const signed = output(completion, run, 'signed-v5.json'), release = output(completion, run, 'release.testnet.json');
+  assert.equal(signed.capture.schema, 'tonswap-signed-v5-spot-browser-sandbox-v2');
+  assert.deepEqual(signed.capture.release, { releaseId: release.capture.releaseId, manifestHash: release.capture.manifestHash }, 'the capture names its release');
+  assert.equal(signed.capture.buildHash, release.capture.source.build, 'the capture and its release name one build');
+  const script = `import { manifestHash, validateReleaseManifest } from ${JSON.stringify(join(o.web, 'releaseManifestCodec.mjs'))};
+const m = JSON.parse(process.argv[1]);
+if (manifestHash(m) !== m.manifestHash) throw Error('the signed-V5 release hash');
+const checked = validateReleaseManifest(m, 'ton:testnet'); if (!checked.ok) throw Error(JSON.stringify(checked));`;
+  execFileSync('node', ['--input-type=module', '-e', script, release.bytes.toString('utf8')], { cwd: o.web, stdio: 'inherit' });
+  const file = (name: string) => join(o.web, 'e2e/fixtures', name);
+  writeFileSync(file('spot-signed-v5-release.testnet.json'), release.bytes);
+  writeFileSync(file('spot-signed-v5.json'), JSON.stringify({ ...signed.capture, run: { producer: 'spot-signed-v5', producerCommit,
+    sourceLockSha256: sha256(readFileSync(join(run, 'source-lock.json'))), completionSha256: sha256(readFileSync(join(run, 'completion.json'))),
+    originalSha256: signed.digest } }, null, 2) + '\n');
+  return { releaseId: release.capture.releaseId, manifestHash: release.capture.manifestHash, capture: sha256(readFileSync(file('spot-signed-v5.json'))),
+    transactions: signed.capture.transactions.length };
+}
+
+/**
  * The browser suite's degraded Swap, Get T3 and Earn reads (e2e/fixtures/chain-degraded-spot-earn-native.json): the
  * recapture chain-degraded probe's native getter answers over the latest Governance and T3Hub accounts of the contracts
  * governance and hub captures and the pool of the direct-spot physical capture, with the three inputs named by digest.

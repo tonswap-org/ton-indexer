@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { brotliCompressSync, brotliDecompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { Cell } from '@ton/core';
 import { poolStrings, sha256, writeGzipJson } from './pool';
-import { packWebChainDegraded, packWebGovernance, packWebOptions, packWebPerps, packWebPrices, packWebRelease, packWebRoute, packWebSpot, packWebSpotWires, packWebWalletTransfer } from './packWebNative';
+import { packWebChainDegraded, packWebGovernance, packWebOptions, packWebPerps, packWebPrices, packWebRelease, packWebRoute, packWebSpot, packWebSpotSignedV5, packWebSpotWires, packWebWalletTransfer } from './packWebNative';
 
 /**
  * The web's own copies of native corpora (tonswap_web tests/fixtures). The web loaders (tests/helpers) define the
@@ -163,7 +163,7 @@ export function packWebLaunchpadCaptures(o: WebPack) {
  * orders, T3 basket, pool operations), the web TWAP producer's corpora and the indexer collector exports over them, the
  * web's own packer over this run's pool withdrawal retry captures, the Launchpad operation corpus, the
  * T3Hub reduction of the contracts `hub` capture, and the route, wallet-transfer,
- * Options, Governance-family, spot wire, direct-spot physical and collector, chain-degraded read,
+ * Options, Governance-family, spot wire, direct-spot physical and collector, signed-V5 browser swap, chain-degraded read,
  * T3 operation, platform price and release-manifest fixtures (packWebNative.ts). Returns digests.
  */
 export function packWeb(o: WebPack) {
@@ -239,8 +239,8 @@ export function packWeb(o: WebPack) {
   writeFileSync(w('fresh-t3/captured-hub.json'), JSON.stringify(hub, null, 2) + '\n');
   out.capturedHub = { cases: hub.cases.length, sha256: shaOf(w('fresh-t3/captured-hub.json')) };
   // Coordinator routes, native wallet transfers, Options evidence, the Governance family wires, the spot/route/order
-  // wire cells, the direct-spot physical capture and spot collector export, the platform's price answers and the release
-  // manifests (packWebNative.ts).
+  // wire cells, the direct-spot physical capture and spot collector export, the signed-V5 browser swap, the platform's price
+  // answers and the release manifests (packWebNative.ts).
   out.route = packWebRoute(o);
   out.walletTransfer = packWebWalletTransfer(o);
   out.options = packWebOptions(o);
@@ -248,6 +248,7 @@ export function packWeb(o: WebPack) {
   out.governance = packWebGovernance(o, target => o.manifest.targets[target].codeHash);
   out.spotWires = packWebSpotWires(o, o.manifest.buildHash);
   out.spot = packWebSpot(o);
+  out.spotSignedV5 = packWebSpotSignedV5(o, o.producerCommit('spot-signed-v5'));
   out.chainDegraded = packWebChainDegraded(o);
   out.prices = packWebPrices(o);
   out.release = packWebRelease(o);
