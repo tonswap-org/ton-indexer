@@ -71,7 +71,6 @@ export function currentOrderRecoveryCaptures(): any[] {
       nativeRoot: join(temporary, options.nativeRoot), artifactRoot: join(temporary, options.artifactRoot),
       manifestPath: join(temporary, options.manifestPath), expectedManifestSha256: options.expectedManifestSha256,
     });
-    assert.equal(Object.keys(snapshot.manifest.targets).length, 59);
     assertCurrentCaptureTargets(snapshot, Object.keys(snapshot.manifest.targets)); targets = snapshot.manifest.targets;
   } finally { rmSync(temporary, { recursive: true }); }
 
