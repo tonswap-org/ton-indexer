@@ -3,16 +3,16 @@
   "qualification": "Unmodified original native capture JSON compressed losslessly. The producer completion receipt, its source lock and the whole locked source closure are retained portably; installed npm dependency bytes are not reconstructed from lockfiles. Source/head envelopes are synthetic sandbox evidence, not public consensus/deployment authority. The capture build is the retained current-capture-build.",
   "manifestSha256": "a663e5e4fe14cecb47a128b64c87111683744f97e9b2b7f9e0926a0153599317",
   "buildFixture": "../current-capture-build",
-  "producerReceiptSha256": "1c82dc447af2e545513c52cd0393d1f973e0c5eab84adde0fc34f9c384be4f5c",
-  "sourceInventorySha256": "d066de50eb62207694ebdd9a9b95db254b191107f1c2c7b888940e9b903f1efc",
-  "sourceTreeSha256": "fb8de5ce52e8e93f29ba714bffb5cac945274aa0691a156849082e1dd3ad0df3",
-  "logSha256": "2c8df482cdeb589f37f7e89e25c41ac2723151e9fe08d0355ca65ede1408807a",
+  "producerReceiptSha256": "626757c005c1f869322b0f0522d0b34802c188b30a42d4aadf0ad03dd2977364",
+  "sourceInventorySha256": "5f73a5979375179af92bca7025f19ce4d53822bc58aee21c565fae289adbc4ac",
+  "sourceTreeSha256": "922a7f97c01160144d27ddb7ffa08018e691fb6e93360cd59652140c0232436c",
+  "logSha256": "956eff2e645b233df0dba04b64f47dc8c7caeb2a92bb36dcbd29da8dc7719b62",
   "producerRunnerSha256": "1509c5e871094ae34653d5eac2a5b18772cacc296e2a750a05f5bb3c3a97f4be",
   "producerSourceArchive": {
     "file": "producer-source.tar.gz",
-    "sha256": "877a81ffb4a713f7dc78f46b4da1975ef066ebd9bb11025ba9e2cc5000be5338",
-    "files": 404,
-    "originalBytes": 11805480
+    "sha256": "1a9a50d4aab5e5328be2625a83d104edfd02ee015a8f837bcbded4de0a057622",
+    "files": 403,
+    "originalBytes": 11796982
   },
   "buildTargets": [
     "BounceWallet",
