@@ -23,13 +23,13 @@ import { decodeBuybackSwap, decodeObsRing, decodeSwap, factoryPoolSeedLocked, DL
 import { currentMarketSwap } from '../ledger/currentDlmmMarketProjection';
 import { decodeNativePerpsMarket, decodeNativePerpsPosition, decodeNativePerpsState, nativePerpsPositionKey, perpsLaunchPoolsMatch } from '../ledger/currentPerpsState';
 import { readCurrentPerpsEngine } from '../runtime/perpsEvidenceState';
-import { readCurrentOwedState } from '../runtime/currentOwedState';
+import { readHolderLedger } from '../runtime/currentOwedState';
 import { readGovernanceStorage } from '../utils/governanceStorage';
-import { readCurrentT3Hub } from '../ledger/currentT3State';
+import { readHubFields } from '../ledger/currentT3State';
 import { currentT3BoundaryConfig } from '../ledger/currentT3Proof';
 import { readLaunchChild, readLaunchSaleConfig, readLaunchSaleNominee } from '../runtime/launchpadEvidenceState';
 import { decodeLaunchChild, decodeLaunchSale, decodeLaunchVesting, launchInitialData, type NativeLaunchRole, type NativeSaleKind } from '../ledger/currentLaunchpadState';
-import { currentLaunchpadQuote, decodeLaunchOwedCredited, decodeLaunchSaleEvent, isLaunchPurchaseReturn, verifyLaunchOwedCredit } from '../ledger/currentLaunchpad';
+import { currentLaunchpadQuote, decodeLaunchOwedCredited, decodeLaunchSaleEvent, isLaunchPurchaseReturn, launchOwedOpenRecord, verifyLaunchOwedCredit } from '../ledger/currentLaunchpad';
 import { tokenTransfer } from '../ledger/currentLaunchpadProof';
 import { checkCurrentReleaseLayoutCases } from './support/currentReleaseLayoutCases';
 import { orderCreationKey, readOrderFactory } from '../orders/factoryQueue';
@@ -55,7 +55,7 @@ type Fixture = {
     saleNominated: string; saleBound: string; nominee: string;
     vesting: { funded: string; synced: string; deposited: string; syncedDeposited: string };
     purchases: Purchase[];
-    owedReturn: { purchase: Purchase; after: string; log: string; holder: string; amount: string };
+    owedReturn: { purchase: Purchase; after: string; log: string; open: string; holder: string; amount: string };
   };
   orderFactories: { name: string; boc: string; relay: string | null; seq: number; rows: { dueAt: number; seq: number; order: string }[] }[];
   swaps: { name: string; boc: string; buyback: boolean; minOut: string; deadline: number; recipient: string; refundTo: string; notifyOrigin: boolean;
@@ -245,7 +245,7 @@ async function produce(): Promise<Fixture> {
     await purchase('curve, 250 T3 buys two tokens for 220 T3', curve, 250n * T3, 12n, curve.terms.startTime),
     await purchase('Dutch, 250 T3 at 190 T3 a token', dutch, 250n * T3, 13n, dutch.terms.startTime + 45),
     await purchase('fixed, an exact payment returns nothing', fixed, 200n * T3, 14n, fixed.terms.startTime + 1)];
-  // A rest the sale's wallet bounces: the sale credits it to the buyer's owed balance and logs OWED_CREDITED (reason 3).
+  // A rest the sale's wallet bounces: the sale opens a debt account for the buyer and logs OWED_CREDITED (reason 3).
   const router = new ManualRouter(fixed.chain), buyerWallet = await fixed.wallet(0, fixed.other.address), saleWallet = await fixed.wallet(0, fixed.sale.address);
   const bounceAt = fixed.terms.startTime + 2, bounceQuery = 15n; fixed.chain.now = bounceAt;
   const bounceBefore = await dataOf(fixed, fixed.sale.address), forward = await fixed.sale.getMinForward(OP.SALE_CONTRIBUTE, 0);
@@ -263,7 +263,9 @@ async function produce(): Promise<Fixture> {
   assert.equal(bounced.length, 1);
   const owedLog = bounced[0].outMessages.values().filter((m: any) => m.info.type === 'external-out' && opOf(m) === OP.OWED_CREDITED);
   assert.equal(owedLog.length, 1);
-  const owedReturn = { purchase: credited, after: await dataOf(fixed, fixed.sale.address), log: boc(owedLog[0].body), holder: fixed.sale.address.toRawString(), amount: String(50n * T3) };
+  const owedOpen = bounced[0].outMessages.values().filter((m: any) => m.info.type === 'internal' && opOf(m) === OP.OWED_OPEN);
+  assert.equal(owedOpen.length, 1);
+  const owedReturn = { purchase: credited, after: await dataOf(fixed, fixed.sale.address), log: boc(owedLog[0].body), open: boc(owedOpen[0].body), holder: fixed.sale.address.toRawString(), amount: String(50n * T3) };
   const launchpad = { initial: launchInitial, saleNominated, saleBound, nominee: (await vf.wallet(1, vf.sale.address)).address.toRawString(), vesting, purchases, owedReturn };
   // SpotOrderFactory StateInit data and later due queues, written by the wrapper's storage serializer.
   const { spotOrderFactoryConfigToCell } = need('./wrappers/SpotOrderFactory'), orderCode = built('SpotOrder');
@@ -338,7 +340,7 @@ function check(f: Fixture) {
   checks += 10;
 
   for (const p of f.pools) {
-    const state = readCurrentDlmmPool(cell(p.boc), p.address);
+    const state = readCurrentDlmmPool(cell(p.boc), p.address, true);
     assert.equal(state.flags, p.flags, p.name);
     assert.deepEqual(policyText(state.oracle.policy), p.policy, p.name);
     assert.equal(state.oracle.count, decodeObsRing(cell(p.ring)).count, p.name);
@@ -391,7 +393,8 @@ function check(f: Fixture) {
   const holderManifest = runtimeManifestFixture();
   assert.deepEqual(f.holders.map(h => `${h.role}:${h.relay}`), ['Governance', 'RiskVault'].flatMap(r => ['none', 'feeRouter', 'other'].map(x => `${r}:${x}`)));
   for (const h of f.holders) {
-    const data = cell(h.boc), read = () => readCurrentOwedState(data, h.role, holderManifest, holderManifest.contracts[h.role]!.address);
+    // A release holder keeps its debts in debt accounts: the ledger ends with the next account id and the journal.
+    const data = cell(h.boc), read = () => { const l = readHolderLedger(data, h.role, holderManifest, holderManifest.contracts[h.role]!.address); assert.equal(l.format, 'accounts'); return l; };
     const master = (h.role === 'Governance' ? holderManifest.contracts.TSMinter : holderManifest.contracts.T3Hub)!.address;
     if (h.relay === 'feeRouter') assert.equal(read().slots.get(0)?.master, master);
     else rejects(read, `${h.role} ${h.relay}`);
@@ -405,12 +408,12 @@ function check(f: Fixture) {
       const extended = h.role === 'RiskVault' ? beginCell().storeSlice(data.beginParse()).storeBit(false).endCell() : (() => {
         const b = beginCell().storeBits(data.beginParse().loadBits(data.bits.length));
         data.refs.forEach((r, i) => b.storeRef(i === 0 ? beginCell().storeSlice(r.beginParse()).storeBit(false).endCell() : r)); return b.endCell(); })();
-      rejects(() => readCurrentOwedState(extended, h.role, holderManifest, holderManifest.contracts[h.role]!.address), `${h.role}: a bit after the relay`); checks++;
+      rejects(() => readHolderLedger(extended, h.role, holderManifest, holderManifest.contracts[h.role]!.address), `${h.role}: a bit after the relay`); checks++;
     }
   }
 
   // T3Hub history around the write-once relay: every state keeps the immutable config; the relay appears once.
-  const [deployed, preBinding, bound, afterBinding] = (['deployed', 'preBinding', 'bound', 'afterBinding'] as const).map(k => readCurrentT3Hub(cell(f.t3Hub[k])));
+  const [deployed, preBinding, bound, afterBinding] = (['deployed', 'preBinding', 'bound', 'afterBinding'] as const).map(k => readHubFields(cell(f.t3Hub[k]), true));
   assert.deepEqual([deployed, preBinding, bound, afterBinding].map(s => s.activity), [null, null, f.t3Hub.relay, f.t3Hub.relay]);
   assert.equal(new Set([deployed, preBinding, bound, afterBinding].map(s => s.immutableConfigHash)).size, 1);
   assert.notEqual(preBinding.configHash, afterBinding.configHash, 'the receipt before the binding carries another config hash');
@@ -433,7 +436,7 @@ function check(f: Fixture) {
   };
   for (const k of ['deployed', 'preBinding'] as const) {
     const stripped = withoutRelayField(cell(f.t3Hub[k]));
-    rejects(() => readCurrentT3Hub(stripped), `T3Hub ${k} without its relay field`); checks++;
+    rejects(() => readHubFields(stripped, true), `T3Hub ${k} without its relay field`); checks++;
   }
 
   // PerpsEngine after an open: the market's funding ends with its sweep cursor.
@@ -473,7 +476,7 @@ function check(f: Fixture) {
   assert.deepEqual(L.initial.map(i => i.role), [0, 1, 2]);
   for (const i of L.initial) {
     const id = { factory: Address.parse(i.factory), creator: Address.parse(i.creator), nonce: BigInt(i.nonce), kind: i.kind as NativeSaleKind, role: i.role as NativeLaunchRole };
-    assert(launchInitialData(id).equals(cell(i.data)), `launch child ${i.role}: initial data`); checks++;
+    assert(launchInitialData(id, true).equals(cell(i.data)), `launch child ${i.role}: initial data`); checks++;
   }
   // K02: the master's TEP-89 answer names a nominee; the nominee's own first notification binds it as slot 1 and clears it.
   const nominated = decodeLaunchSale(child(L.saleNominated)), boundSale = decodeLaunchSale(child(L.saleBound));
@@ -523,13 +526,17 @@ function check(f: Fixture) {
   assert.deepEqual(L.purchases.map(p => [BigInt(p.payment) / 10n ** 9n, decodeLaunchSaleEvent(cell(p.event)).a / 10n ** 9n, decodeLaunchSaleEvent(cell(p.event)).b]),
     [[150n, 100n, 1n], [250n, 220n, 2n], [250n, 190n, 1n], [200n, 200n, 2n]], 'the coarse cases'); checks++;
   // A rest the sale's wallet refuses bounces to the sale, which credits it to the buyer's owed balance (reason 3).
-  const o = L.owedReturn, owedAmount = BigInt(o.amount), atCredit = child(o.purchase.after), afterBounce = child(o.after);
-  assert.deepEqual(decodeLaunchOwedCredited(cell(o.log)), { slot: 0, owner: o.purchase.buyer, amount: owedAmount, reason: 3 });
+  // The credit opens the sale's next debt account: OwedCredited names it, and OwedOpen carries the debt record to it.
+  const o = L.owedReturn, owedAmount = BigInt(o.amount), atCredit = child(o.purchase.after), afterBounce = child(o.after), log = decodeLaunchOwedCredited(cell(o.log));
+  assert.deepEqual({ ...log, queryId: undefined }, { id: atCredit.debtJournal!.nextId, slot: 0, owner: o.purchase.buyer, amount: owedAmount, queryId: undefined, reason: 3 });
   assert.equal(tokenTransfer(cell(o.purchase.rest!)).amount, owedAmount);
-  verifyLaunchOwedCredit(atCredit, afterBounce, o.holder, 0, o.purchase.buyer, owedAmount); checks++;
-  rejects(() => verifyLaunchOwedCredit(atCredit, afterBounce, o.holder, 0, o.purchase.buyer, owedAmount + 1n), 'an owed credit of another amount');
-  rejects(() => verifyLaunchOwedCredit(atCredit, afterBounce, o.holder, 1, o.purchase.buyer, owedAmount), 'an owed credit on another slot');
-  rejects(() => verifyLaunchOwedCredit(atCredit, afterBounce, o.holder, 0, L.nominee, owedAmount), 'an owed credit to another owner'); checks++;
+  const record = launchOwedOpenRecord(cell(o.open), log.id);
+  verifyLaunchOwedCredit(atCredit, afterBounce, log, record); checks++;
+  rejects(() => verifyLaunchOwedCredit(atCredit, afterBounce, { ...log, amount: owedAmount + 1n }, record), 'an owed credit of another amount');
+  rejects(() => verifyLaunchOwedCredit(atCredit, afterBounce, { ...log, slot: 1 }, record), 'an owed credit on another slot');
+  rejects(() => verifyLaunchOwedCredit(atCredit, afterBounce, { ...log, owner: L.nominee }, record), 'an owed credit to another owner');
+  rejects(() => verifyLaunchOwedCredit(atCredit, afterBounce, { ...log, id: log.id + 1n }, record), 'an owed credit under another account');
+  rejects(() => verifyLaunchOwedCredit(atCredit, afterBounce, log, beginCell().storeSlice(record.beginParse()).storeBit(false).endCell()), 'another debt record'); checks++;
 
   // The fixture also includes an unbound factory the wrapper can construct outside the release.
   for (const o of f.orderFactories) {
