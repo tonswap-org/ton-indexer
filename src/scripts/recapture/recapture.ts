@@ -52,7 +52,7 @@ import { packArchiveCorpus } from './packArchive';
 import { packOptions, packPerps, packWalletTransfer } from './packCaptureProducer';
 import { packCurrentT3 } from './packCurrentT3';
 import { packMarketOriginals, packOrderOriginals, packPoolHistoryOriginals, packPoolOperations, packPoolRecoveryOriginals, packSpotOriginals } from './packDlmm';
-import { packLaunchpadHolder, packLaunchpadLp, packLaunchpadNative, packLaunchpadOriginals } from './packLaunchpad';
+import { packLaunchpadHolder, packLaunchpadLp, packLaunchpadNative, packLaunchpadRecovery } from './packLaunchpad';
 import { packOrderExpired } from './packOrderExpired';
 import { packOrderRecovery } from './packOrderRecovery';
 import { packPoolFactory } from './packPoolFactory';
@@ -129,7 +129,6 @@ const SPECS: Record<string, Spec> = {
   launchpad: { tests: ['tests/wire/currentLaunchpad.test.ts', 'tests/wire/launchpadRecovery.wire.test.ts'],
     env: { TONSWAP_LAUNCHPAD_CAPTURE_DIR: 'captures', TONSWAP_LAUNCHPAD_COMPLETE_DIR: 'complete', TONSWAP_LAUNCHPAD_RECOVERY_COMPLETE_DIR: 'refund' },
     lockSchema: 'launchpad-ledger-source-lock-v1', receiptSchema: 'launchpad-ledger-native-run-v1', log: 'producer.log' },
-  'launchpad-archive': { tests: ['tests/wire/launchpadArchive.native.test.ts'], env: { TONSWAP_LAUNCHPAD_ARCHIVE_CAPTURE_DIR: 'captures' }, lockSchema: 'launchpad-ledger-source-lock-v1', receiptSchema: 'launchpad-ledger-native-run-v1', log: 'producer.log' },
   'create-recovery': { tests: ['tests/wire/launchpadCreateRecovery.native.test.ts'], env: { TONSWAP_LAUNCHPAD_CREATE_RECOVERY_CAPTURE_DIR: 'captures' }, lockSchema: 'launchpad-ledger-source-lock-v1', receiptSchema: 'launchpad-ledger-native-run-v1', log: 'producer.log' },
   'launchpad-wallet': { tests: ['tests/wire/launchpadWalletRecovery.wire.test.ts'], env: { TONSWAP_LAUNCHPAD_WALLET_CAPTURE_DIR: 'captures' }, lockSchema: 'launchpad-ledger-source-lock-v1', receiptSchema: 'launchpad-ledger-native-run-v1', log: 'producer.log' },
   'holder-capture': { tests: ['tests/wire/launchpadHolderCapture.wire.test.ts'], env: { TONSWAP_LAUNCHPAD_HOLDER_CAPTURE_DIR: 'captures' }, lockSchema: 'launchpad-ledger-source-lock-v1', receiptSchema: 'launchpad-ledger-native-run-v1', log: 'producer.log' },
@@ -137,7 +136,10 @@ const SPECS: Record<string, Spec> = {
     inputs: { TONSWAP_LAUNCHPAD_HOLDER_COLLECTOR: join(root, 'collectors/holder-collector.json') }, lockSchema: 'launchpad-ledger-source-lock-v1', receiptSchema: 'launchpad-ledger-native-run-v1', log: 'producer.log' },
   owed: { tests: ['tests/wire/currentOwedRecovery.native.test.ts'], env: { TONSWAP_OWED_CAPTURE_DIR: 'captures' }, lockSchema: 'current-owed-source-lock-v1', receiptSchema: 'current-owed-native-run-v1', log: 'native.log' },
   route: { tests: ['tests/wire/currentSpotRoute.native.test.ts'], env: { TONSWAP_ROUTE_NATIVE_OUTPUT: 'captures' }, lockSchema: 'current-route-source-lock-v1', receiptSchema: 'current-route-native-run-v1', log: 'native.log' },
-  't3-basket': { tests: ['tests/wire/currentT3Basket.native.test.ts'], env: { TONSWAP_T3_BASKET_NATIVE_OUTPUT: 'captures' }, lockSchema: 'current-t3-basket-source-lock-v1', receiptSchema: 'current-t3-basket-native-run-v1', log: 'native.log' },
+  // The basket's record-account flows: a two-reserve pair through its credit records, a direct swap, a single-reserve
+  // mint, single and proportional redemptions, and pair and swap refunds of open credits.
+  't3-basket': { tests: ['tests/wire/currentT3BasketBatch.native.test.ts'], env: { TONSWAP_T3_BASKET_OUTPUT: 'captures' },
+    lockSchema: 'current-t3-basket-source-lock-v1', receiptSchema: 'current-t3-basket-native-run-v1', log: 'native.log' },
   options: { tests: ['tests/wire/parity.options.test.ts', 'tests/wire/parity.options-writer.test.ts'], env: { TONSWAP_OPTIONS_EVIDENCE_OUTPUT: 'captures' }, lockSchema: 'current-options-source-lock-v1', receiptSchema: 'current-options-native-run-v1', log: 'producer.log' },
   perps: { tests: ['tests/wire/perps.native.test.ts'], env: { TONSWAP_PERPS_EVIDENCE_OUTPUT: 'captures' }, lockSchema: 'current-perps-source-lock-v1', receiptSchema: 'current-perps-native-run-v1', log: 'producer.log' },
   wallet: { tests: ['tests/wire/parity.wallet.test.ts'], env: { TONSWAP_WALLET_TRANSFER_EVIDENCE_OUTPUT: 'captures' }, lockSchema: 'wallet-transfer-source-lock-v1', receiptSchema: 'wallet-transfer-native-run-v1', log: 'native.log' },
@@ -380,7 +382,7 @@ function pack(manifestSha256: string, contractsCommit: string, producerCommit: (
   repinCount('support/currentLaunchpadCaptures.ts', 'receipt.outputs.length,', launchpad.files);
   repinTests('support/currentLaunchpadCaptures.ts', launchpad.tests);
   results.launchpad = launchpad;
-  results['launchpad-originals'] = packLaunchpadOriginals(runs('launchpad-archive'), runs('holder-proof'), f('current-launchpad-native'));
+  results['launchpad-recovery'] = packLaunchpadRecovery(runs('holder-proof'), f('current-launchpad-native'));
   results.holder = packLaunchpadHolder(runs('holder-capture'), join(root, 'collectors/holder-collector.json'), runs('holder-proof'), f('current-launchpad-holder-native'));
   results.lp = packLaunchpadLp(runs('lp-automatic'), f('current-launchpad-lp-v2'), { contractsCommit, manifest: JSON.parse(readFileSync(join(f('current-capture-build'), 'manifest.json'), 'utf8')) });
   // Options and Perps (capture-producer receipts)
@@ -414,9 +416,9 @@ const CONSUMERS = [
   'ledger-current-dlmm-order-recovery-discovery-test.ts', 'ledger-current-dlmm-order-delayed-init-test.ts', 'current-order-expired-evidence-test.ts', 'current-order-list-test.ts',
   'current-spot-route-evidence-test.ts', 'current-t3-basket-evidence-test.ts', 'current-t3-operation-request-test.ts',
   'ledger-current-launchpad-test.ts', 'ledger-current-launchpad-discovery-test.ts', 'ledger-current-launchpad-holder-test.ts',
-  'ledger-current-launchpad-recovery-test.ts', 'ledger-current-launchpad-archive-test.ts', 'ledger-current-launchpad-liquidity-test.ts',
+  'ledger-current-launchpad-recovery-test.ts', 'ledger-current-launchpad-liquidity-test.ts',
   'ledger-current-launchpad-automatic-test.ts', 'current-launchpad-token-evidence-test.ts', 'current-launchpad-owed-archive-test.ts',
-  'current-owed-evidence-test.ts', 'current-owed-state-test.ts', 'current-owed-native-evidence-test.ts', 'current-owed-wallet-claim-evidence-test.ts',
+  'current-owed-evidence-test.ts', 'current-owed-state-test.ts', 'current-owed-native-evidence-test.ts',
   'current-t3-wallet-frozen-history-test.ts', 'physical-evidence-chain-test.ts', 'ledger-current-t3-test.ts', 'ledger-flag-rule-test.ts',
   'current-ledger-bootstrap-test.ts', 'current-t3-config-binding-test.ts', 'ledger-graph-load-test.ts', 'ledger-dependency-refresh-test.ts',
   // ledger-dependency-refresh-test's cycle harness (current-t3) also drives these two.
@@ -435,9 +437,9 @@ const PLATFORM = ['test/currentLedgerNative.test.ts', 'test/dexPrices.native.tes
 /** Every web unit test that reads a web corpus this run rewrites. */
 const WEB = ['currentOrderExpiredRecovery', 'currentOrderHistory', 'currentT3BasketEvidence', 'currentT3BasketPreparation', 'currentT3BasketStore',
   'currentT3CaptureAuthorization', 'freshT3Contracts', 'jettonWalletState', 'launchpadWalletClaims', 'launchpadWalletRecoveryPlan', 'nativeTwapCollector',
-  'owedClaimsNative', 'owedWalletRecoveryNative', 'evidenceReview2.clock', 'nativeTwapPhysicalEvidence', 'nativeTwapPhysicalReads', 'nativeTwapRecoveryClaimReads', 'nativeTwapRecoveryClaims', 'poolWalletClaims',
+  'evidenceReview2.clock', 'nativeTwapPhysicalEvidence', 'nativeTwapPhysicalReads', 'nativeTwapRecoveryClaimReads', 'nativeTwapRecoveryClaims', 'poolWalletClaims',
   'poolWalletRecoveryActions', 'poolWalletRecoveryPlan', 'releaseT3RedemptionAuthorization', 't3Redemption', 't3RedemptionSettlement', 't3RedemptionStore',
-  'uiT3RedemptionOutcome', 'launchpadArchiveNativeEvidence', 'launchpadCreationState', 'launchpadContractLayouts', 'launchpadHolderRecovery',
+  'uiT3RedemptionOutcome', 'launchpadCreationState', 'launchpadContractLayouts', 'launchpadHolderRecovery',
   'launchpadHolderProofSession', 'launchpadHolderProofStore'].map(name => `tests/${name}.test.ts`);
 
 async function consumers() {
@@ -490,14 +492,9 @@ async function main() {
         tsx('current-launchpad-holder-native-test.ts', join(runs('holder-capture'), 'captures'), join(root, 'collectors/holder-collector.json'))) },
       'holder-proof': { after: ['holder-collector'], work: () => producer('holder-proof') },
       // The same holder collector over the Launchpad producer's finalized sales, where no holder is owed anything (the
-      // web's fresh-launchpad/holder-empty-collector), and the owed-archive collector over the archive producer's three
-      // stages per configuration (the web's fresh-launchpad/archive-native).
+      // web's fresh-launchpad/holder-empty-collector).
       'holder-empty-collector': { after: ['localnet-manifest', 'launchpad'], work: () => collector('holder empty collector', join(root, 'collectors/holder-empty-collector.json'),
         tsx('current-launchpad-holder-native-test.ts', join(runs('launchpad'), 'complete'), join(root, 'collectors/holder-empty-collector.json'), join(runs('launchpad'), 'captures'))) },
-      'launchpad-archive-collector': { after: ['localnet-manifest', 'launchpad-archive'], work: async () => {
-        for (const config of ['default', 'x6']) await collector(`launchpad archive collector ${config}`, join(root, `collectors/launchpad-archive-${config}.json`),
-          tsx('current-launchpad-owed-overflow-capture-test.ts', join(runs('launchpad-archive'), 'captures', config), join(root, `collectors/launchpad-archive-${config}.json`)));
-      } },
       // T3 wallet-claim evidence over the t3Recovery capture, complete and before the refused burn's mark and cancel (the
       // web's fresh-t3/captured-wallet-claim.json).
       't3-wallet-claims': { after: ['localnet-manifest', 'contracts-governance-t3'], work: async () => {
@@ -540,12 +537,6 @@ async function main() {
         await collector('launchpad operation collector', c('launchpad-operations.json'), tsx('current-launchpad-native-evidence-test.ts', complete, requests, c('launchpad-operations.json')));
         await collector('launchpad wallet recovery collector', c('launchpad-wallet-recovery.json'),
           tsx('current-launchpad-wallet-recovery-capture-test.ts', join(runs('launchpad-wallet'), 'captures'), c('launchpad-wallet-recovery.json')));
-      } },
-      // Owed wallet-claim evidence over the owed producer's cases; its per-case responses are the web's current-owed/wallet-claims.
-      'owed-wallet-claims': { after: ['localnet-manifest', 'owed'], work: async () => {
-        const output = join(root, 'collectors', 'owed-wallet-claims.json');
-        if (!(RESUME && existsSync(output))) rmSync(join(root, 'collectors', 'owed-wallet-claims-responses'), { recursive: true, force: true });
-        await collector('owed wallet-claim collector', output, tsx('current-owed-wallet-claim-evidence-test.ts', join(runs('owed'), 'captures'), output));
       } },
       // The web's wallet-transfer corpus is the indexer wallet-transfer collector's export over the wallet producer's captures.
       'wallet-transfer-collector': { after: ['localnet-manifest', 'wallet'], work: () => collector('wallet-transfer collector', join(root, 'collectors', 'wallet-transfer.json'),

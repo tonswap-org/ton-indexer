@@ -5,10 +5,7 @@ import { join } from 'node:path';
 import { brotliCompressSync, brotliDecompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { Cell, loadTransaction } from '@ton/core';
 import { sha256 } from './pool';
-import { orderShard } from '../../orders/evidence';
-import { emptyOwedArchive } from '../../runtime/currentOwedState';
-import { saleArchiveReader, type CurrentLaunchpadOwedArchiveEvidence, type CurrentLaunchpadOwedArchiveRequest } from '../../runtime/launchpadOwedArchiveEvidence';
-import { packWebChainDegraded, packWebGovernance, packWebOptions, packWebPerps, packWebOwedArchiveAppends, packWebPrices, packWebRelease, packWebRoute, packWebSpot, packWebSpotWires, packWebT3Operations, packWebWalletControls, packWebWalletTransfer } from './packWebNative';
+import { packWebChainDegraded, packWebGovernance, packWebOptions, packWebPerps, packWebPrices, packWebRelease, packWebRoute, packWebSpot, packWebSpotWires, packWebT3Operations, packWebWalletTransfer } from './packWebNative';
 
 /**
  * The web's own copies of native corpora (tonswap_web tests/fixtures). The web loaders (tests/helpers) define the
@@ -102,73 +99,12 @@ export const TWAP_INDEXER_FAMILIES = { 'pool-claim': 'pool-claim-collector' } as
 /** `producerCommit` names the web commit a producer ran from (run.json). */
 type WebPack = { web: string; producerCommit: (name: string) => string; runs: (name: string) => string; root: string; fixtures: string; manifest: { buildHash: string; targets: Record<string, { codeHash: string }> } };
 
-/** The owed producer's 14 operation cases (tests/wire/currentOwedRecovery.native.test.ts), as the web loader counts them. */
-export const OWED_CASE = /^(?:(?:direct|archive)-(?:delivered|refused)|protected-(?:failed|marked|delivered))-(?:default|x6)\.json$/;
-/** The protected failed and marked cases, whose owed wallet-claim collector responses the web replays. */
-export const OWED_CLAIM_CASE = /^protected-(?:failed|marked)-(?:default|x6)\.json$/;
-/** The fields of each owed case the web reads; the account-complete histories stay in the indexer's current-owed. */
-const OWED_WEB_FIELDS = ['schema', 'config', 'mode', 'manifest', 'plan', 'dispatch', 'stages', 'transactions', 'readSnapshots', 'expected', 'unixTime'];
-
-/**
- * Strings of 64 or more characters that occur more than once are stored once, in `strings`, and referred to as
- * `{originalString: <index>}` (tests/helpers/currentOwedFixture.ts restores them); every other value is unchanged.
- */
-function poolStrings(cases: unknown[]) {
-  const seen = new Map<string, number>(), walk = (v: unknown): void => {
-    if (typeof v === 'string') { if (v.length >= 64) seen.set(v, (seen.get(v) ?? 0) + 1); }
-    else if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') Object.values(v).forEach(walk);
-  };
-  cases.forEach(walk);
-  const strings = [...seen].filter(([, n]) => n > 1).map(([s]) => s), index = new Map(strings.map((s, i) => [s, i]));
-  const pool = (v: unknown): unknown => typeof v === 'string' ? (index.has(v) ? { originalString: index.get(v) } : v)
-    : Array.isArray(v) ? v.map(pool) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, pool(x)])) : v;
-  return { strings, cases: cases.map(pool) };
-}
-
-/**
- * tests/fixtures/current-owed: the web's selection of the owed producer's run (the same run the indexer's current-owed
- * corpus packs). native.json.gz holds each of the 14 operation cases with the fields the web reads, unchanged
- * (recoveryActions only where the producer recorded them, else empty); wallet-claims.json.gz the indexer owed wallet-claim
- * collector's exact responses for the four protected failed/marked cases; provenance.json the run's completion receipt,
- * each case's original digest, and the digests of both files and of the indexer corpus they come from.
- */
-export function packWebOwed(o: WebPack) {
-  const run = o.runs('owed'), captures = join(run, 'captures'), dir = join(o.web, 'tests/fixtures/current-owed');
-  const responses = join(o.root, 'collectors', 'owed-wallet-claims-responses');
-  const files = readdirSync(captures).filter(file => OWED_CASE.test(file)).sort();
-  assert.equal(files.length, 14, 'the owed producer records 14 operation cases');
-  const completion = JSON.parse(readFileSync(join(run, 'completion.json'), 'utf8'));
-  assert.equal(completion.exitCode, 0); assert.deepEqual(completion.changedSources, []);
-  const selected = files.map(file => {
-    const bytes = readFileSync(join(captures, file)), original = JSON.parse(bytes.toString('utf8')), originalSha256 = sha256(bytes);
-    assert.equal(completion.outputs.find((output: { path: string }) => output.path === `captures/${file}`)?.sha256, originalSha256, `${file}: completion receipt`);
-    const capture = Object.fromEntries(OWED_WEB_FIELDS.map(field => { assert(Object.hasOwn(original, field), `${file}: ${field}`); return [field, original[field]]; }));
-    return { file, originalSha256, capture: { ...capture, recoveryActions: original.recoveryActions ?? [] } };
-  });
-  const native = gzipSync(Buffer.from(JSON.stringify({ schema: 'tonswap-current-owed-web-inputs-v1', ...poolStrings(selected) })), { level: 9 });
-  const claimFiles = readdirSync(responses).filter(file => OWED_CLAIM_CASE.test(file)).sort();
-  assert.equal(claimFiles.length, 4, 'four protected failed/marked collector responses');
-  const claims = gzipSync(Buffer.from(JSON.stringify({ schema: 'tonswap-current-owed-wallet-claim-fixture-v1',
-    cases: claimFiles.map(file => ({ file, response: JSON.parse(readFileSync(join(responses, file), 'utf8')) })) })), { level: 9 });
-  rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'native.json.gz'), native); writeFileSync(join(dir, 'wallet-claims.json.gz'), claims);
-  const indexer = (file: string) => sha256(readFileSync(join(o.fixtures, 'current-owed', file)));
-  const provenance = { schema: 'tonswap-current-owed-web-provenance-v1',
-    scope: 'Unchanged selected native proof inputs and exact-head observations; full original/source closure qualified by the indexer ordinary currentOwedFixture gate. Synthetic sandbox consensus/transport only.',
-    nativeSha256: sha256(native), originalsSha256: indexer('originals.json.gz'), sourceArchiveSha256: indexer('source-closure.json.gz'), producerCommit: o.producerCommit('owed'),
-    completion, cases: selected.map(({ file, originalSha256 }) => ({ file, originalSha256 })), walletClaimsSha256: sha256(claims),
-    walletClaimsScope: 'Exact current collector responses from all four original protected failed/marked cases. Full corresponding native source/transactions retained in the indexer currentOwedFixture.' };
-  writeFileSync(join(dir, 'provenance.json'), JSON.stringify(provenance, null, 2) + '\n');
-  return { cases: selected.length, nativeSha256: provenance.nativeSha256, walletClaimsSha256: provenance.walletClaimsSha256 };
-}
-
 /**
  * Re-writes the web's native fixtures from this run: copies of the indexer corpora just packed (expired and delayed-init
  * orders, T3 basket, pool operations), the web TWAP producer's corpora and the indexer collector exports over them, the
  * web's own packers over this run's captures and collector exports (pool recovery reads, Launchpad wallet claims), the
- * owners' original wallet recovery commands (packWebWalletControls), the
- * T3Hub reduction of the contracts `hub` capture, the owed selection (packWebOwed), and the route, wallet-transfer,
- * Options, Governance-family, spot wire, direct-spot physical and collector, chain-degraded read, owed archive append,
+ * T3Hub reduction of the contracts `hub` capture, and the route, wallet-transfer,
+ * Options, Governance-family, spot wire, direct-spot physical and collector, chain-degraded read,
  * T3 operation, platform price and release-manifest fixtures (packWebNative.ts). Returns digests.
  */
 /**
@@ -177,9 +113,6 @@ export function packWebOwed(o: WebPack) {
  *   collector's export over the holder captures, and over the Launchpad producer's finalized sales (no holder owed). Each
  *   case names its complete world by index in `worlds`; every string of 128 characters or more is kept once in `strings`
  *   and referenced as { originalString: <index> }.
- * - archive-native (tests/launchpadArchiveNativeEvidence.test.ts): per configuration and archive stage, the complete
- *   capture's binding and head, its factory and Sale account reads, the stage's request and the owed-archive collector's
- *   answer to it.
  * - create-retry-native (tests/launchpadCreationState.test.ts, tests/launchpadContractLayouts.test.ts): the web's own
  *   extractor (tests/helpers/extractLaunchpadCreationNativeFixture.mjs) over the creation-retry producer's six cases.
  */
@@ -206,58 +139,6 @@ export function packWebLaunchpadCaptures(o: WebPack) {
     return { cases: cases.length, sha256: write(w(output), { schema: data.schema, qualification: data.qualification, cases, worlds, strings }) };
   };
   const out: Record<string, unknown> = { holderRecovery: holder('holder-collector.json', 'holder-recovery-collector.json.gz'), holderEmpty: holder('holder-empty-collector.json', 'holder-empty-collector.json.gz') };
-  const captures: unknown[] = [];
-  for (const config of ['default', 'x6']) {
-    const answers: { stage: string; sourceSha256: string; metadataSha256: string; request: CurrentLaunchpadOwedArchiveRequest;
-      response: CurrentLaunchpadOwedArchiveEvidence }[] = json(c(`launchpad-archive-${config}.json`)).cases;
-    for (const name of ['appended', 'consumed', 'appended-again']) {
-      const dir = join(o.runs('launchpad-archive'), 'captures', config, name), files = readdirSync(dir).filter(file => file.endsWith('-complete.json'));
-      assert.equal(files.length, 1, `${config}/${name}: one complete archive capture`);
-      const matches = answers.filter(a => a.stage === name);
-      assert.equal(matches.length, 1, `${config}/${name}: one collector answer`);
-      const answer = matches[0], source = join(dir, files[0]);
-      const capture = verifiedJson(source, answer.sourceSha256);
-      const stage = verifiedJson(join(dir, 'archive.json'), answer.metadataSha256);
-      assert.deepEqual(stage.request, answer.request, `${config}/${name}: original archive request`);
-      const { network, releaseId, manifestHash, ...identity } = answer.request;
-      assert.deepEqual(answer.response.request, identity, `${config}/${name}: collector response identity`);
-      assert.equal(answer.response.releaseId, releaseId);
-      assert.equal(answer.response.manifestHash, manifestHash);
-      const read = (address: string) => {
-        const i = capture.calls.findIndex((call: { kind: string; address: string }) => call.kind === 'account' && call.address === address);
-        assert(i >= 0 && capture.results[i]?.kind === 'account', `${config}/${name}: the capture read account ${address}`);
-        return { address, ...capture.results[i] };
-      };
-      const { response, request } = answer;
-      assert.deepEqual(response.asOf, { masterchainSeqno: capture.head.seqno, unixTime: capture.head.utime, blockRootHash: capture.head.rootHashHex });
-      assert(response.coverage.complete && response.holder?.address === request.sale && response.archive?.slot === request.slot);
-      const account = read(request.sale);
-      const { shard } = orderShard(response.holder.shardAccountBoc, request.sale);
-      const state = shard.account?.storage.state;
-      assert(state?.type === 'active' && state.state.code?.equals(Cell.fromBase64(account.code)) && state.state.data?.equals(Cell.fromBase64(account.data)));
-      assert.equal(shard.lastTransactionLt.toString(), account.lastTx.lt);
-      assert.equal(shard.lastTransactionHash.toString(16).padStart(64, '0'), account.lastTx.hash);
-      const archive = saleArchiveReader({ codeHash: Cell.fromBase64(account.code).hash().toString('hex'), slot: request.slot,
-        identity: { factory: request.factory, creator: request.creator, nonce: BigInt(request.nonce), model: request.model, role: 0 } })(shard, emptyOwedArchive(), false);
-      assert.equal(response.archive.root, archive.root.toString(16).padStart(64, '0'));
-      assert.equal(response.archive.count, String(archive.count));
-      assert.equal(response.archive.total, String(archive.total));
-      assert.deepEqual([stage.archive.count, stage.archive.total, stage.archive.root],
-        [response.archive.count, response.archive.total, String(archive.root)]);
-      assert.equal(response.archive.records.length, stage.archive.records.length);
-      for (const [i, record] of response.archive.records.entries()) {
-        const expected = stage.archive.records[i];
-        assert.deepEqual([record.id, record.owner, record.amountRaw], [expected.id, expected.owner, expected.amountRaw]);
-        assert(Cell.fromBase64(record.proofBoc).equals(Cell.fromBase64(expected.proofBoc)));
-        const original = capture.completeTransactions.find((row: { transactionBoc: string }) => row.transactionBoc === record.appendTransaction.transactionBoc);
-        assert.deepEqual(record.appendTransaction, original, 'archive append requires its original transaction and account boundaries');
-      }
-      captures.push({ config, name, source, sourceSha256: answer.sourceSha256, binding: capture.bindings, head: capture.head,
-        accounts: [read(capture.bindings.factory), read(answer.request.sale)], request: answer.request, response: answer.response });
-    }
-  }
-  out.archive = { captures: captures.length, sha256: write(w('archive-native.json.gz'), { schema: 'tonswap-launchpad-native-archive-parser-v1',
-    qualification: 'Native original transaction and account cells. Synthetic sandbox release/head only; no deployment or consensus authority.', captures }) };
   const retry = w('create-retry-native.json.gz'), temp = mkdtempSync(w('.create-retry-'));
   try {
     // The extractor validates all six original anchors and final account reads
@@ -343,10 +224,8 @@ export function packWeb(o: WebPack) {
   execFileSync('node', [join(o.web, 'tests/helpers/currentLaunchpadClaimsFixture.cjs'), claims, c('launchpad-wallet-claims.json'), c('launchpad-operations.json'), c('launchpad-wallet-recovery.json')],
     { cwd: o.web, stdio: 'inherit' });
   out.launchpadClaims = shaOf(claims);
-  // Launchpad holder, archive and creation-retry corpora.
+  // Launchpad holder and creation-retry corpora.
   out.launchpadCaptures = packWebLaunchpadCaptures(o);
-  // The owners' original wallet recovery commands in the pool withdrawal and Launchpad wallet-recovery captures.
-  out.walletControls = packWebWalletControls(o);
   // T3Hub: the reduction of the contracts hub capture.
   const hubDir = join(o.root, 'contracts', 'hub'), hubCases = readdirSync(hubDir).filter(file => /^case-\d+\.json$/.test(file)).sort().map(file => join(hubDir, file));
   const hub = capturedHub(hubCases, o.manifest.targets.T3Hub.codeHash, o.manifest.targets.JettonV21Wallet.codeHash);
@@ -360,8 +239,6 @@ export function packWeb(o: WebPack) {
   out.capturedWalletClaim = { sha256: shaOf(w('fresh-t3/captured-wallet-claim.json')), stages: claim.recoveryStages.length, refusedBurn: record.queryId };
   // T3 mint and redeem operation evidence: the same collector's operation responses over both t3Recovery cases.
   out.t3Operations = packWebT3Operations(o);
-  // Owed claims: the web's selection of the owed producer's run and the indexer owed wallet-claim collector's responses.
-  out.owed = packWebOwed(o);
   // Coordinator routes, native wallet transfers, Options evidence, the Governance family wires, the spot/route/order
   // wire cells, the direct-spot physical capture and spot collector export, the platform's price answers and the release
   // manifests (packWebNative.ts).
@@ -373,7 +250,6 @@ export function packWeb(o: WebPack) {
   out.spotWires = packWebSpotWires(o, o.manifest.buildHash);
   out.spot = packWebSpot(o);
   out.chainDegraded = packWebChainDegraded(o);
-  out.owedArchiveAppends = packWebOwedArchiveAppends(o, o.fixtures);
   out.prices = packWebPrices(o);
   out.release = packWebRelease(o);
   return out;
