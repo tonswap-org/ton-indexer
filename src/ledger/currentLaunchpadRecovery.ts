@@ -20,33 +20,45 @@ function archived(cell: Cell | null | undefined) {
 
 const sameEntries = (a: Dictionary<Address, bigint>, b: Dictionary<Address, bigint>) => a.size === b.size && [...a].every(([owner, amount]) => b.get(owner) === amount);
 const sameFrontier = (a: Dictionary<number, bigint>, b: Map<number, bigint>) => a.size === b.size && [...a].every(([level, value]) => b.get(level) === value);
-const sameCell = (a: Cell | null | undefined, b: Cell | null | undefined) => a && b ? a.equals(b) : !a && !b;
-/** Exact Sale JRCM owedCredit(..., 1) branch in the pinned current native code.
- * Even an existing owner is archived once one direct entry already exists. */
-export function verifyLaunchpadRecoveredOwed(holder: string, slot: number, beneficiary: string, amount: bigint, before: Child, after: Child) {
-  need(slot <= 1 && amount > 0n && before.identity.role === 0 && after.identity.role === 0);
-  const empty = { total: 0n, count: 0, entries: Dictionary.empty(Dictionary.Keys.Address(), Dictionary.Values.BigVarUint(4)), archive: null };
-  const left = books(before).get(slot) ?? empty, right = books(after).get(slot); need(right && right.total === left.total + amount);
-  const owner = Address.parse(beneficiary);
-  if (left.count === 0) {
-    need(right.count === 1 && right.entries.get(owner) === amount && sameCell(left.archive, right.archive));
-    return;
-  }
-  need(right.count === left.count && sameEntries(left.entries, right.entries));
-  const a = left.archive ? archived(left.archive) : { count: 0n, root: 0n, total: 0n, frontier: new Map<number, bigint>() }, z = archived(right.archive);
-  need(a.count < 1n << 64n && z.count === a.count + 1n && z.total === a.total + amount);
-  const frontier = new Map(a.frontier); let zero = hash(beginCell().storeUint(0, 8).endCell()), stored = false;
-  let node = hash(beginCell().storeUint(1, 8).storeAddress(Address.parse(holder)).storeUint(slot, 8).storeUint(a.count, 64).storeAddress(owner).storeUint(amount, 120).endCell());
-  for (let level = 0; level < 64; level++) {
-    if ((a.count >> BigInt(level)) & 1n) { const sibling = frontier.get(level); need(sibling !== undefined); node = pair(sibling, node); }
-    else { if (!stored) { if (!(a.count >> BigInt(level))) frontier.clear(); frontier.set(level, node); stored = true; } node = pair(node, zero); }
-    zero = pair(zero, zero);
-  }
-  // A count that becomes a power of two keeps only the merged subtree (owed_archive.tolk append).
-  if (!stored) frontier.clear();
-  need(node === z.root && sameFrontier(z.frontier, frontier));
+const OWED_CREDITED = 0x4a4f5743, OWED_OPEN = 0x4f574f50;
+/** The shared ledger opens a debt account for a payout it could not deliver (JettonLedger.owedOpen): in one transaction it
+ * logs OwedCredited, advances its next account id and journal, grows the slot's total, and sends OwedOpen with the debt
+ * record to the new account. Reason 255 is a refused credit and proves nothing. */
+/** OwedCredited id:uint64 slot:uint8 owner:address amount:coins queryId:uint64 reason:uint8, as JettonLedger.owedOpen logs it. */
+export function decodeLaunchOwedCredited(body: Cell) {
+  need(!body.isExotic && body.refs.length === 0); const s = body.beginParse(); need(s.loadUint(32) === OWED_CREDITED);
+  const log = { id: s.loadUintBig(64), slot: s.loadUint(8), owner: raw(s.loadAddress())!, amount: s.loadCoins(), queryId: s.loadUintBig(64), reason: s.loadUint(8) };
+  s.endParse(); return log;
 }
-
+/** The OwedDebt record an OwedOpen body carries for debt account `id`. */
+export function launchOwedOpenRecord(body: Cell, id: bigint) {
+  need(!body.isExotic); const s = body.beginParse(); need(s.loadUint(32) === OWED_OPEN && s.loadUintBig(64) === id);
+  const record = s.loadRef(); s.endParse(); return record;
+}
+/** Child state before and after the debt it opened (`log`, its OwedCredited entry; `record`, the OwedDebt its OwedOpen
+ * carries): the record names the log's slot, owner, amount and query, the next account id advances from the log's id by
+ * one, only the log's slot total grows, by the amount, and the journal commits exactly this entry. */
+export function verifyLaunchOwedCredit(before: Pick<Child, 'debtJournal'>, after: Pick<Child, 'debtJournal'>, log: ReturnType<typeof decodeLaunchOwedCredited>, record: Cell) {
+  const a = before.debtJournal, z = after.debtJournal; need(a && z && log.amount > 0n && !record.isExotic);
+  const d = record.beginParse();
+  need(d.loadUint(8) === log.slot && raw(d.loadAddress()) === log.owner && d.loadCoins() === log.amount && d.loadUintBig(64) === log.queryId);
+  d.loadCoins(); d.loadRef(); d.endParse();
+  need(log.id === a.nextId && z.nextId === a.nextId + 1n);
+  for (const slot of new Set([...a.totals.keys(), ...z.totals.keys(), log.slot]))
+    need((z.totals.get(slot) ?? 0n) === (a.totals.get(slot) ?? 0n) + (slot === log.slot ? log.amount : 0n));
+  const entry = beginCell().storeUint(log.id, 64).storeUint(a.journal, 256).storeMaybeRef(record).endCell();
+  need(z.journal === BigInt(`0x${entry.hash().toString('hex')}`));
+}
+/** One transaction's debt opening: exactly one OwedCredited log of `slot`, `owner`, `amount` (and `reason`, when given)
+ * and one OwedOpen, committed by the child's debt journal from `before` to `after`. */
+export function verifyLaunchOwedCreditedTx(t: CurrentLaunchpadTransaction, before: Pick<Child, 'debtJournal'>, after: Pick<Child, 'debtJournal'>, slot: number, owner: string, amount: bigint, reason: number | null) {
+  const out = (op: number, type: 'external-out' | 'internal') => t.tx.outMessages.values().filter(m => m.info.type === type && !m.body.isExotic && m.body.bits.length >= 32 && m.body.beginParse().preloadUint(32) === op);
+  const logs = out(OWED_CREDITED, 'external-out'), opens = out(OWED_OPEN, 'internal');
+  need(logs.length === 1 && opens.length === 1 && amount > 0n);
+  const log = decodeLaunchOwedCredited(logs[0].body);
+  need(log.slot === slot && log.owner === owner && log.amount === amount && log.reason !== 255 && (reason === null || log.reason === reason));
+  verifyLaunchOwedCredit(before, after, log, launchOwedOpenRecord(opens[0].body, log.id));
+}
 /** A successful original CLMA consumes one exact committed owed leaf. Receipt
  * retirement is separate from the emitted token transfer's eventual delivery. */
 export function verifyLaunchpadArchiveClaim(body: Cell, holder: string, before: Child, after: Child) {
@@ -88,7 +100,9 @@ export function verifyLaunchpadHolderClaim(tx: CurrentLaunchpadTransaction, befo
     if (payload.bits.length >= 32) need(payload.beginParse().preloadUint(32) !== 0x53575233);
   } else { const request = tokenTransfer(r.body); need(request.amount === r.amount); beneficiary = request.owner; queryId = request.queryId; }
   if (before.identity.role === 0) {
-    verifyLaunchpadRecoveredOwed(tx.account, r.slot, beneficiary, r.amount, before, after);
+    // The sale opens a debt for the beneficiary: owedCredit reason 4 for a recovered credit, owedFailure reason 3 for
+    // a recovered failed send (sale_recovery_claim).
+    verifyLaunchOwedCreditedTx(tx, before, after, r.slot, beneficiary, r.amount, r.incoming ? 4 : 3);
   } else {
     const l = decodeLaunchLp(before), q = decodeLaunchLp(after), counts = l.unlockAt === 0 || tx.tx.now < l.unlockAt;
     const restore = r.incoming || beneficiary === raw(l.pool);

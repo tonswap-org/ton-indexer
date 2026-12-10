@@ -2,7 +2,8 @@ import { Address, beginCell, Cell, Dictionary } from '@ton/core';
 import type { OrderTransactionEvidence } from '../orders/evidence';
 import { activeOrderAccount } from '../orders/evidence';
 import { decodeLaunchSale, decodeLaunchLp, decodeLaunchVesting, launchChildAddress, LAUNCH_OP } from './currentLaunchpadState';
-import { verifyLaunchpadArchiveClaim, verifyLaunchpadHolderClaim } from './currentLaunchpadRecovery';
+import { verifyLaunchOwedCreditedTx, verifyLaunchpadArchiveClaim, verifyLaunchpadHolderClaim } from './currentLaunchpadRecovery';
+export { decodeLaunchOwedCredited, launchOwedOpenRecord, verifyLaunchOwedCredit } from './currentLaunchpadRecovery';
 import { verifyManualLpAutomation, LP_SEED_REPLY, readSeedPreview } from './currentLaunchpadSeed';
 import { verifyCurrentLaunchpadLiquidity } from './currentLaunchpadLiquidity';
 import { currentLaunchpadBindingFromManifest, descendants, launchpadChild, launchpadFactory, linked, receives, maybe, need, originalLaunchpadBounce, physicalTransfer, raw, tokenTransfer, verifyLaunchpadTransaction,
@@ -56,42 +57,8 @@ function owedBook(c: Pick<Child, 'owed'>, slot: number): OwedBook {
   return slots.get(slot) ?? empty;
 }
 function owed(c: Child, slot: number, owner: string) { return owedBook(c, slot).entries.get(Address.parse(owner)) ?? 0n; }
-const OWED_CREDITED = 0x4a4f5743, OWED_OPEN = 0x4f574f50;
-/** The shared ledger opens a debt account for a payout it could not deliver (JettonLedger.owedOpen): in one transaction it
- * logs OwedCredited, advances its next account id and journal, grows the slot's total, and sends OwedOpen with the debt
- * record to the new account. Reason 255 is a refused credit and proves nothing. */
-/** OwedCredited id:uint64 slot:uint8 owner:address amount:coins queryId:uint64 reason:uint8, as JettonLedger.owedOpen logs it. */
-export function decodeLaunchOwedCredited(body: Cell) {
-  need(!body.isExotic && body.refs.length === 0); const s = body.beginParse(); need(s.loadUint(32) === OWED_CREDITED);
-  const log = { id: s.loadUintBig(64), slot: s.loadUint(8), owner: raw(s.loadAddress())!, amount: s.loadCoins(), queryId: s.loadUintBig(64), reason: s.loadUint(8) };
-  s.endParse(); return log;
-}
-/** The OwedDebt record an OwedOpen body carries for debt account `id`. */
-export function launchOwedOpenRecord(body: Cell, id: bigint) {
-  need(!body.isExotic); const s = body.beginParse(); need(s.loadUint(32) === OWED_OPEN && s.loadUintBig(64) === id);
-  const record = s.loadRef(); s.endParse(); return record;
-}
 function owedCredited(t: Tx, binding: CurrentLaunchpadBinding, slot: number, owner: string, amount: bigint, reason: number | null) {
-  const out = (op: number, type: 'external-out' | 'internal') => t.tx.outMessages.values().filter(m => m.info.type === type && !m.body.isExotic && m.body.bits.length >= 32 && m.body.beginParse().preloadUint(32) === op);
-  const logs = out(OWED_CREDITED, 'external-out'), opens = out(OWED_OPEN, 'internal');
-  need(logs.length === 1 && opens.length === 1 && amount > 0n);
-  const log = decodeLaunchOwedCredited(logs[0].body);
-  need(log.slot === slot && log.owner === owner && log.amount === amount && log.reason !== 255 && (reason === null || log.reason === reason));
-  verifyLaunchOwedCredit(launchpadChild(t, binding), launchpadChild(t, binding, true), log, launchOwedOpenRecord(opens[0].body, log.id));
-}
-/** Child state before and after the debt it opened (`log`, its OwedCredited entry; `record`, the OwedDebt its OwedOpen
- * carries): the record names the log's slot, owner, amount and query, the next account id advances from the log's id by
- * one, only the log's slot total grows, by the amount, and the journal commits exactly this entry. */
-export function verifyLaunchOwedCredit(before: Pick<Child, 'debtJournal'>, after: Pick<Child, 'debtJournal'>, log: ReturnType<typeof decodeLaunchOwedCredited>, record: Cell) {
-  const a = before.debtJournal, z = after.debtJournal; need(a && z && log.amount > 0n && !record.isExotic);
-  const d = record.beginParse();
-  need(d.loadUint(8) === log.slot && raw(d.loadAddress()) === log.owner && d.loadCoins() === log.amount && d.loadUintBig(64) === log.queryId);
-  d.loadCoins(); d.loadRef(); d.endParse();
-  need(log.id === a.nextId && z.nextId === a.nextId + 1n);
-  for (const slot of new Set([...a.totals.keys(), ...z.totals.keys(), log.slot]))
-    need((z.totals.get(slot) ?? 0n) === (a.totals.get(slot) ?? 0n) + (slot === log.slot ? log.amount : 0n));
-  const entry = beginCell().storeUint(log.id, 64).storeUint(a.journal, 256).storeMaybeRef(record).endCell();
-  need(z.journal === BigInt(`0x${entry.hash().toString('hex')}`));
+  verifyLaunchOwedCreditedTx(t, launchpadChild(t, binding), launchpadChild(t, binding, true), slot, owner, amount, reason);
 }
 const SALE_PURCHASE_EVENT = 1;
 /** SaleEvent external logs: SEVT queryId:uint64 kind:uint8 owner:MsgAddress a:Coins b:Coins. */
