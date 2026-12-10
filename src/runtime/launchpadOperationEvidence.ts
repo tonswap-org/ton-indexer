@@ -135,14 +135,21 @@ export async function collectLaunchpadOperationEvidence(manifest:RuntimeReleaseM
   // A contribution or payout whose T3 delivery failed is kept in the sending wallet's T3WalletRecord account; the record's
   // retry re-sends it, and the retry's delivery and what it notifies (the sale's or the pool's transaction) settle it. The
   // graph pins each record (and each debt account a child opens for the owner) the original's causal rows deploy, and
-  // follows the record's retry of their own delivery.
+  // follows the record's retry of their own delivery. A child's own payout (a finalize's or an LP release's transfer to
+  // the creator, the pool or a buyer) names the child, not the caller, as the attempt's owner: its record is this
+  // operation's too.
   const issuers=context.children.map(c=>c.address),senders=[...new Set([...products,...includeAccounts])];
+  const childRecord=(message:ReturnType<typeof verifyOrderTransaction>['tx']['inMessage'])=>{
+    if(message?.info.type!=='internal'||message.body.isExotic||message.body.bits.length<32)return false;
+    try{const body=message.body.beginParse();return body.loadUint(32)===0x54335846&&issuers.includes(t3Attempt(body.loadRef()).owner);}catch{return false;}
+  };
   const graph=await collectProductPhysicalGraph(source,store,head,{answerBytes:EVIDENCE_ANSWER_BYTES,t3WalletCodeHash:manifest.templates.T3Wallet,
     t3WalletRecordHash:manifest.templates.T3WalletRecord,activity:{manifest,sources:poolContext?[p.sale,poolContext.pool]:[p.sale]},owner:p.owner,
     target:parsed.dispatchTarget,body:parsed.body,dispatch:p.dispatch,pins,products,includeAccounts:[...includeAccounts],
     onCausal(row){
       const tx=verifyOrderTransaction(row.evidence);if(!tx.succeeded)return;
-      const child=productRecoveryChild(tx.tx.inMessage,issuers,senders,manifest.templates.JettonOwedAccount,manifest.templates.T3WalletRecord,p.owner);
+      const child=productRecoveryChild(tx.tx.inMessage,issuers,senders,manifest.templates.JettonOwedAccount,manifest.templates.T3WalletRecord,p.owner)
+        ??(childRecord(tx.tx.inMessage)?productRecoveryChild(tx.tx.inMessage,[],senders,undefined,manifest.templates.T3WalletRecord):null);
       if(child&&!pins.has(child.account)){activeOrderAccount(tx.after,child.codeHash);pins.set(child.account,child.codeHash);products.push(child.account);}
     }},signal);
   if(poolContext)for(const row of graph.transactions)if(row.account===poolContext.pool)for(const shard of [verifyOrderTransaction(row).before,verifyOrderTransaction(row).after])if(shard.account?.storage.state.type==='active')verifyPoolEvidenceIdentity(activeOrderAccount(shard,manifest.templates.DlmmPool).data,poolContext.identityManifest,poolContext);
