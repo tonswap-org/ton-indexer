@@ -30,7 +30,8 @@ it.each(['default', 'x6'])('names the claim and confirms only physical refunds (
     const common = { href: '/', occurredAt: new Date(event.utime * 1000).toISOString(), evidence: {} };
     clock.mockReturnValue((base.head.utime + 1) * 1000);
     const notice = currentLedgerNotification(event, common);
-    expect(notice?.title).toBe(c.mode === 'refused-purchase' ? 'Launchpad refund owed' : 'Launchpad contribution confirmed');
+    // A refused purchase is a refund owed; a purchase whose change bounced is accepted with the change kept as a claim.
+    expect(notice?.title).toBe(c.mode === 'refused-purchase' ? 'Launchpad refund owed' : 'Launchpad claim recorded');
     expect(notice?.body).toContain(`The contract recorded a claim for ${c.owed} atomic units of T3 in your name.`);
     expect(notice?.body).not.toMatch(/credited to your wallet|wallet refused/i);
     event.settlement!.currentLaunchpad!.outcome = 'refunded';
