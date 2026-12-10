@@ -14,7 +14,7 @@ import { verifyOrderTransaction, type OrderTransactionEvidence } from '../orders
 import { spotEvidenceFixtureAdapter } from './current-spot-operation-evidence-test';
 
 const bytes = readFileSync(join(__dirname, 'fixtures/current-order-expired-native/originals.json.gz'));
-assert.equal(createHash('sha256').update(bytes).digest('hex'), '8a64650ffe88bc520b606608d1e94647bfc00ac391fc18e2005320261c57545b');
+assert.equal(createHash('sha256').update(bytes).digest('hex'), '77bd5463f0295b9f1610ced0bf6a303a0e77f6c4cb522fdc52efd0998c01d5a7');
 const pooled = JSON.parse(gunzipSync(bytes).toString());
 assert.equal(pooled.schema, 'tonswap-current-order-expired-recovery-originals-pooled-v1');
 function expand(v: any): any {

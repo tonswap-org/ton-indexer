@@ -20,7 +20,7 @@ import { createAccountReplayIndex, shareAccountReplays } from '../runtime/accoun
 import { syntheticBlockChain } from './support/syntheticBlockChain';
 
 const bytes = readFileSync(join(__dirname, 'fixtures/current-order-expired-native/originals.json.gz'));
-assert.equal(createHash('sha256').update(bytes).digest('hex'), '8a64650ffe88bc520b606608d1e94647bfc00ac391fc18e2005320261c57545b');
+assert.equal(createHash('sha256').update(bytes).digest('hex'), '77bd5463f0295b9f1610ced0bf6a303a0e77f6c4cb522fdc52efd0998c01d5a7');
 const pooled = JSON.parse(gunzipSync(bytes).toString());
 function expand(v: any): any {
   if (Array.isArray(v)) return v.map(expand);

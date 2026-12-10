@@ -13,7 +13,7 @@ export function currentOrderRecoveryCaptures(): any[] {
   const root = join(__dirname, '../fixtures/current-order-recovery-native');
   const read = (file: string) => readFileSync(join(root, file));
   const indexBytes = read('index.json');
-  assert.equal(sha(indexBytes), 'f52aba932fa9d0707ec5ad6227f702acf1d2eb151d50a9d74ee36c542484151c');
+  assert.equal(sha(indexBytes), 'd1561421ad01188ee7066afd5ee228953485d3d4546452110b6a5f7a078201eb');
   const index = JSON.parse(indexBytes.toString());
   assert.equal(index.schema, 'tonswap-current-order-recovery-fixture-v1');
   const inventoryBytes = read('inventory.json'); assert.equal(sha(inventoryBytes), index.inventorySha256);
@@ -76,7 +76,7 @@ export function currentOrderRecoveryCaptures(): any[] {
 
   const pool = JSON.parse(gunzipSync(read('originals.json.gz')).toString());
   assert.equal(pool.schema, 'tonswap-current-order-recovery-originals-pooled-v1');
-  assert.equal(pool.strings.length, 2869); assert.equal(pool.cases.length, 12);
+  assert.equal(pool.strings.length, 2877); assert.equal(pool.cases.length, 12);
   const expand = (value: any): any => {
     if (!value || typeof value !== 'object') return value;
     if (Array.isArray(value)) return value.map(expand);
