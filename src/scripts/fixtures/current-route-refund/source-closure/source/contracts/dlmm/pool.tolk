@@ -56,14 +56,15 @@ fun pool_restored(mutate jet: PoolJet, slot: int, amount: coins) {
 fun pool_recovery_rent(): coins { return calculateStorageFee(0,POOL_RENT_SECONDS,19000,25); }
 fun pool_recovery_value(ledger: JettonLedger, claim: bool): coins {
     return calculateGasFee(0,300000) + pool_recovery_rent() + calculateForwardFee(0,1400,3)
-        + (claim ? ledger.legValue(0,jetton_notify_value(),32,1,POOL_BOUNCE_GAS) : swap_aux_value());
+        + (claim ? ledger.legValue(0,jetton_notify_value(),32 + 628,2,POOL_BOUNCE_GAS) : swap_aux_value());
 }
 fun pool_credit_certificate(sender: address,value: coins,body: slice) {
     var root = PoolStorage.fromCell(contract.getData()); var jet = root.jet.load();
     assert (jet.recovery != null && value >= pool_recovery_value(jet.ledger,false)) throw ERR_POOL;
     setGasLimit(250000);
     var b = body; val notification = b.loadUint(32) == OP_T3_NOTIFICATION_CERTIFICATE; val config = b.loadRef() as Cell<ProofConfig>; var payload = b.loadRef().beginParse();
-    val proofCode = b.loadRef(); if (notification) { b.loadUint(256); } b.assertEnd();
+    val proofCode = b.loadRef(); if (notification) { b.loadUint(256); }
+    b.loadAddress(); b.assertEnd(); // The payer funds transport; the verified request identifies the creditor.
     val requestCell = payload.loadRef(); val walletCode = payload.loadRef(); val absent = payload.loadRef(); payload.assertEnd();
     val cfg = config.load(); val credit = cfg.credit.load(); val targets = cfg.targets.load();
     val slot = jet.ledger.slots.mustGet(0,ERR_POOL); assert (slot.wallet != null) throw ERR_POOL;
@@ -73,6 +74,7 @@ fun pool_credit_certificate(sender: address,value: coins,body: slice) {
         && sender == t3_proof_address(config,proofCode)) throw ERR_POOL;
     var claim: PoolCreditClaim;
     var raw = createEmptySlice();
+    var notifyOrigin: address? = null;
     if (!notification) {
         var request = requestCell.beginParse();
         assert (request.loadUint(32) == OP_TEP74_TRANSFER && requestCell.hash() == credit.requestHash) throw ERR_POOL;
@@ -89,12 +91,22 @@ fun pool_credit_certificate(sender: address,value: coins,body: slice) {
         if (target == slot.wallet!) { assert (targets.source.hash() == targets.target.hash()) throw ERR_POOL; }
         else { assert (targets.target.load().lt > targets.source.load().lt) throw ERR_POOL; }
         var to = destination;
+        var original = createEmptyCell();
         if (forward != null) {
-            val result = swap_result_try_parse(forward!.beginParse());
-            if (result != null && result.queryId == queryId && result.status == SWAP_EXECUTED
-                && result.amountOut == amount && result.user != null) { to = excessTo; }
+            // A certified retry can itself have failed. Keep one copy of its verified refund.
+            val payload = forward!.beginParse();
+            val wrapped = jetton_receipt_shape(payload);
+            val inner = wrapped ? payload.preloadRef() : forward!;
+            val result = swap_result_try_parse(inner.beginParse());
+            if (result != null && result.queryId == queryId) {
+                if (result.status == SWAP_REFUND && result.amountIn == amount && result.amountOut == 0 && result.user == null) {
+                    original = inner;
+                } else if (!wrapped && result.status == SWAP_EXECUTED && result.amountOut == amount && result.user != null) {
+                    to = excessTo;
+                }
+            }
         }
-        claim = { amount,refundTo:to,queryId,origin:contract.getAddress(),notify:false,claimed:false };
+        claim = { amount,refundTo:to,queryId,original,claimed:false };
     } else {
         val attemptCell = requestCell as Cell<WalletAttempt>;
         val a = attemptCell.load(); val terms = a.terms.load(); val details = terms.details.load();
@@ -122,8 +134,10 @@ fun pool_credit_certificate(sender: address,value: coins,body: slice) {
         }
         val to = request != null && jet.ledger.canPay(request.refundTo) ? request.refundTo : terms.owner;
         assert (jet.ledger.canPay(to) && targets.source.load().lt > 0 && targets.target.load().lt > 0) throw ERR_POOL;
-        claim = { amount: terms.amount,refundTo: to,queryId: details.queryId,origin: terms.owner,
-            notify: direct && request != null && request.notifyOrigin,claimed: false };
+        if (direct && request != null && request.notifyOrigin) { notifyOrigin = terms.owner; }
+        val original = SwapResult { queryId: details.queryId,origin: terms.owner,status: SWAP_REFUND,
+            reason: SWAP_REASON_VALUE,amountIn: terms.amount,amountOut: 0,user: null }.toCell();
+        claim = { amount: terms.amount,refundTo: to,queryId: details.queryId,original,claimed: false };
     }
     assert (jet.ledger.canPay(claim.refundTo) && targets.source.load().lt > 0 && targets.target.load().lt > 0) throw ERR_POOL;
     val receipt: T3Receipt = { key: targets.source.load().lt,payload: claim.toCell() };
@@ -135,8 +149,8 @@ fun pool_credit_certificate(sender: address,value: coins,body: slice) {
     val rent = pool_recovery_rent();
     reserveGramsOnBalance(max(contract.getOriginalBalance()-value,0)+rent,RESERVE_MODE_EXACT_AMOUNT | RESERVE_MODE_BOUNCE_ON_ACTION_FAIL);
     createExternalLogMessage({dest:createAddressNone(),body:beginCell().storeUint(OP_POOL_NOTIFICATION_CLAIM,32).storeRef(receipt.toCell())}).send(SEND_MODE_PAY_FEES_SEPARATELY | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
-    if (claim.notify) {
-        val c: JettonCredit = { slot: 0,queryId: claim.queryId,amount: claim.amount,from: claim.origin,payloadOk: true,claimReceipt: false,payload: raw };
+    if (notifyOrigin != null) {
+        val c: JettonCredit = { slot: 0,queryId: claim.queryId,amount: claim.amount,from: notifyOrigin!,payloadOk: true,claimReceipt: false,payload: raw };
         pool_swap_outcome(c,SWAP_INPUT_OWED,SWAP_REASON_VALUE,0);
     }
     createMessage({bounce:BounceMode.NoBounce,dest:claim.refundTo,value:0,body:createEmptyCell()}).send(SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_IGNORE_ERRORS);
@@ -152,7 +166,7 @@ fun pool_credit_claim(sender: address,value: coins,body: slice) {
     root.jet = jet.toCell(); contract.setData(root.toCell());
     reserveGramsOnBalance(max(contract.getOriginalBalance()-value,0),RESERVE_MODE_EXACT_AMOUNT | RESERVE_MODE_BOUNCE_ON_ACTION_FAIL);
     jet.ledger.sendTransfer(0,{queryId:claim.queryId,amount:claim.amount,destination:claim.refundTo,excessTo:sender,
-        forwardGram:jetton_notify_value(),forwardPayload:jetton_claim_receipt()},0,SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
+        forwardGram:jetton_notify_value(),forwardPayload:OwedClaimReceipt{original:claim.original}.toCell()},0,SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
 }
 
 fun pool_identity(root: PoolStorage, ledger: JettonLedger): PoolId {
@@ -267,17 +281,10 @@ fun pool_admin(sender: address, value: coins, body: slice) {
         pool_event(2, req.paused ? 1 : 0, 0);
         pool_send_activity(cold.feeSink, sender); return;
     }
-    if (op == OP_CLAIM_ARCHIVED) {
-        val req = ClaimArchived.fromSlice(body);
-        jet.ledger.claimArchived(req, sender, value, false, POOL_BOUNCE_GAS, pool_keep(root, value));
-        pool_dispatch(mutate root,mutate jet,req.slot,req.amount);
-        root.jet = jet.toCell(); contract.setData(root.toCell()); return;
-    }
-    if (op == OP_CLAIM_OWED) {
-        val req = ClaimOwed.fromSlice(body);
-        val amount = jet.ledger.owedOf(req.slot,req.owner);
-        jet.ledger.claim(req.slot, req.owner, req.queryId, sender, value, false, POOL_BOUNCE_GAS, pool_keep(root, value));
-        pool_dispatch(mutate root,mutate jet,req.slot,amount);
+    if (op == OP_OWED_FUND) { jet.ledger.owedFund(sender, value, body); return; }
+    if (op == OP_OWED_PAY) {
+        val (slot, amount) = jet.ledger.owedPay(sender, value, body, POOL_BOUNCE_GAS, pool_keep(root, value));
+        pool_dispatch(mutate root,mutate jet,slot,amount);
         root.jet = jet.toCell(); contract.setData(root.toCell()); return;
     }
     throw ERR_POOL;
@@ -304,9 +311,9 @@ fun pool_take(sender: address, body: slice) {
     }
 }
 
-fun pool_swap_event(root: PoolStorage, c: JettonCredit, status: int, reason: int, amountOut: coins,
+fun pool_swap_event(root: PoolStorage, c: JettonCredit, origin: address, status: int, reason: int, amountOut: coins,
     grossFee: coins, protocolFee: coins, loaded: int) {
-    createExternalLogMessage({ dest: createAddressNone(), body: SwapEvent { queryId: c.queryId, origin: c.from,
+    createExternalLogMessage({ dest: createAddressNone(), body: SwapEvent { queryId: c.queryId, origin,
         inSide: c.slot, status, reason, amountIn: c.amount, amountOut, grossFeeT3: grossFee,
         protocolFeeT3: protocolFee, activeBin: root.activeBin, binsLoaded: loaded } }).send(SEND_MODE_IGNORE_ERRORS);
 }
@@ -336,7 +343,7 @@ fun pool_liq_events(root: PoolStorage, owner: address, queryId: uint64, kind: in
 }
 
 fun pool_refuse(mutate root: PoolStorage, mutate jet: PoolJet, c: JettonCredit, value: coins, reason: int,
-    to: address, forwardGram: coins, notified: bool, add: LiqAdd?, farm: bool) {
+    to: address, forwardGram: coins, notified: bool, add: LiqAdd?, farm: bool, eventOrigin: address? = null) {
     var notify = notified;
     val payload: cell = add != null || farm ? PoolPayout { kind: farm ? 6 : 1, queryId: c.queryId, reason }.toCell()
         : SwapResult { queryId: c.queryId, origin: c.from, status: SWAP_REFUND, reason,
@@ -344,21 +351,20 @@ fun pool_refuse(mutate root: PoolStorage, mutate jet: PoolJet, c: JettonCredit, 
     val aux = add != null ? pool_liq_aux_value(add.count) : swap_aux_value();
     var refund = JettonRefund { forwardGram, payload, payloadBits: add != null || farm ? 112 : 628, payloadCells: 1,
         plain: !(notify && forwardGram > 0), keep: 0, spent: swap_log_fee() + (notify ? aux : 0 as coins),
-        bounceGas: POOL_BOUNCE_GAS, tailGas: POOL_REFUND_SEND_TAIL_GAS, owedCap: 0 };
+        bounceGas: POOL_BOUNCE_GAS, tailGas: POOL_REFUND_SEND_TAIL_GAS, owe: false };
     var plan = jet.ledger.refundPlan(c, to, value, refund);
     if (plan.result == 0 && notify) {
         notify = false; refund.spent = swap_log_fee(); refund.plain = true;
         plan = jet.ledger.refundPlan(c, to, value, refund);
     }
     if (plan.result == 0) {
-        // A transfer never visits the address trie. Reserve its small tail first; only a
-        // durable debt needs the worst direct/archive mutation tail.
-        refund.tailGas = POOL_REFUND_TAIL_GAS; refund.owedCap = POOL_OWED_CAP;
+        // A transfer reserves its small tail first; only a debt needs the tail of opening its account.
+        refund.tailGas = POOL_REFUND_TAIL_GAS; refund.owe = true;
         plan = jet.ledger.refundPlan(c, to, value, refund);
     }
     assert (plan.result != 0) throw ERR_POOL;
     if (add == null && !farm) {
-        pool_swap_event(root, c, plan.result == 3 ? SWAP_INPUT_OWED : plan.result == 2 ? SWAP_REFUND_PLAIN : SWAP_REFUND,
+        pool_swap_event(root, c, eventOrigin == null ? c.from : eventOrigin!, plan.result == 3 ? SWAP_INPUT_OWED : plan.result == 2 ? SWAP_REFUND_PLAIN : SWAP_REFUND,
             reason, 0, 0, 0, 0);
     }
     if (notify) {
@@ -431,11 +437,11 @@ fun pool_swap_plan(root: PoolStorage, ledger: JettonLedger, side: int, amount: c
     if (value < calculateGasFee(BASECHAIN, used + APPLY_TAIL_GAS_MAX) + outgoing + aux) { return (SWAP_REASON_VALUE, plan); }
     return (0, plan);
 }
-fun pool_swap(mutate root: PoolStorage, mutate jet: PoolJet, c: JettonCredit, value: coins, req: Swap) {
+fun pool_swap(mutate root: PoolStorage, mutate jet: PoolJet, c: JettonCredit, value: coins, req: Swap, origin: address) {
     val tip = pool_keep(root, value);
     val (reason, plan) = pool_swap_plan(root, jet.ledger, c.slot, c.amount, req, value, tip, false);
     if (reason != 0) {
-        pool_refuse(mutate root, mutate jet, c, value, reason, req.refundTo, req.refundFwdGram, req.notifyOrigin, null, false); return;
+        pool_refuse(mutate root, mutate jet, c, value, reason, req.refundTo, req.refundFwdGram, req.notifyOrigin, null, false, origin); return;
     }
     pool_dispatch(mutate root,mutate jet,1 - c.slot,plan.amountOut);
     root.amm = plan.amm.toCell(); root.activeBin = plan.lastBin; root.protocolFeesT3 += plan.protocolFeeT3;
@@ -443,14 +449,14 @@ fun pool_swap(mutate root: PoolStorage, mutate jet: PoolJet, c: JettonCredit, va
     // determines the observation without reopening its dictionary path.
     root.oracle = ring_touch(root.oracle, blockchain.now(), root.activeBin, plan.lastHealthy);
     contract.setData(root.toCell());
-    pool_swap_event(root, c, SWAP_EXECUTED, 0, plan.amountOut, plan.grossFeeT3, plan.protocolFeeT3, plan.loaded);
+    pool_swap_event(root, c, origin, SWAP_EXECUTED, 0, plan.amountOut, plan.grossFeeT3, plan.protocolFeeT3, plan.loaded);
     if (req.notifyOrigin) { pool_swap_outcome(c, SWAP_EXECUTED, 0, plan.amountOut); }
     reserveGramsOnBalance(max(contract.getOriginalBalance() - value, 0) + tip, RESERVE_MODE_AT_MOST);
     val cold = lazy root.cold.load();
     pool_send_activity(cold.feeSink, req.refundTo);
     jet.ledger.sendTransfer(1 - c.slot, { queryId: c.queryId, amount: plan.amountOut, destination: req.recipient,
         excessTo: req.refundTo, forwardGram: req.fwdGram, forwardPayload: SwapResult { queryId: c.queryId,
-            origin: c.from, status: SWAP_EXECUTED, reason: 0, amountIn: c.amount, amountOut: plan.amountOut, user: req.fwdPayload }.toCell() },
+            origin, status: SWAP_EXECUTED, reason: 0, amountIn: c.amount, amountOut: plan.amountOut, user: req.fwdPayload }.toCell() },
         0, SEND_MODE_CARRY_ALL_BALANCE);
 }
 fun pool_add(mutate root: PoolStorage, mutate jet: PoolJet, c: JettonCredit, value: coins, req: LiqAdd, activityPayer:address, nativeTo:address, seedExcess:bool) {
@@ -627,6 +633,7 @@ fun pool_credit(sender: address, value: coins, body: slice) {
         jet.recovery = recovery.toCell(); root.jet = jet.toCell();
     }
     if (c.payloadOk) {
+        var origin = c.from;
         var req = swap_try_parse(c.payload);
         if (req == null && c.slot == 0) {
             val result = swap_result_try_parse(c.payload);
@@ -636,8 +643,8 @@ fun pool_credit(sender: address, value: coins, body: slice) {
                     val (_, _, _, fits) = (route.swap as cell).calculateSize(7);
                     req = fits ? swap_try_parse((route.swap as cell).beginParse()) : null;
                     if (req != null && req.notifyOrigin) { req = null; }
-                    // The wrapper supplies attribution and instructions, never a token amount.
-                    if (req != null) { c.from = result.origin; }
+                    // Routed attribution belongs to events and successful output. Refund identity comes from the wallet.
+                    if (req != null) { origin = result.origin; }
                 }
             }
         }
@@ -664,7 +671,7 @@ fun pool_credit(sender: address, value: coins, body: slice) {
                 req = order;
             }
         }
-        if (req != null) { pool_swap(mutate root, mutate jet, c, value, req); return; }
+        if (req != null) { pool_swap(mutate root, mutate jet, c, value, req, origin); return; }
     }
     val result = c.payloadOk ? swap_result_try_parse(c.payload) : null;
     val to = result != null && result.status == SWAP_EXECUTED ? result.origin : c.from;
@@ -672,8 +679,10 @@ fun pool_credit(sender: address, value: coins, body: slice) {
 }
 
 fun onInternalMessage(in: InMessage) {
-    if (in.body.isEmpty()) { return; }
-    if (in.body.remainingBitsCount() < 32) { pool_admin(in.senderAddress, in.valueCoins, in.body); return; }
+    if (in.body.remainingBitsCount() < 32) {
+        if (!in.body.isEmpty()) { pool_admin(in.senderAddress, in.valueCoins, in.body); }
+        return;
+    }
     val op = in.body.preloadUint(32);
     if (op == OP_TEP74_EXCESSES) { return; }
     if (op == OP_TEP74_TRANSFER_NOTIFICATION) { pool_credit(in.senderAddress, in.valueCoins, in.body); return; }
@@ -754,7 +763,7 @@ fun onBouncedMessage(in: InMessageBounced) {
             if (result.user != null) { recipient = bounce.excessTo!; }
         }
     }
-    val restored = jet.ledger.bounceToOwed(bounce, recipient, in.valueCoins, POOL_OWED_CAP);
+    val restored = jet.ledger.bounceToOwed(bounce, recipient, in.valueCoins);
     if (restored != 0) { pool_restored(mutate jet,bounce.slot,bounce.amount); }
     root.jet = jet.toCell(); contract.setData(root.toCell());
 }
@@ -765,10 +774,13 @@ get fun get_pool_info(): (cell, address, address, address, address, int, bool, i
         r.flags, pool_ready(r, jet.ledger), r.activeBin, amm.reserveT, amm.reserveX, r.protocolFeesT3, r.binCount, r.positionCount, r.campaignCount);
 }
 get fun get_jetton_slots(): map<uint8, JettonSlot> { return PoolStorage.fromCell(contract.getData()).jet.load().ledger.slots; }
-get fun get_owed(slot: uint8, owner: address): coins { return PoolStorage.fromCell(contract.getData()).jet.load().ledger.owedOf(slot, owner); }
-get fun get_owed_book(slot: uint8): (coins, int) {
-    val ledger = PoolStorage.fromCell(contract.getData()).jet.load().ledger;
-    return (ledger.owedTotal(slot), ledger.owedCount(slot));
+get fun get_owed_total(slot: uint8): coins { return PoolStorage.fromCell(contract.getData()).jet.load().ledger.owedTotal(slot); }
+get fun get_owed_next(): int { return PoolStorage.fromCell(contract.getData()).jet.load().ledger.debts; }
+get fun get_owed_journal(): int { return PoolStorage.fromCell(contract.getData()).jet.load().ledger.journal; }
+get fun get_owed_address(id: uint64): address { return jetton_owed_account(id).calculateAddress(); }
+get fun get_owed_claim_value(debt: cell): coins {
+    val root = PoolStorage.fromCell(contract.getData());
+    return root.jet.load().ledger.owedClaimValue(debt, POOL_BOUNCE_GAS, pool_keep(root, 0));
 }
 get fun get_jetton_liabilities(slot: uint8): int {
     assert (slot < 2) throw ERR_POOL;
@@ -797,10 +809,6 @@ get fun get_sweep_busy(): int { return PoolStorage.fromCell(contract.getData()).
 get fun get_min_sweep(slot: uint8): coins {
     return PoolStorage.fromCell(contract.getData()).jet.load().ledger.jetton_min_sweep(slot, POOL_BOUNCE_GAS);
 }
-get fun get_min_claim(slot: uint8): coins {
-    val root = PoolStorage.fromCell(contract.getData());
-    return root.jet.load().ledger.jetton_min_claim(slot, POOL_BOUNCE_GAS) + pool_keep(root, 0);
-}
 get fun get_min_discover(): coins { return PoolStorage.fromCell(contract.getData()).jet.load().ledger.minDiscover(); }
 get fun get_rent(): (coins, coins) {
     val root = PoolStorage.fromCell(contract.getData());
@@ -824,8 +832,8 @@ get fun get_refund_floors(slot: uint8, refundFwdGram: coins, notifyOrigin: bool)
     val ledger = PoolStorage.fromCell(contract.getData()).jet.load().ledger;
     val spent = swap_log_fee() + (notifyOrigin ? swap_aux_value() : 0 as coins);
     val refund = JettonRefund { forwardGram: refundFwdGram, payload: null, payloadBits: 628, payloadCells: 1,
-        plain: true, keep: 0, spent, bounceGas: POOL_BOUNCE_GAS, tailGas: POOL_REFUND_SEND_TAIL_GAS, owedCap: 0 };
-    return (ledger.refundFloor(slot, refund, POOL_REFUND_SEND_GAS_MAX - POOL_REFUND_SEND_TAIL_GAS), jetton_owed_floor(POOL_REFUND_GAS_MAX, spent));
+        plain: true, keep: 0, spent, bounceGas: POOL_BOUNCE_GAS, tailGas: POOL_REFUND_SEND_TAIL_GAS, owe: false };
+    return (ledger.refundFloor(slot, refund, POOL_REFUND_SEND_GAS_MAX - POOL_REFUND_SEND_TAIL_GAS), jetton_owed_floor(POOL_REFUND_GAS_MAX, spent, 628, 1));
 }
 get fun get_route_refund_floor(refundFwdGram: coins): coins {
     val slot = PoolStorage.fromCell(contract.getData()).jet.load().ledger.slots.mustGet(0, ERR_POOL);
@@ -1018,8 +1026,6 @@ get fun get_seed_query_value(): coins { return pool_seed_query_value(); }
 get fun oracle_marks(): (int, map<uint256, bool>, map<uint256, ObsMark>) { return oracle_marks_of(PoolStorage.fromCell(contract.getData()).oracle); }
 get fun get_oracle_mark_value(): coins { return oracle_mark_value(); }
 
-get fun get_owed_archive(slot: uint8): (uint65, uint256, coins) { return PoolStorage.fromCell(contract.getData()).jet.load().ledger.owedArchive(slot); }
-get fun get_min_archive_claim(slot: uint8): coins { return PoolStorage.fromCell(contract.getData()).jet.load().ledger.jetton_min_archive_claim(slot, POOL_BOUNCE_GAS) + pool_keep(PoolStorage.fromCell(contract.getData()), 0); }
 
 get fun get_option_mark_policy(): cell? {
     var p = ObsRing.fromCell(PoolStorage.fromCell(contract.getData()).oracle).optionPolicy;

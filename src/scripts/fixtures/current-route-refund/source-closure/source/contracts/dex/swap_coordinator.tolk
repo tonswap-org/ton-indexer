@@ -16,7 +16,6 @@ import "../shared/jetton/jetton_sweep";
 import "../shared/jetton/tep74_codec";
 import "../shared/jetton/tep89_codec";
 
-const COORD_OWED_CAP = 256;
 const COORD_REFUND_TAIL_GAS = 30000;
 const COORD_ALLOW_GAS = 30000;
 const ERR_COORD = 3200;
@@ -129,12 +128,12 @@ fun route_credit(ledger: JettonLedger, slot: JettonSlot, c: JettonCredit, value:
         payload: SwapResult { queryId: c.queryId, origin: result.origin, status: SWAP_REFUND,
             reason: reason as uint8, amountIn: c.amount, amountOut: 0, user: null }.toCell(),
         payloadBits: 628, payloadCells: 1, plain: true, keep: 0, spent: swap_log_fee(),
-        bounceGas: COORD_BOUNCE_GAS, tailGas: COORD_REFUND_TAIL_GAS, owedCap: 0,
+        bounceGas: COORD_BOUNCE_GAS, tailGas: COORD_REFUND_TAIL_GAS, owe: false,
     };
     val plan = ledger.refundPlan(c, owner, value, refund);
     if (plan.result == 0) { return false; }
     route_event(c, plan.result == 2 ? SWAP_REFUND_PLAIN : SWAP_REFUND, reason, next, owner);
-    // owedCap=0 permits only an immediate requested/plain refund.
+    // owe=false permits only an immediate requested/plain refund.
     reserveGramsOnBalance(max(contract.getOriginalBalance()-value,0),RESERVE_MODE_AT_MOST);
     ledger.sendTransfer(0,{queryId:c.queryId,amount:c.amount,destination:plan.dst!,excessTo:plan.dst!,forwardGram:plan.result==1?refund.forwardGram:0,forwardPayload:plan.result==1?refund.payload:null},0,SEND_MODE_CARRY_ALL_BALANCE);
     return true;
@@ -203,18 +202,18 @@ fun route_recovery_accept(sender:address,value:coins,body:slice){
 fun route_recovery_claim(sender:address,value:coins,body:slice){
     val msg=JettonRecoveryClaim.fromSlice(body);assert(value>=get_min_recovery_claim(msg.receipt)) throw ERR_JETTON_VALUE;setGasLimit(250000);
     var st=CoordinatorState.load();var managed=st.managed();val item=managed.recovery.claim(msg.receipt,msg.proof);var ledger=managed.ledger;
-    var owner:address;
+    var opened:bool;
     if(item.incoming){
         val c=jetton_parse_notification(item.slot,item.body.beginParse());assert(c!=null && c.amount==item.amount && !c.claimReceipt) throw ERR_COORD;
-        owner=route_recovery_owner(ledger,c);
+        val owner=route_recovery_owner(ledger,c);assert(ledger.canPay(owner)) throw ERR_COORD;
+        opened=ledger.owedCredit(item.slot,owner,item.amount,c.queryId,0,null,3);
     }else{
         val command=jetton_source_failure(item.body);assert(command.amount==item.amount) throw ERR_COORD;
-        owner=command.claimReceipt?command.destination:command.excessTo;
+        val owner=command.claimReceipt?command.destination:command.excessTo;assert(command.claimReceipt || ledger.canPay(owner)) throw ERR_COORD;
+        opened=ledger.owedFailure(item.slot,owner,command,3);
     }
-    assert(ledger.canPay(owner)) throw ERR_COORD;
-    val (result,keep)=ledger.owedCredit(item.slot,owner,item.amount,1);assert(result!=0) throw ERR_JETTON_RECOVERY;
-    jetton_log_owed(item.slot,owner,item.amount,3);
-    managed.ledger=ledger;st.setManaged(managed);st.save();route_return(sender,value,keep);
+    assert(opened) throw ERR_JETTON_RECOVERY;
+    managed.ledger=ledger;st.setManaged(managed);st.save();route_return(sender,value,0);
 }
 
 fun onInternalMessage(in: InMessage) {
@@ -238,13 +237,9 @@ fun onInternalMessage(in: InMessage) {
         reserveGramsOnBalance(max(contract.getOriginalBalance() - in.valueCoins, 0), RESERVE_MODE_AT_MOST);
         ledger.discover(); return;
     }
-    if (op == OP_CLAIM_ARCHIVED) {
-        val msg=ClaimArchived.fromSlice(in.body);ledger.claimArchived(msg,in.senderAddress,in.valueCoins,false,COORD_BOUNCE_GAS,0);st.dispatch(msg.slot,msg.amount);
-        st.setLedger(ledger); st.save(); return;
-    }
-    if (op == OP_CLAIM_OWED) {
-        val req = ClaimOwed.fromSlice(in.body);
-        val amount=ledger.owedOf(req.slot,req.owner);ledger.claim(req.slot,req.owner,req.queryId,in.senderAddress,in.valueCoins,false,COORD_BOUNCE_GAS,0);st.dispatch(req.slot,amount);
+    if (op == OP_OWED_FUND) { ledger.owedFund(in.senderAddress, in.valueCoins, in.body); return; }
+    if (op == OP_OWED_PAY) {
+        val (slot, amount) = ledger.owedPay(in.senderAddress, in.valueCoins, in.body, COORD_BOUNCE_GAS, 0); st.dispatch(slot,amount);
         st.setLedger(ledger); st.save(); return;
     }
     if (op == OP_SWEEP_ALLOW) {
@@ -271,7 +266,7 @@ fun onBouncedMessage(in: InMessageBounced) {
     if (incoming.dirty) { st.sweeps = sweeps.get(0).toCell(); }
     if (incoming.probe) { jetton_bounce_excess(incoming.b.excessTo, incoming.b.queryId, in.valueCoins, 0); }
     else if (incoming.b.kind == 1 && incoming.b.excessTo != null) {
-        val result=ledger.bounceToOwed(incoming.b,incoming.b.excessTo!,in.valueCoins,COORD_OWED_CAP);
+        val result=ledger.bounceToOwed(incoming.b,incoming.b.excessTo!,in.valueCoins);
         var managed=st.managed();assert(result!=0 || managed.recovery.get(incoming.b.slot)==null) throw ERR_JETTON_RECOVERY;
         if(result!=0){managed.recovery.restored(incoming.b.slot,incoming.b.amount);}st.setManaged(managed);
         st.setLedger(ledger);
@@ -294,10 +289,12 @@ get fun get_route_refund_floor(): coins {
     val slot = CoordinatorState.load().ledger().slots.mustGet(0, ERR_COORD);
     return route_refund_floor(slot.walletGas, slot.walletGram, slot.budget.load());
 }
-get fun get_min_claim(slot: uint8): coins { return CoordinatorState.load().ledger().jetton_min_claim(slot, COORD_BOUNCE_GAS); }
-get fun get_owed(slot: uint8, owner: address): coins { return CoordinatorState.load().ledger().owedOf(slot, owner); }
-get fun get_owed_book(slot: uint8): (coins, int) {
-    val ledger = CoordinatorState.load().ledger(); return (ledger.owedTotal(slot), ledger.owedCount(slot));
+get fun get_owed_total(slot: uint8): coins { return CoordinatorState.load().ledger().owedTotal(slot); }
+get fun get_owed_next(): int { return CoordinatorState.load().ledger().debts; }
+get fun get_owed_journal(): int { return CoordinatorState.load().ledger().journal; }
+get fun get_owed_address(id: uint64): address { return jetton_owed_account(id).calculateAddress(); }
+get fun get_owed_claim_value(debt: cell): coins {
+    return CoordinatorState.load().ledger().owedClaimValue(debt, COORD_BOUNCE_GAS, 0);
 }
 get fun get_jetton_liabilities(slot:uint8):coins{val m=CoordinatorState.load().managed();return m.ledger.owedTotal(slot)+m.recovery.pending(slot);}
 get fun get_unattributed_surplus(slot:uint8,balance:coins,protectedCredits:int?,acceptedTransfers:int?):(int,int,int){
@@ -307,8 +304,6 @@ get fun get_unattributed_surplus(slot:uint8,balance:coins,protectedCredits:int?,
 get fun get_sweep(slot: uint8): SweepSlot { assert(slot==0) throw ERR_JETTON_SLOT;return CoordinatorState.load().sweeps.load(); }
 get fun get_min_sweep(slot: uint8): coins { return CoordinatorState.load().ledger().jetton_min_sweep(slot, COORD_BOUNCE_GAS); }
 
-get fun get_owed_archive(slot: uint8): (uint65, uint256, coins) { return CoordinatorState.load().ledger().owedArchive(slot); }
-get fun get_min_archive_claim(slot: uint8): coins { return CoordinatorState.load().ledger().jetton_min_archive_claim(slot, COORD_BOUNCE_GAS); }
 
 fun route_allow_rent():coins{return calculateStorageFee(0,157680000,2500,4);}
 get fun get_min_allow():coins{return calculateGasFee(0,COORD_ALLOW_GAS)+route_allow_rent();}
@@ -318,4 +313,4 @@ get fun get_min_recovery(certificate:cell):coins{
     val e=jetton_recovery_authenticate(CoordinatorState.load().ledger(),0,t3_proof_address(config,code),certificate.beginParse());
     return jetton_receipt_value(T3Receipt{key:e.key,payload:e.item.toCell()}.toCell());
 }
-get fun get_min_recovery_claim(receipt:Cell<T3Receipt>):coins{return calculateGasFee(0,JETTON_RECEIPT_GAS)+jetton_recovery_rent();}
+get fun get_min_recovery_claim(receipt:Cell<T3Receipt>):coins{return calculateGasFee(0,JETTON_RECEIPT_GAS)+jetton_recovery_open_value(JettonRecoveryItem.fromCell(receipt.load().payload));}

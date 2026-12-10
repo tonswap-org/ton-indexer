@@ -5,43 +5,51 @@ import "@stdlib/gas-payments";
 import "wallet_types";
 import "../shared/jetton/tep74_codec";
 
-// Compute remains bounded independently of the number of accepted claims.
+// Compute is bounded and independent of the wallet's history.
 const T3_WALLET_GAS = 250000;
 const T3_WALLET_SEND_GAS = 150000;
 const T3_WALLET_RECEIVE_GAS = 50000;
-const T3_WALLET_BOUNCE_GAS = 125000;
+// Every transfer funds the failure hand-off; RecordFail needs less compute than a retry or cancellation.
+const T3_WALLET_BOUNCE_GAS = 90000;
+const T3_RECORD_GAS = 100000;
+const T3_RECORD_FAIL_GAS = 25000;
 const T3_WALLET_RENT_SECONDS = 157680000;
+// Failure evidence of an attempt is accepted for 90 days after it was sent. Every record that accepts evidence
+// holds rent for T3_WALLET_RENT_SECONDS (5 years) at that time's prices, so the record that remembers an accepted
+// failure outlives all evidence of it unless storage prices rise more than 20-fold within those 90 days.
+const T3_EVIDENCE_SECONDS = 7776000;
+// Pristine config and state: two cells and at most 1491 bits, including a maximum-width Coins balance.
+const T3_WALLET_DATA_BITS = 1491;
+const T3_WALLET_DATA_CELLS = 2;
+// A record's data: one cell of 765 bits.
+const T3_RECORD_DATA_BITS = 765;
 fun t3_wallet_code_size(code: cell): (int,int) {
     val graph = beginCell().storeRef(code).endCell();
     val (cells,bits,_) = graph.calculateSizeStrict(65536);
     return (cells,bits);
 }
 fun t3_wallet_rent_for_size(cells: int,bits: int): coins {
-    // Pristine config/state/journal add three cells and at most 2069 bits,
-    // including a maximum-width Coins balance. Future tree growth is caller funded.
-    return calculateStorageFee(0,T3_WALLET_RENT_SECONDS,bits + 2069,cells + 3);
+    return calculateStorageFee(0,T3_WALLET_RENT_SECONDS,bits + T3_WALLET_DATA_BITS,cells + T3_WALLET_DATA_CELLS);
 }
 fun t3_wallet_rent(code: cell): coins {
     val (cells,bits) = t3_wallet_code_size(code);
     return t3_wallet_rent_for_size(cells,bits);
 }
-fun t3_wallet_unsigned_bits(value: int): int asm "UBITSIZE";
-fun t3_wallet_frontier_size(count: int): int { return min(t3_wallet_unsigned_bits(count),64); }
+// cells/bits: a record's code geometry with its code wrapper (t3_wallet_code_size of the record code).
+fun t3_record_rent(cells: int,bits: int): coins {
+    return calculateStorageFee(0,T3_WALLET_RENT_SECONDS,bits + T3_RECORD_DATA_BITS,cells + 1);
+}
 @inline_ref
-fun t3_wallet_state_rent_for_size(st: T3WalletState,cells: int,bits: int,append: bool): coins {
-    val claims = t3_wallet_frontier_size(st.nextId + (append ? 1 : 0));
-    val journal = t3_wallet_frontier_size(st.journal.load().count);
-    // Sequential cached keys 0..n-1: n leaves, n-1 forks. A uint8 label uses
-    // at most 18 bits; each leaf additionally retains its 256-bit subtree hash.
-    val nodes = (claims > 0 ? 2 * claims - 1 : 0) + (journal > 0 ? 2 * journal - 1 : 0);
-    return calculateStorageFee(0,T3_WALLET_RENT_SECONDS,bits + 2069 + 292 * (claims + journal),cells + 3 + nodes);
+fun t3_record_value(cells: int,bits: int,queryId: uint64,response: address?): coins {
+    return calculateGasFee(0,T3_RECORD_FAIL_GAS) + t3_record_rent(cells,bits) + t3_wallet_excess_fee(queryId,response) + 1;
 }
-fun t3_wallet_state_rent(st: T3WalletState,code: cell,append: bool): coins {
-    val (cells,bits) = t3_wallet_code_size(code);
-    return t3_wallet_state_rent_for_size(st,cells,bits,append);
-}
-fun t3_wallet_bounce_value(): coins {
-    return calculateGasFee(0,T3_WALLET_BOUNCE_GAS) + calculateStorageFee(0,T3_WALLET_RENT_SECONDS,292,2);
+// Hand-off of failure evidence to the record: the RecordFail forward with the record's StateInit (the code
+// wrapper counts the StateInit cell, 53 bits its flags and the wallet geometry), then the record itself.
+// bodyCells/bodyBits: the size of the attempt's delivery or burn body, op and attempt graph.
+@inline_ref
+fun t3_record_handoff(bodyCells: int,bodyBits: int,queryId: uint64,response: address?,cells: int,bits: int): coins {
+    return calculateForwardFee(0,bits + T3_RECORD_DATA_BITS + bodyBits + 53,cells + 1 + bodyCells)
+        + t3_record_value(cells,bits,queryId,response);
 }
 fun t3_wallet_excess_body(queryId: uint64): cell {
     return beginCell().storeUint(OP_TEP74_EXCESSES,32).storeUint(queryId,64).endCell();
@@ -71,7 +79,7 @@ fun t3_wallet_receive_gas(details: WalletDetails): int {
     val (_,_,_,small) = details.forwardPayload.calculateSize(64);
     return small ? T3_WALLET_RECEIVE_GAS : T3_WALLET_GAS;
 }
-fun t3_wallet_receive_value(terms: WalletTerms,coldRent: coins): coins {
+fun t3_wallet_receive_value(terms: WalletTerms,coldRent: coins,failure: coins): coins {
     val d = terms.details.load();
     var delivered = coldRent;
     if (d.forwardValue > 0) {
@@ -79,18 +87,40 @@ fun t3_wallet_receive_value(terms: WalletTerms,coldRent: coins): coins {
             value: d.forwardValue, body: t3_wallet_notification(terms) }).estimateFeeWithoutSending(SEND_MODE_PAY_FEES_SEPARATELY);
     }
     // Recipient actions and its rent reserve roll back on failure. The same
-    // caller value then funds returned evidence instead of successful delivery.
+    // caller value then funds the failure's hand-off instead of the delivery.
     return calculateGasFee(0,t3_wallet_receive_gas(d)) + t3_wallet_excess_fee(d.queryId,d.response)
-        + max(delivered,t3_wallet_bounce_value()) + 1;
+        + max(delivered,failure) + 1;
+}
+// The value a dispatch of an attempt attaches, and what the dispatching transaction needs beyond its own gas:
+// that value and two forwards (the message and its bounce). codeCells/codeBits: the wallet's code geometry with
+// its wrapper; recordCells/recordBits: the record's. The wallet and the record compute it alike.
+@inline_ref
+fun t3_wallet_dispatch_value(terms: WalletTerms,bodyCells: int,bodyBits: int,codeCells: int,codeBits: int,recordCells: int,recordBits: int): (coins,coins) {
+    val d = terms.details.load();
+    // A failure returns at least this much to the wallet, which hands the attempt to its record.
+    val failure = calculateGasFee(0,T3_WALLET_BOUNCE_GAS) + t3_record_handoff(bodyCells,bodyBits,d.queryId,d.response,recordCells,recordBits);
+    if (terms.burn) {
+        // Redeem callers additionally fund the hub's exact payout quote.
+        val value = calculateGasFee(0,T3_WALLET_GAS) + failure + t3_wallet_excess_fee(d.queryId,d.response) + 1;
+        return (value, value + 2 * calculateForwardFee(0,bodyBits,bodyCells));
+    }
+    val value = t3_wallet_receive_value(terms,t3_wallet_rent_for_size(codeCells,codeBits),failure);
+    // Forward prices exclude the message root. The immutable code, the cold StateInit/data cells and the payload
+    // graph cover every referenced cell. Counting shared or inlined cells twice only increases this quote.
+    return (value, value + 2 * calculateForwardFee(0,codeBits + T3_WALLET_DATA_BITS + bodyBits,codeCells + T3_WALLET_DATA_CELLS + bodyCells));
 }
 fun t3_wallet_mint_value(queryId: uint64, response: address?, code: cell): coins {
     return calculateGasFee(0,T3_WALLET_RECEIVE_GAS) + t3_wallet_rent(code) + t3_wallet_excess_fee(queryId,response) + 1;
 }
+// Keeps the balance from before this message, at least rent, and returns what the message's value must add for
+// that. A storage debt collected from the value leaves the balance below the value; the difference counts too, so
+// a check of the value against the top-up checks what the balance holds. Every caller asserts that the value
+// covers the returned top-up and its gas, so the reserve cannot fail and needs no bounce flag of its own.
 fun t3_wallet_reserve(incoming: coins, rent: coins): coins {
-    val before = max(contract.getOriginalBalance() - incoming,0);
-    val reserve = max(before,rent);
-    reserveGramsOnBalance(reserve,RESERVE_MODE_EXACT_AMOUNT | RESERVE_MODE_BOUNCE_ON_ACTION_FAIL);
-    return reserve - before;
+    val original = contract.getOriginalBalance();
+    val reserve = max(max(original - incoming,0),rent);
+    reserveGramsOnBalance(reserve,RESERVE_MODE_EXACT_AMOUNT);
+    return reserve + incoming - original;
 }
 @inline_ref
 fun t3_wallet_excess(queryId: uint64, response: address?) {

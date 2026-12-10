@@ -1,4 +1,5 @@
 tolk 1.5.0
+import "../shared/jetton/owed_types"
 
 // Pure plans: callers commit these roots only after every row and funding check succeeds.
 import "@stdlib/gas-payments";
@@ -52,8 +53,9 @@ fun pool_book_state(root: PoolStorage, amm: PoolAmm, cold: PoolCold): BookState 
 fun pool_crowding(binCount: int, positionCount: int): int {
     return min(7, max(binCount * 8 / MAX_BINS, positionCount * 8 / MAX_POSITIONS));
 }
+// One unit is the rent of 600 bits in 2 cells for the wallet horizon.
 fun pool_entry_fee(count: int, cap: int, units: int): coins {
-    return (jetton_owed_rent() * units) << min(7, count * 8 / cap);
+    return (calculateStorageFee(BASECHAIN, JETTON_WALLET_RENT_SECONDS, 600, 2) * units) << min(7, count * 8 / cap);
 }
 fun pool_position_value(shares: int, bin: PoolBin, pqRef: int): int {
     if (bin.shares == 0 || pqRef == 0) { return 0; }
