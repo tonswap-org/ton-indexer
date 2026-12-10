@@ -19,8 +19,9 @@ export function automaticSeedFixture() {
    throw Error('Missing original account '+address);
   };
   const code=(address:string)=>state(address).code.hash().toString('hex');
-  const pool=readCurrentDlmmPool(state(a.pool).data,a.pool);
   const pins=JSON.parse(readFileSync(join(__dirname,'../fixtures/current-launchpad-lp-v2/build.json'),'utf8')) as {buildHash:string;templates:Record<string,string>};
+  assert(pins.templates.JettonOwedAccount,'the release pool keeps its debts in JettonOwedAccount accounts');
+  const pool=readCurrentDlmmPool(state(a.pool).data,a.pool,true);
   const release={schema:'tonswap-release-v2',contracts:Object.fromEntries(Object.entries({SaleFactory:a.saleFactory,T3Hub:a.t3,Governance:a.governance,FeeRouter:a.relay,GasVault:a.vault,Treasury:a.treasury,DlmmPoolFactory:pool.factory}).map(([role,address])=>[role,{address,codeHash:code(address)}])),
    templates:pins.templates,tokens:[{symbol:'T3',root:a.t3,decimals:9,masterCodeHash:code(a.t3),walletCodeHash:pins.templates.T3Wallet},{symbol:'project',root:a.project,decimals:9,masterCodeHash:code(a.project),walletCodeHash:pins.templates.JettonV21Wallet}],spotMarkets:[]} as unknown as RuntimeReleaseManifest;
   const b=currentLaunchpadBindingFromManifest(release);

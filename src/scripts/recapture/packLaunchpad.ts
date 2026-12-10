@@ -70,7 +70,7 @@ export function packLaunchpadHolder(captureRun: string, collector: string, proof
 }
 
 /** Templates the automatic-liquidity test binds (build.json `templates`): the capture build's code hash of each. */
-const LP_TEMPLATES = ['SaleFixed', 'SaleBonding', 'SaleAuction', 'LpVault', 'VestingVault', 'DlmmPool', 'T3Wallet', 'T3RecoveryProof', 'JettonV21Minter', 'JettonV21Wallet'];
+const LP_TEMPLATES = ['SaleFixed', 'SaleBonding', 'SaleAuction', 'LpVault', 'VestingVault', 'DlmmPool', 'JettonOwedAccount', 'T3Wallet', 'T3RecoveryProof', 'JettonV21Minter', 'JettonV21Wallet'];
 
 /**
  * current-launchpad-lp-v2: the contracts suite tests/launchpad/LaunchpadSettlementActivity.spec.ts with
