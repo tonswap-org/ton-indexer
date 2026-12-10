@@ -39,9 +39,9 @@ export function packWebPerps(o: WebNativePack, producerCommit: string) {
   const run = o.runs('perps');
   const receipt = completed(run);
   const modes = ['open', 'increase', 'addMargin', 'removeMargin', 'close', 'refund', 'refusal', 'funding',
-    'retry-before-mark', 'retry-marked', 'retry-paid', 'owed-before-claim', 'owed-paid', 'profit-paid',
+    'retry-failed', 'retry-paid', 'owed-before-claim', 'owed-paid', 'profit-paid',
     'profit-riskOwed-close', 'profit-riskOwed-paid', 'profit-settleRetry-close', 'profit-settleRetry-paid',
-    'incoming-before-mark', 'incoming-marked', 'incoming-refunded', 'profit-riskRetry-close',
+    'incoming-failed', 'incoming-refunded', 'profit-riskRetry-close',
     'profit-riskRetry-failed-records', 'profit-riskRetry-paid'];
   const rows = modes.flatMap(kind => ['default', 'x6'].map(config => {
     const source = kind === 'profit-paid' ? 'profit-plain-paid' : kind;
