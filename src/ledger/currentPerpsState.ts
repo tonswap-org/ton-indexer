@@ -63,8 +63,8 @@ export function decodeNativePerpsState(c: Cell) {
   const peers = finish(p, { feeSink: address(p), riskVault: address(p), treasury: address(p), riskBucketId: p.loadUint(16),
     launchPools: p.loadDict(Dictionary.Keys.Address(), launchPoolFlag) });
   const slots = j.loadDict(Dictionary.Keys.Uint(8), currentPerpsSlotCodec), owedRoot = j.loadMaybeRef();
-  const debtJournal = j.remainingBits === 321 ? readDebtJournal(j, owedRoot, slots) : null;
-  const ledger = finish(j, { slots, owed: debtJournal ? null : owedRoot, debtJournal, recovery: j.loadDict(Dictionary.Keys.Uint(8), Dictionary.Values.Cell()) });
+  const debtJournal = readDebtJournal(j, owedRoot, slots);
+  const ledger = finish(j, { slots, debtJournal, recovery: j.loadDict(Dictionary.Keys.Uint(8), Dictionary.Values.Cell()) });
   const counters = { nextNonce: b.loadUintBig(64), feeBps: b.loadUint(16), pendingCount: b.loadUint(16), settleCount: b.loadUint(16), positionCount: b.loadUint(8),
     marginLiability: b.loadCoins(), pendingDeposits: b.loadCoins(), feesAccrued: b.loadCoins(), lossPending: b.loadCoins(), collectedLossHeld: b.loadCoins(), nativeKept: b.loadCoins() };
   const v = ordinary(b.loadRef()), marketCells = v.loadDict(Dictionary.Keys.Uint(32), Dictionary.Values.Cell()), prefixes = v.loadDict(Dictionary.Keys.Uint(8), Dictionary.Values.Uint(32)); v.endParse();
@@ -73,14 +73,14 @@ export function decodeNativePerpsState(c: Cell) {
   if (book.feeBps > 1000 || book.positionCount > 30 || book.pendingCount > 512 || book.settleCount > 542
     || book.positions.size !== book.positionCount || book.pendings.size !== book.pendingCount || book.settlements.size !== book.settleCount
     || [...book.markets.values()].reduce((n, m) => n + m.params.oiCap, 0n) > 22_500_000_000n) fail('Invalid Perps book bounds');
-  const owedCursor = debtJournal ? s.loadUintBig(64) : null;
+  const owedCursor = s.loadUintBig(64);
   return finish(s, { governance, withdrawalsOnly, peers, ledger, sweeps, book, owedCursor });
 }
 export type NativePerpsState = ReturnType<typeof decodeNativePerpsState>;
 export type PerpsBinding = {
   activityRelay: Address;
   engine: Address; engineHash: string; governance: Address; feeSink: Address; treasury: Address; riskVault: Address;
-  t3Root: Address; t3MasterHash: string; t3WalletHash: string; walletRecordHash: string; debtAccountHash?: string; poolHash: string; markets: Map<number, Address>;
+  t3Root: Address; t3MasterHash: string; t3WalletHash: string; walletRecordHash: string; debtAccountHash: string; poolHash: string; markets: Map<number, Address>;
   /** The release spot pools (manifest spotMarkets), which the engine's PxPeers.launchPools must equal. */
   launchPools: readonly Address[];
 };

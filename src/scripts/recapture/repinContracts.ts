@@ -15,8 +15,8 @@
  *   current-t3/source-closure/inventory.json and its digest pin in support/currentT3Fixture.ts, current-launchpad-lp-v2/
  *   build.json, and the two fixtures whose --verify compares the checkout's HEAD: contract-layouts-native.json.gz and
  *   classifier-candidate.json.gz, each refreshed from the new checkout and refused unless only the commit changed.
- * web: tests/fixtures/transaction-driven-wire-code.json (its pins must equal the new build's code), tests/fixtures/
- *   owed-archive-appends.json, and every tonswap_tolk `ref:` in .github/workflows/ci.yml.
+ * web: tests/fixtures/transaction-driven-wire-code.json (its pins must equal the new build's code) and every
+ *   tonswap_tolk `ref:` in .github/workflows/ci.yml.
  * Commits recorded inside original captures and producer source snapshots (manifest source.contracts, receipts) stay:
  * they say what ran, and loaders pin their digests.
  */
@@ -105,13 +105,10 @@ function web(contracts: string, webRoot: string) {
   const wireFile = join(webRoot, 'tests/fixtures/transaction-driven-wire-code.json'), wire = JSON.parse(readFileSync(wireFile, 'utf8'));
   const recorded: string = wire.contractsCommit;
   const { next, changed } = checkTarget(contracts, recorded, captured.buildHash, wire.pins);
-  const owed = join(webRoot, 'tests/fixtures/owed-archive-appends.json'), owedText = readFileSync(owed, 'utf8');
-  assert(owedText.includes(`"contractsCommit": "${recorded}"`), `${owed}: names ${recorded}`);
   const ciFile = join(webRoot, '.github/workflows/ci.yml'), ci = readFileSync(ciFile, 'utf8'), pinned = /(repository: tonswap-org\/tonswap_tolk\n\s+ref: )([0-9a-f]{40})/g;
   const refs = [...ci.matchAll(pinned)].map(m => m[2]);
   assert(refs.length > 0, 'CI pins tonswap_tolk by commit');
   writeFileSync(wireFile, `${JSON.stringify({ contractsCommit: next, pins: wire.pins }, null, 2)}\n`);
-  writeFileSync(owed, owedText.split(recorded).join(next));
   writeFileSync(ciFile, ci.replace(pinned, `$1${next}`));
   console.log(`web: contracts ${recorded} -> ${next} (${changed.length} proof/document paths between them); CI refs ${[...new Set(refs)].join(', ')} -> ${next}`);
 }

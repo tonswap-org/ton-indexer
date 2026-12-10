@@ -340,7 +340,7 @@ function check(f: Fixture) {
   checks += 10;
 
   for (const p of f.pools) {
-    const state = readCurrentDlmmPool(cell(p.boc), p.address, true);
+    const state = readCurrentDlmmPool(cell(p.boc), p.address);
     assert.equal(state.flags, p.flags, p.name);
     assert.deepEqual(policyText(state.oracle.policy), p.policy, p.name);
     assert.equal(state.oracle.count, decodeObsRing(cell(p.ring)).count, p.name);
@@ -394,7 +394,7 @@ function check(f: Fixture) {
   assert.deepEqual(f.holders.map(h => `${h.role}:${h.relay}`), ['Governance', 'RiskVault'].flatMap(r => ['none', 'feeRouter', 'other'].map(x => `${r}:${x}`)));
   for (const h of f.holders) {
     // A release holder keeps its debts in debt accounts: the ledger ends with the next account id and the journal.
-    const data = cell(h.boc), read = () => { const l = readHolderLedger(data, h.role, holderManifest, holderManifest.contracts[h.role]!.address); assert.equal(l.format, 'accounts'); return l; };
+    const data = cell(h.boc), read = () => { const l = readHolderLedger(data, h.role, holderManifest, holderManifest.contracts[h.role]!.address); return l; };
     const master = (h.role === 'Governance' ? holderManifest.contracts.TSMinter : holderManifest.contracts.T3Hub)!.address;
     if (h.relay === 'feeRouter') assert.equal(read().slots.get(0)?.master, master);
     else rejects(read, `${h.role} ${h.relay}`);

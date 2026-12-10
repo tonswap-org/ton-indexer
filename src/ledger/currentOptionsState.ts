@@ -174,15 +174,14 @@ export function decodeOptionVault(c: Cell) {
     const feeSink = addr(p), treasury = addr(p), factory = optionalAddr(p);
     p.endParse();
     const slots = m.loadDict(Dictionary.Keys.Uint(8), slotCodec), owedRoot = m.loadMaybeRef();
-    const debtJournal = m.remainingBits === 321 ? readDebtJournal(m, owedRoot, slots) : null;
-    const owed = debtJournal ? null : owedRoot, recovery = m.loadDict(Dictionary.Keys.Uint(8), Dictionary.Values.Cell());
+    const debtJournal = readDebtJournal(m, owedRoot, slots), recovery = m.loadDict(Dictionary.Keys.Uint(8), Dictionary.Values.Cell());
     m.endParse();
     const sweeps = s.loadRef(), b = ordinary(s.loadRef());
     s.endParse();
     const nextIntentId = b.loadUintBig(65), intentCount = b.loadUint(16), escrowCount = b.loadUint(16), writerCount = b.loadUint(16), t = ordinary(b.loadRef());
     const totals = finished(t, { writer: t.loadCoins(), escrow: t.loadCoins(), intent: t.loadCoins(), fees: t.loadCoins(), nativeHeld: t.loadCoins(), pendingBuys: t.loadDict(Dictionary.Keys.BigUint(64), Dictionary.Values.Uint(16)) });
     const book = finished(b, { nextIntentId, intentCount, escrowCount, writerCount, totals, writers: b.loadDict(Dictionary.Keys.BigUint(64), optionWriterCodec), escrows: b.loadDict(Dictionary.Keys.BigUint(128), optionEscrowCodec), intents: b.loadDict(Dictionary.Keys.BigUint(64), optionIntentCodec) });
-    return { governance, closed, feeSink, treasury, factory, slots, owed, debtJournal, recovery, sweeps, book };
+    return { governance, closed, feeSink, treasury, factory, slots, debtJournal, recovery, sweeps, book };
 }
 export function decodeOptionChild(c: Cell, kind: number) {
     if (kind !== 1 && kind !== 2) fail('Unknown Options child kind. オプション子コントラクトの種類を認識できません。');

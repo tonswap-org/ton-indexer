@@ -9,13 +9,14 @@ import type { OrderTransactionEvidence } from '../orders/evidence';
 import type { CurrentDlmmIssue, LedgerEvent, LedgerEvidenceRef, LedgerMovement } from './types';
 import type { RawMessage } from '../data/dataSource';
 import { POOL_OP } from './currentDlmmState';
-import { T3_WALLET_DELIVERY, t3Delivery } from './currentT3Wire';
+import { T3_RECORD_RETRY, T3_WALLET_DELIVERY, T3_WALLET_DISPATCH, t3Delivery } from './currentT3Wire';
 import { INTERNAL, opcode, tokenWire } from './wire';
-const T3_WALLET_RETRY=0x54335759,RICH_BOUNCE=0xfffffffe,PLATFORM_ACTIVITY=0x47564143,OWED_CLAIM=0x434c4d4a;
-const CURRENT_DLMM_MESSAGES=new Set<number>([...Object.values(POOL_OP),OWED_CLAIM,T3_WALLET_DELIVERY,T3_WALLET_RETRY]);
+const RICH_BOUNCE=0xfffffffe,PLATFORM_ACTIVITY=0x47564143;
+const CURRENT_DLMM_MESSAGES=new Set<number>([...Object.values(POOL_OP),T3_WALLET_DELIVERY,T3_RECORD_RETRY,T3_WALLET_DISPATCH]);
 const raw=(a?:string)=>{try{return a?Address.parse(a).toRawString():null;}catch{return null;}};
 /** Messages that belong to a verified current DLMM operation: the pool's own
- * requests, outcomes and payouts, the protected T3 wallet delivery and retry (and
+ * requests, outcomes and payouts, the protected T3 wallet delivery and its record's
+ * retry and wallet dispatch (and
  * the wallet's rich bounce) whose cash the operation proof binds, and the gas-only
  * platform activity notice to the release FeeRouter. */
 export function currentDlmmMessage(message:RawMessage,binding:CurrentDlmmProofBinding):boolean{

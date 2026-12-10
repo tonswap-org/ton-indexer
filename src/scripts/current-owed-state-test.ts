@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { Address, beginCell, Cell, Dictionary } from '@ton/core';
 import { runtimeManifestFixture, runtimeAddress } from './fixtures/runtimeManifest';
-import { readCurrentOwedState } from '../runtime/currentOwedState';
+import { readHolderLedger } from '../runtime/currentOwedState';
 
 /** Candidate holder layouts end with the release-bound activity relay (platform_activity.tolk
  * platform_activity_peer, governance_activity.tolk governance_relay): GovernanceAssets and
@@ -15,7 +15,8 @@ const slots = (manifest: typeof v2) => {
   return d;
 };
 const ledger = (manifest: typeof v2, managed: boolean) => {
-  const b = beginCell().storeDict(slots(manifest)).storeDict(Dictionary.empty(Dictionary.Keys.Uint(8), Dictionary.Values.Cell()));
+  // Slots, owed totals, the debt journal (next id, journal hash), and a managed holder's recovery dictionary.
+  const b = beginCell().storeDict(slots(manifest)).storeDict(Dictionary.empty(Dictionary.Keys.Uint(8), Dictionary.Values.Cell())).storeUint(0, 64).storeUint(0, 256);
   if (managed) b.storeMaybeRef(null);
   return b.endCell();
 };
@@ -29,7 +30,7 @@ const risk = (manifest: typeof v2, relay: string | null, extra = false) => tail(
 let checks = 0;
 for (const [role, data] of [['Governance', governance], ['RiskVault', risk]] as const) {
   const holder = (m: typeof v2) => m.contracts[role]!.address, feeRouter = (m: typeof v2) => m.contracts.FeeRouter!.address;
-  const read = (m: typeof v2, cell: Cell) => readCurrentOwedState(cell, role, m, holder(m));
+  const read = (m: typeof v2, cell: Cell) => readHolderLedger(cell, role, m, holder(m));
   // A v2 release binds the relay to its FeeRouter: the deployed state must name exactly that peer.
   assert.equal(read(v2, data(v2, feeRouter(v2))).slots.get(0)?.master, v2.tokens[0].root, `${role}: release-bound activity relay`); checks++;
   for (const cell of [data(v2, null), data(v2, runtimeAddress(4242)), data(v2, feeRouter(v2), true)]) { assert.throws(() => read(v2, cell), `${role}: unbound, foreign or trailing activity tail`); checks++; }

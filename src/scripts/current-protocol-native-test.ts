@@ -172,7 +172,8 @@ async function main() {
       const result = await qualifyRows(role, codeHash, c.rows);
       facts += result.positives; result.names.forEach(name => names.add(name));
     }
-    assert(facts > 0); console.log(producer.producer, 'native original facts', facts, [...names].sort().join(', '));
+    assert(facts > 0); if (producer.producer === 'owed') assert(names.has('owed-accounting'), 'owed: the pool\'s OwedCredited logs');
+    console.log(producer.producer, 'native original facts', facts, [...names].sort().join(', '));
   }
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });

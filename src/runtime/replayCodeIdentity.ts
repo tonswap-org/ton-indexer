@@ -5,12 +5,11 @@ import { dirname, join, posix, relative, resolve, sep } from 'node:path';
 import { runningLedgerBuild } from '../ledger/buildIdentity';
 
 /** Compiled modules that decide what a stored replay holds: the replay engine
- * and store, every replay class, and every caller that binds one (its `make`,
- * binding or archive reader). Their local requires are followed transitively. */
+ * and store, every replay class, and every caller that binds one (its `make`
+ * or binding). Their local requires are followed transitively. */
 export const REPLAY_CODE_ROOTS = Object.freeze([
   'dist/runtime/accountReplayIndex.js', 'dist/runtime/pgReplayStore.js',
-  'dist/runtime/launchpadHolderRecoveryEvidence.js', 'dist/runtime/launchpadOwedArchiveEvidence.js', 'dist/runtime/orderChain.js',
-  'dist/runtime/owedEvidence.js',
+  'dist/runtime/launchpadHolderRecoveryEvidence.js', 'dist/runtime/orderChain.js',
 ]);
 const sha = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 

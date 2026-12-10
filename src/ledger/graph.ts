@@ -440,7 +440,7 @@ export class LedgerGraphBuilder {
     let currentLaunchpadBinding:import('./currentLaunchpadProof').CurrentLaunchpadBinding|undefined;
     if(this.options.currentLaunchpadBinding){
       const b=this.options.currentLaunchpadBinding,m=b.manifest,factory=m.contracts.SaleFactory!,candidates=new Set<string>(),supplies=new Set<string>();
-      const launchOps=new Set<number>([...Object.values(LAUNCH_OP),0x434c4d41,0x4a52434d]);
+      const launchOps=new Set<number>([...Object.values(LAUNCH_OP),0x4a52434d]);
       for(const chain of chains.values())if(chain.account===owner||wallets.get(chain.account)?.owner===owner)for(const tx of chain.transactions)for(const message of [tx.inMessage,...tx.outMessages]){
         if(!message||message.bounced)continue;
         try{

@@ -12,7 +12,6 @@ export const DLMM_BUDGET_WIDTHS = [['senderGas',32],['walletBounceGas',32],['bur
 export function decodeDlmmBudget(c: Cell) { const s=dlmmOrdinary(c), result: Record<string,number|boolean>={}; for(const[k,w]of DLMM_BUDGET_WIDTHS)result[k]=s.loadUint(w);result.creditProtection=s.loadBit();return done(s,result); }
 export function dlmmBudgetCell(v: Record<string,number|boolean>) { const b=beginCell();for(const[k,w]of DLMM_BUDGET_WIDTHS)b.storeUint(Number(v[k]),w);return b.storeBit(Boolean(v.creditProtection)).endCell(); }
 const slotCodec=codec(s=>{const v={master:s.loadAddress().toRawString(),wallet:s.loadMaybeAddress()?.toRawString()??null,gas:s.loadUint(32),gram:s.loadCoins(),optional:s.loadBit(),budget:decodeDlmmBudget(s.loadRef())};s.endParse();if(!validJettonWalletProfile(v.gas,String(v.gram),v.budget))throw fail('wallet budget');return v;});
-const owedCodec=codec(s=>done(s,{total:s.loadCoins(),count:s.loadUint(16),entries:s.loadDict(Dictionary.Keys.Address(),Dictionary.Values.BigVarUint(4)),archive:s.loadMaybeRef()}));
 function position(s:Slice):NativePoolPosition {const p={shares:s.loadUintBig(256),farmId:s.loadUintBig(64),accSnap:s.loadUintBig(256),rewardCarry:0n},c=s.loadMaybeRef();if(c){const r=dlmmOrdinary(c);p.rewardCarry=r.loadUintBig(128);r.endParse();if(!p.rewardCarry)throw fail('noncanonical zero fraction');}return p;}
 const positionCodec=codec(s=>done(s,position(s)));
 function ownerPositions(s:Slice){return{firstBin:s.loadInt(32),first:position(s),more:s.loadDict(Dictionary.Keys.Int(32),positionCodec)};}
@@ -69,12 +68,11 @@ export function decodeObsRing(cell:Cell){
  o.endParse();
  return{count,curValue,curHealthy,history,markCount,pending,marks,policy};
 }
-export function readCurrentDlmmPool(data:Cell,pool:string,accountLedger=false){
+export function readCurrentDlmmPool(data:Cell,pool:string){
  const s=dlmmOrdinary(data), flags=s.loadUint(8),binSpacing=s.loadUint(16),feePips=s.loadUint(32),xDecimals=s.loadUint(8),activeBin=s.loadInt(32),protocolFeesT3=s.loadCoins(),binCount=s.loadUint(16),positionCount=s.loadUint(16),campaignCount=s.loadUint(8);
  const jet=dlmmOrdinary(s.loadRef()),amm=dlmmOrdinary(s.loadRef()),oracle=s.loadRef(),cold=dlmmOrdinary(s.loadRef());s.endParse();
  const slots=jet.loadDict(Dictionary.Keys.Uint(8),slotCodec), owedRoot=jet.loadMaybeRef();
- const debt=accountLedger?readDebtJournal(jet,owedRoot,slots):null;
- const owed=Dictionary.loadDirect(Dictionary.Keys.Uint(8),owedCodec,accountLedger?null:owedRoot);
+ const debt=readDebtJournal(jet,owedRoot,slots);
  const busy=jet.loadUintBig(256),sweeps=jet.loadDict(Dictionary.Keys.Uint(8),inlineCellCodec),recoveryCell=jet.loadMaybeRef();jet.endParse();
  const reserveT=amm.loadCoins(),reserveX=amm.loadCoins(),bins=amm.loadDict(Dictionary.Keys.Int(32),poolBinValue);amm.endParse();
  const factory=cold.loadAddress().toRawString(),feeSink=cold.loadAddress().toRawString(),treasury=cold.loadAddress().toRawString(),buckets=cold.loadDict(Dictionary.Keys.BigUint(128),bucketCodec),farm=dlmmOrdinary(cold.loadRef());cold.endParse();
@@ -86,7 +84,7 @@ export function readCurrentDlmmPool(data:Cell,pool:string,accountLedger=false){
  for(const[id,c]of farms)if(id===0n||id>=nextId||!decodeNativeFarm(id,c))throw fail('campaign');
  const recovery=recoveryCell?(()=>{const r=dlmmOrdinary(recoveryCell);return done(r,{dispatched:r.loadUintBig(256),handled:r.loadUintBig(256),pending:r.loadCoins(),tree:r.loadMaybeRef(),restored:r.loadUintBig(256)});})():null;
  const oracleState=decodeObsRing(oracle);
- return{flags,binSpacing,feePips,xDecimals,activeBin,protocolFeesT3,slots,owed,debt,busy,sweeps,recovery,reserveT,reserveX,bins,factory,feeSink,treasury,positions,nextId,escrowT,escrowX,farms,oracle:oracleState};
+ return{flags,binSpacing,feePips,xDecimals,activeBin,protocolFeesT3,slots,debt,busy,sweeps,recovery,reserveT,reserveX,bins,factory,feeSink,treasury,positions,nextId,escrowT,escrowX,farms,oracle:oracleState};
 }
 export const POOL_OP={add:0x4c514133,remove:0x4c515233,outcome:0x4c514f33,event:0x4c514533,farmCreate:0x464d4333,farmAction:0x464d4133,farmEvent:0x464d4533,payout:0x50504f33,create:0x50435233} as const;
 export type NativePoolBin={t:bigint;x:bigint;shares:bigint;pq:bigint};
