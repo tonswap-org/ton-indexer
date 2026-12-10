@@ -30,7 +30,9 @@ import { loadOpcodes, OPCODES } from '../utils/opcodes';
 import { classifyTransaction, decodeJettonNotification, decodeJettonTransfer } from '../utils/txClassifier';
 
 type FixtureTx = { account: string; boc: string };
-type Flow = { name: string; source: string; walletCode: string | null; txs: FixtureTx[] };
+/** A recorded flow keeps what its capture's request names: the owner, the request body, amount, destination and bin. */
+type Recorded = { owner: string; bodyHash?: string; amountRaw?: string; destination?: string; binId?: number };
+type Flow = { name: string; source: string; walletCode: string | null; recorded?: Recorded; txs: FixtureTx[] };
 type Fixture = { schema: 'tonswap-classifier-candidate-v1'; contractsCommit: string; corpora: Record<string, string>; flows: Flow[] };
 
 const fixturePath = join(__dirname, 'fixtures/classifier-candidate.json.gz');
@@ -40,12 +42,13 @@ const tolk = resolve(process.env.TONSWAP_TOLK_DIR ?? join(__dirname, '../../../t
 const TRANSFER = OPCODES.JETTON_TRANSFER, NOTIFY = OPCODES.JETTON_TRANSFER_NOTIFICATION;
 const T3_WALLET_DELIVERY = 0x5433444c, INTERNAL_TRANSFER = 0x178d4519;
 const T3_SWAP = 0x54335357, T3_PAIR = 0x5433504d, TEXT_COMMENT = 0;
-/** Wallet code hashes of the candidate build (current-capture-build/manifest.json, vendor/stablecoin/PROVENANCE.json). */
+/** Wallet code hashes of the candidate build, as the capture build records them (current-capture-build/manifest.json). */
+const build = JSON.parse(readFileSync(join(__dirname, 'fixtures/current-capture-build/manifest.json'), 'utf8'));
 const WALLET = {
-  t3: 'ce7565776bb51fe242402f1eabbb370f27ea63a636616caf9aef39848605c8d0', // contracts/t3/wallet.tolk
-  v21: 'fdd0e33b685ba04a6a5b6beb6b103b76312b5649ac0c55a1ebe680e08d83efee', // contracts/vendor/jetton-v2.1/JettonWallet.tolk
-  stablecoin: '8f452d7a4dfd74066b682365177259ed05734435be76b5fd4bd5d8af2b7c3d68', // contracts/vendor/stablecoin
-} as const;
+  t3: build.targets.T3Wallet.codeHash as string, // contracts/t3/wallet.tolk
+  v21: build.targets.JettonV21Wallet.codeHash as string, // contracts/vendor/jetton-v2.1/JettonWallet.tolk
+  stablecoin: build.vendor['stablecoin/JettonWallet.code.boc'].cellHash as string, // contracts/vendor/stablecoin
+};
 type Wallet = keyof typeof WALLET;
 
 // Recorded flows: a capture case and the owner whose request starts the route.
@@ -84,12 +87,16 @@ const rowOf = (account: string, boc: string, before?: string): Row => {
   return { account, tx: loadTransaction(cell.beginParse()), cell, before };
 };
 
-/** From the owner's transaction, follow the one message of each hop's operations to the transaction it started. */
-function follow(rows: Row[], start: Row, hops: number[][]): Row[] {
+/**
+ * From the owner's transaction, follow the one message of each hop's operations to the transaction it started. The
+ * owner's transaction may carry other requests (a paired mint sends both legs at once): its hop is the request body.
+ */
+function follow(rows: Row[], start: Row, hops: number[][], bodyHash?: string): Row[] {
   const route = [start];
   for (const [i, ops] of hops.entries()) {
     const at = route[route.length - 1];
-    const sent = [...at.tx.outMessages.values()].filter(m => m.info.type === 'internal' && ops.includes(opOf(m.body)));
+    const sent = [...at.tx.outMessages.values()].filter(m => m.info.type === 'internal' && ops.includes(opOf(m.body))
+      && (i > 0 || !bodyHash || m.body.hash().toString('hex') === bodyHash));
     // A transfer without forward TON sends no notification.
     if (sent.length === 0 && i === hops.length - 1) break;
     assert.equal(sent.length, 1, `one hop message from ${at.account}`);
@@ -130,15 +137,18 @@ function recordedFlows(corpora: Record<string, string>): Flow[] {
   };
   return RECORDED.map(spec => {
     const data = load(spec.file);
-    let owner: string, rowsIn: any[], bodyHash: string | undefined;
+    let owner: string, rowsIn: any[], bodyHash: string | undefined, recorded: Recorded;
     if (spec.file.startsWith('current-wallet-transfer/')) {
       const capture = data.captures[Number(spec.case)];
       owner = capture.record.draft.owner; rowsIn = capture.response.transactions;
+      recorded = { owner, amountRaw: capture.record.draft.amountRaw };
     } else {
       const ex = expand(data), c = data.cases.map(ex).find((entry: any) => entry.file === spec.case);
       assert(c, `${spec.file} has ${spec.case}`);
       const body = c.original ?? c, request = body.request;
       owner = request.owner; bodyHash = request.bodyHash;
+      recorded = { owner, bodyHash, amountRaw: request.amountRaw, destination: request.pool ?? request.hub,
+        ...(typeof request.binId === 'number' ? { binId: request.binId } : {}) };
       rowsIn = [...(body.transactions ?? body.response?.transactions ?? []), ...(body.completeTransactions ?? [])];
     }
     const seen = new Set<string>();
@@ -148,8 +158,8 @@ function recordedFlows(corpora: Record<string, string>): Flow[] {
     const starts = rows.filter(r => r.account === owner && r.tx.inMessage?.info.type === 'external-in' &&
       [...r.tx.outMessages.values()].some(m => first.includes(opOf(m.body)) && (!bodyHash || m.body.hash().toString('hex') === bodyHash)));
     assert.equal(starts.length, 1, `${spec.name}: one owner request`);
-    const route = follow(rows, starts[0], spec.route === 'remove' ? [[OPCODES.LIQ_REMOVE]] : JETTON_HOPS);
-    return { name: spec.name, source: `${spec.file}#${spec.case}`, walletCode: spec.route === 'remove' ? null : codeHashBefore(route[1]),
+    const route = follow(rows, starts[0], spec.route === 'remove' ? [[OPCODES.LIQ_REMOVE]] : JETTON_HOPS, bodyHash);
+    return { name: spec.name, source: `${spec.file}#${spec.case}`, walletCode: spec.route === 'remove' ? null : codeHashBefore(route[1]), recorded,
       txs: route.map(r => ({ account: r.account, boc: bocOf(r.cell) })) };
   });
 }
@@ -214,27 +224,24 @@ type Expect = {
   pool?: string; binId?: number;
   hint?: { payToken: string; receiveToken: string; executionType: string; querySequence: number; queryNonce: number };
 };
-const OWNER = '0:43a8e6c4c9cf0a60eb8708a9b47af04da74849f5d7aba7c79221d85832321e31';
-/** The release build's pools (their addresses follow from the DlmmPool code): the producers' spot pool and the public
- * outside-token pool (spot-originals request.pool; pool-operations public-outside-add-1-default). */
-const SPOT_POOL = '0:cda67a34c71e0fe48bdc9500d1c0bf3975aed447196bf6854385c792ac43983d';
-const OUTSIDE_POOL = '0:600e6b67a54bbeed50d3c2f59ceff8c2638abc880ac650905c8dfdfc184fff9a';
-const T3_HUB = '0:0eac7c84df7917dc63d57671f7a5c1cd0f9dcc752917a94087b1068b2687bf9b';
+// Recorded flows take the owner, amount, destination and bin from their capture's request, and their forward TON (a
+// fee quote of the build) only has to fund the notification; the wallet transfers forward nothing, or 1 nanoton with a
+// comment.
 const transfer = (wallet: Wallet, comment: boolean): Expect =>
-  ({ kind: 'transfer', wallet, amount: '123456', forwardTonAmount: comment ? '1' : '0', forwardOp: comment ? TEXT_COMMENT : null, inline: !comment });
+  ({ kind: 'transfer', wallet, forwardTonAmount: comment ? '1' : '0', forwardOp: comment ? TEXT_COMMENT : null, inline: !comment });
 const EXPECT: Record<string, Expect> = {
-  't3-swap': { kind: 'swap', wallet: 't3', amount: '10000000000', forwardTonAmount: '62058480', forwardOp: OPCODES.SWAP, pool: SPOT_POOL },
-  'stablecoin-swap': { kind: 'swap', wallet: 'stablecoin', amount: '10000000', forwardTonAmount: '70407700', forwardOp: OPCODES.SWAP, pool: SPOT_POOL },
-  't3-deposit': { kind: 'lp_deposit', wallet: 't3', amount: '10000000000', forwardTonAmount: '98535551', forwardOp: OPCODES.LIQ_ADD, pool: SPOT_POOL, binId: 0 },
-  'stablecoin-deposit': { kind: 'lp_deposit', wallet: 'stablecoin', amount: '10000000', forwardTonAmount: '82796082', forwardOp: OPCODES.LIQ_ADD, pool: SPOT_POOL, binId: 0 },
-  'v21-deposit': { kind: 'lp_deposit', wallet: 'v21', amount: '100000000', forwardTonAmount: '82796082', forwardOp: OPCODES.LIQ_ADD, pool: OUTSIDE_POOL },
-  'withdrawal': { kind: 'lp_withdraw', wallet: null, pool: SPOT_POOL },
+  't3-swap': { kind: 'swap', wallet: 't3', forwardOp: OPCODES.SWAP },
+  'stablecoin-swap': { kind: 'swap', wallet: 'stablecoin', forwardOp: OPCODES.SWAP },
+  't3-deposit': { kind: 'lp_deposit', wallet: 't3', forwardOp: OPCODES.LIQ_ADD },
+  'stablecoin-deposit': { kind: 'lp_deposit', wallet: 'stablecoin', forwardOp: OPCODES.LIQ_ADD },
+  'v21-deposit': { kind: 'lp_deposit', wallet: 'v21', forwardOp: OPCODES.LIQ_ADD },
+  'withdrawal': { kind: 'lp_withdraw', wallet: null },
   't3-transfer': transfer('t3', false), 't3-transfer-comment': transfer('t3', true),
   'v21-transfer': transfer('v21', false), 'v21-transfer-comment': transfer('v21', true),
   'stablecoin-transfer': transfer('stablecoin', false), 'stablecoin-transfer-comment': transfer('stablecoin', true),
   // T3 hub operations are not DEX swaps or deposits: they stay token transfers.
-  'stablecoin-reserve-swap': { kind: 'transfer', wallet: 'stablecoin', amount: '1000000', forwardTonAmount: '36177250', forwardOp: T3_SWAP, pool: T3_HUB },
-  'stablecoin-paired-mint': { kind: 'transfer', wallet: 'stablecoin', amount: '1500000', forwardTonAmount: '23480004', forwardOp: T3_PAIR, pool: T3_HUB },
+  'stablecoin-reserve-swap': { kind: 'transfer', wallet: 'stablecoin', forwardOp: T3_SWAP },
+  'stablecoin-paired-mint': { kind: 'transfer', wallet: 'stablecoin', forwardOp: T3_PAIR },
   'v21-swap': { kind: 'swap', wallet: 'v21', amount: String(SANDBOX.swapAmount), forwardTonAmount: String(SANDBOX.swapForward), forwardOp: OPCODES.SWAP,
     hint: { payToken: 'TS', receiveToken: 'T3', executionType: 'market', querySequence: 0x123456, queryNonce: 0x9a } },
   'v21-deposit-inline': { kind: 'lp_deposit', wallet: 'v21', amount: String(SANDBOX.depositAmount), forwardTonAmount: String(SANDBOX.depositForward),
@@ -258,19 +265,22 @@ const action = <K extends TxAction['kind']>(c: Classified, kind: K) =>
 function checkJettonRoute(flow: Flow, route: Classified[], e: Expect) {
   const [owner, ownerWallet, peerWallet, recipient] = route;
   const at = (role: string) => `${flow.name} ${role}`;
-  const requestMessage = only(owner.raw.outMessages.filter(m => m.op === TRANSFER), at('request'));
+  const r = flow.recorded, amount = r?.amountRaw ?? e.amount, destination = r?.destination ?? e.pool, binId = r?.binId ?? e.binId;
+  const requestMessage = only(owner.raw.outMessages.filter(m => m.op === TRANSFER && (!r?.bodyHash || Cell.fromBase64(m.body!).hash().toString('hex') === r.bodyHash)),
+    at('request'));
   const request = decodeJettonTransfer(requestMessage.body);
   assert(request, at('request decodes as TEP-74'));
   const fields = (d: ReturnType<typeof decodeJettonTransfer>) => d && { ...d, customPayload: d.customPayload?.hash().toString('hex'),
     forwardPayload: d.forwardPayload?.hash().toString('hex') };
   assert.deepEqual(fields(decodeJettonTransfer(ownerWallet.raw.inMessage?.body)), fields(request), at('wallet received the request'));
-  assert.equal(request.amount, e.amount, at('amount'));
-  assert.equal(request.forwardTonAmount, e.forwardTonAmount, at('forward TON amount'));
+  assert.equal(request.amount, amount, at('amount'));
+  if (e.forwardTonAmount !== undefined) assert.equal(request.forwardTonAmount, e.forwardTonAmount, at('forward TON amount'));
+  else assert(BigInt(request.forwardTonAmount) > 0n, at('forward TON funds the notification'));
   assert.equal(request.forwardOp, e.forwardOp ?? undefined, at('forward op'));
   if (e.forwardOp === null) assert.equal(request.forwardPayload.bits.length + request.forwardPayload.refs.length, 0, at('empty forward payload'));
   assert.equal(request.customPayload !== undefined, e.custom ?? false, at('custom payload'));
   assert.equal(Cell.fromBase64(requestMessage.body!).refs.some(ref => ref.equals(request.forwardPayload)), !e.inline, at('forward payload placement'));
-  if (e.pool) assert.equal(Address.parse(request.destination).toRawString(), e.pool, at('destination'));
+  if (destination) assert.equal(Address.parse(request.destination).toRawString(), destination, at('destination'));
   // The wallet's own hop: the T3 wallet delivers a WalletAttempt, the others send TEP-74 internal_transfer.
   only(ownerWallet.raw.outMessages.filter(m => m.op === (e.wallet === 't3' ? T3_WALLET_DELIVERY : INTERNAL_TRANSFER)), at('wallet hop'));
   const notices = peerWallet.raw.outMessages.filter(m => m.op === NOTIFY);
@@ -320,7 +330,7 @@ function checkJettonRoute(flow: Flow, route: Classified[], e: Expect) {
   } else if (e.kind === 'lp_deposit') {
     const add = decodeNativeLiqAdd(request.forwardPayload);
     assert.equal(add.owner, owner.account, at('LiqAdd owner'));
-    if (e.binId !== undefined) assert.equal(add.binId, e.binId, at('LiqAdd bin'));
+    if (binId !== undefined) assert.equal(add.binId, binId, at('LiqAdd bin'));
     for (const [c, pool] of [[owner, request.destination], [recipient, friendly(recipient.account)]] as const) {
       const lp = action(c, 'lp_deposit');
       assert.deepEqual({ pool: lp.pool, amountA: lp.amountA, amountB: lp.amountB, binId: lp.binId, minLpOut: lp.minLpOut, owner: lp.owner },
@@ -329,9 +339,12 @@ function checkJettonRoute(flow: Flow, route: Classified[], e: Expect) {
     }
     assert.deepEqual(owner.indexed.ui.detail, { kind: 'lp', amountA: request.amount, amountB: undefined });
   } else {
-    const sent = action(owner, 'transfer');
-    assert.deepEqual({ amount: sent.amount, to: sent.to, source: sent.source }, { amount: request.amount, to: request.destination, source: 'out' }, at('transfer action'));
-    assert.deepEqual(owner.indexed.ui.detail, { kind: 'transfer', asset: 'jetton', amount: request.amount });
+    // One transfer action per transfer the owner signed (a paired mint signs both legs); a batch names no one amount.
+    const signed = owner.raw.outMessages.filter(m => m.op === TRANSFER).length;
+    const sent = owner.indexed.actions.filter((a): a is Extract<TxAction, { kind: 'transfer' }> => a.kind === 'transfer');
+    assert.equal(sent.length, signed, at('a transfer action per signed transfer'));
+    only(sent.filter(a => a.amount === request.amount && a.to === request.destination && a.source === 'out'), at('transfer action'));
+    assert.deepEqual(owner.indexed.ui.detail, { kind: 'transfer', asset: 'jetton', amount: signed === 1 ? request.amount : undefined });
     if (recipient) {
       const got = only(recipient.indexed.actions.filter(a => a.kind === 'transfer' && a.source === 'in'), at('one received transfer'));
       assert(got.kind === 'transfer');
@@ -340,15 +353,15 @@ function checkJettonRoute(flow: Flow, route: Classified[], e: Expect) {
   }
 }
 
-function checkWithdrawal(flow: Flow, route: Classified[], e: Expect) {
-  const [owner, pool] = route;
+function checkWithdrawal(flow: Flow, route: Classified[]) {
+  const [owner, pool] = route, destination = flow.recorded!.destination!;
   const body = only(owner.raw.outMessages.filter(m => m.op === OPCODES.LIQ_REMOVE), 'one LiqRemove').body!;
   const removal = decodeNativeLiqRemove(Cell.fromBase64(body));
   assert.equal(removal.rows.length, 1);
-  assert.equal(pool.account, e.pool);
+  assert.equal(pool.account, destination);
   for (const c of route) {
     assert.equal(c.indexed.kind, 'lp_withdraw', `${flow.name} ${c.account} kind`);
-    assert.deepEqual(action(c, 'lp_withdraw'), { kind: 'lp_withdraw', pool: friendly(e.pool!), lpBurned: removal.rows[0].shares.toString(), binId: removal.rows[0].binId });
+    assert.deepEqual(action(c, 'lp_withdraw'), { kind: 'lp_withdraw', pool: friendly(destination), lpBurned: removal.rows[0].shares.toString(), binId: removal.rows[0].binId });
     assert.deepEqual(c.indexed.ui.detail, { kind: 'lp' });
   }
 }
@@ -396,8 +409,9 @@ async function main() {
     const e = EXPECT[flow.name];
     assert.equal(flow.walletCode, e.wallet ? WALLET[e.wallet] : null, `${flow.name} wallet code`);
     const route = flow.txs.map(classify);
-    assert.equal(route[0].account, flow.source === 'sandbox' ? route[0].account : OWNER, `${flow.name} starts at the owner`);
-    if (e.kind === 'lp_withdraw') checkWithdrawal(flow, route, e);
+    assert.equal(flow.source === 'sandbox', !flow.recorded, `${flow.name} records its capture's request`);
+    assert.equal(route[0].account, flow.recorded?.owner ?? route[0].account, `${flow.name} starts at the owner`);
+    if (e.kind === 'lp_withdraw') checkWithdrawal(flow, route);
     else checkJettonRoute(flow, route, e);
     if (e.wallet && (e.kind === 'swap' || e.kind === 'lp_deposit')) {
       const seen = kinds.get(e.kind) ?? new Set<Wallet>();
