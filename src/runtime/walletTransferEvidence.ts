@@ -4,7 +4,7 @@ import type { ChainSource } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
 import { createJettonWalletReader } from '../data/jettonWallet';
 import { verifyOrderTransaction } from '../orders/evidence';
-import { readCurrentT3Wallet } from '../ledger/currentT3State';
+import { readCurrentRecordT3Wallet } from '../ledger/currentT3State';
 import type { PhysicalEvidenceStore } from './physicalEvidence';
 import { ProductEvidenceError, requireProduct, productUint, productAddress, productCell, productDispatch,
   collectProductPhysicalGraph, boundProductResponse, type ProductDispatch, type ProductPhysicalGraph } from './productEvidence';
@@ -37,7 +37,7 @@ export async function collectWalletTransferEvidence(manifest:RuntimeReleaseManif
  const graph=await collectProductPhysicalGraph(source,store,head,{answerBytes:EVIDENCE_ANSWER_BYTES,owner:p.owner,target:p.senderWallet,body:parsed.body,dispatch:p.dispatch,pins:new Map()},signal);
  try{for(const e of graph.transactions){const owner=e.account===p.senderWallet?p.owner:e.account===p.recipientWallet?p.recipient:null;if(!owner)continue;const tx=verifyOrderTransaction(e);
   for(const shard of [tx.before,tx.after])if(shard.account?.storage.state.type==='active'){const state=shard.account.storage.state.state,data=state.data;if(!state.code||!data||![CellType.Ordinary,CellType.Library].includes(state.code.type)||state.code.hash().toString('hex')!==token.walletCodeHash||data.isExotic||(state.splitDepth??null)!==(family==='v21'?8:null)||state.special!=null||(state.libraries&&state.libraries.size))throw Error('Wallet executable identity mismatch');
-   if(family==='t3'){const s=readCurrentT3Wallet(data.toBoc().toString('base64'));if(s.owner!==owner||s.master!==p.root||s.proofCodeHash!==manifest.templates.T3RecoveryProof)throw Error('T3 wallet identity mismatch');}
+   if(family==='t3'){const s=readCurrentRecordT3Wallet(data);if(s.owner!==owner||s.master!==p.root||s.proofCodeHash!==manifest.templates.T3RecoveryProof)throw Error('T3 wallet identity mismatch');}
    else{const s=data.beginParse();if(family==='stablecoin')s.loadUint(4);s.loadCoins();if(s.loadAddress().toRawString()!==owner||s.loadAddress().toRawString()!==p.root)throw Error('Vendor wallet identity mismatch');s.endParse();}
   }
  }}catch{graph.coverage.complete=false;graph.coverage.gaps.push({code:'transfer_wallet_identity_mismatch',account:p.senderWallet});}
