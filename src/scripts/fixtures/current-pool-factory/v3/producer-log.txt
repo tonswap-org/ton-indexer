@@ -1,13 +1,13 @@
 
- RUN  v5.0.5 /Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/rc/tonswap_web
+ RUN  v5.0.5 /Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web
 
- ✓ tests/wire/parity.liquidity.test.ts (14 tests | 12 skipped) 21025ms
+ ✓ tests/wire/parity.liquidity.test.ts (14 tests | 12 skipped) 23654ms
    ✓ current native liquidity and farming (14)
-     ✓ executes a canonical public pool for an outside-manifest V21 token (default) 11028ms
-     ✓ executes a canonical public pool for an outside-manifest V21 token (x6) 9994ms
+     ✓ executes a canonical public pool for an outside-manifest V21 token (default) 12414ms
+     ✓ executes a canonical public pool for an outside-manifest V21 token (x6) 11238ms
 
  Test Files  1 passed (1)
       Tests  2 passed | 12 skipped (14)
-   Start at  15:39:35
-   Duration  22.64s (tests 94%, transform 5%, import 1%)
+   Start at  22:57:48
+   Duration  25.13s (tests 95%, transform 4%, import 1%)
 
