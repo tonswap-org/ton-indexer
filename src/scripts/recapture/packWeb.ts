@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSy
 import { join } from 'node:path';
 import { brotliCompressSync, brotliDecompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { Cell } from '@ton/core';
-import { sha256 } from './pool';
+import { poolStrings, sha256, writeGzipJson } from './pool';
 import { packWebChainDegraded, packWebGovernance, packWebOptions, packWebPerps, packWebPrices, packWebRelease, packWebRoute, packWebSpot, packWebSpotWires, packWebWalletTransfer } from './packWebNative';
 
 /**
@@ -64,13 +64,52 @@ export const TWAP_INDEXER_FAMILIES = { 'pool-claim': 'pool-claim-collector' } as
 type WebPack = { web: string; producerCommit: (name: string) => string; runs: (name: string) => string; root: string; fixtures: string; manifest: { buildHash: string; targets: Record<string, { codeHash: string }> } };
 
 /**
- * Re-writes the web's native fixtures from this run: copies of the indexer corpora just packed (expired and delayed-init
- * orders, T3 basket, pool operations), the web TWAP producer's corpora and the indexer collector exports over them, the
- * web's own packers over this run's captures and collector exports (pool recovery reads, Launchpad wallet claims), the
- * T3Hub reduction of the contracts `hub` capture, and the route, wallet-transfer,
- * Options, Governance-family, spot wire, direct-spot physical and collector, chain-degraded read,
- * T3 operation, platform price and release-manifest fixtures (packWebNative.ts). Returns digests.
+ * fresh-launchpad/wallet-claims-collector.json.gz (tests/helpers/currentLaunchpadWalletClaims.ts): the Launchpad
+ * operation collector's export over the Launchpad captures and the wallet-recovery collector's export over the
+ * production-wallet captures. Each case names the native world it decodes against by index in `worlds`: its sale's
+ * `-complete.json` world of the Launchpad run for an operation, its own capture for a failed-transfer recovery. Every
+ * string longer than 256 characters is kept once in `strings` and referenced as { originalString: <index> }. Beside it,
+ * settlement-reviews.json (tests/helpers/launchpadSettlementReview.ts): the web's packLaunchpadSettlementReviews over
+ * the finalize requests and the sale-payout originals.
  */
+export function packWebLaunchpadOperations(o: WebPack) {
+  const w = (file: string) => join(o.web, 'tests/fixtures/fresh-launchpad', file);
+  const exported = (name: string, schema: string) => {
+    const path = join(o.root, 'collectors', name), bytes = readFileSync(path), data = JSON.parse(bytes.toString('utf8'));
+    assert.equal(data.schema, schema, name);
+    return { data, source: { path, sha256: sha256(bytes) } };
+  };
+  const operations = exported('launchpad-operations.json', 'tonswap-native-launchpad-collector-test-v1');
+  const recovery = exported('launchpad-wallet-recovery.json', 'tonswap-native-launchpad-wallet-recovery-collector-test-v1');
+  const capture = (path: string, digest?: string) => {
+    const bytes = readFileSync(path);
+    if (digest) assert.equal(sha256(bytes), digest, `${path}: unchanged original capture`);
+    return { capture: JSON.parse(bytes.toString('utf8')), sha256: sha256(bytes) };
+  };
+  const complete: string = operations.data.completeDir, sales = readdirSync(complete).filter(file => file.endsWith('-complete.json')).sort();
+  const worlds: unknown[] = sales.map(file => {
+    const { capture: c, sha256: digest } = capture(join(complete, file));
+    return { file, source: join(complete, file), sourceSha256: digest, head: c.head, bindings: c.bindings, calls: c.calls, results: c.results };
+  });
+  const cases: unknown[] = operations.data.cases.map((x: { file: string; request: unknown; manifest: unknown; response: unknown }) => {
+    const world = sales.findIndex(file => x.file.startsWith(file.replace('-complete.json', '-')));
+    assert(world >= 0, `${x.file}: its sale's native world`);
+    return { file: x.file, world, request: x.request, manifest: x.manifest, operation: x.response };
+  });
+  for (const { response, ...x } of recovery.data.cases) {
+    const { capture: c } = capture(x.capturePath, x.sourceSha256);
+    const world = worlds.push({ file: x.file, source: x.capturePath, sourceSha256: x.sourceSha256, head: c.head, bindings: c.bindings,
+      calls: c.calls, results: c.results, readSnapshots: c.readSnapshots, poolBinding: c.poolProof ?? null }) - 1;
+    cases.push({ ...x, world, operation: response });
+  }
+  const { strings, pooled } = poolStrings({ worlds, cases }, 257);
+  const digest = writeGzipJson(w('wallet-claims-collector.json.gz'), { schema: 'tonswap-native-launchpad-operations-pooled-v1',
+    qualification: operations.data.qualification, sources: [operations.source, recovery.source], strings, worlds: pooled.worlds, cases: pooled.cases });
+  const { packLaunchpadSettlementReviews } = require(join(o.web, 'tests/helpers/packLaunchpadSettlementReviews.cjs'));
+  packLaunchpadSettlementReviews(w('settlement-reviews.json'), operations.data.requestDir, recovery.data.input);
+  return { cases: cases.length, worlds: worlds.length, sha256: digest };
+}
+
 /**
  * The Launchpad corpora the web reads straight from captures (tests/fixtures/fresh-launchpad):
  * - holder-recovery-collector and holder-empty-collector (tests/helpers/currentLaunchpadHolder.ts): the holder recovery
@@ -119,6 +158,14 @@ export function packWebLaunchpadCaptures(o: WebPack) {
   return out;
 }
 
+/**
+ * Re-writes the web's native fixtures from this run: copies of the indexer corpora just packed (expired and delayed-init
+ * orders, T3 basket, pool operations), the web TWAP producer's corpora and the indexer collector exports over them, the
+ * web's own packer over this run's pool withdrawal retry captures, the Launchpad operation corpus, the
+ * T3Hub reduction of the contracts `hub` capture, and the route, wallet-transfer,
+ * Options, Governance-family, spot wire, direct-spot physical and collector, chain-degraded read,
+ * T3 operation, platform price and release-manifest fixtures (packWebNative.ts). Returns digests.
+ */
 export function packWeb(o: WebPack) {
   const w = (file: string) => join(o.web, 'tests/fixtures', file), f = (file: string) => join(o.fixtures, file), out: Record<string, unknown> = {};
   const shaOf = (file: string) => sha256(readFileSync(file));
@@ -182,12 +229,8 @@ export function packWeb(o: WebPack) {
   assert(retries.length > 0, 'withdrawal retry captures'); retries.forEach(file => copyFileSync(join(liquidity, file), join(retry, file)));
   execFileSync('node', [join(o.web, 'tests/helpers/currentPoolRecoveryReadFixture.cjs'), retry, w('fresh-pools/wallet-recovery-read.json.gz')], { cwd: o.web, stdio: 'inherit' });
   out.pools = { operations: shaOf(w('fresh-pools/wallet-claims-collector.json.gz')), recoveryReads: retries.length };
-  // Launchpad wallet claims: the web packer over the three indexer collector exports.
-  const c = (name: string) => join(o.root, 'collectors', name), claims = w('fresh-launchpad/wallet-claims-collector.json.gz');
-  rmSync(claims, { force: true });
-  execFileSync('node', [join(o.web, 'tests/helpers/currentLaunchpadClaimsFixture.cjs'), claims, c('launchpad-wallet-claims.json'), c('launchpad-operations.json'), c('launchpad-wallet-recovery.json')],
-    { cwd: o.web, stdio: 'inherit' });
-  out.launchpadClaims = shaOf(claims);
+  // Launchpad operations: the operation and wallet-recovery collector exports, beside their native worlds.
+  out.launchpadOperations = packWebLaunchpadOperations(o);
   // Launchpad holder and creation-retry corpora.
   out.launchpadCaptures = packWebLaunchpadCaptures(o);
   // T3Hub: the reduction of the contracts hub capture.

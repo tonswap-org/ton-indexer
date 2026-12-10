@@ -58,7 +58,7 @@ import { packOrderRecovery } from './packOrderRecovery';
 import { packPoolFactory } from './packPoolFactory';
 import { packGovernance, packProtocol, packRouteRefund } from './packProtocol';
 import { twapFamilies, TWAP_INDEXER_FAMILIES, packWeb } from './packWeb';
-import { optionsWalletClaimInputs, spotPhysical } from './packWebNative';
+import { spotPhysical } from './packWebNative';
 import { SCRIPTS, repin, repinArchiveLoader, repinCount, repinDigest, repinLiteral, repinTests } from './pins';
 import { sha256 } from './pool';
 
@@ -514,10 +514,10 @@ async function main() {
         for (const [family, out] of Object.entries(families.claims))
           await collector(`TWAP wallet-claim collector ${family}`, c(out), tsx('current-order-wallet-claim-evidence-test.ts', join(captures, `${family}.json`), c(out)), build);
       } },
-      // The web's Launchpad wallet-claim corpus pools three indexer collector exports over the Launchpad captures.
+      // The web's Launchpad operation corpus pools two indexer collector exports: the operations over the Launchpad
+      // captures and the failed-transfer recoveries over the production-wallet captures.
       'launchpad-collectors': { after: ['localnet-manifest', 'launchpad', 'launchpad-wallet'], work: async () => {
         const complete = join(runs('launchpad'), 'complete'), requests = join(runs('launchpad'), 'captures'), c = (name: string) => join(root, 'collectors', name);
-        await collector('launchpad wallet-claim collector', c('launchpad-wallet-claims.json'), tsx('current-launchpad-wallet-claim-evidence-test.ts', complete, requests, c('launchpad-wallet-claims.json')));
         await collector('launchpad operation collector', c('launchpad-operations.json'), tsx('current-launchpad-native-evidence-test.ts', complete, requests, c('launchpad-operations.json')));
         await collector('launchpad wallet recovery collector', c('launchpad-wallet-recovery.json'),
           tsx('current-launchpad-wallet-recovery-capture-test.ts', join(runs('launchpad-wallet'), 'captures'), c('launchpad-wallet-recovery.json')));
@@ -525,15 +525,10 @@ async function main() {
       // The web's wallet-transfer corpus is the indexer wallet-transfer collector's export over the wallet producer's captures.
       'wallet-transfer-collector': { after: ['localnet-manifest', 'wallet'], work: () => collector('wallet-transfer collector', join(root, 'collectors', 'wallet-transfer.json'),
         tsx('current-wallet-transfer-evidence-test.ts', join(runs('wallet'), 'captures'), join(root, 'collectors', 'wallet-transfer.json'))) },
-      // The web's Options backend evidence: the operation collector over every Options capture, the wallet-claim collector
-      // over the retry flow's captures (it asserts per retry stage, so it reads only those).
-      'options-collectors': { after: ['localnet-manifest', 'options'], work: async () => {
-        await collector('options operation collector', join(root, 'collectors', 'options-operations.json'),
-          tsx('current-options-operation-evidence-test.ts', join(runs('options'), 'captures'), join(root, 'collectors', 'options-operations.json')));
-        const retry = optionsWalletClaimInputs(runs('options'), join(root, 'web', 'options-retry'));
-        await collector('options wallet-claim collector', join(root, 'collectors', 'options-wallet-claims.json'),
-          tsx('current-options-wallet-claim-evidence-test.ts', retry, join(root, 'collectors', 'options-wallet-claims.json')));
-      } },
+      // The web's Options backend evidence: the operation collector over every Options capture.
+      'options-collector': { after: ['localnet-manifest', 'options'], work: () => collector('options operation collector',
+        join(root, 'collectors', 'options-operations.json'),
+        tsx('current-options-operation-evidence-test.ts', join(runs('options'), 'captures'), join(root, 'collectors', 'options-operations.json'))) },
       'governance-probe': { after: ['contracts-governance-t3'], work: governanceProbe },
       // The direct-spot physical capture from the web spot producer's captures (the web's fresh-spot/physical.json), and the
       // indexer spot collector over it and the contracts orders capture (the web's fresh-spot/collector.json).

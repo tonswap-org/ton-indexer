@@ -96,52 +96,35 @@ export function packWebWalletTransfer(o: WebNativePack) {
   return { cases: exported.cases.length, sha256: index.sha256 };
 }
 
-/** The Options producer's retry-flow stage captures; the web reads them only through the wallet-claim collector. */
-export const OPTIONS_RETRY_STAGE = /^retry-(?:before-mark|marked)-(?:default|x6)\.json$/;
-/** The captures the Options wallet-claim collector reads (it asserts per retry stage, so only these). */
-export const OPTIONS_WALLET_CLAIM = /^retry(?:-before-mark|-marked)?-(?:default|x6)\.json$/;
-
 /**
  * fresh-options: native-evidence.json.gz holds each Options operation capture (tests/wire/parity.options*.test.ts) without
- * its account-complete history, named by its source digest; backend-evidence.json.gz the indexer collectors' exact
- * responses over them: the operation-evidence response of every operation capture, and the wallet-claim response of the
- * retry flow's captures, each with the capture's binding, request, transactions and time.
+ * its account-complete history, named by its source digest; backend-evidence.json.gz the operation collector's exact
+ * operation-evidence response over each of them, with the capture's binding, request, transactions and time.
  */
 export function packWebOptions(o: WebNativePack) {
   const run = o.runs('options'), completion = completed(run), dir = join(o.web, 'tests/fixtures/fresh-options');
   const files = readdirSync(join(run, 'captures')).filter(file => file.endsWith('.json')).sort();
   const captures = new Map(files.map(file => [file, output(completion, run, file)]));
-  const operations = files.filter(file => !OPTIONS_RETRY_STAGE.test(file));
-  const native = operations.map(file => {
+  const native = files.map(file => {
     const { capture, digest } = captures.get(file)!, { completeTransactions: _complete, ...kept } = capture;
     assert.equal(capture.schema, 'tonswap-browser-options-native-evidence-v1', file); assert.equal(`${capture.name}.json`, file);
     return { ...kept, source: `runs/options/captures/${file}`, sourceSha256: digest };
   });
-  const row = (file: string, response: unknown) => {
-    const { capture, digest } = captures.get(file)!;
-    return { file, source: `runs/options/captures/${file}`, sourceSha256: digest, binding: capture.binding, request: capture.request, unixTime: capture.unixTime, transactions: capture.transactions, response };
-  };
-  const exported = (name: string, schema: string) => { const e = json(join(o.root, 'collectors', name)); assert.equal(e.schema, schema, name); return e.cases as any[]; };
-  const operationCases = exported('options-operations.json', 'tonswap-native-options-collector-test-v1');
-  const claimCases = exported('options-wallet-claims.json', 'tonswap-native-options-wallet-claim-test-v1');
-  const backend = [
-    ...operations.map(file => { const c = operationCases.filter(x => x.file === file); assert.equal(c.length, 1, `${file}: one operation response`);
-      assert.equal(c[0].sourceSha256, captures.get(file)!.digest); assert.equal(c[0].response.schema, 'tonswap-options-operation-evidence-v1'); return row(file, c[0].response); }),
-    ...files.filter(file => OPTIONS_WALLET_CLAIM.test(file)).map(file => { const c = claimCases.filter(x => x.file === file); assert.equal(c.length, 1, `${file}: one wallet-claim response`);
-      assert.equal(c[0].sourceSha256, captures.get(file)!.digest); assert.equal(c[0].response.schema, 'tonswap-options-wallet-claim-evidence-v1'); return row(file, c[0].response); })];
-  assert.equal(claimCases.length, files.filter(file => OPTIONS_WALLET_CLAIM.test(file)).length, 'the wallet-claim collector read only the retry flow');
+  const exported = json(join(o.root, 'collectors', 'options-operations.json'));
+  assert.equal(exported.schema, 'tonswap-native-options-collector-test-v1', 'options-operations.json');
+  const operationCases = exported.cases as any[];
+  const backend = files.map(file => {
+    const c = operationCases.filter(x => x.file === file), { capture, digest } = captures.get(file)!;
+    assert.equal(c.length, 1, `${file}: one operation response`);
+    assert.equal(c[0].sourceSha256, digest); assert.equal(c[0].response.schema, 'tonswap-options-operation-evidence-v1');
+    return { file, source: `runs/options/captures/${file}`, sourceSha256: digest, binding: capture.binding, request: capture.request, unixTime: capture.unixTime,
+      transactions: capture.transactions, response: c[0].response };
+  });
+  assert.equal(operationCases.length, files.length, 'the operation collector read every Options capture');
   rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'native-evidence.json.gz'), gzipSync(Buffer.from(JSON.stringify(native)), { level: 9 }));
   writeFileSync(join(dir, 'backend-evidence.json.gz'), gzipSync(Buffer.from(JSON.stringify(backend)), { level: 9 }));
   return { native: native.length, backend: backend.length, names: native.map(n => n.name) };
-}
-/** The retry-flow captures the wallet-claim collector reads, copied into their own directory. */
-export function optionsWalletClaimInputs(run: string, into: string) {
-  rmSync(into, { recursive: true, force: true }); mkdirSync(into, { recursive: true });
-  const files = readdirSync(join(run, 'captures')).filter(file => OPTIONS_WALLET_CLAIM.test(file)).sort();
-  assert.equal(files.length, 6, 'retry, retry-before-mark and retry-marked in both fee profiles');
-  for (const file of files) copyFileSync(join(run, 'captures', file), join(into, file));
-  return into;
 }
 
 /** fresh-prices/current-twap.json.gz: the platform DexPrices answers over the platform's native DEX fixtures (webPrices.mts),
