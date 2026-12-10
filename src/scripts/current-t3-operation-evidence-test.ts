@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { Address, Cell, Dictionary, beginCell, contractAddress, loadMessage, storeShardAccount, storeTransaction, type Message, type TupleItem } from '@ton/core';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 import { hashReleaseManifest } from '../config/releaseManifest';
-import { readCurrentT3Hub, readCurrentT3Wallet } from '../ledger/currentT3State';
+import { readCurrentRecordT3Wallet, readHubFields } from '../ledger/currentT3State';
 import { readT3OperationRequest, type CurrentT3Request } from '../runtime/t3OperationRequest';
 import { collectT3OperationEvidence } from '../runtime/t3OperationEvidence';
 import { createAccountReplayIndex, shareAccountReplays } from '../runtime/accountReplayIndex';
@@ -38,7 +38,7 @@ export function t3OperationFixture(root = resolve(__dirname, 'fixtures/current-t
     if (!previous || verifyOrderTransaction(previous.evidence).tx.lt < checked.tx.lt) latest.set(row.evidence.account, row); }
   const states = new Map([...latest].map(([account, row]) => [account, boundaryState(account, row.evidence.afterShardAccountBoc, 1).state]));
   const hubEntry = [...states].find(([, state]) => state.codeBoc && orderCell(state.codeBoc).hash().equals(code('T3Hub').hash()))!;
-  assert(hubEntry); const [hub, hubState] = hubEntry, state = readCurrentT3Hub(hubState.dataBoc!);
+  assert(hubEntry); const [hub, hubState] = hubEntry, state = readHubFields(hubState.dataBoc!, true);
   const base = runtimeManifestFixture();
   const capturedCode = (hash: string) => orderCell([...states.values()].find(value => value.codeBoc && orderCell(value.codeBoc).hash().toString('hex') === hash)!.codeBoc!);
   const stableCode = capturedCode(base.vendor.stablecoin.wallet.codeHash);
@@ -59,7 +59,7 @@ export function t3OperationFixture(root = resolve(__dirname, 'fixtures/current-t
   for (const [account, value] of states) {
     if (!value.codeBoc || !value.dataBoc) continue;
     const walletCode = orderCell(value.codeBoc), hash = walletCode.hash().toString('hex');
-    if (hash === state.walletCodeHash) { const w = readCurrentT3Wallet(value.dataBoc); wallets.set(account, { ...w, code: walletCode }); }
+    if (hash === state.walletCodeHash) { const w = readCurrentRecordT3Wallet(value.dataBoc); wallets.set(account, { ...w, code: walletCode }); }
     else if (walletCodes.some(c => c.hash().equals(walletCode.hash()))) {
       const s = orderCell(value.dataBoc).beginParse(); if (walletCode.hash().equals(stableCode.hash())) s.loadUint(4);
       const balance = s.loadCoins(), owner = s.loadAddress().toRawString(), master = s.loadAddress().toRawString(); s.endParse();
