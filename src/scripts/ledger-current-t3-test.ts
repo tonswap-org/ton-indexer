@@ -140,6 +140,7 @@ async function main() {
     const missingArchive = currentT3MintFixture(), stateAt = missingArchive.input.stateAt;
     missingArchive.input.stateAt = async (a, l, h) => a === missingArchive.config.vaults[0] ? null : stateAt(a, l, h);
     assert(!(await projectOwnerLedger(missingArchive.input)).events.some(e => e.settlement?.t3?.stage === 'minted' && e.settlement.status === 'confirmed'), 'missing reserve boundary cannot certify collateral');
+    assert.equal(nativeTransactions, 886);
     console.log(`current T3 native: ${nativeTransactions} original transactions, ${hubRecords} hub records and ${walletRecords} wallet records at their canonical addresses, ${t3Debits} T3 debits bound to their original outgoing message, ${selfEvidence.t3SelfSends} sends to oneself with distinct debit and credit transactions`);
     console.log(`current T3: ${hubTransactions} authenticated hub transactions, ${negative} negative boundaries; exact original 1.5 source/artifact closure and producer receipts/logs verified`);
 }
