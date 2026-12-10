@@ -1,11 +1,11 @@
 Capture timeout scale: 12 (every Jest test and hook time limit x12)
-59 targets, 0 compiled, buildHash a3b2523316a433382ba9752e8cca64537224ef5103fba7f0ebc2a87876339e24
-PASS default tests/system/ReleaseGovernance.spec.ts (726.924 s)
-  ✓ a new TS holder governs all eight surviving areas after actual deployment handoff at default (364986 ms)
-  ✓ a new TS holder governs all eight surviving areas after actual deployment handoff at x6 (355196 ms)
+62 targets, 0 compiled, buildHash bfae80bc7108292631909b7e68e7d228457e813d47d06c843524cf9a82d10565
+PASS default tests/system/ReleaseGovernance.spec.ts (285.536 s)
+  ✓ a new TS holder governs all eight surviving areas after actual deployment handoff at default (143608 ms)
+  ✓ a new TS holder governs all eight surviving areas after actual deployment handoff at x6 (140251 ms)
 
 Test Suites: 1 passed, 1 total
 Tests:       2 passed, 2 total
 Snapshots:   0 total
-Time:        727.011 s
+Time:        285.584 s, estimated 820 s
 Ran all test suites within paths "tests/system/ReleaseGovernance.spec.ts".
