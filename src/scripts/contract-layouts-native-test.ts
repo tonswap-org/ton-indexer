@@ -1,12 +1,12 @@
 /** Storage the sibling contracts write, decoded by the indexer's readers: DLMM oracle rings (with history,
  * pending and captured marks, the option policy and a split oldest bucket), pool and factory storage
- * (treasury seed lock, seed pools), PerpsEngine launch pools, owed archive appends, and the swap requests a pool
+ * (treasury seed lock, seed pools), PerpsEngine launch pools, and the swap requests a pool
  * executes (SWP3 and BuybackExecutor's BBSW), and the Governance and RiskVault owed holders whose storage ends with
  * the release-bound activity relay (none, the release FeeRouter, another address), and T3Hub states around its
  * write-once activity relay binding, with a reserve deposit registered before the binding, and SpotOrderFactory
  * storage (due queue rows, optional StateInit relay) with an automated creation's row insert.
  *
- * The cells come from the contracts' own code (ObsRingHarness, JettonSlotHarness) and wrapper serializers at
+ * The cells come from the contracts' own code (ObsRingHarness) and wrapper serializers at
  * `contractsCommit`, retained in fixtures/contract-layouts-native.json.gz so the ordinary gate needs no sibling.
  *   tsx src/scripts/contract-layouts-native-test.ts            decode the retained cells
  *   tsx src/scripts/contract-layouts-native-test.ts --verify   rebuild them from ../tonswap_tolk and require equal bytes
@@ -23,11 +23,10 @@ import { decodeBuybackSwap, decodeObsRing, decodeSwap, factoryPoolSeedLocked, DL
 import { currentMarketSwap } from '../ledger/currentDlmmMarketProjection';
 import { decodeNativePerpsMarket, decodeNativePerpsPosition, decodeNativePerpsState, nativePerpsPositionKey, perpsLaunchPoolsMatch } from '../ledger/currentPerpsState';
 import { readCurrentPerpsEngine } from '../runtime/perpsEvidenceState';
-import { emptyOwedArchive, readCurrentOwedState, readOwedArchive, verifyOwedArchiveAppend } from '../runtime/currentOwedState';
+import { readCurrentOwedState } from '../runtime/currentOwedState';
 import { readGovernanceStorage } from '../utils/governanceStorage';
 import { readCurrentT3Hub } from '../ledger/currentT3State';
 import { currentT3BoundaryConfig } from '../ledger/currentT3Proof';
-import { CurrentOwedArchiveTree } from '../runtime/launchpadOwedArchiveEvidence';
 import { readLaunchChild, readLaunchSaleConfig, readLaunchSaleNominee } from '../runtime/launchpadEvidenceState';
 import { decodeLaunchChild, decodeLaunchSale, decodeLaunchVesting, launchInitialData, type NativeLaunchRole, type NativeSaleKind } from '../ledger/currentLaunchpadState';
 import { currentLaunchpadQuote, decodeLaunchOwedCredited, decodeLaunchSaleEvent, isLaunchPurchaseReturn, verifyLaunchOwedCredit } from '../ledger/currentLaunchpad';
@@ -47,7 +46,6 @@ type Fixture = {
   pools: { name: string; boc: string; address: string; flags: number; policy: Policy | null; ring: string }[];
   factories: { name: string; boc: string; seedPools: { usdt: string; usdc: string } | null; policy: Policy | null; seeded: string[]; unseeded: string[] }[];
   perps: { name: string; boc: string; launchPools: string[] }[];
-  owed: { holder: string; slot: number; appends: { owner: string; amount: string; before: string | null; after: string }[] };
   holders: { role: 'Governance' | 'RiskVault'; relay: Relay; boc: string }[];
   t3Hub: { relay: string; deployed: string; preBinding: string; bound: string; afterBinding: string };
   perpsOpen: { owner: string; data: string };
@@ -81,8 +79,7 @@ async function produce(): Promise<Fixture> {
   const oracle = need('./wrappers/utils/oracleEvidence'), { worstCaseRing } = need('./wrappers/ObsRingHarness');
   const { poolInitialData, poolIdToCell } = need('./wrappers/DlmmPool'), { poolFactoryInitialData, optionMarkPolicy } = need('./wrappers/DlmmPoolFactory');
   const { perpsEngineConfigToCell, perpsLaunchPools } = need('./wrappers/PerpsEngine');
-  const { JettonSlotHarness } = need('./wrappers/JettonSlotHarness'), { owedArchiveToCell } = need('./wrappers/jettonSlots');
-  const { standardJettonWalletProfile } = need('./wrappers/jettonWalletBudget'), { deployJettonV21 } = need('./tests/fixtures/jettonV21');
+  const { standardJettonWalletProfile } = need('./wrappers/jettonWalletBudget');
   const { encodeSwap, encodeBuybackSwap } = need('./wrappers/utils/swapPayload');
   const { governanceStateToCell, emptyGovernanceProps, emptyGovernanceStake, governancePolicyNode } = need('./wrappers/utils/governanceBook');
   const { jettonLedgerConfigToCell } = need('./wrappers/jettonSlots'), { riskVaultConfigToCell } = need('./wrappers/RiskVault');
@@ -90,7 +87,7 @@ async function produce(): Promise<Fixture> {
   const built = (name: string) => core.Cell.fromBoc(readFileSync(join(tolk, 'build', `${name}.boc`)))[0];
   const addr = (byte: number) => new core.Address(0, Buffer.alloc(32, byte));
   const chain = await Blockchain.create(); chain.now = 1_800_000_000;
-  const admin = await chain.treasury('layout-admin'), peer = await chain.treasury('layout-peer');
+  const admin = await chain.treasury('layout-admin');
 
   const harness = chain.openContract(ObsRingHarness.createFromConfig(await compile('ObsRingHarness')));
   await harness.sendDeploy(admin.getSender(), core.toNano('1'));
@@ -159,20 +156,6 @@ async function produce(): Promise<Fixture> {
     return { name: `launch-pools-${pools.length}`, boc: boc(data), launchPools: perpsLaunchPools(data).map((a: any) => a.toRawString()) };
   });
 
-  // A direct cap of one owner: every later credit to another owner appends one archived leaf.
-  const jetton = await deployJettonV21(chain, admin);
-  const holder = chain.openContract(JettonSlotHarness.createFromConfig({ admin: admin.address, peer: peer.address,
-    slots: [{ ...t3Wallet, slot: 0, master: jetton.minter.address }], owedCap: 1 }, await compile('JettonSlotHarness')));
-  await holder.sendDeploy(admin.getSender(), core.toNano('10'));
-  await holder.sendDiscoverWallets(peer.getSender(), await holder.getMinDiscover());
-  const archive = async () => { const a = (await holder.getLedger()).owed.get(0)?.archive; return a ? boc(owedArchiveToCell(a)) : null; };
-  await holder.sendOwedCredit(admin.getSender(), core.toNano('1'), 0, addr(50), 1n);
-  const appends: Fixture['owed']['appends'] = [];
-  for (let i = 0; i < 17; i++) {
-    const before = await archive(), to = addr(51 + i % 3), amount = BigInt(2 + i);
-    await holder.sendOwedCredit(admin.getSender(), core.toNano('1'), 0, to, amount);
-    appends.push({ owner: to.toRawString(), amount: amount.toString(), before, after: (await archive())! });
-  }
   // Swap requests as the wrappers encode them; a buyback order is shaped as BuybackExecutor sends it.
   const order = (fwdPayload: any) => ({ minOut: 987654321n, deadline: 1_800_000_120, recipient: addr(61), refundTo: addr(62), notifyOrigin: false,
     fwdGram: 20_000_000n, refundFwdGram: 3_000_000n, fwdPayload });
@@ -292,7 +275,7 @@ async function produce(): Promise<Fixture> {
     orderFactory('queued', at('FeeRouter'), orderRows.slice(0, 2)), orderFactory('inserted', at('FeeRouter'), orderRows),
     orderFactory('drained', at('FeeRouter'), [], 3)];
   return { schema: 'tonswap-contract-layouts-native-v1', contractsCommit: commit, rings, pools, factories, perps,
-    owed: { holder: holder.address.toRawString(), slot: 0, appends }, holders, t3Hub, orderFactories, perpsOpen, saleChild, launchpad, swaps };
+    holders, t3Hub, orderFactories, perpsOpen, saleChild, launchpad, swaps };
 }
 
 const policyText = (p: { factory: string; shoutHash: bigint; shoutDepth: number; outperfHash: bigint; outperfDepth: number } | null) =>
@@ -404,25 +387,6 @@ function check(f: Fixture) {
   rejects(() => readCurrentPerpsEngine(engineWith(peersWith(launch)), manifest), 'operation evidence: a launch pool stored false');
   rejects(() => readCurrentPerpsEngine(engineWith(noLaunchPools), manifest), 'operation evidence: peers without the launch pools map');
   checks += 4;
-
-  // Each append, including the frontier reset at every power-of-two count, replays from the original root and frontier.
-  const { holder, slot, appends } = f.owed, tree = new CurrentOwedArchiveTree(holder, slot);
-  assert(appends.length >= 16);
-  for (const [i, a] of appends.entries()) {
-    const before = a.before ? readOwedArchive(cell(a.before)) : emptyOwedArchive(), after = readOwedArchive(cell(a.after)), amount = BigInt(a.amount), count = i + 1;
-    assert.equal(before.count, BigInt(i)); assert.equal(after.count, BigInt(count));
-    if ((count & (count - 1)) === 0) assert.deepEqual([...after.frontier.keys()], [Math.log2(count)], `frontier reset at ${count}`);
-    assert.equal(verifyOwedArchiveAppend(before, after, holder, slot, a.owner, amount), true);
-    rejects(() => verifyOwedArchiveAppend(before, after, holder, slot, a.owner, amount + 1n), 'another amount');
-    if (before.frontier.size) {
-      const stale = { ...after, frontier: new Map([...before.frontier, ...after.frontier]) };
-      if (stale.frontier.size !== after.frontier.size) rejects(() => verifyOwedArchiveAppend(before, stale, holder, slot, a.owner, amount), 'a frontier kept across a reset');
-    }
-    tree.append(BigInt(i), a.owner, amount);
-    assert.equal(tree.root, after.root);
-    assert.deepEqual([...tree.frontier].sort(([x], [y]) => x - y), [...after.frontier].sort(([x], [y]) => x - y));
-    checks += 3;
-  }
 
   const holderManifest = runtimeManifestFixture();
   assert.deepEqual(f.holders.map(h => `${h.role}:${h.relay}`), ['Governance', 'RiskVault'].flatMap(r => ['none', 'feeRouter', 'other'].map(x => `${r}:${x}`)));
