@@ -2,9 +2,9 @@
   "schema": "tonswap-current-options-fixtures-v1",
   "qualification": "Unmodified original native capture JSON compressed losslessly. The producer receipt and the static source inventory are retained separately. Head/release envelopes are explicit sandbox mocks, not consensus proof. Contract source closures and compiler BOCs are portable in current-capture-build.",
   "manifestSha256": "a663e5e4fe14cecb47a128b64c87111683744f97e9b2b7f9e0926a0153599317",
-  "producerReceiptSha256": "9eb7b6a26dd95d9951a22f4dee9ea5db1d617b148ecb9c518ebd0374aac79447",
-  "sourceInventorySha256": "784e46379f78e59d116de98f2861331783176b95700b9763f8616f9ff518f6e6",
-  "logSha256": "8917142637ee3444a02d4eab9ff029c45afe404d49d799a30e85e185ae3f5c4a",
+  "producerReceiptSha256": "8d92c5d056659a25b84962a700eaed802e72593a9c7e2f1afd9aa89d639e12ea",
+  "sourceInventorySha256": "3ee93b4dc642ec1aa9dba27537cb270d056a99623144e00597e149565a9b8afe",
+  "logSha256": "792e1fc864b294766544d25d4323f64360ba1e3342ad12912fb3ffd76fc4be7b",
   "files": [
     {
       "file": "buy-default.json.br",
