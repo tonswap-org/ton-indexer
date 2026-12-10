@@ -1,6 +1,6 @@
 {
   "schema": "launchpad-ledger-source-lock-v1",
-  "startedAt": "2026-12-10T13:51:16.437445+00:00",
+  "startedAt": "2026-12-10T16:41:42.303596+00:00",
   "scope": "Relative import closure, package locks, the contracts build directory and its exact compiler inputs, and the pinned native worker. Installed npm dependency bytes are not reconstructed from package locks. Native sandbox evidence, not deployment qualification.",
   "files": [
     {
@@ -1608,8 +1608,8 @@
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/i18n/locales/en/review.ts",
       "snapshot": "source/web/i18n/locales/en/review.ts",
-      "bytes": 18383,
-      "sha256": "ce693d7ed5c8c9dfba3a27339a1b2919e9faf1754529a73538ae91ed2c9f78d7"
+      "bytes": 17960,
+      "sha256": "2193e3f37fae4c1bf94721664ffdcd9311c5fabbff7882a76bc951dfb6ca6642"
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/i18n/message.ts",
@@ -1782,8 +1782,8 @@
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/faucetRecovery.ts",
       "snapshot": "source/web/services/faucetRecovery.ts",
-      "bytes": 13685,
-      "sha256": "c55ca339b6b9df22637742e5200effbcc10a19bd7fe8199835e25717bfa7d6ac"
+      "bytes": 13679,
+      "sha256": "76cd38bd6c5de82e6db3e7af95e3df08f2f70029b85ff840692da01366d4ccfd"
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/faucetRecoveryStore.ts",
@@ -1842,8 +1842,8 @@
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/launchpadContracts.ts",
       "snapshot": "source/web/services/launchpadContracts.ts",
-      "bytes": 58026,
-      "sha256": "fde340fd67c07c3fcf4d06ca84fb370fbbe92d415622c7527f1968d80b626b5c"
+      "bytes": 57998,
+      "sha256": "e15f80fa160a11570fab498003355574d1e02643bd4d3f960112417648c991bd"
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/launchpadCreationState.ts",
@@ -1860,8 +1860,8 @@
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/launchpadHolderProofSession.ts",
       "snapshot": "source/web/services/launchpadHolderProofSession.ts",
-      "bytes": 18077,
-      "sha256": "224c8731f9eb82f5d3cae741c7dc991c16ed7006c6da9a4fd68249ab99c5ed04"
+      "bytes": 18042,
+      "sha256": "60e150903e687921c62c2666523da760cff8c5a05964ad88869320f4b5264f5b"
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/launchpadHolderProofStore.ts",
@@ -1872,14 +1872,14 @@
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/launchpadHolderRecoveryEvidence.ts",
       "snapshot": "source/web/services/launchpadHolderRecoveryEvidence.ts",
-      "bytes": 14557,
-      "sha256": "ac56a4db4650e38789e3b901fa0fb47b43e9879151d5b637ff3a4c1a5a9866de"
+      "bytes": 14323,
+      "sha256": "9db40a37fc049790f40984db951fcce559ffb11574d0f3497a8f106392e10c2b"
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/launchpadOperationSettlement.ts",
       "snapshot": "source/web/services/launchpadOperationSettlement.ts",
-      "bytes": 47687,
-      "sha256": "b4500a6d83e41022c2b32a46220fff6b0212e673c5af93c7c513bde58cb523fe"
+      "bytes": 45866,
+      "sha256": "c47588cccfc912dfd8e14bd550319bc0e4fcfc7478240d1c81930105d233cc71"
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/launchpadOperationStore.ts",
@@ -1908,8 +1908,8 @@
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/liquidityContracts.ts",
       "snapshot": "source/web/services/liquidityContracts.ts",
-      "bytes": 22873,
-      "sha256": "7e92c0df5c0a8a84c5292a24b6feea01cfc05b49c5bfc26e687223663514474f"
+      "bytes": 22828,
+      "sha256": "2dc935d147dfcc9c10d59529ac62d93d38db702e79db2d060143b1b5e5d4a3b6"
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/liquidityDistribution.ts",
@@ -1962,8 +1962,8 @@
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/perpsContracts.ts",
       "snapshot": "source/web/services/perpsContracts.ts",
-      "bytes": 20227,
-      "sha256": "bc04f8d7c821aeaa247627ce8d43a8f8e5de4aa22a0fd194a1db159e5d8b682f"
+      "bytes": 20195,
+      "sha256": "24ca7fc6d359cb05ac34de832b213c157b4fe74a726c7785229893b106c133ad"
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/perpsOraclePreview.ts",
@@ -1980,8 +1980,8 @@
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/poolOperationEvidence.ts",
       "snapshot": "source/web/services/poolOperationEvidence.ts",
-      "bytes": 29696,
-      "sha256": "4bab02e1e2d5a1b4884f9092d82f6d17be744d8a6fa0abee54273feeb034ce90"
+      "bytes": 27637,
+      "sha256": "fcc5a149958367bcc0a34a57c80004aecf4341b90feafc43ff7334951b02f92f"
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/releaseTransport.ts",
@@ -2022,8 +2022,8 @@
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/spotRoute.ts",
       "snapshot": "source/web/services/spotRoute.ts",
-      "bytes": 16656,
-      "sha256": "fdef4799d00cde1a1fb9c7b671b1aab7f703b3afaf1683128b7682758360ca6e"
+      "bytes": 16606,
+      "sha256": "7caf9ad0628d1666867b00d14a9f6c391f54852427eb7fd2acde521c1b671b29"
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/spotRouteProof.ts",
@@ -2040,8 +2040,8 @@
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/spotSwapChainProof.ts",
       "snapshot": "source/web/services/spotSwapChainProof.ts",
-      "bytes": 25204,
-      "sha256": "39c61886ab752b6a6e8d85071134c8ff675fae6c2d61fd77cf3ec05342a66ce8"
+      "bytes": 24945,
+      "sha256": "b6e48688a709ef5048ae64a4a446889fb7e08dc8d95523efadc4b8c4a972861f"
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/spotSwapIdentity.ts",
@@ -2058,14 +2058,14 @@
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/t3Contracts.ts",
       "snapshot": "source/web/services/t3Contracts.ts",
-      "bytes": 50348,
-      "sha256": "5385913e178b8608e04d7c0252c087d25546ae6d3728a0bac49776f9b163da7c"
+      "bytes": 48444,
+      "sha256": "16d7fa8ca6a49e724fb407637f282f51c6b61fdaef88a5bae7cd6e73e4d1ceb4"
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/t3CurrentEvidence.ts",
       "snapshot": "source/web/services/t3CurrentEvidence.ts",
-      "bytes": 62982,
-      "sha256": "4df9e209067435b354818aa0f7c8967e8fa9daa1ffc0b2e0411084fef84b6c1b"
+      "bytes": 62807,
+      "sha256": "96ad5585c3aa594fe83a00987d3a50586830ebc4211d8dab1335b5f932e64967"
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/t3CurrentOperation.ts",
@@ -2110,12 +2110,6 @@
       "sha256": "4df836267cc10de045c08083f930650c4c184770310b36b8881fd4304c2bd91c"
     },
     {
-      "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/testStablecoinReview.ts",
-      "snapshot": "source/web/services/testStablecoinReview.ts",
-      "bytes": 1037,
-      "sha256": "d0bef3cd608a698cb0a366dbb622b2822d82ad0daddd1666d97ffe8285c25359"
-    },
-    {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/tonUnits.ts",
       "snapshot": "source/web/services/tonUnits.ts",
       "bytes": 5374,
@@ -2124,8 +2118,8 @@
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/toncenter.ts",
       "snapshot": "source/web/services/toncenter.ts",
-      "bytes": 80472,
-      "sha256": "227f3c2946e4e23afbe894eec0ab7949f5fff4f90d8bc2ec6491719688316926"
+      "bytes": 80436,
+      "sha256": "fc8728ae9f98662609d5a04318252e478d70638fd77e20ab33e35f4814271d52"
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/transactionId.ts",
@@ -2148,8 +2142,8 @@
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/walletAction.ts",
       "snapshot": "source/web/services/walletAction.ts",
-      "bytes": 21142,
-      "sha256": "f31689fc4ba5f622032dee04e11a76519108f9a18e072f4ae76bd17501a7f0b2"
+      "bytes": 20788,
+      "sha256": "2f72e936f516538353c14ef8f7fc95db84a90f9f812d7c24c1be587760de71bd"
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web/services/walletRequest.ts",

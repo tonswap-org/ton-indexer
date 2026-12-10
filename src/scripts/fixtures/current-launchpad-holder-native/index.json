@@ -4,15 +4,15 @@
   "files": [
     {
       "file": "capture/producer-receipt.json",
-      "sha256": "5c7eec5f9f127a2829930df1c0a85f93475d19bfc0965b84ceae07ba72d2eeba"
+      "sha256": "53836adeaa1c119818bc4f3a056e95c45da47df72c48c5365d5b8385b213dd1f"
     },
     {
       "file": "capture/source-inventory.json",
-      "sha256": "ec1357c07768148a2eb09280ac04d15854be7fdf2a2378263e93ce4b5f916897"
+      "sha256": "a2570a9c6139e00685509528cbd3effb4f7caa2e0646d1a8291f79838668a0c8"
     },
     {
       "file": "capture/producer.log",
-      "sha256": "a33b5777ba94c5a6ab1d64741b69f2c143fa680ce0cad8551bb3bdeaf3fcd4b2"
+      "sha256": "2f10a19bc78bc93873649891d1af705d3fb157568f6ba458574d1c67578dea8b"
     },
     {
       "file": "capture/producer-runner.py",
@@ -20,8 +20,8 @@
     },
     {
       "file": "capture/producer-source.tar.gz",
-      "sha256": "db155170211ff40d7aa84604799f8d48719c0159f963b0494ceb2df0f7216576",
-      "sourceFiles": 405
+      "sha256": "b91967e5f54a67df57d34687857bca0289f2f38879614489362ba9cb97380b5b",
+      "sourceFiles": 404
     },
     {
       "file": "capture/captures/lost-bounce-default/0-default-complete.json.gz",
@@ -73,15 +73,15 @@
     },
     {
       "file": "proof/producer-receipt.json",
-      "sha256": "77bd60b933f98d05cc5f71be66203aef1715dd533f28bc41bf734195e27c53f5"
+      "sha256": "65eee368cb67e5627f42edea86050b7da463060fb3cb5395bb13340342032f94"
     },
     {
       "file": "proof/source-inventory.json",
-      "sha256": "bdf069f3bf7a4ae35760f309a823aa5db4a96d548cba1f2338797d9e3fb98b5f"
+      "sha256": "30bbe32a506b9370ee41f7e9a2e48a725d44ab666b7f2437d1f6827cb9099d4b"
     },
     {
       "file": "proof/producer.log",
-      "sha256": "265606159b1bb921e51b6646423b6a798b8ac5e0da6903a4bcad8fb19d202448"
+      "sha256": "cce19cb8bd5403364cb04f85bccbd4ec3635fd830488a8cf99c83633a8dedebc"
     },
     {
       "file": "proof/producer-runner.py",
@@ -89,8 +89,8 @@
     },
     {
       "file": "proof/producer-source.tar.gz",
-      "sha256": "160560b6f1d45be68f2b3db028735c8b9fcf1dd2088445f953411194f265906a",
-      "sourceFiles": 474
+      "sha256": "682d7acb545e9ac22ddcedd399f692439cc1053f75e68bdedaacbb07db3edfcf",
+      "sourceFiles": 389
     },
     {
       "file": "proof/captures/lost-bounce-default.json.gz",
