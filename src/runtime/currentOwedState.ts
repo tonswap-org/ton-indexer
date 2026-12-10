@@ -79,7 +79,8 @@ export function readHolderLedger(data:Cell,role:OwedRole,manifest:OwedManifest,h
   }else if(role==='SwapCoordinator'||role==='CoverVault'){
     peer(q,'Governance');peer(q,'Treasury');ledger=q.loadRef();q.loadRef();kind=role==='SwapCoordinator'?'coordinator':'managed';
   }else if(role==='PerpsEngine'||role==='OptionVault'){
-    peer(q,'Governance');q.loadBit();q.loadRef();ledger=q.loadRef();q.loadRef();q.loadRef();
+    // PxStorage ends with the engine's owedCursor (the next debt id its sweep pass visits).
+    peer(q,'Governance');q.loadBit();q.loadRef();ledger=q.loadRef();q.loadRef();q.loadRef();if(role==='PerpsEngine')q.loadUintBig(64);
   }else if(role==='RiskVault'){
     peer(q,'Governance');q.loadBit();peer(q,'Treasury');ledger=q.loadRef();q.loadRef();q.loadMaybeRef();q.loadMaybeRef();q.loadUint(16);activityRelay(q,manifest);
   }else if(role==='FeeRouter'){
