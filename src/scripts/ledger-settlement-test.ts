@@ -366,8 +366,8 @@ async function testDeposit() {
   assert.equal(deposits, 2 * (spotCaptures.length + withdrawalCaptures.length));
 }
 /** A withdrawal is confirmed once both payouts are credited (here after the
- * protected T3 wallet retried its delivery) and stays pending, never undecoded,
- * while the T3 payout waits for the owner's retry. */
+ * T3WalletRecord account retried the refused delivery) and stays pending, never
+ * undecoded, while the T3 payout waits in the record. */
 async function testWithdrawal() {
   const stages: Record<string, number> = {};
   for (const c of withdrawalCaptures) {
@@ -377,7 +377,7 @@ async function testWithdrawal() {
     assert(d.shares.length > 0 && d.shares.every(s => BigInt(s.deltaRaw) < 0n), `${c.file}: shares burned`);
     assert.equal(moved(e, 'in', p.x.root), d.paidOutXRaw);
     assert.equal(moved(e, 'in', p.t3.root), d.paidOutT3Raw);
-    const stage = c.file.replace(/^remove-retry-|-(default|x6)\.json$/g, '');
+    const stage = c.file.replace(/^remove-retry-record-|-(default|x6)\.json$/g, '');
     if (stage === 'delivered') {
       assert.equal(e.settlement!.status, 'confirmed', `${c.file}: ${e.issues}`);
       assert.deepEqual(e.issues, []);
@@ -391,7 +391,7 @@ async function testWithdrawal() {
     decoded(events, c.file);
     stages[stage] = (stages[stage] ?? 0) + 1;
   }
-  assert.deepEqual(stages, { 'before-mark': 2, delivered: 2, marked: 2 });
+  assert.deepEqual(stages, { delivered: 2, failed: 2 });
 }
 /** The web's coordinator route settles hop by hop: delivered (X out, Y in),
  * refunded by the first pool (X back), or partly executed: the first pool

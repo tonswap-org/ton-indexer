@@ -222,7 +222,7 @@ export function packWeb(o: WebPack) {
   }
   repinWeb(o.web, 'tests/helpers/orderCorpus.ts', /const originals = \{\n(?:  "[a-z-]+": \[\d+, '[0-9a-f]{64}'\],\n)+\} as const;/, `const originals = {\n${pins.sort().join('\n')}\n} as const;`);
   out.twap = Object.fromEntries(Object.keys(families.settlement).map(family => [family, JSON.parse(readFileSync(join(twap, `${family}.json`), 'utf8')).cases.length]));
-  // Pools: the indexer's pooled pool-operation export, and the final-head reads of the six withdrawal retry captures.
+  // Pools: the indexer's pooled pool-operation export, and the final-head reads of the record-retry withdrawal captures.
   copy(f('current-dlmm-native/pool-operations.json.gz'), w('fresh-pools/wallet-claims-collector.json.gz'));
   const retry = join(o.root, 'web', 'pool-retry'); rmSync(retry, { recursive: true, force: true }); mkdirSync(retry, { recursive: true });
   const liquidity = join(o.runs('liquidity'), 'captures'), retries = readdirSync(liquidity).filter(file => /^remove-retry-.*\.json$/.test(file)).sort();

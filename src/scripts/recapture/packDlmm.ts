@@ -45,10 +45,12 @@ export function packMarketOriginals(orderRun: string, spotRun: string, output: s
     producerReceipt: receipts.map(x => x.receipt), sourceLockSha256: receipts.map(x => x.sourceLockSha256), strings, cases: pooled });
 }
 
-/** pool-recovery-originals.json.gz: the six default/x6 protected-wallet withdrawal retry captures. */
+/** pool-recovery-originals.json.gz: the default/x6 withdrawals whose T3 payout a frozen owner wallet refused into a
+ * T3WalletRecord account, before (failed) and after (delivered) the record's retry. */
 export function packPoolRecoveryOriginals(run: string, output: string) {
   const rows = readCaptures(capturesOf(run), f => f.startsWith('remove-retry-'));
-  assert.equal(rows.length, 6, 'six remove-retry captures');
+  assert.deepEqual(rows.map(x => x.file).sort(), ['delivered', 'failed'].flatMap(stage => ['default', 'x6'].map(fee => `remove-retry-record-${stage}-${fee}.json`)),
+    'the record retry withdrawals, failed and delivered');
   const { strings, pooled } = poolStrings(rows.map(x => ({ file: x.file, sourceSha256: x.sha256, sourcePath: x.path, ...x.capture })), 100);
   return writeGzipJson(output, { schema: 'tonswap-current-dlmm-recovery-originals-pooled-v1',
     scope: 'Unchanged original native capture fields; synthetic consensus adapter, production Hub/wallet bytecode. Full original setup boundaries retained.', cases: pooled, strings });
@@ -71,7 +73,7 @@ export function packPoolHistoryOriginals(run: string, output: string) {
     cases: pooled, strings });
 }
 
-/** pool-operations.json.gz: the 28 pool cases of the collector (current-pool-operation-evidence-test.ts <captures> <output>). */
+/** pool-operations.json.gz: the 26 pool cases of the collector (current-pool-operation-evidence-test.ts <captures> <output>). */
 export function packPoolOperations(collectors: string[], output: string) {
   const cases: any[] = [], sources: any[] = [];
   for (const path of collectors) {
@@ -80,11 +82,11 @@ export function packPoolOperations(collectors: string[], output: string) {
     sources.push({ path, sha256: sha256(bytes), qualification: c.qualification });
     for (const x of c.cases) cases.push({ file: x.file, sourceSha256: x.sourceSha256, request: x.request, binding: x.binding, nativeHead: x.nativeHead, response: x.response });
   }
-  const order = ['add-0', 'add-1', 'add-refused-0', 'add-refused-1', 'farm-claim', 'farm-create', 'farm-refund', 'remove', 'remove-retry-before-mark', 'remove-retry-delivered', 'remove-retry-marked', 'public-outside-add-0', 'public-outside-add-1', 'public-outside-remove-0'];
+  const order = ['add-0', 'add-1', 'add-refused-0', 'add-refused-1', 'farm-claim', 'farm-create', 'farm-refund', 'remove', 'remove-retry-record-failed', 'remove-retry-record-delivered', 'public-outside-add-0', 'public-outside-add-1', 'public-outside-remove-0'];
   const rank = (file: string) => order.indexOf(file.replace(/-(default|x6)\.json$/, ''));
   cases.sort((a, b) => rank(a.file) - rank(b.file) || a.file.localeCompare(b.file));
-  assert(cases.every(c => rank(c.file) >= 0), 'only the 28 maintained pool cases');
-  assert.equal(cases.length, 28, 'twenty-eight pool cases');
+  assert(cases.every(c => rank(c.file) >= 0), 'only the maintained pool cases');
+  assert.equal(cases.length, 2 * order.length, 'every maintained pool case in both fee profiles');
   const { strings, pooled } = poolStrings(cases, 100);
   return writeGzipJson(output, { schema: 'tonswap-native-pool-claims-pooled-v1', sources, strings, cases: pooled });
 }
