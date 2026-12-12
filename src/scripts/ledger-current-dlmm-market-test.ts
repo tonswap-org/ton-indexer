@@ -1,3 +1,5 @@
+import { Cell } from '@ton/core';
+import { marketProjectionFingerprint } from '../ledger/marketStore';
 import { freshMasterchainBlock } from '../data/freshRead';
 import { proofBlock, proofMasterchain } from './support/fakeLiteEngine';
 import { validateCurrentMarketHead } from '../ledger/currentDlmmMarketPrecision';
@@ -40,3 +42,34 @@ const unanchored=projectCurrentDlmmMarket(final.binding,final.evidence,final.wal
 console.log('Configured-source execution anchors, independent shard/masterchain identities, foreign/malformed/time/size negatives and missing-context precision refusals passed.');
 
 const formatShard=proofBlock(80,1700000000),formatMaster=proofMasterchain(100,1700000001,formatShard);const sourceFormat={...freshMasterchainBlock(formatMaster.id),utime:1700000001};assert.equal(sourceFormat.shard,'-9223372036854775808');validateCurrentMarketHead(sourceFormat);assert.throws(()=>validateCurrentMarketHead({...sourceFormat,shard:'8000000000000000'}));console.log('Actual freshMasterchainBlock source format accepted; invented hexadecimal shard context refused.');
+
+
+// LiteClient includes the code hash in both historical root frames. Older
+// archives omit it. Re-read each observation just as the durable store does.
+for (const file of ['order-0-filled-default.json', 'order-0-filled-x6.json']) {
+  const f = currentDlmmMarketFixture(currentDlmmMarketOriginals().find(c => c.file === file));
+  const archives = structuredClone(f.archives);
+  const project = () => projectCurrentDlmmMarket(f.binding, f.evidence, f.wallets, f.dependencies, f.seqnos, archives, f.anchors);
+  assert(f.projection.historyComplete);
+  const originalHash = marketProjectionFingerprint(f.projection);
+  for (const bracket of archives.values()) {
+    for (const { state } of [bracket.before, bracket.after]) {
+      state.codeHash = Cell.fromBase64(state.codeBoc!).hash().toString('hex');
+    }
+  }
+  const live = project();
+  assert.equal(live.historyComplete, true, file);
+  assert.equal(live.observations.length, f.projection.observations.length);
+  assert.match(marketProjectionFingerprint(live), /^[0-9a-f]{64}$/);
+  for (const point of ['before', 'after'] as const) {
+    for (const bracket of archives.values()) bracket[point].state.codeHash = '0'.repeat(64);
+    const mismatch = project();
+    assert.equal(mismatch.historyComplete, false);
+    assert(mismatch.observations.some(o => [o.assetPrecision.input, o.assetPrecision.output].some(
+      p => p.status === 'unresolved' && p.issues.includes('market_precision_root_identity'))));
+    assert.doesNotThrow(() => marketProjectionFingerprint(mismatch));
+    for (const bracket of archives.values()) delete bracket[point].state.codeHash;
+  }
+  assert.equal(marketProjectionFingerprint(project()), originalHash);
+}
+console.log('Historical token code hash presence, mismatch and legacy replay passed');

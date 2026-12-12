@@ -1670,6 +1670,13 @@ it for another schema throws, and mismatched publication, head and page metadata
 are rejected before a decoder runs. The service also refuses a page whose stored
 binding differs from the configured one.
 
+A historical token root may include the lite client's `codeHash`. When present
+it must match the code in the authenticated shard account at that boundary.
+Older frames can omit this redundant field. A mismatch keeps the original
+evidence available for replay and marks token precision unresolved. Run
+`npm run build` and `npm run test:ledger:market` to check both archive formats
+and the mismatch case.
+
 A v2 observation independently verifies original owner dispatch, physical input
 and recipient credit, exact pool reserve/fee changes and historical token
 precision. `settlementMode: physical-credit` makes `finalizedUtime` the actual
