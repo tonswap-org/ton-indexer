@@ -33,7 +33,7 @@ import {
 import { validateRecoveryProofHistory } from './t3ProofBundle';
 import {
   MAX_HISTORICAL_REPLAY_TRANSACTIONS, replayHistoricalAccount, replayBlockContext,
-  verifiedReplayBlock, type HistoricalReplayStep,
+  verifiedReplayBlock, replayShardInterval, type HistoricalReplayStep,
 } from './historicalReplay';
 type LiteBlockId = {
   seqno: number;
@@ -450,16 +450,26 @@ export class LiteClientDataSource implements ChainSource {
     let complete = false;
     for (let index = 0; index < roots.length; index++) {
       const tx = loadTransaction(roots[index].beginParse());
-      // Until an explicit shard ancestry proof is available, support only the
-      // block selected by this authenticated masterchain account boundary.
-      // Transaction-page block labels alone are not proof of chain membership.
-      assertBlockId(page.ids[index], containing.shardBlock, 'Historical transaction containing shard block');
+      if (index && page.ids[index].seqno > page.ids[index - 1].seqno) throw Error('Historical shard order mismatch.');
       selected.push({ transaction: roots[index], blockId: page.ids[index] });
       if (tx.prevTransactionLt === beforePointer.lastTransactionLt && tx.prevTransactionHash === beforePointer.lastTransactionHash) {
         complete = true; break;
       }
     }
     if (!complete) throw new Error('Historical transaction replay exceeds its bounded predecessor segment.');
+    const fetchShard = async (id: LiteBlockId) => {
+      if (signal.aborted) throw new ChainReadError('upstream_timeout');
+      const response = await this.getBlockData(id);
+      assertBlockId(response.id, id, 'Historical shard block');
+      return response.data;
+    };
+    const interval = selected.every(item => blockIdsEqual(item.blockId, containing.shardBlock))
+      ? undefined : await replayShardInterval(before.shardBlock, containing.shardBlock, fetchShard);
+    for (const { blockId } of selected) {
+      const expected = interval ? interval.get(blockId.seqno)?.id : containing.shardBlock;
+      if (!expected) throw Error('Historical transaction outside shard interval.');
+      assertBlockId(blockId, expected, 'Historical transaction containing shard block');
+    }
     const contexts = new Map<string, { block: Cell; config: Cell }>();
     const steps: HistoricalReplayStep[] = [];
     for (const item of selected.reverse()) {
@@ -467,9 +477,7 @@ export class LiteClientDataSource implements ChainSource {
       const key = item.blockId.rootHash.toString('hex');
       let context = contexts.get(key);
       if (!context) {
-        const blockResponse = await this.getBlockData(item.blockId);
-        assertBlockId(blockResponse.id, item.blockId, 'Historical shard block');
-        const block = verifiedReplayBlock(blockResponse.data, item.blockId);
+        const block = interval?.get(item.blockId.seqno)?.block ?? verifiedReplayBlock(await fetchShard(item.blockId), item.blockId);
         const { masterRef } = replayBlockContext(block);
         const config = await this.readConfigAtBlock(masterRef, signal);
         context = { block, config };

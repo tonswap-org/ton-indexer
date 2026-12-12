@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { Address, Cell, beginCell, loadShardAccount, loadTransaction, storeShardAccount } from '@ton/core';
+import { Address, Cell, beginCell, loadShardAccount, loadTransaction, storeShardAccount, storeShardIdent } from '@ton/core';
 import { Executor, type IExecutor } from '@ton/sandbox';
-import { replayHistoricalAccount, type HistoricalReplayStep } from '../data/historicalReplay';
+import { replayShardInterval, replayHistoricalAccount, type HistoricalReplayStep, type ReplayBlockId } from '../data/historicalReplay';
 import { decodeOriginalTransaction } from '../data/transactionEvidence';
 import { findTransactionState } from '../ledger/archive';
 import { createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore } from '../runtime/physicalEvidence';
@@ -30,6 +30,37 @@ let checks = 0;
 const check = async (name: string, fn: () => void | Promise<void>) => { await fn(); checks++; console.log(`PASS ${name}`); };
 
 async function main() {
+  await check('multi-block shard interval binds both boundaries, hash pairs, topology and LT order', async () => {
+    const base: ReplayBlockId = {workchain:0,shard:'-9223372036854775808',seqno:7,
+      rootHash:Buffer.alloc(32,1),fileHash:Buffer.alloc(32,2)};
+    const blocks = new Map<number,Buffer>();
+    function next(parent:ReplayBlockId, flags=0x80, seqno=parent.seqno+1, end=parent.seqno*100+20) {
+      const ref = beginCell().storeUint(end,64).storeUint(parent.seqno,32)
+        .storeBuffer(parent.rootHash).storeBuffer(parent.fileHash).endCell();
+      const info = beginCell().storeUint(0x9bc7a987,32).storeUint(0,32).storeUint(flags,8).storeUint(0,8)
+        .storeUint(seqno,32).storeUint(0,32).store(storeShardIdent({workchainId:0,shardPrefixBits:0,shardPrefix:0n}))
+        .storeUint(42,32).storeUint(seqno*100,64).storeUint(seqno*100+20,64).storeRef(Cell.EMPTY).storeRef(ref);
+      const block = beginCell().storeUint(0x11ef55aa,32).storeInt(-3,32).storeRef(info).endCell();
+      const bytes = block.toBoc();
+      blocks.set(seqno,bytes);
+      return {...parent,seqno,rootHash:block.hash(),fileHash:createHash('sha256').update(bytes).digest()};
+    }
+    const first=next(base), last=next(first), fetch=async (id:ReplayBlockId)=>blocks.get(id.seqno)!;
+    const interval=await replayShardInterval(base,last,fetch);
+    assert.deepEqual([...interval.keys()],[9,8]);
+    assert.deepEqual(interval.get(8)?.id,first);
+    for (const change of [{rootHash:Buffer.alloc(32)}, {fileHash:Buffer.alloc(32)}, {shard:'1'}]) {
+      await assert.rejects(replayShardInterval({...base,...change},last,fetch));
+      await assert.rejects(replayShardInterval(base,{...last,...change},fetch));
+    }
+    await assert.rejects(replayShardInterval(base,{...last,seqno:16},fetch),/unsupported/);
+    await assert.rejects(replayShardInterval(base,last,async () => blocks.get(9)!),/hash mismatch/);
+    for (const flag of [0,0xc0,0xa0,0x90,0x81]) {
+      await assert.rejects(replayShardInterval(base,next(first,flag),fetch),/topology/);
+    }
+    await assert.rejects(replayShardInterval(base,next(first,0x80,10),fetch),/predecessor/);
+    await assert.rejects(replayShardInterval(base,next(first,0x80,9,810),fetch),/LT mismatch/);
+  });
   const executor = await Executor.create();
   const snapshots = new Map<string, AccountStateResponse>();
   await check('real same-block OPEN and four callbacks reproduce exact transaction and Account commitments', async () => {

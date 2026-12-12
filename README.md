@@ -597,6 +597,17 @@ by network, root and masterchain sequence, and do not import the roots' account
 histories. Concurrent cache publications use the one stored snapshot. The store
 recomputes precision from the retained cells whenever it validates an observation.
 
+If several shard blocks fall in one masterchain interval, intermediate replay
+can follow up to eight consecutive basechain blocks. The upper and lower account
+proofs anchor the interval. Each preceding block must match the child header's
+hashes, shard, sequence and logical time. Splits, merges, vertical changes and
+unlinked transaction labels keep history incomplete. Executed transaction
+membership and exact TVM replay checks still apply.
+
+An undeployed wallet contributes an empty history only after a complete,
+zero-row refresh and an authenticated absence proof for the same masterchain
+head and account shard. A missing cursor alone cannot establish coverage.
+
 These observations are execution evidence, not a fiat price or a tax valuation.
 They do not assert any T3 peg, sufficient market liquidity, a country policy's
 acceptable sampling method, or complete coverage of every TONSwap market.

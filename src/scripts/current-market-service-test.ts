@@ -3,7 +3,8 @@ import { PGlite } from '@electric-sql/pglite';
 import fastify from 'fastify';
 import { currentDlmmMarketOriginals } from './support/currentDlmmFixture';
 import { currentDlmmMarketGraphFixture } from './support/currentDlmmMarketGraphFixture';
-import { CurrentDlmmMarketGraphBuilder } from '../ledger/currentDlmmMarketGraph';
+import type { AccountStateResponse } from '../data/dataSource';
+import { CurrentDlmmMarketGraphBuilder, provenEmptyMarketWallet } from '../ledger/currentDlmmMarketGraph';
 import { projectCurrentDlmmMarket } from '../ledger/currentDlmmMarketProjection';
 import { DlmmMarketService } from '../ledger/marketService';
 import { registerMarketLedgerRoutes } from '../ledger/marketRoutes';
@@ -12,7 +13,30 @@ import type { CurrentDlmmMarketProjection } from '../ledger/currentDlmmMarketTyp
 import type { LedgerSqlPool } from '../ledger/store';
 import type { Logger } from '../utils/logger';
 const logger:Logger={info:()=>{},warn:()=>{},error:()=>{},debug:()=>{}};
-async function main(){const originals=currentDlmmMarketOriginals();for(const config of ['default','x6']){
+async function main(){
+ const wallet='0:'+'1'.repeat(64);
+ const boundary={workchain:-1,shard:'-9223372036854775808',seqno:22,utime:88,rootHashHex:'a'.repeat(64),fileHashHex:'b'.repeat(64)};
+ const {utime,...block}=boundary;
+ const anchor={shardBlock:{...block,workchain:0,seqno:34},genUtime:utime-1};
+ const absent:AccountStateResponse={accountState:'uninitialized',provenAbsent:true,balance:'0',sourceMasterchain:boundary,
+   anchor,codeBoc:null,dataBoc:null,codeHash:null};
+ const complete={head_lt:null,head_hash:null,complete:true,source_complete:true};
+ const source={getAccountState:async (address:string,options?:{at?:unknown})=>{
+   assert.equal(address,wallet);assert.equal(options?.at,boundary);return absent;
+ }};
+ assert(await provenEmptyMarketWallet(source,wallet,boundary,complete,true,0));
+ for (const overrides of [{head_lt:'0'},{head_hash:'0'.repeat(64)},{complete:false},{source_complete:false}]) {
+   assert(!await provenEmptyMarketWallet(source,wallet,boundary,{...complete,...overrides},true,0));
+ }
+ assert(!await provenEmptyMarketWallet(source,wallet,boundary,complete,false,0));
+ assert(!await provenEmptyMarketWallet(source,wallet,boundary,complete,true,1));
+ for (const overrides of [{provenAbsent:undefined},{sourceMasterchain:{...boundary,rootHashHex:'c'.repeat(64)}},
+   {anchor:undefined},{anchor:{...anchor,genUtime:utime+1}},{balance:'1'},{codeHash:'f'.repeat(64)},
+   {lastTxLt:'0'},{shardAccountBoc:'malformed'},{dataBoc:'malformed'}]) {
+   assert(!await provenEmptyMarketWallet({getAccountState:async()=>({...absent,...overrides})},wallet,boundary,complete,true,0));
+ }
+ console.log('Empty market wallet requires complete history and exact current absence proof');
+ const originals=currentDlmmMarketOriginals();for(const config of ['default','x6']){
  const f=currentDlmmMarketGraphFixture(originals.find(c=>c.file===`order-0-filled-${config}.json`)),builder=new CurrentDlmmMarketGraphBuilder(f.ledger,f.source),g=await builder.build(f.binding);
  if(g.issues.length)console.log('graph diagnostic',g.issues,f.adapter.control,f.adapter.refusedAccounts);assert.deepEqual(g.issues,[],`${config} actual current graph`);const p=projectCurrentDlmmMarket(f.binding,g.evidence,g.wallets,g.dependencies,g.executionSeqnos,g.archives,g.anchors);assert.equal(p.observations.length,3,JSON.stringify(p.candidates));assert.equal(p.historyComplete,true,JSON.stringify(p.issues));
  const db=new PGlite(),pool={query:async(sql:string,args?:any[])=>args===undefined?(await db.exec(sql)).at(-1)??{rows:[]}:db.query(sql,args),connect:async()=>({...pool,release:()=>{}}),end:async()=>db.close()} as unknown as LedgerSqlPool,store=new PostgresMarketStore<CurrentDlmmMarketProjection>(pool,'dlmm-market-ledger-v2');await store.initialize();

@@ -22,7 +22,7 @@ export type LedgerStateSnapshot = {
 type ArchiveSource = Pick<ChainSource, 'head' | 'getAccountStateAtSeqno' | 'getAccountStateAtTransaction' | 'getMasterchainSeqnoAtTime'>;
 const zeroHash = Buffer.alloc(32).toString('base64');
 
-function agreesWithAbsence(state: AccountStateResponse) {
+export function agreesWithAbsence(state: AccountStateResponse) {
   return state.accountState === 'uninitialized' && state.balance === '0' && state.codeBoc == null && state.dataBoc == null &&
     state.shardAccountBoc === undefined && state.replayBoundary === undefined && state.lastTxLt === undefined && state.lastTxHash === undefined;
 }

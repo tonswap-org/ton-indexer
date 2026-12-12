@@ -1,11 +1,13 @@
-import type { ChainSource, RawTransaction } from '../data/dataSource';
+import { isDeepStrictEqual } from 'node:util';
+import { validateCurrentMarketHead, shardAnchor } from './currentDlmmMarketPrecision';
+import type { ChainHead, ChainSource, RawTransaction } from '../data/dataSource';
 import { createJettonWalletReader } from '../data/jettonWallet';
 import type { LedgerService } from './service';
 import type { CurrentDlmmMarketBinding, CurrentDlmmExecutionAnchor } from './currentDlmmMarketTypes';
 import type { CurrentDlmmWallet, CurrentT3TransactionEvidence } from './currentDlmmPhysical';
 import { currentT3ActiveState, verifyCurrentT3Transaction, verifySpotPoolData } from './currentDlmmPhysical';
 import { currentMarketNotice, validateCurrentDlmmMarketBinding, currentMarketEvidenceBytes, CURRENT_MARKET_GRAPH_BYTES } from './currentDlmmMarketProjection';
-import { readLedgerTransactionState, type LedgerStateSnapshot } from './archive';
+import { agreesWithAbsence, readLedgerTransactionState, type LedgerStateSnapshot } from './archive';
 import { currentT3OriginalBoundary } from './currentT3Proof';
 import { canonicalLedgerHash } from './normalize';
 import { archiveBindingKey } from './publication';
@@ -13,6 +15,24 @@ import { orderShard } from '../orders/evidence';
 import { assertPoolIdentity } from '../runtime/spotOperationEvidence';
 import type { HistoricalRootArchive } from './jettonPrecision';
 import type { MarketDependency, MarketNode } from './marketTypes';
+/** A null database cursor alone says nothing about the chain. Only a
+ * complete empty generation plus a fresh absence proof represents zero history. */
+export async function provenEmptyMarketWallet(source: Pick<ChainSource, 'getAccountState'>, account: string,
+  boundary: ChainHead, run: {head_lt: string | null; head_hash: string | null; complete: boolean; source_complete: boolean},
+  atBoundary: boolean, rowCount: number) {
+  if (run.head_lt !== null || run.head_hash !== null || run.complete !== true || run.source_complete !== true ||
+      !atBoundary || rowCount !== 0) return false;
+  try {
+    const state = await source.getAccountState(account, { at: boundary });
+    if (state.provenAbsent !== true || !agreesWithAbsence(state) || state.codeHash != null ||
+        state.codeBoc !== null || state.dataBoc !== null || !state.anchor ||
+        !isDeepStrictEqual(state.sourceMasterchain, boundary)) return false;
+    validateCurrentMarketHead(boundary);
+    shardAnchor(state.anchor, boundary, account);
+    return true;
+  } catch { return false; }
+}
+
 /** Current-only pool-seeded graph. All identities/getters share one head and
  * every economic node retains the original transaction/account boundaries. */
 export class CurrentDlmmMarketGraphBuilder{
@@ -36,9 +56,19 @@ export class CurrentDlmmMarketGraphBuilder{
   const load=async(account:string)=>{
    const existing=loaded.get(account);if(existing)return existing;if(!reserve(account))return[];loaded.set(account,[]);
    const refreshed=await this.ledger.refreshDependency(account,cycle);if(!refreshed.atBoundary)issues.add('market_current_boundary_unavailable');if(!refreshed.generation){issues.add('market_related_history_unavailable');return[];}
-   const run=(await this.ledger.store.pool.query('SELECT generation,network,account,head_lt::text,head_hash,complete,source_complete,head_observed_at,verified_through FROM ledger_runs WHERE generation=$1',[refreshed.generation])).rows[0];if(!run||run.network!==binding.network||run.account!==account||!run.head_lt||!run.head_hash||!run.head_observed_at){issues.add('market_related_history_unavailable');return[];}
-   dependencies.push({account,generation:refreshed.generation,historyComplete:!!(run.complete&&run.source_complete&&refreshed.atBoundary),headLt:run.head_lt,headHash:Buffer.from(canonicalLedgerHash(run.head_hash),'base64').toString('hex'),checkedThrough:new Date(refreshed.atBoundary?cycle.boundary.utime*1000:run.verified_through??run.head_observed_at).toISOString()});
-   const rows:MarketNode[]=await this.ledger.store.rawHistory(refreshed.generation);if(rowsSeen+rows.length>this.maxTransactions){issues.add('market_original_history_limit');return[];}rowsSeen+=rows.length;loaded.set(account,rows);
+   const run=(await this.ledger.store.pool.query('SELECT generation,network,account,head_lt::text,head_hash,complete,source_complete,head_observed_at,verified_through FROM ledger_runs WHERE generation=$1',[refreshed.generation])).rows[0];if(!run||run.network!==binding.network||run.account!==account||!run.head_observed_at){issues.add('market_related_history_unavailable');return[];}
+   const rows:MarketNode[]=await this.ledger.store.rawHistory(refreshed.generation);
+   const hasHead = !!(run.head_lt && run.head_hash);
+   if (!hasHead && (account === binding.pool ||
+       !await provenEmptyMarketWallet(this.source, account, cycle.boundary, run, refreshed.atBoundary, rows.length))) {
+    issues.add('market_related_history_unavailable'); return [];
+   }
+   dependencies.push({ account, generation: refreshed.generation,
+    historyComplete: !!(run.complete && run.source_complete && refreshed.atBoundary),
+    headLt: hasHead ? run.head_lt : '0',
+    headHash: hasHead ? Buffer.from(canonicalLedgerHash(run.head_hash),'base64').toString('hex') : '0'.repeat(64),
+    checkedThrough: new Date(refreshed.atBoundary ? cycle.boundary.utime*1000 : run.verified_through ?? run.head_observed_at).toISOString() });
+   if(rowsSeen+rows.length>this.maxTransactions){issues.add('market_original_history_limit');return[];}rowsSeen+=rows.length;loaded.set(account,rows);
    for(const node of rows){try{if(node.account!==account||!node.raw.rawBoc||!node.raw.prevTransactionLt||!node.raw.prevTransactionHash)throw Error('original node');node.before=await stateAt(account,node.raw.prevTransactionLt,node.raw.prevTransactionHash,node.raw);node.after=await stateAt(account,node.raw.lt,node.raw.hash);if(account===binding.pool&&!node.after)issues.add('market_execution_block_unavailable');if(!node.before||!node.after)throw Error('original boundary');const row={account,transactionBoc:node.raw.rawBoc,beforeShardAccountBoc:node.before.state.shardAccountBoc!,afterShardAccountBoc:node.after.state.shardAccountBoc!};const size=currentMarketEvidenceBytes([row],CURRENT_MARKET_GRAPH_BYTES-bytesSeen);bytesSeen+=size;const t=currentT3OriginalBoundary(node as Parameters<typeof currentT3OriginalBoundary>[0],node.before,node.after);evidence.push(row);if(account===binding.pool){executionSeqnos.set(t.hash,node.after.seqno);const state=node.after.state;if(state.sourceMasterchain&&state.anchor&&state.sourceMasterchain.seqno===node.after.seqno&&node.after.seqno<=cycle.boundary.seqno&&state.sourceMasterchain.utime<=cycle.boundary.utime)anchors.set(t.hash,{kind:'configured-source-execution',masterchain:state.sourceMasterchain,shard:state.anchor,afterShardAccountBoc:row.afterShardAccountBoc});}}catch(error){issues.add(error instanceof Error&&error.message.includes('byte bound')?'market_original_byte_limit':'market_original_boundary_unavailable');if(bytesSeen>=CURRENT_MARKET_GRAPH_BYTES||error instanceof Error&&error.message.includes('byte bound'))break;}}
    return rows;
   };
