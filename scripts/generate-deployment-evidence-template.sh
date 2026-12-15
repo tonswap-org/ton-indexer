@@ -159,8 +159,8 @@ function readJson(file) {
 
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch (error) {
-    fail(`production deployment evidence manifest must be valid JSON: ${error.message}`);
+  } catch {
+    fail('production deployment evidence manifest must be valid JSON');
     return null;
   }
 }
@@ -284,12 +284,21 @@ function validateCommittedDeploymentEvidence(value, contract) {
   }
 }
 
+const SECRET_VALUE_PATTERN =
+  /(?:AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})/u;
+
 const manifest = readJson(evidenceFile);
 
 if (manifest) {
+  // No values from a rejected input may reach a filename or diagnostic.
+  if (SECRET_VALUE_PATTERN.test(JSON.stringify(manifest))) {
+    console.error('[deployment-evidence-template][error] manifest must not contain secret-like token');
+    process.exit(1);
+  }
   const secretPath = secretLikeKeyReason(manifest);
   if (secretPath) {
-    fail(`${secretPath} must not be read from public deployment evidence manifest`);
+    console.error('[deployment-evidence-template][error] Protected fields must not be read from public deployment evidence manifest');
+    process.exit(1);
   }
   rejectUnsupportedKeys(manifest, allowedManifestFields, 'deployment evidence');
 

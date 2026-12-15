@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { runProductionSmoke } from './production-smoke';
@@ -130,7 +131,78 @@ const assertSmokeRejectsBeforeFetch = async (baseUrl: string, expected: RegExp) 
   }
 };
 
+async function checkTransportBoundaries() {
+  for (const suffix of ['?', '#']) {
+    await assertSmokeRejectsBeforeFetch('https://ti.soramitsu.io' + suffix, /must not contain query strings or fragments/);
+  }
+  for (const input of ['https://operator:synthetic-hidden@', 'file:///synthetic-hidden', 'bad synthetic-hidden']) {
+    const result = spawnSync(process.execPath, ['--import', 'tsx', 'src/scripts/production-smoke.ts', input], {
+      encoding: 'utf8', timeout: 5_000,
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /ton production smoke failed for/);
+    assert.doesNotMatch(result.stderr + result.stdout, /synthetic-hidden|operator:/);
+  }
+
+  const base = 'http://127.0.0.1';
+  for (const options of [{ timeoutMs: 60_001 }, { maxResponseBytes: 5_242_881 }, { maxHealthLagSec: 3_601 }]) {
+    await assert.rejects(
+      () => runProductionSmoke(base, { ...options, fetchImpl: async () => assert.fail('unexpected request') }),
+      /must be an integer between 1 and/,
+    );
+  }
+
+  // A peer can stall after the headers or after a partial body, ignoring the abort signal.
+  for (const mode of ['stall', 'declared', 'streamed', 'redirect'] as const) {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        if (mode === 'streamed') {
+          controller.enqueue(new Uint8Array(64));
+          controller.enqueue(new Uint8Array(65));
+        } else {
+          controller.enqueue(new Uint8Array([123]));
+        }
+      },
+      cancel() { cancelled = true; },
+    });
+    const headers = new Headers({ 'content-type': 'application/json' });
+    if (mode === 'declared') headers.set('content-length', '99999999999999999999');
+    const expected = mode === 'stall' ? /timed out after 50ms/
+      : mode === 'redirect' ? /refused redirect HTTP 307/ : /response exceeded the 128-byte limit/;
+    await assert.rejects(() => runProductionSmoke(base, {
+      maxResponseBytes: 128, timeoutMs: 50,
+      fetchImpl: async (_, init) => {
+        assert.equal(init?.redirect, 'manual');
+        return new Response(body, { status: mode === 'redirect' ? 307 : 200, headers });
+      },
+    }), expected);
+    assert.equal(cancelled, true, mode + ' must release the response stream');
+  }
+
+  for (const payload of ['null', '[]', '"not an object"']) {
+    await assert.rejects(() => runProductionSmoke(base, {
+      fetchImpl: async () => new Response(payload, { headers: { 'content-type': 'application/json' } }),
+    }), /health must return a JSON object/);
+  }
+
+  for (const body of [
+    'Set-Cookie: session=synthetic-hidden; HttpOnly',
+    '{"private_key":"synthetic-hidden","credential":"synthetic-hidden"}',
+    '{"access_token":"synthetic-hidden' + 'x'.repeat(5000),
+  ]) {
+    await assert.rejects(() => runProductionSmoke(base, {
+      fetchImpl: async () => new Response(body, { status: 503 }),
+    }), (error: unknown) => {
+      assert.match(String(error), /HTTP 503.*<redacted>/);
+      assert.doesNotMatch(String(error), /synthetic-hidden/);
+      return true;
+    });
+  }
+}
+
 const main = async () => {
+  await checkTransportBoundaries();
   await withServer(validRoutes(), async (baseUrl) => {
     await runProductionSmoke(baseUrl);
   });

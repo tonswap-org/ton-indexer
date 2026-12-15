@@ -370,6 +370,14 @@ fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
 NODE
 expect_failure "prefilled deployment evidence" "committed deployment evidence manifest must not prefill deploymentEvidence" bash "$GENERATOR_SCRIPT" --evidence "$prefilled_deployment"
 
+private_input="$tmp_dir/private-input.json"
+marker="ti-ghp_$(printf '%024d' 123)"
+sed "s/production-deployment-evidence-missing/$marker/" "$DEFAULT_MANIFEST" > "$private_input"
+if result="$(bash "$GENERATOR_SCRIPT" --evidence "$private_input" 2>&1)"; then
+  fail "sensitive blocker unexpectedly accepted"
+fi
+[[ "$result" == *"must not contain secret-like token"* && "$result" != *"$marker"* ]] || fail "sensitive blocker diagnostic"
+
 secret_manifest="$tmp_dir/secret-manifest.json"
 cp "$DEFAULT_MANIFEST" "$secret_manifest"
 node - "$secret_manifest" <<'NODE'

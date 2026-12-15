@@ -175,8 +175,8 @@ function readJson(file) {
 
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch (error) {
-    fail(`production deployment evidence manifest must be valid JSON: ${error.message}`);
+  } catch {
+    fail('production deployment evidence manifest must be valid JSON');
     return null;
   }
 }
@@ -212,7 +212,7 @@ function timestampMillis(value) {
 }
 
 function parseUtcDate(value) {
-  const text = String(value || '');
+  const text = typeof value === 'string' ? value : '';
   if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) {
     return { ok: false, reason: 'format', millis: null };
   }
@@ -336,6 +336,7 @@ function secretLikeValueReason(value, path = '$') {
   }
 
   for (const [key, child] of Object.entries(value)) {
+    if (SECRET_VALUE_PATTERN.test(key)) return path + '.[redacted]';
     const reason = secretLikeValueReason(child, `${path}.${key}`);
     if (reason) {
       return reason;
@@ -359,7 +360,7 @@ function rejectUnsupportedKeys(value, allowedFields, path) {
 
 function validatePublicOperator(value, path) {
   if (typeof value !== 'string') return;
-  if (/[\u0000-\u001f\u007f]/u.test(value)) {
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(value)) {
     fail(`${path}: operator must be a single-line public value`);
   }
   if (SECRET_VALUE_PATTERN.test(value)) {
@@ -438,7 +439,7 @@ function inspectTonMainnetRegistry(file) {
   try {
     registry = JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch (error) {
-    result.parseError = error.message;
+    result.parseError = 'invalid registry JSON';
     return result;
   }
   if (!registry || typeof registry !== 'object' || Array.isArray(registry)) {
@@ -471,11 +472,14 @@ const expectedReleaseCommit = expectedReleaseCommitResult();
 if (manifest) {
   const secretLikePath = secretLikeKeyReason(manifest);
   if (secretLikePath) {
-    fail(`${secretLikePath} must not be included in public deployment evidence`);
+    console.error('[deployment-evidence][error] Protected fields must not be included in public deployment evidence');
+    process.exit(1);
   }
   const secretLikeValuePath = secretLikeValueReason(manifest);
   if (secretLikeValuePath) {
-    fail(`${secretLikeValuePath} must not contain secret-like token`);
+    // Do not let later diagnostics (e.g. duplicate IDs) print a protected value.
+    console.error(`[deployment-evidence][error] ${secretLikeValuePath} must not contain secret-like token`);
+    process.exit(1);
   }
   rejectUnsupportedKeys(manifest, allowedManifestFields, 'deployment evidence');
 
@@ -581,7 +585,7 @@ if (manifest) {
   const lastReviewed = parseUtcDate(manifest.lastReviewed);
   if (!lastReviewed.ok) {
     fail(lastReviewed.reason === 'format' ? 'lastReviewed must be YYYY-MM-DD' : 'lastReviewed must be a valid YYYY-MM-DD date');
-  } else if (lastReviewed.millis > Date.now() + MAX_CLOCK_SKEW_MS) {
+  } else if (lastReviewed.millis > Date.now()) {
     fail('lastReviewed must not be in the future');
   }
 

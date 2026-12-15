@@ -136,6 +136,13 @@ Production safeguards:
 - `npm run audit:deployment-evidence -- --require-ready` also rejects ready
   deployment evidence while `registry/mainnet.json` still has placeholder,
   missing, or malformed required mainnet addresses.
+- Only `ti.soramitsu.io` evidence is accepted. Use a public, single-line operator
+  name. Record UTC timestamps to the second and set `lastReviewed` to the
+  actual UTC review date, on or after the last successful smoke check.
+- Run `npm run build`, `npm test`, `npm run test:deployment-evidence-audit`
+  and `npm run test:deployment-evidence-template` locally. Validate the deployed
+  service with `TON_INDEXER_BASE_URL=https://ti.soramitsu.io npm run smoke:production`.
+  The local fixtures do not establish a successful deployment.
 - For `https://ti.soramitsu.io` production deployment guidance, see `docs/ti-production.md`.
 
 ## API

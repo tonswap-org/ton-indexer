@@ -210,6 +210,19 @@ write_valid_mainnet_registry "$valid_registry"
 run_audit "$blocked" --mainnet-registry "$placeholder_registry" >/dev/null
 run_audit "$ready" --mainnet-registry "$valid_registry" --require-ready >/dev/null
 
+array_date="$tmp_dir/array-date.json"
+sed 's/"lastReviewed": "2026-06-26"/"lastReviewed": ["2026-06-26"]/' "$ready" > "$array_date"
+expect_failure "single-element array as review date" "lastReviewed must be YYYY-MM-DD" run_audit "$array_date" --mainnet-registry "$valid_registry" --require-ready
+
+unicode_lines="$tmp_dir/unicode-lines.json"
+node - "$ready" "$unicode_lines" <<'NODE'
+const fs = require('node:fs');
+const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+data.deploymentEvidence[0].operator = 'release\u2028operator';
+fs.writeFileSync(process.argv[3], JSON.stringify(data));
+NODE
+expect_failure "Unicode line separator in operator" "operator must be a single-line public value" run_audit "$unicode_lines" --mainnet-registry "$valid_registry" --require-ready
+
 stale_release_commit="$tmp_dir/stale-release-commit.json"
 cp "$ready" "$stale_release_commit"
 expect_failure \
@@ -457,6 +470,21 @@ sample_deployment_id="$tmp_dir/sample-deployment-id.json"
 cp "$ready" "$sample_deployment_id"
 perl -0pi -e 's/ti-release-20260626/sample-deployment/' "$sample_deployment_id"
 expect_failure "sample deployment id evidence" "deploymentId must not be a placeholder deployment id" run_audit "$sample_deployment_id" --mainnet-registry "$valid_registry" --require-ready
+
+# Rejection must precede duplicate-ID diagnostics, which include the ID.
+sensitive_duplicate="$tmp_dir/sensitive-duplicate.json"
+marker="ti-ghp_$(printf '%024d' 123)"
+node - "$ready" "$sensitive_duplicate" "$marker" <<'NODE'
+const fs = require('node:fs');
+const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+data.deploymentEvidence[0].deploymentId = process.argv[4];
+data.deploymentEvidence.push({ ...data.deploymentEvidence[0] });
+fs.writeFileSync(process.argv[3], JSON.stringify(data));
+NODE
+if result="$(run_audit "$sensitive_duplicate" --mainnet-registry "$valid_registry" --require-ready 2>&1)"; then
+  fail "sensitive duplicate identifier unexpectedly accepted"
+fi
+[[ "$result" == *"deploymentId must not contain secret-like token"* && "$result" != *"$marker"* ]] || fail "sensitive duplicate identifier diagnostic"
 
 placeholder_operator="$tmp_dir/placeholder-operator.json"
 cp "$ready" "$placeholder_operator"

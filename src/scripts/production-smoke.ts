@@ -56,14 +56,21 @@ const TON_OPENAPI_DEPLOYMENT_HINT =
   'Production OpenAPI must expose title TONSWAP Indexer API and required TON wallet routes at /api/indexer/v1/openapi.json. Deploy the current ton-indexer image to ti.soramitsu.io.';
 
 export function normalizeBaseUrl(value: string): URL {
-  const url = new URL(value);
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    // Node's original TypeError includes the complete input, possibly with credentials.
+    throw new Error('TON production smoke URL must be an absolute HTTP(S) URL');
+  }
   if (!['http:', 'https:'].includes(url.protocol)) {
     throw new Error('TON production smoke URL must use http or https');
   }
   if (url.username || url.password) {
     throw new Error('TON production smoke URL must not contain credentials');
   }
-  if (url.search || url.hash) {
+  // URL.search and URL.hash are both empty for bare trailing '?' and '#'.
+  if (url.href.includes('?') || url.href.includes('#')) {
     throw new Error('TON production smoke URL must not contain query strings or fragments');
   }
   const isLocalhost = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname.toLowerCase());
@@ -74,20 +81,18 @@ export function normalizeBaseUrl(value: string): URL {
   return url;
 }
 
-function baseUrlForFailureLog(value: string): string {
+function baseUrlForLog(value: string): string {
   try {
-    return normalizeBaseUrl(value).toString();
+    const url = new URL(value);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return '<invalid URL>';
+    url.username = '';
+    url.password = '';
+    url.search = '';
+    url.hash = '';
+    url.pathname = '/';
+    return url.toString();
   } catch {
-    try {
-      const url = new URL(value);
-      url.username = '';
-      url.password = '';
-      url.search = '';
-      url.hash = '';
-      return url.toString();
-    } catch {
-      return '<invalid URL>';
-    }
+    return '<invalid URL>';
   }
 }
 
@@ -97,13 +102,14 @@ function endpoint(baseUrl: URL, path: string): URL {
   return url;
 }
 
+// A preview can end halfway through a value. Omit the entire diagnostic when
+// it contains sensitive fields, including truncated JSON and multi-value cookies.
+const SENSITIVE_FIELD = /(?:token|password|passwd|secret|api[-_]?key|private[-_]?key|authorization|cookie|session|credential|[?&]key)["']?\s*[:=]/i;
+const SENSITIVE_AUTH = /\b(?:basic|bearer)\s+|https?:\/\/[^/\s]*@/i;
+
 function redactSecrets(value: string): string {
-  return value
-    .replace(/("(?:access[_-]?token|refresh[_-]?token|token|password|passwd|api[-_]?key|secret|authorization|cookie|set-cookie)"\s*:\s*)(?:"(?:\\.|[^"\\])*"|[^,}\]\s]+)/gi, '$1"<redacted>"')
-    .replace(/(\b(?:bearer|basic)\s+)[A-Za-z0-9+/=_~.-]+/gi, '$1<redacted>')
-    .replace(/(https?:\/\/)[^/\s@]+@/gi, '$1<redacted>@')
-    .replace(/([?&](?:access[_-]?token|refresh[_-]?token|token|password|passwd|api[-_]?key|secret|authorization|key)=)[^&#\s]*/gi, '$1<redacted>')
-    .replace(/(\b(?:access[_-]?token|refresh[_-]?token|token|password|passwd|api[-_]?key|secret|authorization)\b\s*[:=]\s*)(?:["'][^"'\r\n]*["']|[^\s,;&]+)/gi, '$1<redacted>');
+  if (SENSITIVE_FIELD.test(value) || SENSITIVE_AUTH.test(value)) return '<redacted>';
+  return value.replace(/[\u0000-\u001f\u007f]+/g, ' ');
 }
 
 function bodyPreview(value: string): string {
@@ -114,7 +120,6 @@ function bodyPreview(value: string): string {
 
 function diagnosticPreview(value: unknown): string {
   const compact = redactSecrets(String(value ?? '').slice(0, DIAGNOSTIC_SCAN_LIMIT))
-    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   if (!compact) return '<empty>';
@@ -150,8 +155,8 @@ async function withinDeadline<T>(
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
-      controller.abort();
       reject(new RequestTimeoutError(`timed out after ${timeoutMs}ms`));
+      controller.abort();
     }, timeoutMs);
   });
   try {
@@ -161,40 +166,36 @@ async function withinDeadline<T>(
   }
 }
 
-async function readBoundedBody(response: Response, maxResponseBytes: number): Promise<string> {
+async function readBoundedBody(response: Response, maxResponseBytes: number, signal: AbortSignal): Promise<string> {
   const contentLength = response.headers.get('content-length');
-  if (contentLength && /^(?:0|[1-9][0-9]*)$/.test(contentLength)) {
-    const declared = Number(contentLength);
-    if (Number.isSafeInteger(declared) && declared > maxResponseBytes) {
-      throw new ResponseTooLargeError(`declared ${declared} bytes`);
-    }
+  if (contentLength && /^\d+$/.test(contentLength) && Number(contentLength) > maxResponseBytes) {
+    void response.body?.cancel().catch(() => undefined);
+    throw new ResponseTooLargeError();
   }
-
-  if (!response.body?.getReader) {
-    const text = await response.text();
-    const bytes = Buffer.byteLength(text, 'utf8');
-    if (bytes > maxResponseBytes) throw new ResponseTooLargeError(`received more than ${maxResponseBytes} bytes`);
-    return text;
-  }
+  if (!response.body) return '';
 
   const reader = response.body.getReader();
+  const cancel = () => { void reader.cancel().catch(() => undefined); };
   const decoder = new TextDecoder('utf-8', { fatal: true });
   let bytes = 0;
   let text = '';
+  signal.addEventListener('abort', cancel, { once: true });
   try {
+    signal.throwIfAborted();
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      // Content-Length may describe compressed bytes or be absent entirely.
       bytes += value.byteLength;
-      if (bytes > maxResponseBytes) {
-        void reader.cancel().catch(() => undefined);
-        throw new ResponseTooLargeError(`received more than ${maxResponseBytes} bytes`);
-      }
+      if (bytes > maxResponseBytes) throw new ResponseTooLargeError();
       text += decoder.decode(value, { stream: true });
     }
-    text += decoder.decode();
-    return text;
+    return text + decoder.decode();
+  } catch (error) {
+    cancel();
+    throw error;
   } finally {
+    signal.removeEventListener('abort', cancel);
     reader.releaseLock();
   }
 }
@@ -263,9 +264,10 @@ async function fetchJson(
         signal: controller.signal,
       });
       if (received.status >= 300 && received.status < 400) {
+        void received.body?.cancel().catch(() => undefined);
         throw new RedirectRejectedError(received.status);
       }
-      return { response: received, rawBody: await readBoundedBody(received, maxResponseBytes) };
+      return { response: received, rawBody: await readBoundedBody(received, maxResponseBytes, controller.signal) };
     }, controller, timeoutMs));
   } catch (error) {
     if (error instanceof RedirectRejectedError) {
@@ -274,7 +276,7 @@ async function fetchJson(
     if (error instanceof ResponseTooLargeError) {
       throw new Error(`${path} response exceeded the ${maxResponseBytes}-byte limit. ${deploymentHint(path)}`);
     }
-    throw new Error(`${path} request to ${requestUrl.toString()} failed: ${requestFailureReason(error)}. ${deploymentHint(path)}`);
+    throw new Error(`${path} request to ${requestUrl.origin}${path} failed: ${requestFailureReason(error)}. ${deploymentHint(path)}`);
   }
   if (!response.ok) {
     throw new Error(`${path} returned HTTP ${response.status}. Body preview: ${bodyPreview(rawBody)}. ${deploymentHint(path)}`);
@@ -285,22 +287,23 @@ async function fetchJson(
     throw new Error(`${path} did not return JSON. Content-Type: ${contentType ? diagnosticPreview(contentType) : '<missing>'}. Body preview: ${bodyPreview(rawBody)}. ${deploymentHint(path)}`);
   }
 
+  let parsed: unknown;
   try {
-    return JSON.parse(rawBody);
+    parsed = JSON.parse(rawBody);
   } catch {
     throw new Error(`${path} returned invalid JSON. Body preview: ${bodyPreview(rawBody)}. ${deploymentHint(path)}`);
   }
-}
-
-function objectKeys(value: unknown): string {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return '<non-object>';
-  return Object.keys(value as Record<string, unknown>).sort().join(',') || '<empty object>';
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`${path} must return a JSON object. ${deploymentHint(path)}`);
+  }
+  return parsed;
 }
 
 function formatValue(value: unknown): string {
   if (value === undefined) return '<missing>';
   if (typeof value === 'string') return diagnosticPreview(value);
-  return diagnosticPreview(JSON.stringify(value));
+  if (value && typeof value === 'object') return Array.isArray(value) ? '<array>' : '<object>';
+  return diagnosticPreview(String(value));
 }
 
 function assertHealthField(value: unknown, expected: string, message: string) {
@@ -358,7 +361,7 @@ export async function runProductionSmoke(
     throw new Error('TI production routing points at a Solswap indexer contract: health contains ok. Route ti.soramitsu.io to the TON indexer deployment.');
   }
   if (health.lastMasterSeqno === undefined) {
-    throw new Error(`TI production routing does not expose the TON health contract: expected lastMasterSeqno, received keys ${objectKeys(health)}. ${TON_HEALTH_DEPLOYMENT_HINT}`);
+    throw new Error(`TI production routing does not expose the TON health contract: expected lastMasterSeqno. ${TON_HEALTH_DEPLOYMENT_HINT}`);
   }
   if (!Number.isSafeInteger(health.lastMasterSeqno) || Number(health.lastMasterSeqno) <= 0) {
     throw new Error(`health lastMasterSeqno must be a positive safe integer; received ${formatValue(health.lastMasterSeqno)}. ${TON_HEALTH_DEPLOYMENT_HINT}`);
@@ -403,14 +406,14 @@ export async function runProductionSmoke(
   assertOpenApiPath(spec, '/api/indexer/v1/runGetMethod');
   assertOpenApiPath(spec, '/api/indexer/v1/runGetMethods');
 
-  process.stdout.write(`ton production smoke ok: ${baseUrl.toString()}\n`);
+  process.stdout.write(`ton production smoke ok: ${baseUrlForLog(baseUrlInput)}\n`);
 }
 
 if (require.main === module) {
   const baseUrlInput = process.argv[2] || process.env.TON_INDEXER_BASE_URL || DEFAULT_BASE_URL;
   runProductionSmoke(baseUrlInput).catch((error) => {
-    console.error(`ton production smoke failed for ${baseUrlForFailureLog(baseUrlInput)}`);
-    console.error(error);
+    console.error(`ton production smoke failed for ${baseUrlForLog(baseUrlInput)}`);
+    console.error(error instanceof Error ? error.message : 'request failed');
     process.exit(1);
   });
 }
