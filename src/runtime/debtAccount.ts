@@ -32,21 +32,21 @@ export function readDebtAccount(data: Cell, holder: Address, id: bigint) {
   const phase = s.loadUint(2), debtCell = s.loadMaybeRef(), claimer = s.loadMaybeAddress();
   const kept = s.loadCoins(), repair = s.loadMaybeRef();
   s.endParse();
+  let snapshot: { nonce: bigint; head: bigint } | null = null;
   if (repair) {
     if (repair.isExotic || (phase !== 0 && phase !== 2)) throw Error('Invalid debt repair state');
     const cursor = repair.beginParse();
-    cursor.loadUintBig(64);
-    cursor.loadUintBig(256);
+    snapshot = { nonce: cursor.loadUintBig(64), head: cursor.loadUintBig(256) };
     cursor.endParse();
   }
   if ((phase === 1 || phase === 2) !== Boolean(debtCell) || (phase === 2) !== Boolean(claimer)
       || (phase !== 2 && kept !== 0n)) throw Error('Invalid debt account phase');
-  if (!debtCell) return { phase, debt: null };
+  if (!debtCell) return { phase, debt: null, repair: snapshot };
   if (debtCell.isExotic) throw Error('Exotic debt');
   const d = debtCell.beginParse();
   const slot = d.loadUint(8), owner = d.loadAddress(), amount = d.loadCoins();
   const queryId = d.loadUintBig(64), forward = d.loadCoins(), payload = d.loadRef();
   d.endParse();
   if (owner.workChain !== 0 || !amount) throw Error('Invalid debt owner or amount');
-  return { phase, debt: { slot, owner, amount, queryId, forward, payload, cell: debtCell } };
+  return { phase, debt: { slot, owner, amount, queryId, forward, payload, cell: debtCell }, repair: snapshot };
 }

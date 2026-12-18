@@ -1,4 +1,4 @@
-import { readOwedRequest, readOwedOperationRequest } from '../runtime/owedEvidence';
+import { readOwedJournalRequest, readOwedRequest, readOwedOperationRequest } from '../runtime/owedEvidence';
 import { Address, Cell } from '@ton/core';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -316,7 +316,7 @@ export const registerRoutes = (
   rateLimiter?: RateLimiter,
   contracts?: Record<string, string>,
   registryMetadata?: RegistryMetadata,
-  runtime: { source?: ChainSource; orders?: Pick<CurrentOrdersRuntime, 'page'> & Partial<Pick<CurrentOrdersRuntime, 'operationEvidence' | 'walletClaimEvidence' | 'orderWalletClaimEvidence' | 'spotOperationEvidence' | 'optionsOperationEvidence' | 'faucetOperationEvidence' | 'faucetRecoveryEvidence' | 'faucetProofSession' | 'launchpadOperationEvidence' | 'owedEvidence' | 'owedOperationEvidence' | 'launchpadHolderRecoveryEvidence' | 'launchpadHolderProofSession' | 'launchpadSales' | 'perpsExecutionEvidence' | 'perpsOperationEvidence' | 'walletTransferEvidence' | 'launchpadTokenEvidence' | 'poolExecutionEvidence' | 'poolOperationEvidence'>>; balances?: Pick<BalanceService, 'read'>; streams?: Pick<BalanceStreamHub, 'subscribe'>; metrics?: RuntimeMetrics; logger?: Logger } = {}
+  runtime: { source?: ChainSource; orders?: Pick<CurrentOrdersRuntime, 'page'> & Partial<Pick<CurrentOrdersRuntime, 'operationEvidence' | 'walletClaimEvidence' | 'orderWalletClaimEvidence' | 'spotOperationEvidence' | 'optionsOperationEvidence' | 'faucetOperationEvidence' | 'faucetRecoveryEvidence' | 'faucetProofSession' | 'launchpadOperationEvidence' | 'owedEvidence' | 'owedOperationEvidence' | 'owedJournal' | 'launchpadHolderRecoveryEvidence' | 'launchpadHolderProofSession' | 'launchpadSales' | 'perpsExecutionEvidence' | 'perpsOperationEvidence' | 'walletTransferEvidence' | 'launchpadTokenEvidence' | 'poolExecutionEvidence' | 'poolOperationEvidence'>>; balances?: Pick<BalanceService, 'read'>; streams?: Pick<BalanceStreamHub, 'subscribe'>; metrics?: RuntimeMetrics; logger?: Logger } = {}
 ) => {
   installErrorHandlers(app);
   installReleaseIdentity(app, config.network, registryMetadata);
@@ -429,6 +429,7 @@ export const registerRoutes = (
       ...(freshReads && runtime.orders?.walletTransferEvidence ? { walletTransferEvidence: '/api/indexer/v1/wallet/transfers/evidence' } : {}),
       ...(freshReads && runtime.orders?.owedEvidence ? { owedEvidence: '/api/indexer/v1/owed/evidence' } : {}),
       ...(freshReads && runtime.orders?.owedOperationEvidence ? { owedOperationEvidence: '/api/indexer/v1/owed/operation-evidence' } : {}),
+      ...(freshReads && runtime.orders?.owedJournal ? { owedJournal: '/api/indexer/v1/owed/journal' } : {}),
       ...(freshReads && runtime.orders?.launchpadHolderRecoveryEvidence ? { launchpadHolderRecoveryEvidence: '/api/indexer/v1/launchpad/holder-recovery-evidence' } : {}),
       ...(freshReads && runtime.orders?.launchpadHolderProofSession ? { launchpadHolderProofSession: '/api/indexer/v1/launchpad/holder-proof-session' } : {}),
       ...(freshReads && runtime.orders?.launchpadSales ? { launchpadSales: '/api/indexer/v1/launchpad/sales' } : {}),
@@ -642,6 +643,21 @@ export const registerRoutes = (
       runtime.logger?.warn('current owed-token evidence unavailable', { error: errorDiagnostic(error) });
       if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current owed-token evidence is unavailable.' });
       return sendError(reply, 503, 'upstream_unavailable', 'Current owed-token evidence is unavailable.');
+    }
+  });
+  app.post('/api/indexer/v1/owed/journal', { bodyLimit: 16 * 1024 }, async (request, reply) => {
+    reply.header('cache-control', 'no-store');
+    if (!nativeRuntime || !runtime.orders?.owedJournal) return sendError(reply, 503, 'upstream_unavailable', 'Current owed-token journal is unavailable.');
+    try {
+      if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The journal endpoint has no query parameters.');
+      const parsed = readOwedJournalRequest(request.body, nativeRuntime);
+      return await runtime.orders.owedJournal(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
+    } catch (error) {
+      if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);
+      if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
+      runtime.logger?.warn('current owed-token journal unavailable', { error: errorDiagnostic(error) });
+      if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current owed-token journal is unavailable.' });
+      return sendError(reply, 503, 'upstream_unavailable', 'Current owed-token journal is unavailable.');
     }
   });
   app.post('/api/indexer/v1/owed/operation-evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {

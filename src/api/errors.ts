@@ -6,6 +6,7 @@ import { HistoryBusyError } from '../store/watchInterest';
 export type ErrorCode = 'upstream_timeout' | 'upstream_unavailable' | 'indexer_unavailable' | 'ledger_unavailable' | 'internal_error'
   | 'invalid_address'
   | 'head_mismatch'
+  | 'journal_head_not_found'
   | 'release_mismatch'
   | 'invalid_cursor'
   | 'cursor_mismatch'

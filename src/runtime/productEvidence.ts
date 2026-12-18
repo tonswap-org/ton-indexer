@@ -19,8 +19,8 @@ export function isProvenAbsentWallet(state: AccountStateResponse, head: ChainHea
 export const PRODUCT_EVIDENCE_LIMITS = Object.freeze({ accounts: 16, history: 256, transactions: 256, newTransactions: 64,
   edges: 1024, gaps: 256, bytes: EVIDENCE_ANSWER_BYTES });
 export class ProductEvidenceError extends Error {
-  constructor(readonly status: 400 | 409 | 422 | 503, readonly code: 'bad_request' | 'release_mismatch' | 'evidence_too_large' | 'upstream_unavailable') {
-    super(status === 400 ? 'The original operation request is invalid.' : status === 409
+  constructor(readonly status: 400 | 409 | 422 | 503, readonly code: 'bad_request' | 'release_mismatch' | 'evidence_too_large' | 'upstream_unavailable' | 'journal_head_not_found') {
+    super(code === 'journal_head_not_found' ? 'The journal head is not on the holder\'s journal above this debt.' : status === 400 ? 'The original operation request is invalid.' : status === 409
       ? 'The operation belongs to another release.' : status === 422 ? EVIDENCE_TOO_LARGE_MESSAGE : 'Current original operation evidence is unavailable.');
   }
 }

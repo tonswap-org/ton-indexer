@@ -72,7 +72,7 @@
     "test:ledger:orders": "tsx src/scripts/ledger-current-dlmm-order-test.ts && tsx src/scripts/ledger-current-dlmm-order-projection-test.ts && tsx src/scripts/ledger-current-dlmm-order-discovery-test.ts && tsx src/scripts/ledger-current-dlmm-order-absence-test.ts && tsx src/scripts/ledger-current-dlmm-order-recovery-test.ts && tsx src/scripts/ledger-current-dlmm-order-recovery-discovery-test.ts && tsx src/scripts/ledger-current-dlmm-order-delayed-init-test.ts",
     "test:ledger:protocol": "tsx src/scripts/current-protocol-events-test.ts && tsx src/scripts/current-protocol-native-test.ts",
     "test:current-spot-route:capture": "tsx src/scripts/current-spot-route-evidence-test.ts",
-    "test:current-owed": "tsx src/scripts/current-owed-evidence-test.ts && tsx src/scripts/current-owed-state-test.ts && tsx src/scripts/current-owed-native-evidence-test.ts && tsx src/scripts/current-t3-wallet-frozen-history-test.ts",
+    "test:current-owed": "tsx src/scripts/current-owed-evidence-test.ts && tsx src/scripts/owed-repair-journal-test.ts && tsx src/scripts/current-owed-state-test.ts && tsx src/scripts/current-owed-native-evidence-test.ts && tsx src/scripts/current-t3-wallet-frozen-history-test.ts",
     "test:current-perps-getters": "tsx src/scripts/current-perps-getters-test.ts",
     "test:contract-layouts": "tsx src/scripts/contract-layouts-native-test.ts",
     "recapture": "tsx src/scripts/recapture/recapture.ts",

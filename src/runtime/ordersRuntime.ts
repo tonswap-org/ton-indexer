@@ -1,4 +1,4 @@
-import { collectReleaseOwedEvidence, collectOwedOperationEvidence, type OwedRequest, type readOwedOperationRequest } from './owedEvidence';
+import { collectReleaseOwedEvidence, collectOwedJournalEvidence, collectOwedOperationEvidence, type OwedJournalRequest, type OwedRequest, type readOwedOperationRequest } from './owedEvidence';
 import { bindOrderRelease, type OrderRelease } from '../orders/discovery';
 import { pageOpenOrders } from '../orders/openOrders';
 import { currentNativeRuntime } from '../api/serviceMetadata';
@@ -50,6 +50,7 @@ export type CurrentOrdersRuntime = { start(): void; stop(): Promise<void>; statu
   walletTransferEvidence(request: ReturnType<typeof readWalletTransferEvidenceRequest>, signal?: AbortSignal, client?: string): Promise<CurrentWalletTransferEvidence>;
   owedEvidence(request: OwedRequest, signal?: AbortSignal, client?: string): Promise<Awaited<ReturnType<typeof collectReleaseOwedEvidence>>>;
   owedOperationEvidence(request: ReturnType<typeof readOwedOperationRequest>, signal?: AbortSignal, client?: string): Promise<Awaited<ReturnType<typeof collectOwedOperationEvidence>>>;
+  owedJournal(request: OwedJournalRequest, signal?: AbortSignal, client?: string): Promise<Awaited<ReturnType<typeof collectOwedJournalEvidence>>>;
   launchpadHolderRecoveryEvidence(request: ReturnType<typeof readLaunchpadHolderRecoveryRequest>, signal?: AbortSignal, client?: string): Promise<CurrentLaunchpadHolderRecoveryEvidence>;
   launchpadHolderProofSession(request: ReturnType<typeof readLaunchpadHolderProofSessionRequest>, signal?: AbortSignal, client?: string): Promise<LaunchpadHolderProofSessionEvidence>;
   launchpadSales(request: CurrentLaunchpadSalesRequest, signal?: AbortSignal, client?: string): Promise<CurrentLaunchpadSalesEvidence>;
@@ -212,6 +213,7 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
     },
     owedEvidence(request, signal, client) { return evidence((store, active) => collectReleaseOwedEvidence(native, source, store, request, active), () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client); },
     owedOperationEvidence(request, signal, client) { return evidence((store, active) => collectOwedOperationEvidence(native, source, store, request, active), () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client); },
+    owedJournal(request, signal, client) { return evidence((store, active) => collectOwedJournalEvidence(native, source, store, request, active), () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client); },
     launchpadHolderRecoveryEvidence(request, signal, client) {
       return evidence((store, active) => collectLaunchpadHolderRecoveryEvidence(native, source, store, request, active),
         () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);

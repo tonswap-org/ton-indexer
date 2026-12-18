@@ -26,6 +26,7 @@ const spotEvidence = { schema: { const: 'tonswap-spot-operation-evidence-v1' }, 
   coverage: object({ complete: { type: 'boolean' }, gaps: { type: 'array', maxItems: 256, items: gap } }), pool: pinnedAccount,
   accounts: { type: 'array', maxItems: 16, items: object({ address, shardAccountBoc: { type: 'string' } }) },
   transactions: { type: 'array', maxItems: 256, items: object({ account: address, transactionBoc: { type: 'string' }, beforeShardAccountBoc: { type: 'string' }, afterShardAccountBoc: { type: 'string' } }) } };
+const journalPosition = object({lt:uint,hash});
 const owedRequest = { network:{enum:['mainnet','testnet','localnet']},releaseId:{type:'string'},manifestHash:hash,owner:address,holder:address,slot:{type:'integer',minimum:0,maximum:255} };
 const originalBoundary = object({account:address,transactionBoc:{type:'string'},beforeShardAccountBoc:{type:'string'},afterShardAccountBoc:{type:'string'}});
 export const currentReleaseSchemas = {
@@ -37,7 +38,16 @@ export const currentReleaseSchemas = {
     entries:{type:'array',maxItems:14,items:{oneOf:[
       object({id:uint,address,status:{const:'unavailable'}}),
       object({id:uint,address,status:{enum:['open','claimed']},debtBoc:{type:'string'}}),
+      { ...object({id:uint,address,status:{const:'empty'},debtBoc:{type:'string'},issuedAt:journalPosition,repair:nullable(object({nonce:uint,head:hash}))}),
+        description:'An EMPTY account (absent, uninitialized, or phase 0 awaiting repair) whose debt the holder journalled for this owner and slot: the OwedDebt cell its issuance OwedOpen committed, read from the holder\'s proven history (each transaction\'s OwedOpen/OwedPaid messages rebuild its committed journal head). An EMPTY account of another owner is omitted; one whose issuance lies beyond the bounded history read stays unavailable. Repair it with /owed/journal from repair.head, or from the response journal when repair is null.' },
     ]}},
+  }),
+  CurrentOwedJournalRequest: { ...object({...owedRequest,id:uint,head:hash}), properties: { ...owedRequest, id:uint, head:hash, limit:{type:'integer',minimum:1,maximum:8}, at:journalPosition } },
+  OwedJournalResponse: object({
+    schema:{const:'tonswap-owed-journal-v1'}, ...identity, request:object({holder:address,slot:owedRequest.slot,id:uint,head:hash}),
+    nextId:uint, journal:hash,
+    entries:{type:'array',maxItems:8,items:object({id:uint,prev:hash,debtBoc:nullable({type:'string'}),hash,at:journalPosition})},
+    complete:{type:'boolean'}, next:nullable(object({head:hash,at:nullable(journalPosition)})),
   }),
   OwedOperationEvidenceResponse: object({...productEvidence('tonswap-owed-operation-evidence-v1',['account']).properties,request:object({kind:{const:'account'},debtId:uint,owner:address,holder:address,slot:owedRequest.slot,bodyHash:hash})}),
   CurrentPerpsEvidenceRequest: object({...productRequestIdentity,kind:{enum:['open','increase','addMargin','removeMargin','close','funding']},engine:address,riskVault:address,marketId:{type:'integer',minimum:1,maximum:4},queryId:uint,gen:nullable(uint),depositRaw:uint,sourceWallet:nullable(address)}),
@@ -222,6 +232,12 @@ export const currentReleasePaths = {
     description:'Read-only. Native current holder storage authenticates the debt journal (next id, journal hash, owed totals); canonical master getters bind holder/owner wallets. From the cursor, at most one page of the holder\'s deterministic debt accounts is read at the same head and the owner\'s open and claimed accounts are returned; an unreadable issued account is reported unavailable. 8MiB response, shared live gate, exact release header and no-store.',
     requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentOwedRequest'}}}},
     responses:{200:response('OwedEvidenceResponse','Authenticated debt accounts'),400:error('Invalid exact holder request'),409:error('Release mismatch'),413:error('Request exceeds192KiB'),503:error('Original history incomplete or current identity unavailable')},
+  } },
+  '/api/indexer/v1/owed/journal': { post: {
+    summary:'Read the holder debt journal entries that repair one debt account',
+    description:'Read-only. From head (the account\'s saved repair head, or the holder\'s current journal head for an EMPTY account) back toward the first entry for id, at most limit (1..8, default 8) JournalEntry records (id, prev, debt), newest first: the batch an OwedFund kind 3 step sends. Entries come from the holder\'s proven transaction history: each holder transaction\'s OwedOpen and OwedPaid messages, in action order, must rebuild its committed journal head and next id, and consecutive transactions are linked by state. complete is true when the last entry is the first entry for id (an issuance restores OPEN, a dispatch PAID). Otherwise next names the head to continue from and the holder transaction (at) to resume reading at; each request reads at most 256 holder transactions and resumes where it stopped. The client hashes every entry and links it to its head before building a step: a wrong entry can only make the step fail on chain. journal_head_not_found (422): head is not on the holder\'s journal above id. Shared live gate, no-store, release header.',
+    requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentOwedJournalRequest'}}}},
+    responses:{200:response('OwedJournalResponse','Journal entries from head'),400:error('Invalid request, or id at or past the holder\'s next id'),409:error('Release mismatch'),413:error('Request exceeds16KiB'),422:error('journal_head_not_found'),503:error('Holder history or identity unavailable')},
   } },
   '/api/indexer/v1/owed/operation-evidence': { post: {
     summary:'Read original owed-token claim and physical delivery evidence',

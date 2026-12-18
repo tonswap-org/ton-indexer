@@ -1,6 +1,6 @@
-import { Address } from '@ton/core';
+import { Address, type Cell } from '@ton/core';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
-import type { ChainSource } from '../data/dataSource';
+import type { AccountStateResponse, ChainSource } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
 import { createJettonWalletReader } from '../data/jettonWallet';
 import { activeOrderAccount, orderShard, verifyOrderTransaction } from '../orders/evidence';
@@ -9,7 +9,8 @@ import { launchAddress, readLaunchChild, readLaunchFactory, readLaunchpadProject
 import { publicPoolIdentity } from './poolOperationEvidence';
 import { withOwedSale, owedHolderPin, readHolderLedger } from './currentOwedState';
 import { productAddress, productCell, productDispatch, productUint, ProductEvidenceError, requireProduct,
-  collectProductPhysicalGraph, boundProductResponse, type ProductDispatch } from './productEvidence';
+  collectProductPhysicalGraph, boundProductResponse, PRODUCT_EVIDENCE_LIMITS, type ProductDispatch } from './productEvidence';
+import { holderJournalStep, journalPosition, journalPredecessor, OWED_JOURNAL_HISTORY, OWED_JOURNAL_PAGE, type JournalPosition, type OwedJournalEntry } from './owedJournal';
 import { DEBT_PAGE_SIZE, debtAccountAddress, debtAccountCode, readDebtAccount } from './debtAccount';
 import { EVIDENCE_ANSWER_BYTES } from './evidenceSize';
 
@@ -91,17 +92,32 @@ export async function collectReleaseOwedEvidence(manifest: RuntimeReleaseManifes
     const account = await source.getAccountState(address, options);
     if (!account.shardAccountBoc) {
       check(account.provenAbsent);
-      return { id: String(id), address, status: 'unavailable' as const };
+      return { id: String(id), address, status: 'unavailable' as const, empty: { repair: null } };
     }
-    const shard = orderShard(account.shardAccountBoc, address).shard;
-    if (shard.account?.storage.state.type !== 'active') return { id: String(id), address, status: 'unavailable' as const };
+    const shard = orderShard(account.shardAccountBoc, address).shard, kind = shard.account?.storage.state.type;
+    if (!shard.account || kind === 'uninit') return { id: String(id), address, status: 'unavailable' as const, empty: { repair: null } };
+    if (kind !== 'active') return { id: String(id), address, status: 'unavailable' as const };
     const active = activeOrderAccount(shard, hash);
     const state = readDebtAccount(active.data, holder, id);
-    if (state.phase === 0) return { id: String(id), address, status: 'unavailable' as const };
+    if (state.phase === 0) return { id: String(id), address, status: 'unavailable' as const, empty: { repair: state.repair } };
     if (!state.debt || state.debt.slot !== request.slot || state.debt.owner.toRawString() !== request.owner) return null;
     return { id: String(id), address, status: state.phase === 1 ? 'open' as const : 'claimed' as const,
       debtBoc: state.debt.cell.toBoc().toString('base64') };
   }));
+  // An EMPTY account (never opened, or awaiting repair) holds no debt: whose debt it is comes from the holder's own
+  // journal, the OwedOpen its issuance committed. Read back from the current holder state, each transaction's entries
+  // rebuild its committed head (owedJournal.ts), so only the holder's genuine record can name the owner.
+  const issued = await emptyIssuances(source, store, c, request.holder, code,
+    entries.flatMap(entry => entry && 'empty' in entry ? [BigInt(entry.id)] : []), signal);
+  const listed = entries.map(entry => {
+    if (!entry || !('empty' in entry)) return entry;
+    const { empty, ...plain } = entry, debt = issued.get(BigInt(entry.id));
+    if (!debt || !empty) return plain;
+    const d = debt.debt.beginParse(), slot = d.loadUint(8), owner = d.loadAddress().toRawString();
+    if (slot !== request.slot || owner !== request.owner) return null;
+    return { id: entry.id, address: entry.address, status: 'empty' as const, debtBoc: debt.debt.toBoc().toString('base64'), issuedAt: debt.at,
+      repair: empty.repair ? { nonce: empty.repair.nonce.toString(), head: hex(empty.repair.head) } : null };
+  });
   const response = {
     schema: 'tonswap-owed-accounts-v1' as const, releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
     asOf: { masterchainSeqno: c.head.seqno, unixTime: c.head.utime, blockRootHash: c.head.rootHashHex },
@@ -109,12 +125,104 @@ export async function collectReleaseOwedEvidence(manifest: RuntimeReleaseManifes
     start: String(start), end: String(end), nextId: String(c.state.nextId), journal: c.state.journal.toString(16).padStart(64,'0'),
     totalRaw: String(c.state.totals.get(request.slot) ?? 0n), tokenRoot: c.token.root,
     holderWallet: c.holderWallet.wallet, ownerWallet: c.ownerWallet.wallet,
-    entries: entries.filter(entry => entry !== null),
+    entries: listed.filter(entry => entry !== null),
   };
   if (Buffer.byteLength(JSON.stringify(response)) > EVIDENCE_ANSWER_BYTES) throw new ProductEvidenceError(422, 'evidence_too_large');
   signal?.throwIfAborted();
   assertFreshHeadTime(c.head.utime);
   return response;
+}
+const hex = (value: bigint) => value.toString(16).padStart(64, '0');
+type OwedHolder = Awaited<ReturnType<typeof readOwedHolder>>;
+const holderLedger = (c: OwedHolder, holder: string) => (data: Cell) => readHolderLedger(data, c.pin.role, c.identityManifest, holder);
+/** The issuance records of `ids` in the holder's journal, read back from its current state until the lowest id's
+ * issuance, within OWED_JOURNAL_HISTORY transactions. An id not reached stays unattributed. */
+async function emptyIssuances(source: ChainSource, store: PhysicalEvidenceStore, c: OwedHolder, holder: string,
+  code: Cell, ids: bigint[], signal?: AbortSignal) {
+  const found = new Map<bigint, { debt: Cell; at: JournalPosition }>();
+  if (!ids.length) return found;
+  const wanted = new Set(ids), lowest = ids.reduce((a, b) => a < b ? a : b), read = holderLedger(c, holder);
+  const reader = createPhysicalEvidenceReader(source, store, c.head, { signal, newTransactions: PRODUCT_EVIDENCE_LIMITS.newTransactions });
+  const seen = new Map<bigint, { debt: Cell; at: JournalPosition }>();
+  let failed = false;
+  await reader.history(holder, c.account, OWED_JOURNAL_HISTORY, row => {
+    try {
+      const step = holderJournalStep(row.evidence, holder, c.pin.codeHash, code, read);
+      for (const e of step.entries) if (e.debt && wanted.has(e.id)) seen.set(e.id, { debt: e.debt, at: journalPosition(step.tx) });
+      return step.before.nextId <= lowest;
+    } catch { failed = true; return true; }
+  });
+  signal?.throwIfAborted();
+  // A reconstruction that does not rebuild a committed head attributes nothing.
+  if (!failed) for (const [id, value] of seen) found.set(id, value);
+  return found;
+}
+export type OwedJournalRequest = OwedRequest & { id: string; head: string; limit?: number; at?: JournalPosition };
+/** One page of a holder's debt journal for repairing debt account `id`: from `head` (the account's saved repair head,
+ * or the holder's current journal head) back toward the first entry for `id`, at most `limit` (1..8) entries. `at`
+ * names the holder transaction a previous page stopped in; it only chooses where reading starts. */
+export function readOwedJournalRequest(value: unknown, manifest: RuntimeReleaseManifest): OwedJournalRequest {
+  try {
+    requireProduct(!!value && typeof value === 'object' && !Array.isArray(value)); const v = value as Record<string, unknown>;
+    const { id, head, limit, at, ...scope } = v;
+    readOwedRequest(scope, manifest); requireProduct(!Object.hasOwn(scope, 'cursor'));
+    productUint(id, 64); requireProduct(typeof head === 'string' && /^[0-9a-f]{64}$/.test(head));
+    if (limit !== undefined) requireProduct(Number.isInteger(limit) && Number(limit) >= 1 && Number(limit) <= OWED_JOURNAL_PAGE);
+    if (at !== undefined) {
+      requireProduct(!!at && typeof at === 'object' && !Array.isArray(at)); const p = at as Record<string, unknown>;
+      keys(p, ['lt', 'hash']); productUint(p.lt, 64); requireProduct(p.lt !== '0' && typeof p.hash === 'string' && /^[0-9a-f]{64}$/.test(p.hash));
+    }
+    return structuredClone(v) as OwedJournalRequest;
+  } catch (error) { if (error instanceof ProductEvidenceError) throw error; throw new ProductEvidenceError(400, 'bad_request'); }
+}
+/** Journal entries for a debt repair step (OwedFund kind 3), read from the holder's proven transaction history. Each
+ * holder transaction's entries are rebuilt from its own OwedOpen and OwedPaid messages and must reproduce its committed
+ * journal head and next id, and consecutive transactions are linked by their state, so an entry here is one the holder
+ * journalled. The client still hashes each entry (`hash` of id, prev, debt) and links it to its head before sending. */
+export async function collectOwedJournalEvidence(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore,
+  request: OwedJournalRequest, signal?: AbortSignal) {
+  const c = await readOwedHolder(manifest, source, request, signal), target = BigInt(request.id);
+  if (target >= c.state.nextId) throw new ProductEvidenceError(400, 'bad_request');
+  const code = debtAccountCode(activeOrderAccount(c.shard, c.pin.codeHash).code, manifest.templates.JettonOwedAccount), read = holderLedger(c, request.holder);
+  const reader = createPhysicalEvidenceReader(source, store, c.head, { signal, newTransactions: PRODUCT_EVIDENCE_LIMITS.newTransactions });
+  let start: AccountStateResponse = c.account;
+  if (request.at) {
+    let row; try { row = await reader.exact(request.holder, request.at.lt, request.at.hash); } catch (error) { if (signal?.aborted) throw error; throw unavailable(); }
+    start = { ...c.account, shardAccountBoc: row.evidence.afterShardAccountBoc };
+  }
+  const head = BigInt('0x' + request.head), limit = request.limit ?? OWED_JOURNAL_PAGE, page: { e: OwedJournalEntry; at: JournalPosition }[] = [];
+  let collecting = false, done = false, failed = false, passed = false, next: { head: bigint; at: JournalPosition | null } | null = null;
+  let last: ReturnType<typeof verifyOrderTransaction> | null = null;
+  const walked = await reader.history(request.holder, start, OWED_JOURNAL_HISTORY, row => {
+    let step; try { step = holderJournalStep(row.evidence, request.holder, c.pin.codeHash, code, read); } catch { failed = true; return true; }
+    last = step.tx;
+    for (const e of [...step.entries].reverse()) {
+      if (!collecting && e.hash === head) collecting = true;
+      if (!collecting) continue;
+      page.push({ e, at: journalPosition(step.tx) });
+      if (e.id === target) { done = true; return true; }
+      if (page.length === limit) { next = { head: e.prev, at: journalPosition(step.tx) }; return true; }
+    }
+    // This transaction issued `id` or came before it: a head above the issuance would have been met by now.
+    if (step.before.nextId <= target) { passed = true; return true; }
+    return false;
+  });
+  signal?.throwIfAborted();
+  if (failed || walked.gaps.some(gap => gap.code !== 'archive_history_limit')) throw unavailable();
+  if (!done && !next) {
+    if (passed || walked.complete) throw new ProductEvidenceError(422, 'journal_head_not_found');
+    // The read stopped at its work bound: the next request resumes before the last transaction read.
+    const resume = last ? journalPredecessor(last) : null; if (!resume) throw unavailable();
+    next = { head: collecting ? page.at(-1)!.e.prev : head, at: resume };
+  }
+  assertFreshHeadTime(c.head.utime);
+  const resumeAt: { head: bigint; at: JournalPosition | null } | null = next;
+  return { schema: 'tonswap-owed-journal-v1' as const, releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
+    asOf: { masterchainSeqno: c.head.seqno, unixTime: c.head.utime, blockRootHash: c.head.rootHashHex },
+    request: { holder: request.holder, slot: request.slot, id: request.id, head: request.head },
+    nextId: String(c.state.nextId), journal: hex(c.state.journal),
+    entries: page.map(({ e, at }) => ({ id: e.id.toString(), prev: hex(e.prev), debtBoc: e.debt ? e.debt.toBoc().toString('base64') : null, hash: hex(e.hash), at })),
+    complete: done, next: resumeAt ? { head: hex(resumeAt.head), at: resumeAt.at } : null };
 }
 export async function collectOwedOperationEvidence(manifest:RuntimeReleaseManifest,source:ChainSource,store:PhysicalEvidenceStore,parsed:ReturnType<typeof readOwedOperationRequest>,signal?:AbortSignal){
   const p=parsed.request,c=await readOwedHolder(manifest,source,p,signal),pins=new Map([[p.holder,c.pin.codeHash],[c.holderWallet.wallet,c.token.walletCodeHash],[c.ownerWallet.wallet,c.token.walletCodeHash]]);

@@ -1920,6 +1920,22 @@ completion. Both routes use the shared current-evidence gate, release header,
 no-store semantics and 192 KiB/8 MiB request/response bounds. Missing originals,
 unsupported current identity or exceeded bounds remain unavailable.
 
+A debt whose account was never opened (EMPTY: absent, uninitialized, or phase 0
+awaiting repair) is listed by `/owed/evidence` as `status: 'empty'` with the
+debt cell its issuance journalled, but only when the holder's own proven history
+names this owner and slot: each holder transaction's OwedOpen and OwedPaid
+messages, in action order, must rebuild the journal head and next id it
+committed. Other owners' EMPTY accounts are omitted; an issuance beyond the
+256-transaction read stays `unavailable`.
+`POST /api/indexer/v1/owed/journal` returns the repair batch for one debt: from
+a given head (the account's saved repair head, or the holder's current journal)
+back to the debt's first entry, at most 8 `{id, prev, debtBoc|null, hash, at}`
+entries per answer with `complete` or a `next {head, at}` to resume from. The
+client re-hashes and links every entry before sending a repair step, so a wrong
+answer can only make that step fail on chain. Regression:
+`src/scripts/owed-repair-journal-test.ts` repairs and claims two EMPTY DLMM
+debts on a native sandbox with exactly the entries the indexer served.
+
 Frozen wallet provenance uses complete original initialization-to-head history,
 with an aggregate 10,000-row ceiling, while returning only causally required
 claim legs and the current-to-dispatch interval (at most 256 transactions).
