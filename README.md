@@ -165,7 +165,12 @@ graph only through successful pinned order transitions. `absentAccounts` derives
 only from authenticated dictionary absence, never missing or uninitialized state.
 A never-funded closed order with zero executed slices may account for its failed
 withdrawal through that proven wallet absence and the original order bounce; no
-wallet transaction or token credit is fabricated. Clients independently verify
+wallet transaction or token credit is fabricated. A slice the pool refused and could
+only record as a deferred debt to the order (an OwedOpen with neither value nor
+StateInit) joins the graph by the pool's own OwedCredited log and journal step in
+that transaction; its delivery moves nothing and is not walked, and its account is
+either a current account with its claim or, never repaired, in `absentAccounts`.
+Clients independently verify
 input conservation and every output/refund, and resolve every saved wallet action
 before treating an order as terminal. A null funding request does not clear an
 unresolved local wallet action.
