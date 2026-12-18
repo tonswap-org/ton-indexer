@@ -13,6 +13,7 @@ import { operationRequestFixture } from './current-t3-operation-request-test';
 import { directSpotOperationRequestFixture, routeSpotOperationRequestFixture, orderCreateSpotOperationRequestFixture, orderSettlementSpotOperationRequestFixture } from './current-spot-operation-request-test';
 import { SpotEvidenceError } from '../runtime/spotOperationRequest';
 import { T3EvidenceError } from '../runtime/t3OperationRequest';
+import { EvidenceBusyError } from '../runtime/operationEvidenceGate';
 
 // Synthetic TL-B prices exercise the HTTP/parser contract only. Authentication
 // of original masterchain configuration proofs is tested by the lite source.
@@ -36,7 +37,7 @@ async function main() {
   const manifest = runtimeManifestFixture(), bundle = buildRuntimeManifestBundle(manifest);
   const head: ChainHead = { workchain: -1, shard: '-9223372036854775808', seqno: 100, rootHashHex: '1'.repeat(64), fileHashHex: '2'.repeat(64), utime: Math.floor(Date.now() / 1000) };
   let configReads = 0, headReads = 0, orderReads = 0, t3Reads = 0, walletClaimReads = 0, walletClaimUnavailable = false,
-    orderClaimReads = 0, orderClaimUnavailable = false, spotReads = 0, spotUnavailable = false, mode: 'ok' | 'wrongHead' | 'invalid' | 'timeout' = 'ok';
+    orderClaimReads = 0, orderClaimUnavailable = false, walletClaimBusy: EvidenceBusyError | undefined, evidenceClients: Array<string | undefined> = [], spotReads = 0, spotUnavailable = false, mode: 'ok' | 'wrongHead' | 'invalid' | 'timeout' = 'ok';
   const source = { async head() { headReads++; return head; }, async getConfig(options: { at: ChainHead }) {
     configReads++; assert.deepEqual(options.at, head);
     if (mode === 'timeout') throw new ChainReadError('upstream_timeout');
@@ -57,8 +58,10 @@ async function main() {
       request: { kind: request.kind, owner: request.owner, bodyHash: request.bodyHash },
       coverage: { complete: false, gaps: [{ code: 'hub_history_incomplete', account: request.hub }] },
       hub: { address: request.hub, codeBoc: '', dataBoc: '' }, transactions: [] };
-  }, async walletClaimEvidence({ request }, signal) {
-    walletClaimReads++; assert(signal); if (walletClaimUnavailable) throw new T3EvidenceError(503, 'upstream_unavailable');
+  }, async walletClaimEvidence({ request }, signal, client) {
+    walletClaimReads++; assert(signal); evidenceClients.push(client);
+    if (walletClaimBusy) throw walletClaimBusy;
+    if (walletClaimUnavailable) throw new T3EvidenceError(503, 'upstream_unavailable');
     return { schema: 'tonswap-t3-wallet-record-evidence-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
       asOf: { masterchainSeqno: head.seqno, unixTime: head.utime, blockRootHash: head.rootHashHex },
       request: { kind: 'redeem', owner: request.owner, wallet: request.wallet, bodyHash: request.bodyHash },
@@ -168,6 +171,14 @@ async function main() {
     assert.equal(walletClaimReads, 1, 'invalid, mint and mismatched wallet claim requests cannot collect evidence');
     check(await app.inject({ method: 'POST', url: claimPath, payload: claim }), 200); assert.equal(walletClaimReads, 2, 'wallet proofs must never reuse completed responses');
     walletClaimUnavailable = true; check(await app.inject({ method: 'POST', url: claimPath, payload: claim }), 503, 'upstream_unavailable');
+    // A full evidence gate answers with its own retry time: the client's share is 429, the shared queue 503.
+    for (const [refusal, status, code] of [[new EvidenceBusyError('client', 7), 429, 'rate_limited'], [new EvidenceBusyError('service', 3), 503, 'upstream_unavailable']] as const) {
+      walletClaimBusy = refusal;
+      const refused = await app.inject({ method: 'POST', url: claimPath, payload: claim }); check(refused, status, code);
+      assert.equal(refused.headers['retry-after'], String(refusal.retryAfterSeconds)); assert.deepEqual(Object.keys(refused.json()).sort(), ['code', 'error']);
+    }
+    walletClaimBusy = undefined;
+    assert(evidenceClients.length >= 5 && evidenceClients.every(client => client === '127.0.0.1'), 'every collection is accounted to the requesting client');
     const orderClaim = orderSettlementSpotOperationRequestFixture().request, orderClaimPath = '/api/indexer/v1/spot/order-wallet-claim-evidence';
     const orderClaimed = await app.inject({ method: 'POST', url: orderClaimPath, payload: orderClaim }); check(orderClaimed, 200);
     assert.equal(orderClaimed.json().request.order, orderClaim.order); assert.equal(orderClaimed.json().request.fundingBodyHash, orderClaim.funding!.bodyHash);

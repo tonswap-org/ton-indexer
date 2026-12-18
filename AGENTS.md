@@ -139,7 +139,10 @@ exception requires that absence and the original order bounce, and never invents
 a wallet transaction or token credit. Historical permissionless keepers require
 successful pinned order transitions. Clients retain unresolved action locks and
 independently prove conservation and each physical output/refund. Spot and T3 share the live
-request cap and immutable release store. Keep explicit work/size bounds and never
+request gate and immutable release store. The gate runs two collections, queues
+later requests fairly per client for at most 4 seconds and refuses with a measured
+Retry-After (429 for a client's own share, 503 for the shared queue); run
+`src/scripts/operation-evidence-gate-test.ts` after changing it. Keep explicit work/size bounds and never
 publish truncated-complete evidence. Run the focused Spot request, API and
 retained-capture tests after changing this seam, including the current whole-order
 capture matrix. Normal ten-slice captures fit the bounds; repeated failures and

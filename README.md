@@ -107,8 +107,14 @@ The service reconstructs complete hub receipt history at each current boundary
 using retained original transaction facts, never cached current roots. Missing
 history produces explicit `coverage.gaps` and `complete: false`.
 
-T3 and Spot evidence share a maximum of two concurrent requests and a 20-second
-collection deadline. T3 permits
+Every evidence endpoint shares one gate (`src/runtime/operationEvidenceGate.ts`): two
+collections run at once (one orders worker connection each) with a 20-second
+collection deadline. A request that finds both taken waits up to 4 seconds; a
+freed slot goes to the client with the fewest running collections, then to the
+one served longest ago. One client holds at most 4 running plus waiting places
+(HTTP 429 beyond that); at most 32 requests wait, and fewer when the measured
+collection time says they could not start within the wait (HTTP 503). Both
+refusals carry a `Retry-After` computed from the measured collection time. T3 permits
 64 new historical boundaries per request, 10,000 internal hub-history rows,
 256 scanned related transactions, 16 related accounts, 32 selected receipt
 candidates, 256 returned physical boundaries and an 8 MiB response limit. Hitting
