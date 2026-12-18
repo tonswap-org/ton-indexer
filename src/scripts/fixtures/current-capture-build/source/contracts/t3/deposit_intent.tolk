@@ -10,8 +10,7 @@ fun t3_deposit_intent(payload: cell): cell {
     if (exotic || s.remainingBitsCount() < 32 || s.remainingRefsCount() != 0) { return createEmptyCell(); }
     val op = s.loadUint(32);
     if (op == OP_T3_SWAP) {
-        if (s.remainingBitsCount() < 3 || s.loadUint(2) > 2) { return createEmptyCell(); }
-        s.loadBool();
+        if (s.remainingBitsCount() < 2 || s.loadUint(2) > 2) { return createEmptyCell(); }
     } else if (op != OP_T3_MINT && op != OP_T3_PAIR) { return createEmptyCell(); }
     if (s.tryLoadCoins() == null) { return createEmptyCell(); }
     val recipient = s.tryLoadStdAddress();

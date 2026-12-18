@@ -70,41 +70,30 @@ fun pool_bin_healthy(b: PoolBin): bool {
 }
 fun pool_protocol_fee(fee: int): int { return (fee * 17 + 99) / 100; }
 
-// Minimal gross input for an integer net amount: n-floor(n*f/M) = ceil(n*(M-f)/M).
+// The fee is charged on the T3 leg of a fill and rounded up to a raw T3 unit: on the T3 paid in,
+// or on the T3 value of the X paid in. No fill with output is free at any token precision.
+fun pool_fee(t3: int, feePips: int): int { return mulDivCeil(t3, feePips, BOOK_PPM); }
+
+// Minimal gross T3 input whose net, g-ceil(g*f/M) = floor(g*(M-f)/M), reaches an integer net amount.
 fun pool_gross_for_net(net: int, feePips: int): int {
-    return net == 0 ? 0 : mulDivFloor(net - 1, BOOK_PPM, BOOK_PPM - feePips) + 1;
+    return mulDivCeil(net, BOOK_PPM, BOOK_PPM - feePips);
 }
+// T3 that X worth `value` T3 at the bin price takes from the bin: net output plus protocol share.
 @inline_ref
-fun pool_x_consumed(n: int, pq: int, feePips: int): int {
-    val fee = n * feePips / BOOK_PPM;
-    return mulDivFloor(n - fee, BOOK_Q64, pq) + pool_protocol_fee(mulDivFloor(fee, BOOK_Q64, pq));
+fun pool_x_consumed(value: int, feePips: int): int {
+    val fee = pool_fee(value, feePips);
+    return value - fee + pool_protocol_fee(fee);
 }
 
-@inline_ref
-fun pool_x_net_input(output: int, pq: int, feePips: int): int {
-    return pool_gross_for_net(mulDivCeil(output, pq, BOOK_Q64), feePips);
-}
-
-// For Q64/pq > 3/2, the first sufficient integer is in [continuous-2, continuous+1].
-// At smaller ratios the protocol share at the net threshold is share or share+1.
+// Smallest X input that exhausts t. With D = 100M-83f, pool_x_consumed(v) never falls as v grows and
+// lies strictly between v*D/100M - 0.83 and v*D/100M + 1, so floor((t-1)*100M/D) consumes less than
+// t and the first value consuming t is one or two above it.
 @inline_ref
 fun pool_x_capacity(t: coins, pq: int, feePips: int): int {
     if (t == 0 || pq < (1 << 32) || pq >= (1 << 128) || feePips < 0 || feePips > 100000) { return 0; }
-    if (feePips == 0) { return mulDivCeil(t, pq, BOOK_Q64); }
-    val denominator = 100 * BOOK_PPM - 83 * feePips;
-    if (pq < (2 * BOOK_Q64 + 2) / 3) {
-        val continuous = mulDivCeil(t * pq, 100 * BOOK_PPM, BOOK_Q64 * denominator);
-        var n = continuous - 1;
-        if (pool_x_consumed(n, pq, feePips) < t) { n += 2; }
-        return pool_x_consumed(n - 1, pq, feePips) >= t ? n - 1 : n;
-    }
-    val share = mulDivRound(t, 17 * feePips, denominator);
-    // The median of the two net thresholds and the fee threshold is the exact capacity.
-    val netForHigherShare = pool_x_net_input(t - share - 1, pq, feePips);
-    val nextFee = mulDivCeil(100 * share / 17 + 1, pq, BOOK_Q64);
-    val feeInput = mulDivCeil(nextFee, BOOK_PPM, feePips);
-    if (feeInput <= netForHigherShare) { return netForHigherShare; }
-    return min(feeInput, pool_x_net_input(t - share, pq, feePips));
+    var value = mulDivFloor(t - 1, 100 * BOOK_PPM, 100 * BOOK_PPM - 83 * feePips) + 1;
+    if (pool_x_consumed(value, feePips) < t) { value += 1; }
+    return mulDivCeil(value, pq, BOOK_Q64);
 }
 
 fun swap_refund_tail_rebate(): coins {
@@ -204,7 +193,7 @@ fun swap_compute(state: BookState, side: int, amountIn: coins, feePips: int,
         if (side == 0) {
             val capacity = pool_gross_for_net(mulDivCeil(bin.x, BOOK_Q64, bin.pq), feePips);
             spent = min(remaining, capacity);
-            grossFee = spent * feePips / BOOK_PPM;
+            grossFee = pool_fee(spent, feePips);
             got = spent == capacity ? bin.x : min(bin.x, mulDivFloor(spent - grossFee, bin.pq, BOOK_Q64));
             protocol = pool_protocol_fee(grossFee);
             if (bin.t + spent - protocol > BOOK_MAX_COINS) { plan.status = SWAP_REASON_MATH; return plan; }
@@ -213,9 +202,9 @@ fun swap_compute(state: BookState, side: int, amountIn: coins, feePips: int,
             val capacity = pool_x_capacity(bin.t, bin.pq, feePips);
             if (capacity <= 0) { plan.status = SWAP_REASON_MATH; return plan; }
             spent = min(remaining, capacity);
-            val feeX = spent * feePips / BOOK_PPM;
-            grossFee = mulDivFloor(feeX, BOOK_Q64, bin.pq);
-            got = min(bin.t, mulDivFloor(spent - feeX, BOOK_Q64, bin.pq));
+            val value = mulDivFloor(spent, BOOK_Q64, bin.pq);
+            grossFee = pool_fee(value, feePips);
+            got = min(bin.t, value - grossFee);
             // The trader receives rounded net output first. The protocol takes at most the balance.
             protocol = min(bin.t - got, pool_protocol_fee(grossFee));
             if (bin.x + spent > BOOK_MAX_COINS) { plan.status = SWAP_REASON_MATH; return plan; }

@@ -130,13 +130,17 @@ fun t3_hub_failed(st:T3HubState,sender:address,config:Cell<ProofConfig>,proofCod
 }
 fun onBouncedMessage(in:InMessageBounced) {
     var st=T3HubState.load();
-    // A record that refused a pending credit (it already holds the deposit): the hub's count of it is undone.
+    // A record that refused a pending credit because it already holds the deposit (that exit code of its compute
+    // phase): the hub's count of it is undone. No other bounce of an OPEN says that a record holds the deposit, so
+    // the hub goes on counting it; either way the bounce's value returns to the owner.
     if(rich_bounce_is_canonical(in.bouncedBody)){
         val rich=RichBounceBody.fromSlice(in.bouncedBody);var(s,exotic)=rich.originalBody.beginParseSpecial();
         if(!exotic && s.remainingBitsCount()==98 && s.remainingRefsCount()==1 && s.preloadUint(32)==OP_T3_HUB_RECORD_OPEN){
             s.skipBits(32);val slot=s.loadUint(2);val key=s.loadUint(64);val credit=s.loadRef();
             if(slot<3 && in.senderAddress==st.record_address(slot,key,T3_HUB_LEG_CREDIT)){
-                val c=T3ReserveCredit.fromCell(credit);st.add_pending(slot,-c.amount);st.reserve(in.valueCoins);st.save();t3_hub_return(c.queryId,c.owner);
+                val c=T3ReserveCredit.fromCell(credit);st.reserve(in.valueCoins);
+                if(rich.bouncedByPhase==1 && rich.exitCode==T3_HUB_RECORD_HELD){st.add_pending(slot,-c.amount);st.save();}
+                t3_hub_return(c.queryId,c.owner);
             }
             return;
         }

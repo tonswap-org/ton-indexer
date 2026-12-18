@@ -12,35 +12,35 @@
     "--testTimeout=3600000",
     "--hookTimeout=3600000"
   ],
-  "cwd": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/tonswap_web",
-  "startedAt": "2026-12-10T16:49:13.660196+00:00",
-  "completedAt": "2026-12-10T16:49:20.858135+00:00",
+  "cwd": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap/tonswap_web",
+  "startedAt": "2026-12-18T16:46:59.677551+00:00",
+  "completedAt": "2026-12-18T16:47:08.147436+00:00",
   "exitCode": 0,
-  "sourceLockSha256": "30bbe32a506b9370ee41f7e9a2e48a725d44ab666b7f2437d1f6827cb9099d4b",
+  "sourceLockSha256": "febaddb249c83341ef22bfd596450f833279591467569cd07598e9cd76c8a764",
   "changedSources": [],
   "outputs": [
     {
       "path": "captures/lost-bounce-default.json",
-      "bytes": 584791,
-      "sha256": "f0139ced83c4aba2743c0d23b6c37ce41e9ecb92027da8e01ff9b62dede1d91b"
+      "bytes": 585051,
+      "sha256": "1129abcf0dad7236ba9f71e9d2fb015149faa88dac0f91d2fe3fb54ef7c11d6c"
     },
     {
       "path": "captures/lost-bounce-x6.json",
-      "bytes": 584850,
-      "sha256": "12fa12699c67567d83acc72fb41b58edbfe597eebaa4255646dcd552dda59131"
+      "bytes": 585110,
+      "sha256": "025da4afa6b2c24834cdbea9796d2e89b070a97eb3ffa31f16bc7f538210f4c2"
     },
     {
       "path": "captures/notification-default.json",
-      "bytes": 585700,
-      "sha256": "b62efc238c98ecc0b98e92caca649bcc6c76e7a834b5fb05b3b3a2324139e8bb"
+      "bytes": 585964,
+      "sha256": "deace3f3c652c1ba14832952006eba30079079c976f8f32cbd4a7d193b71afad"
     },
     {
       "path": "captures/notification-x6.json",
-      "bytes": 585723,
-      "sha256": "99787764d1768f3e368dda17496d8ce3f9495abd53bfede4a723d2b4b916a90d"
+      "bytes": 585987,
+      "sha256": "e25bcbecb58ec214bf4ff2b6eb50a85468658066a82d9a4ea228ac06c5ab61fb"
     }
   ],
-  "logSha256": "cce19cb8bd5403364cb04f85bccbd4ec3635fd830488a8cf99c83633a8dedebc",
+  "logSha256": "a7592f8631424dbaec898738dff37a74335596c4b26a21d0818e84112b2cdeb4",
   "patches": [],
-  "timeoutScale": 12
+  "timeoutScale": 6
 }

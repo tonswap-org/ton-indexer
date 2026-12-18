@@ -28,6 +28,7 @@ const GOV_MAX_TIME = 4294967295
 struct (0x47424f54) GovBootstrap { queryId: uint64; actions: cell }
 struct (0x47504f4c) GovPolicy { queryId: uint64; items: Cell<PolicyItem>?; removes: Cell<PolicyRef>? }
 struct (0x47544f4b) GovToken { queryId: uint64; master: address; merkleClaim: address; genesisTotal: uint120; supplyBase: uint120; treasury: Cell<GovernanceTreasury> }
+struct (0x4753454c) GovSeal { queryId: uint64; policyRoot: uint256; policyCount: uint16; master: address; merkleClaim: address }
 struct (0x47484e44) GovHandoff { queryId: uint64; policyRoot: uint256; policyCount: uint16; master: address; merkleClaim: address }
 struct (0x474c5854) GovLockExtend { queryId: uint64; duration: uint32 }
 struct (0x47554e4c) GovUnlock { queryId: uint64 }
@@ -73,6 +74,12 @@ fun governance_done(sender: address, value: coins, change: int) {
 }
 fun GovernanceStorage.authorizeBootstrap(self, sender: address) {
     assert (self.phase == 0 && self.bootstrap != null && sender == self.bootstrap
+        && blockchain.now() >= self.bootstrapDeadline - GOV_BOOTSTRAP_WINDOW && blockchain.now() < self.bootstrapDeadline)
+        throw ERR_GOVERNANCE_UNAUTHORIZED;
+}
+// The seal ends every setup command above. The key keeps only the gated handoff, in either phase.
+fun GovernanceStorage.authorizeHandoff(self, sender: address) {
+    assert (self.bootstrap != null && sender == self.bootstrap
         && blockchain.now() >= self.bootstrapDeadline - GOV_BOOTSTRAP_WINDOW && blockchain.now() < self.bootstrapDeadline)
         throw ERR_GOVERNANCE_UNAUTHORIZED;
 }
@@ -426,12 +433,19 @@ fun onInternalMessage(in: InMessage) {
                 .send(SEND_MODE_BOUNCE_ON_ACTION_FAIL);
             i += 1;
         }
+    } else if (op == OP_GOV_SEAL) {
+        // One way, on what a handoff needs of setup: a sealed Governance can always be handed off.
+        st.authorizeBootstrap(in.senderAddress); val msg = GovSeal.fromSlice(in.body);
+        assert (st.ts != null && st.ledger().coreReady() && st.policyCount > 0
+            && msg.policyRoot == policy_root(st.policy) && msg.policyCount == st.policyCount
+            && msg.master == st.ledger().slots.mustGet(0).master && msg.merkleClaim == st.ts!.merkleClaim) throw ERR_GOVERNANCE_CONFIG;
+        st.phase = 2; st.save();
     } else if (op == OP_GOV_HANDOFF) {
         val msg = GovHandoff.fromSlice(in.body);
-        assert (st.phase == 0 && st.ts != null && st.ledger().coreReady() && st.policyCount > 0) throw ERR_GOVERNANCE_CONFIG;
+        assert (st.phase != 1 && st.ts != null && st.ledger().coreReady() && st.policyCount > 0) throw ERR_GOVERNANCE_CONFIG;
         val gated = blockchain.now() < st.bootstrapDeadline;
         if (gated) {
-            st.authorizeBootstrap(in.senderAddress); val stake = st.stake.load();
+            st.authorizeHandoff(in.senderAddress); val stake = st.stake.load();
             assert (msg.policyRoot == policy_root(st.policy) && msg.policyCount == st.policyCount
                 && msg.master == st.ledger().slots.mustGet(0).master && msg.merkleClaim == st.ts!.merkleClaim
                 && stake.rollComplete(blockchain.now() / governance_bucket())

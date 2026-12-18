@@ -67,7 +67,7 @@ fun px_unsafe(b: PxBook, marketId: uint32, params: PxParams, index: int128, forc
             val holder = pos.holder!.load();
             if (holder.marketId == marketId) {
                 val (funded, _, debt) = px_fund(pos, index);
-                if (px_force_eligible(launchPool, params, funded, forced, debt) && !b.settlements.exists(key) && !b.pendings.exists(key)) { return (holder, pos.gen, next); }
+                if (px_force_eligible(launchPool, params, funded, forced, debt) && !b.settlements.exists(key)) { return (holder, pos.gen, next); }
             }
         }
         it = b.positions.iterateNext(it); n += 1;
@@ -155,13 +155,17 @@ fun px_pending_plan(b: PxBook, peers: PxPeers, p: PxPending, price: coins, force
     return px_plan_open(market.params.load(), old, market.funding.load().index, terms.size, p.deposit, price, forcedPrice,
         terms.limit, terms.leverage, b.feeBps, terms.gen, peers.launchPools.exists(market.pool));
 }
-// `returnUnused`: the attachment is the caller's, so the record's escrow left after this rejection's own costs
-// (processing, the deposit leg and any release) goes to its owner here; the caller returns the rest of the attachment.
-fun px_reject(mutate b: PxBook, ledger: JettonLedger, peers: PxPeers, key: uint256, p: PxPending,
-    value: coins, release: bool, reason: int, returnUnused: bool, old: PxPosition, quotedLeg: coins? = null): bool {
-    val leg = p.deposit == 0 ? 0 as coins : (quotedLeg ?? px_leg(ledger));
-    val need = calculateGasFee(BASECHAIN, PX_HANDLER_GAS) + leg + (release ? px_rv_target_value() : 0 as coins) + calculateForwardFee(BASECHAIN, 2500, 4);
-    if (value + p.kept < need || (release && b.nextNonce == (1 << 64) - 1)) { return false; }
+// What a rejection sends: the deposit leg, any release, and its event and change.
+fun px_reject_sends(leg: coins, release: bool): coins {
+    return leg + (release ? px_rv_target_value() : 0 as coins) + calculateForwardFee(BASECHAIN, 2500, 4);
+}
+// Carries out a rejection its caller has funded; `leg` is zero for a record without a deposit.
+// `returnUnused`: the attachment is the caller's, so the record's escrow pays what this rejection costs (the gas
+// measured here, the deposit leg and any release) and the rest goes to its owner here; the caller returns the rest
+// of the attachment. Charging the handler budget instead would hand the caller the part of it that was not used.
+fun px_reject_funded(mutate b: PxBook, ledger: JettonLedger, peers: PxPeers, key: uint256, p: PxPending,
+    release: bool, reason: int, returnUnused: bool, old: PxPosition, leg: coins) {
+    val gasFrom = getGasConsumedAtTheMoment();
     b.drop_pending(key, p);
     if (release) {
         createMessage({bounce: BounceMode.RichBounce, value: px_rv_target_value(), dest: peers.riskVault,
@@ -170,9 +174,17 @@ fun px_reject(mutate b: PxBook, ledger: JettonLedger, peers: PxPeers, key: uint2
     }
     px_pay(ledger, p.owner, p.deposit, p.queryId, leg);
     px_event(8, reason, p.owner, p.marketId, p.queryId, px_refuse(old, reason), old);
-    if (returnUnused && p.kept > need) {
-        createMessage({bounce: BounceMode.NoBounce, value: p.kept - need, dest: p.owner, body: createEmptyCell()}).send(SEND_MODE_PAY_FEES_SEPARATELY);
+    if (returnUnused) {
+        val unused = p.kept - px_reject_sends(leg, release) - calculateGasFee(BASECHAIN, getGasConsumedAtTheMoment() - gasFrom);
+        if (unused > 0) { createMessage({bounce: BounceMode.NoBounce, value: unused, dest: p.owner, body: createEmptyCell()}).send(SEND_MODE_PAY_FEES_SEPARATELY); }
     }
+}
+// Rejects when the attachment and the record's escrow fund it; otherwise the record survives for a funded retry.
+fun px_reject(mutate b: PxBook, ledger: JettonLedger, peers: PxPeers, key: uint256, p: PxPending,
+    value: coins, release: bool, reason: int, returnUnused: bool, old: PxPosition): bool {
+    val leg = p.deposit == 0 ? 0 as coins : px_leg(ledger);
+    if (value + p.kept < calculateGasFee(BASECHAIN, PX_HANDLER_GAS) + px_reject_sends(leg, release) || (release && b.nextNonce == (1 << 64) - 1)) { return false; }
+    px_reject_funded(mutate b, ledger, peers, key, p, release, reason, returnUnused, old, leg);
     return true;
 }
 fun px_finish_reject(s0: PxStorage, b0: PxBook, ledger: JettonLedger, key: uint256, p: PxPending, value: coins, release: bool, reason: int) {
@@ -188,23 +200,32 @@ fun px_sweep_commit(s0: PxStorage, b0: PxBook, ledger0: JettonLedger, peers: PxP
     val old = b.position(key); var reason = PX_OK;
     if (!valid || !oracle_request_live(echo.sentAt, blockchain.now()) || !verdict_exit(evidence, blockchain.now())) { reason = PX_ORACLE; }
     if (old.size == 0 || old.gen != echo.gen) { reason = PX_STALE; }
-    if (b.settlements.exists(key) || b.pendings.exists(key)) { reason = PX_BUSY; }
+    if (b.settlements.exists(key)) { reason = PX_BUSY; }
     var plan = reason == PX_OK ? px_plan_close(market.params.load(), old, market.funding.load().index, 0,
         verdict_fill(evidence, old.size < 0) as coins, evidence.short as coins, 0, 2, b.feeBps, peers.launchPools.exists(market.pool)) : px_refuse(old, reason);
     if (plan.status != PX_OK) { reason = plan.status; }
-    val owed = plan.payout;
+    // A pending increase cannot shield its position: the liquidation removes it, as a targeted one does. Its deposit
+    // joins the owner's remainder in one debt, so this commit still pushes no transfer, and its escrow returns whole.
+    val pending = b.pendings.get(key); val remainder = plan.payout;
+    val owed = remainder + (pending.isFound ? pending.loadValue().load().deposit : 0 as coins);
     if (reason == PX_OK && owed > 0 && !ledger.owedCanCredit(0, owed)) { reason = PX_CAPACITY; }
     if (value < px_sweep_commit_value(ledger) + rv_settlement_surcharge(echo.payer) || b.nextNonce == (1 << 64) - 1) { reason = PX_FUNDING; }
     if (reason != PX_OK) {
         s.book = b.toCell(); s.save(); px_reserve(value, 0); px_event(8, reason, echo.owner, echo.marketId, queryId, px_refuse(old, reason), old); px_return(echo.payer); return;
+    }
+    var release: coins = 0;
+    if (pending.isFound) {
+        val p = pending.loadValue().load(); b.drop_pending(key, p); release = p.kept;
+        px_event(8, PX_LIQUIDATABLE, p.owner, p.marketId, p.queryId, px_refuse(old, PX_LIQUIDATABLE), old);
+        createMessage({bounce: BounceMode.NoBounce, value: p.kept, dest: p.owner, body: createEmptyCell()}).send(SEND_MODE_IGNORE_ERRORS);
     }
     plan.payout = 0;
     px_close_commit(mutate b, peers, ledger, key, echo.owner, echo.payer, echo.marketId, queryId, old, plan, 0);
     // Reason 6 is this event's kind: a liquidation remainder.
     // The commit's funding check set the full opening aside.
     if (owed > 0) { assert (ledger.owedCredit(0, echo.owner, owed, queryId, 0, null, 6, jetton_owed_open_value(0, 1))) throw ERR_JETTON_DEST; s.setLedger(ledger); }
-    s.book = b.toCell(); s.save(); px_reserve(value, 0);
-    plan.payout = owed; px_event(6, 0, echo.owner, echo.marketId, queryId, plan, old); px_return(echo.payer);
+    s.book = b.toCell(); s.save(); px_reserve(value, -release);
+    plan.payout = remainder; px_event(6, 0, echo.owner, echo.marketId, queryId, plan, old); px_return(echo.payer);
 }
 fun px_oracle_result(sender: address, value: coins, body: slice) {
     assert (body.remainingBitsCount() == 96 && body.remainingRefsCount() == 2) throw 9039;
@@ -294,7 +315,8 @@ fun px_oracle_result(sender: address, value: coins, body: slice) {
     }
     if (pend != null) {
         val p = pend!;
-        if (!px_reject(mutate b, ledger, peers, key, p, value, false, PX_LIQUIDATABLE, true, old, leg)) { return; }
+        // `extra` in the funding check above covers this rejection.
+        px_reject_funded(mutate b, ledger, peers, key, p, false, PX_LIQUIDATABLE, true, old, p.deposit > 0 ? leg : 0);
         release = p.kept; dispatched += p.deposit;
     }
     px_close_commit(mutate b, peers, ledger, key, echo.owner, echo.payer, echo.marketId, reply.queryId, old, plan, leg);

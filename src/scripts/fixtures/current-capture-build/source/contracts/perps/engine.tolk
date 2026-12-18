@@ -111,6 +111,13 @@ fun px_settled(sender: address, value: coins, body: slice) {
     val old = b.position(msg.positionId); var event = px_refuse(old, 0); event.lpPayout = msg.paid;
     px_event(9, 0, expected.recipient, record.marketId, record.queryId, event, old);
     if (!msg.applied) { px_event(11, 0, expected.recipient, record.marketId, record.queryId, event, old); }
+    // The vault's record was this settlement's receipt. A key with no position and no admission left is idle, so its
+    // record goes now and its deposit returns to the trader: idle keys cannot fill the vault's table.
+    else if (!b.positions.exists(msg.positionId) && !b.pendings.exists(msg.positionId)) {
+        createMessage({bounce: BounceMode.RichBounce, dest: peers.riskVault, value: px_rv_collect_value(),
+            body: RvCollect {queryId: record.queryId, bucketId: peers.riskBucketId, positionId: msg.positionId, excessTo: expected.recipient}})
+            .send(SEND_MODE_PAY_FEES_SEPARATELY | SEND_MODE_IGNORE_ERRORS);
+    }
     px_return(msg.excessTo);
 }
 fun on_bounce_perps(sender: address, value: coins, body: slice) {
@@ -165,6 +172,19 @@ fun on_bounce_perps(sender: address, value: coins, body: slice) {
             }
         }
         // A bounced release or resync, or a reservation that a liquidation or an expiry overtook, returns to its payer.
+        // A bounced release (or the owner's resync) of the key's current target may leave the vault holding more
+        // than the position: it becomes a journaled settlement with no payout, which ordinary activity and RVRS
+        // deliver and which keeps the key busy until the vault confirms it.
+        val pos = b.position(key); var marketId: uint32 = 0;
+        if (notional == pos.entryNotional && reserved == pos.counterparty.load().reserved && !b.settlements.exists(key) && b.nextNonce != (1 << 64) - 1) {
+            var id: uint32 = 1;
+            while (id <= 4) { if (px_position_key(excessTo, id) == key) { marketId = id; } id += 1; }
+        }
+        if (marketId != 0) {
+            val body = RvSettle {actionId: b.fresh_nonce(), bucketId: bucket, positionId: key, payout: 0, notional, reserved, recipient: excessTo}.toCell();
+            b.add_settlement(key, PxSettlement {marketId, queryId: 0, gen: pos.gen, body});
+            s.book = b.toCell(); s.save();
+        }
         px_reserve(value, 0); px_return(excessTo); return;
     }
 }

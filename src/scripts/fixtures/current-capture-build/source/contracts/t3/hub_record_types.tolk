@@ -23,13 +23,16 @@ const T3_HUB_RECORD_OPEN = 1;
 const T3_HUB_RECORD_SENT = 2;
 
 const T3_HUB_RECORD_GAS = 40000;
+// A record's refusal of a pending credit it already holds. Only this refusal tells the hub that its second count
+// of the deposit has no claim behind it.
+const T3_HUB_RECORD_HELD = 1062;
 // A record reserves rent for a year at its creation and on every step: longer than any evidence it accepts
 // (T3_EVIDENCE_SECONDS), so it outlives the evidence that could replay it. Past that it freezes, which keeps its
 // state hash and refuses evidence; its owner unfreezes it with its last state.
 const T3_HUB_RECORD_RENT_SECONDS = 31536000;
 // Largest record data: the state cell (435 bits), a credit body (64), its credit (455) and a normalized intent
-// (at most 426): four cells. A leg's state and terms (722) take two.
-const T3_HUB_RECORD_DATA_BITS = 1380;
+// (at most 425): four cells. A leg's state and terms (722) take two.
+const T3_HUB_RECORD_DATA_BITS = 1379;
 const T3_HUB_RECORD_DATA_CELLS = 4;
 
 // What the hub sends for a leg's current attempt: owner receives its excess and alone may redirect it.

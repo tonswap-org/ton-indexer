@@ -4,18 +4,18 @@
   "suite": "tests/system/ReleaseGovernance.spec.ts",
   "tolkVersion": "1.5.0",
   "sandboxVersion": "0.45.0",
-  "manifestSha256": "a663e5e4fe14cecb47a128b64c87111683744f97e9b2b7f9e0926a0153599317",
-  "buildHash": "0a3606f3a124783fa3231ea1cc7c63430e7be3c24e6d68db1871c93def31f041",
+  "manifestSha256": "8cbf1bcb459303fe955c4021942f185b6311cc0bc1e820771dab876d40301a39",
+  "buildHash": "c898d1fe53a3c9dedf1958ce74091ad72c86e8fdd6ef74e571c63af95f9d5e6b",
   "targets": {
     "Governance": {
       "source": "contracts/governance/governance.tolk",
-      "codeHash": "97b446cbc5f1bc302be34a239b2da01c5ee0a19723e1b0a7a919e9c5734b9a3b",
+      "codeHash": "e3912cd21af362e4253646fe2c177c21965741bef174d42ab147d9d8429033a7",
       "artifact": "build/Governance.boc",
-      "artifactSha256": "dd9782f48999912abb79de899503427ea706d099c68f9520d9ea64131154da4a",
+      "artifactSha256": "73bae04faf408bf7d4a20dd4157dd9600a69d1496b51f7f904bc7e78f8fb33ff",
       "inputs": {
         "contracts/generated/op/automation.tolk": "950ba922363905158558f6a8759800e55e5beab0becd7bc0366b64f54dacdc4d",
         "contracts/generated/op/dlmm.tolk": "71916c529f3b300b3936acaa6227dfdc54690cb73a236f5c6232b28052a58709",
-        "contracts/generated/op/governance.tolk": "b89a10c4be65459d7f29e1b018a9509a7a01219f584bad71e72ec2738f43d3b1",
+        "contracts/generated/op/governance.tolk": "d5daca68e07d72a328aa4b214a477ebff252d1c1c0e90167a74ef99de4640fff",
         "contracts/generated/op/jetton.tolk": "56ee62889e9265b30494423ea2d7e68857214620a3ee9ee75ec9f7bfca18564d",
         "contracts/generated/op/restricted_owed_claim_receipt.tolk": "8c433430184767520aa04e22aea3632fd7af17163e4b945d05accc9cf6217447",
         "contracts/generated/op/t3.tolk": "97c5954dae4a25c8ae236ba71ca8a7432cfd5ec974cc8e236bd7ab1bb16aa497",
@@ -26,13 +26,13 @@
         "contracts/governance/governance_book.tolk": "b0e2d41f5ed6f17fbaac0e1a40c9fbf98e494c22a577203cabc3279b4fb05e46",
         "contracts/governance/governance_policy.tolk": "9f170ff37b29cb5b32d5988a0df1e7f944e2451a1b190a0bfca8ffda0044b608",
         "contracts/governance/governance_proposals.tolk": "7090af6dcbbc8751722b57addaac553bb909d894cc8851fdd58066397f0a4da2",
-        "contracts/governance/governance_types.tolk": "0e59021545897e480126818c60904f2792b6b481fefded44df9f2cac9c223000",
-        "contracts/governance/governance.tolk": "146e93da0160a862b3344fc22998bd29114337b20060dd1433e3e38ee0b5e32a",
+        "contracts/governance/governance_types.tolk": "e936a947f70c69ba28a193ac7c2741c60dfdc1ce1e46148abfd17a6a574fbb64",
+        "contracts/governance/governance.tolk": "27bb395badae3d82c464cffc7c730fc9b6b613ff3e72fc736f9788c3744e7505",
         "contracts/shared/governance/policy_types.tolk": "83ec6198840b96eb533727466fc11019fbca703eb2eb3d537a8c08056f0d6d84",
-        "contracts/shared/jetton/jetton_quotes.tolk": "88a3a26f7e208d0919bd13f0e2f0f9698bfd63a0e979a624608392873f5e92e1",
-        "contracts/shared/jetton/jetton_slots.tolk": "6ff0ac8e38ef6e93d99dd490703d8af950ae11c979fd7b10af3f856283367fa8",
+        "contracts/shared/jetton/jetton_quotes.tolk": "1d9441bb1341f1e81dd057405bf403a75628a6123007e3e7f677bf7272f56778",
+        "contracts/shared/jetton/jetton_slots.tolk": "02d0b5bedc9725a24ce82115197e2d0b8e729dd11956d4a15d59248923e2e41d",
         "contracts/shared/jetton/jetton_sweep.tolk": "7688d9fb43ff7013484a7a653a68befb8c370abdf15fb31a3e6f15d4a7d5f8b6",
-        "contracts/shared/jetton/owed_types.tolk": "a9e04403b493551711e3e58f5b3a9142d8417d57d6ae99e0013aef6c8f1cf9e3",
+        "contracts/shared/jetton/owed_types.tolk": "d7e91dfe353c880dd1037897d35aa400ab220f6ad290cb24e2e4b3058d6876eb",
         "contracts/shared/jetton/protected_credit.tolk": "0d113a601016bd796d02375da47208a7d54739276fe4380b0b61eafe3053f48f",
         "contracts/shared/jetton/tep74_codec.tolk": "aa5bb6af5d7374fbf269d564d41408b79ebe350a998188ff12f1b54854be2148",
         "contracts/shared/jetton/tep89_codec.tolk": "03cb6f24ead5ff36de3b4352a2968cd1b2fc4b1573c0610d627fdc5894d005e8",
@@ -40,7 +40,7 @@
         "contracts/shared/utils/error_codes.tolk": "41e97c1b13af73d7d21259d21700617a528a3811c5ecb3b4b82558a456006aec",
         "contracts/shared/utils/rich_bounce.tolk": "9a335a6e60b06384a7b39d716472438d5846e06affcdf5f07bb74159ae07cfd8"
       },
-      "inputsSha256": "08308bc82642cebdb8e8ccdcda93f96d4277fc5d5a0b7ed60d8df791457b29ed"
+      "inputsSha256": "fcd577ee54e4c3e9f2750209efb35b572744ea0149e1d308da33df0c7beb1f66"
     }
   },
   "captures": {

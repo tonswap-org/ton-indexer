@@ -64,7 +64,6 @@ export const TEST_TARGETS = {
     ModuleGateHarness: 'contracts/testing/module_gate_harness.tolk',
     ObsRingHarness: 'contracts/testing/obs_ring_harness.tolk',
     OraclePoolStub: 'contracts/testing/oracle_pool_stub.tolk',
-    PerpsFundingHarness: 'contracts/testing/perps_funding_harness.tolk',
     PolicyTypesHarness: 'contracts/testing/policy_types_harness.tolk',
     SerializationHarness: 'contracts/testing/serialization_harness.tolk',
     SwapPayloadHarness: 'contracts/testing/swap_payload_harness.tolk',

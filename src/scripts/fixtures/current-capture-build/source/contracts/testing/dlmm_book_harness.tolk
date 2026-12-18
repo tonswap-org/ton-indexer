@@ -56,6 +56,12 @@ get fun quote(side: int, amount: coins): (int, int, int, int, int) {
     return (r.status, r.amountOut, r.protocolFeeT3, r.lastBin, r.loaded);
 }
 
+get fun fill(side: int, amount: coins): (int, int, int, int, int) {
+    val s = BookHarness.fromCell(contract.getData());
+    val r = swap_compute(s.book.load(), side, amount, s.feePips, -1, 0, false);
+    return (r.status, r.amountOut, r.grossFeeT3, r.protocolFeeT3, r.loaded);
+}
+
 get fun guard_quote(side: int, amount: coins, budget: coins): (int, int, int) {
     val s = BookHarness.fromCell(contract.getData());
     val r = swap_compute(s.book.load(), side, amount, s.feePips, budget, 0, true);

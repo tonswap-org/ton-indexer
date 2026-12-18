@@ -3,19 +3,19 @@
   "producer": "claims",
   "suite": "tests/system/ReleaseGovernance.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/recapture-0a3606f3/contracts/claims",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap/run-1/contracts/claims",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "194bf5ec560087905c125bfcf7995911ec5710ac1db5c84e4b408b52a86b7932",
+  "logSha256": "d5e0e59fcbe1ea7e72d21813aa3520953e87554cced6d9bc1fededc397c29a52",
   "build": {
     "file": "build-binding.json",
-    "sha256": "a0be2fe71766b682da9a2baed0e7f71ec91df5ebddcc720173a01b59a2932d9e",
-    "manifestSha256": "a663e5e4fe14cecb47a128b64c87111683744f97e9b2b7f9e0926a0153599317",
-    "buildHash": "0a3606f3a124783fa3231ea1cc7c63430e7be3c24e6d68db1871c93def31f041"
+    "sha256": "47f4bdcf07e359d29d70a736b504fd1f7e0f7a088df23db43ab76df70c042e60",
+    "manifestSha256": "8cbf1bcb459303fe955c4021942f185b6311cc0bc1e820771dab876d40301a39",
+    "buildHash": "c898d1fe53a3c9dedf1958ce74091ad72c86e8fdd6ef74e571c63af95f9d5e6b"
   },
   "compiled": {
     "EmissionsSplitter": {
@@ -41,9 +41,9 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "a0be2fe71766b682da9a2baed0e7f71ec91df5ebddcc720173a01b59a2932d9e",
-    "case-01.json": "3181861c0c0449cd1aa1ab986572f0645ba6cac4fe2c31f86f795b50b009cbed",
-    "case-02.json": "8bf239c329849967d38e7932d2d2b254b8b1fc1a58cf7b7b7ab30571fbbaaf23",
+    "build-binding.json": "47f4bdcf07e359d29d70a736b504fd1f7e0f7a088df23db43ab76df70c042e60",
+    "case-01.json": "df88050949b28209725a45319c2e6ab8dc48db7760b68b1bc1aba82c74868780",
+    "case-02.json": "1e4a5bcedc67c4aecbfcc0fdf5b1785abf320bd4c07ff9bd1099e9380691e39a",
     "compiler/EmissionsSplitter.boc": "ca63d3b553a13512557793d808115a6102e44e68cd252e90fa69dedb9b648759",
     "compiler/MerkleClaim.boc": "dd3efb9740bbe594a47f6744504ff8b690447c82c18d90038dcb5d1e7e618738",
     "compiler/Treasury.boc": "9c2c5f83d36af6f30065faa97e7ef0178fa70ae7c702d395fd8dc8053d32c4b3",

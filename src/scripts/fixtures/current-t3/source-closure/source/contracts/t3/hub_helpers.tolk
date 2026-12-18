@@ -19,17 +19,17 @@ const T3_HUB_RENT_SECONDS = 157680000;
 fun t3_hub_read_intent(payload:cell,burn:bool): T3HubIntent? {
     var(s,exotic)=payload.beginParseSpecial();
     if(exotic || s.remainingBitsCount()<32){return null;}
-    val op=s.loadUint(32);var kind=-1;var output=0;var strict=false;
+    val op=s.loadUint(32);var kind=-1;var output=0;
     if(!burn && op==OP_T3_MINT){kind=T3_MATH_MINT;}
     else if(!burn && op==OP_T3_PAIR){kind=T3_MATH_PAIR;}
     else if(!burn && op==OP_T3_SWAP){
-        if(s.remainingBitsCount()<3){return null;}kind=T3_MATH_SWAP;output=s.loadUint(2);strict=s.loadBool();
+        if(s.remainingBitsCount()<2){return null;}kind=T3_MATH_SWAP;output=s.loadUint(2);
     }else if(burn && op==OP_T3_REDEEM){
-        if(s.remainingBitsCount()<4){return null;}kind=s.loadBool()?T3_MATH_SINGLE:T3_MATH_PROPORTIONAL;output=s.loadUint(2);strict=s.loadBool();
+        if(s.remainingBitsCount()<3){return null;}kind=s.loadBool()?T3_MATH_SINGLE:T3_MATH_PROPORTIONAL;output=s.loadUint(2);
     }else{return null;}
     val minOut=s.tryLoadCoins();if(minOut==null){return null;}val recipient=s.tryLoadStdAddress();
     if(recipient==null || !s.isEmpty() || output>2 || (kind==T3_MATH_PROPORTIONAL && output!=0)){return null;}
-    return {kind,output,strict,minOut,recipient};
+    return {kind,output,minOut,recipient};
 }
 fun T3HubState.quote(self,intent:T3HubIntent,slot:int,amount:coins,staged:coins): T3MathQuote {
     val e=self.economy.load();val ledger=self.ledger.load();val st=self.math();

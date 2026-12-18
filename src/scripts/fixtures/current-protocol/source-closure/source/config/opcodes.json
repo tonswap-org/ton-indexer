@@ -123,6 +123,7 @@
     "gov_policy": { "tag": "0x47504f4c", "group": "governance", "ascii": "GPOL", "struct": "GovPolicy" },
     "gov_token": { "tag": "0x47544f4b", "group": "governance", "ascii": "GTOK", "struct": "GovToken" },
     "gov_handoff": { "tag": "0x47484e44", "group": "governance", "ascii": "GHND", "struct": "GovHandoff" },
+    "gov_seal": { "tag": "0x4753454c", "group": "governance", "ascii": "GSEL", "struct": "GovSeal" },
     "gov_lock": { "tag": "0x474c434b", "group": "governance", "ascii": "GLCK", "struct": "GovLock" },
     "gov_lock_extend": { "tag": "0x474c5854", "group": "governance", "ascii": "GLXT", "struct": "GovLockExtend" },
     "gov_unlock": { "tag": "0x47554e4c", "group": "governance", "ascii": "GUNL", "struct": "GovUnlock" },

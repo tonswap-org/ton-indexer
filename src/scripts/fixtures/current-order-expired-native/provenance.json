@@ -1,8 +1,8 @@
 {
   "schema": "tonswap-order-expired-recovery-fixture-provenance-v1",
-  "producerCommit": "916eec20e84259395ccdaf465748f72bfe0970a8",
-  "originalsSha256": "77bd5463f0295b9f1610ced0bf6a303a0e77f6c4cb522fdc52efd0998c01d5a7",
-  "runnerReceiptSha256": "2b38e34214e1c268345865acc16624bad2b4e806fa9aa5696fc7ab4542d4131a",
-  "sourceLockSha256": "4ab655d9bd1b2c9e52d51eeb9ee3385a0dfbae8a2bfc7d810ed88bee04a26cd3",
+  "producerCommit": "82ca95883e54bcc3d21d74aedc9580f8fd4fade5",
+  "originalsSha256": "3acce2335e13f799e33d4d8e0d35a1bb91a092a8e01767f37fc539544c6f6fd4",
+  "runnerReceiptSha256": "6e5e63d5bf80153246b316985315ed19b18ab8019d6b9d4f17db7bc92f7b17df",
+  "sourceLockSha256": "2ec644401c004b7a32c6db0817248e24ac48e3d80a36e243c6dbb059315aeb80",
   "scope": "Original native sandbox transactions, states and getter answers; synthetic localnet manifest and consensus labels. Both reachable initialization races, sides, default/x6 gas. Full original funding refund with zero execution and no second funding. The producer run (receipt, source lock, log) is retained by the re-capture run directory; no public-network claim."
 }

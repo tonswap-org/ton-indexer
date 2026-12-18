@@ -99,6 +99,11 @@ fun jetton_owed_open_forward(payloadBits: int, payloadCells: int): coins {
     return calculateForwardFee(BASECHAIN, JETTON_OWED_CODE_BITS + OWED_OPEN_BITS + OWED_DEBT_BITS + payloadBits, JETTON_OWED_CODE_CELLS + 3 + payloadCells);
 }
 
+// The forward of OwedOpen without a StateInit, counting its body as a cell of its own.
+fun jetton_owed_defer_forward(payloadBits: int, payloadCells: int): coins {
+    return calculateForwardFee(BASECHAIN, OWED_DEFER_BITS + OWED_DEBT_BITS + payloadBits, 2 + payloadCells);
+}
+
 // The full rent of a debt account, for a debt whose payload has this size: the larger of five years' rent
 // (active that long, frozen only when the due passes the freeze limit after it) and 100 years' rent less the delete
 // limit (deleted no sooner). The second binds only for large payloads: above about 150 payload cells at today's

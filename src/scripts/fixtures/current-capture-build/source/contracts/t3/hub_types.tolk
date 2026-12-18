@@ -23,7 +23,7 @@ struct T3HubEconomy {
 // The hub keeps no record of deposits, redemptions or their legs: pending credits and failed legs live in their
 // own T3HubRecord accounts.
 struct T3HubState { config: Cell<T3HubConfig>; ledger: Cell<JettonLedger>; economy: Cell<T3HubEconomy> }
-struct T3HubIntent { kind: int; output: int; strict: bool; minOut: coins; recipient: address }
+struct T3HubIntent { kind: int; output: int; minOut: coins; recipient: address }
 // The identity of one attempt of a leg: its record (slot, key, leg) and the attempt's number and send time,
 // which bounds the age of evidence about it.
 struct T3HubIdentity { domain: uint2; slot: uint2; key: uint64; output: uint2; attempt: uint64; sentAt: uint32 }
