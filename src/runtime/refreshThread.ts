@@ -52,7 +52,7 @@ async function serve(inputs: RefreshInputs) {
   const chain = createChainRuntime(config, logger, metrics);
   phase = 'database';
   const pool = await createReleaseLedgerPool(config.databaseUrl, manifest.runtime.manifestHash,
-    { size: config.ledgerWorkers * 3 + 2, role: 'worker', metrics });
+    { size: config.ledgerWorkers * 3 + 2, role: 'worker', metrics, statementTimeoutMs: config.databaseStatementTimeoutMs });
   try {
     phase = 'catalog';
     await assertLedgerDatabaseReady(pool, manifest.runtime.manifestHash, runningLedgerBuild.catalog);

@@ -25,7 +25,7 @@ async function main() {
   const poolUrl = new URL(bounded.connectionString);
   assert.equal(poolUrl.searchParams.get('statement_timeout'), '5000');
   assert(!poolUrl.searchParams.get('options')!.includes('public'));
-  for (const statementTimeoutMs of [0, 30_001, 1.5, NaN])
+  for (const statementTimeoutMs of [0, 3_600_001, 1.5, NaN])
     assert.throws(() => releasePoolConfig('postgres://localhost/orders', release.manifestHash, { statementTimeoutMs }), /statement timeout/);
   const db = new PGlite();
   const query = async (sql: string, params?: any[]) => db.query(sql, params);

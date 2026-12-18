@@ -16,8 +16,9 @@ export function releasePoolConfig(connectionString: string, manifestHash: string
   // into the URL itself so an old ?options=search_path cannot override it.
   const url = new URL(connectionString);
   url.searchParams.set('options', `-c search_path=${schema}`);
+  // The runtime gives every pool a limit from configuration (at most one hour); the order runtime uses 5 s.
   if (options.statementTimeoutMs !== undefined) {
-    if (!Number.isSafeInteger(options.statementTimeoutMs) || options.statementTimeoutMs < 1 || options.statementTimeoutMs > 30_000)
+    if (!Number.isSafeInteger(options.statementTimeoutMs) || options.statementTimeoutMs < 1 || options.statementTimeoutMs > 3_600_000)
       throw Error('Invalid release statement timeout');
     url.searchParams.set('statement_timeout', String(options.statementTimeoutMs));
   }

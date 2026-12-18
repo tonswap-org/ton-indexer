@@ -1,4 +1,4 @@
-import { readDatabaseUrl } from './database';
+import { readDatabaseConnection } from './database';
 import { readSecretText } from './secrets';
 import { mainnetOriginProblem } from './mainnetValues';
 import { dirname, resolve } from 'node:path';
@@ -24,6 +24,9 @@ export type Config = {
   corsMaxAge: number;
   snapshotPath?: string;
   databaseUrl?: string;
+  databaseStatementTimeoutMs: number;
+  databaseReadStatementTimeoutMs: number;
+  requestDeadlineMs: number;
   ledgerMaxWatchedAccounts: number;
   ledgerMaxPagesPerSync: number;
   ledgerMaxRelatedAccounts: number;
@@ -257,11 +260,16 @@ export const loadConfig = (): Config => {
   const backfillQueuePerClient = integerFromEnv('BACKFILL_QUEUE_PER_CLIENT', 8, 1);
   const backfillQueueMax = integerFromEnv('BACKFILL_QUEUE_MAX', 128, 1, 100_000);
   if (backfillQueueMax < 2 * backfillQueuePerClient) throw new Error('BACKFILL_QUEUE_MAX must be at least twice BACKFILL_QUEUE_PER_CLIENT, so that one client cannot fill the queue.');
+  // No request outlives this: the longest route deadline is 18 s, so the floor leaves every route its own.
+  const requestDeadlineMs = integerFromEnv('INDEXER_REQUEST_DEADLINE_MS', 30_000, 20_000, 300_000);
+  const databaseReadStatementTimeoutMs = integerFromEnv('INDEXER_DATABASE_READ_STATEMENT_TIMEOUT_MS', 15_000, 1_000, 300_000);
+  if (databaseReadStatementTimeoutMs > requestDeadlineMs)
+    throw new Error('INDEXER_DATABASE_READ_STATEMENT_TIMEOUT_MS must not exceed INDEXER_REQUEST_DEADLINE_MS: a statement must not outlive the request it serves.');
   const port = integerFromEnv('PORT', 8787, 0, 65_535);
   if (mode === 'production' && port === 0) throw new Error('PORT must be a fixed non-zero port in production.');
   const corsEnabled = booleanFromEnv('CORS_ENABLED', true);
   const corsAllowOrigins = listFromEnv(['CORS_ALLOW_ORIGINS']);
-  const databaseUrl = readDatabaseUrl();
+  const databaseUrl = readDatabaseConnection();
   const host = stringFromEnv('HOST', '127.0.0.1')!;
   if (network === 'mainnet') assertMainnetConfig({ corsEnabled, corsAllowOrigins, databaseUrl, host, edgeKey });
 
@@ -282,6 +290,9 @@ export const loadConfig = (): Config => {
     corsMaxAge: integerFromEnv('CORS_MAX_AGE', 600, 0),
     snapshotPath: stringFromEnv('SNAPSHOT_PATH'),
     databaseUrl,
+    databaseStatementTimeoutMs: integerFromEnv('INDEXER_DATABASE_STATEMENT_TIMEOUT_MS', 120_000, 1_000, 3_600_000),
+    databaseReadStatementTimeoutMs,
+    requestDeadlineMs,
     ledgerMaxWatchedAccounts: integerFromEnv('INDEXER_MAX_WATCHED_ACCOUNTS', 1000, 1, 100000),
     ledgerMaxPagesPerSync: integerFromEnv('INDEXER_MAX_PAGES_PER_SYNC', 20, 1, 100),
     ledgerMaxRelatedAccounts: integerFromEnv('INDEXER_MAX_RELATED_ACCOUNTS', 256, 1, 1024),
