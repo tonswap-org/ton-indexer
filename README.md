@@ -857,6 +857,7 @@ have defaults or are required only for their documented feature:
 - `CORS_EXPOSE_HEADERS` (rate-limit headers plus mandatory `retry-after`)
 - `CORS_MAX_AGE` (default: `600`)
 - `SNAPSHOT_PATH` (snapshot path prefix; the actual file includes the manifest hash and is loaded only for that release)
+  The file is lines of JSON: a header `{"version":2,"createdAt":<ms>,"entries":<count>}` and then one line for each retained address. It is written about a megabyte at a time, so an autosave does not hold the HTTP thread while it encodes the store and its size is not limited by the longest string the runtime can build; a file with fewer or more lines than its header counts is refused on load.
 - `SNAPSHOT_ON_EXIT` (`true` to write snapshot on shutdown; default `false`)
 - `SNAPSHOT_AUTOSAVE_ENABLED` (`true` to periodically persist snapshots; default `true` in production when `SNAPSHOT_PATH` is set)
 - `SNAPSHOT_AUTOSAVE_INTERVAL_MS` (default: `30000`)
