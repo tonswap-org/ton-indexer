@@ -27,7 +27,7 @@ export function createRefreshServices(
     perpsEngine: registry.PerpsEngine, perpsEngineCodeHash: bindings.perpsEngineCodeHash,
     currentPerpsBinding: bindings.currentPerpsBinding,
     currentDlmmBinding: bindings.currentDlmmBinding, currentLaunchpadBinding: bindings.currentLaunchpadBinding,
-    maxWatchedAccounts: config.ledgerMaxWatchedAccounts, maxPagesPerSync: config.ledgerMaxPagesPerSync,
+    maxWatchedAccounts: config.ledgerMaxWatchedAccounts, maxWatchesPerClient: config.watchMaxPerClient, maxPagesPerSync: config.ledgerMaxPagesPerSync,
     maxRelatedAccounts: config.ledgerMaxRelatedAccounts,
   });
   const market = new DlmmMarketService(ledger, source, new PostgresMarketStore<CurrentDlmmMarketProjection>(candidate, 'dlmm-market-ledger-v2'), bindings.currentMarketBindings, logger, config.ledgerMaxRelatedAccounts, new PostgresMarketStore<CurrentDlmmMarketProjection>(readCandidate, 'dlmm-market-ledger-v2'),

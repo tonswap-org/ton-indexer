@@ -130,6 +130,18 @@ CREATE TABLE IF NOT EXISTS ledger_watch_accounts (
   FOREIGN KEY(network,account) REFERENCES ledger_accounts(network,account)
 );
 CREATE INDEX IF NOT EXISTS ledger_watch_accounts_requested ON ledger_watch_accounts(network,requested_at);
+-- Who asked for each live watch. A client holds a bounded share of the watches
+-- (the service's own requests use the empty client and are exempt); a watch whose
+-- last client gave it up goes, and every client row goes with its watch.
+CREATE TABLE IF NOT EXISTS ledger_watch_clients (
+  network text NOT NULL,
+  client text NOT NULL,
+  account text NOT NULL,
+  requested_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(network,client,account),
+  FOREIGN KEY(network,account) REFERENCES ledger_watch_accounts(network,account) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS ledger_watch_clients_account ON ledger_watch_clients(network,account);
 
 -- Mutable owner rechecks are separate from immutable published coverage.
 CREATE TABLE IF NOT EXISTS ledger_owner_checks (

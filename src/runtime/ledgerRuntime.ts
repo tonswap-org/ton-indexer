@@ -7,6 +7,7 @@ import { DlmmMarketService } from '../ledger/marketService';
 import { RefreshClient } from './refreshClient';
 import { createRefreshServices } from './refreshServices';
 import { registerLedgerRoutes } from '../ledger/routes';
+import { rateLimitKey } from '../api/rateLimit';
 import { registerMarketLedgerRoutes } from '../ledger/marketRoutes';
 import { registerLedgerReadinessRoute } from '../ledger/readiness';
 import { runningLedgerBuild } from '../ledger/buildIdentity';
@@ -102,7 +103,8 @@ export function createLedgerRuntime(deps: RuntimeDeps, options: {
           if (!ledger) return reply.code(503).send({ code: 'ledger_unavailable', error: 'Durable ledger storage is temporarily unavailable.' });
         });
         registerLedgerRoutes(routes, { page: (...args: Parameters<LedgerService['page']>) => requireLedger().page(...args),
-          discoveries: (...args: Parameters<LedgerService['discoveries']>) => requireLedger().discoveries(...args) } as LedgerService);
+          discoveries: (...args: Parameters<LedgerService['discoveries']>) => requireLedger().discoveries(...args) } as LedgerService,
+          request => rateLimitKey(request.raw, config.edgeKey).key);
       });
       void app.register(async routes => {
         routes.addHook('onRequest', async (_request, reply) => {

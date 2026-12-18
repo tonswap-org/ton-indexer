@@ -61,6 +61,29 @@ async function suite(pool: LedgerSqlPool, native: boolean) {
       assert.equal(Number((await pool.query('SELECT count(*)::int AS count FROM ledger_accounts WHERE account=$1', [other])).rows[0].count), 1, 'expiry keeps the account');
     } finally { await retrying.stop(); }
     await pool.query('DELETE FROM ledger_watch_accounts WHERE account<>$1', [owner]);
+    // Each visitor holds its own share of the live watches: one that asks for more gives up its oldest and never
+    // takes the place another visitor needs.
+    {
+      await pool.query('DELETE FROM ledger_watch_accounts');
+      const shared = new LedgerService('localnet', store, fakeChainSource(), loadOpcodes(), logger, 2, { maxWatchedAccounts: 3, maxWatchesPerClient: 2 });
+      (shared as any).enqueue = () => {};
+      const owners = [6, 7, 8].map(n => `0:${String(n).repeat(64)}`), late = `0:${'9'.repeat(64)}`;
+      try {
+        for (const account of owners) assert(!(await shared.page(account, {}, 'visitor-a')).coverage.issues.includes('watch_capacity_reached'), 'a visitor\'s own newest request is admitted');
+        assert.deepEqual(await watched(), owners.slice(1), 'beyond its share the visitor gave up the watch it asked for longest ago');
+        assert(!(await shared.page(late, {}, 'visitor-b')).coverage.issues.includes('watch_capacity_reached'), 'one visitor cannot hold every watch');
+        // A watch another visitor still asks for stays when the first gives it up.
+        await shared.page(owners[1], {}, 'visitor-b');
+        await pool.query('DELETE FROM ledger_watch_accounts WHERE account=$1', [late]);
+        await shared.page(owners[0], {}, 'visitor-a');
+        assert.deepEqual(await watched(), owners, 'visitor-b keeps the watch visitor-a released');
+        assert.deepEqual((await pool.query(`SELECT account FROM ledger_watch_clients WHERE client='visitor-a' ORDER BY account`)).rows.map(row => row.account), [owners[0], owners[2]]);
+        // The service's own requests are exempt from the share.
+        for (const account of [late, ...owners]) await shared.requestSync(account);
+      } finally { await shared.stop(); }
+      await pool.query('DELETE FROM ledger_watch_accounts WHERE account<>$1', [owner]);
+      await store.admitWatch('localnet', owner, 1);
+    }
     if (native) {
       const client = await pool.connect();
       const schema = (await client.query('SELECT current_schema() AS schema')).rows[0].schema;

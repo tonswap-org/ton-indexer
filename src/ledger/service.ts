@@ -60,6 +60,8 @@ export class LedgerService {
       perpsEngineCodeHash?: string;
       ownerRefresh?: (account: string) => Promise<Pick<OwnerCycleResult, 'status' | 'retry' | 'timings' | 'generation' | 'confirmedRegressions'>>;
       maxWatchedAccounts?: number;
+      /** Live watches one visitor can hold (WATCH_MAX_PER_CLIENT). */
+      maxWatchesPerClient?: number;
       maxPagesPerSync?: number;
       dependencyPools?: string[];
       readStore?: PostgresLedgerStore;
@@ -154,29 +156,32 @@ export class LedgerService {
     for (const account of await this.store.activeWatches(this.network)) this.enqueue(account, 'background');
   }
 
-  async requestSync(address: string, priority: LedgerPriority = 'foreground') {
-    const account = canonicalLedgerAddress(address);
-    let entry = this.admissions.get(account);
+  /** `client` is the visitor that asked (the empty client is the service's own request): each visitor holds its own
+   * share of the live watches, so one cannot take them all. */
+  async requestSync(address: string, priority: LedgerPriority = 'foreground', client = '') {
+    const account = canonicalLedgerAddress(address), key = JSON.stringify([account, client]);
+    let entry = this.admissions.get(key);
     if (!entry) {
       const created = { priority, work: Promise.resolve(false) };
       created.work = (async () => {
-        const admitted = await (this.options.readStore ?? this.store).admitWatch(this.network, account, this.options.maxWatchedAccounts ?? 1000);
+        const admitted = await (this.options.readStore ?? this.store).admitWatch(this.network, account, this.options.maxWatchedAccounts ?? 1000,
+          client, this.options.maxWatchesPerClient ?? 32);
         if (admitted) this.enqueue(account, created.priority);
         return admitted;
-      })().finally(() => this.admissions.delete(account));
-      this.admissions.set(account, created); entry = created;
+      })().finally(() => this.admissions.delete(key));
+      this.admissions.set(key, created); entry = created;
     } else if (priority === 'foreground') entry.priority = 'foreground';
     return entry.work;
   }
 
-  async page(address: string, query: LedgerQuery = {}) {
+  async page(address: string, query: LedgerQuery = {}, client = '') {
     const account = canonicalLedgerAddress(address);
     if (query.scope === "perps") {
       this.ranges ??= new PerpsRangeService(this.network, this.store, this.source, this.opcodes, this.options, this.logger);
       return this.ranges.page(account, query);
     }
     // Cursor requests keep reading the same immutable run and never restart it.
-    const admitted = query.cursor ? true : await this.requestSync(account);
+    const admitted = query.cursor ? true : await this.requestSync(account, 'foreground', client);
     const page = await (this.options.readStore ?? this.store).page(this.network, account, query);
     if (!admitted) {
       page.coverage.historyComplete = false;
@@ -188,9 +193,9 @@ export class LedgerService {
     return page;
   }
 
-  async discoveries(address: string, query: LedgerDiscoveryQuery) {
+  async discoveries(address: string, query: LedgerDiscoveryQuery, client = '') {
     const account = canonicalLedgerAddress(address);
-    const admitted = query.cursor ? true : await this.requestSync(account, 'background');
+    const admitted = query.cursor ? true : await this.requestSync(account, 'background', client);
     const page = await (this.options.readStore ?? this.store).discoveries(this.network, account, query);
     if (!admitted) {
       page.coverage.historyComplete = false;

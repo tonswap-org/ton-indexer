@@ -316,23 +316,40 @@ export class PostgresLedgerStore {
 
   /** Brief admission transaction: contention waits, capacity alone returns false.
    * Capacity counts live watches only, so it bounds concurrent work and never
-   * fills up for good. A watch that lapsed is admitted again like a new one. */
-  async admitWatch(network: Network, account: string, maximum: number) {
-    return ledgerTransaction(this.pool, async client => {
-      const schema = (await client.query('SELECT current_schema() AS schema')).rows[0]?.schema;
+   * fills up for good. A watch that lapsed is admitted again like a new one.
+   * A client (other than the service's own, the empty client) holds at most
+   * `perClient` live watches: beyond it the client gives up the watches it asked
+   * for longest ago, and a watch no other client still asks for goes with them.
+   * It never takes a place from another client. */
+  async admitWatch(network: Network, account: string, maximum: number, client = '', perClient = Number.MAX_SAFE_INTEGER) {
+    return ledgerTransaction(this.pool, async client_ => {
+      const schema = (await client_.query('SELECT current_schema() AS schema')).rows[0]?.schema;
       if (typeof schema !== 'string' || !schema) throw new Error('ledger_schema_unavailable');
-      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`ledger:${schema}:${network}:watch-admission`]);
-      await client.query(EXPIRE_WATCHES, [network, LEDGER_WATCH_TTL_SECONDS, WATCH_EXPIRY_BATCH]);
-      const live = (await client.query(`SELECT 1 FROM ledger_watch_accounts WHERE network=$1 AND account=$2 AND ${WATCH_LIVE}`,
+      await client_.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`ledger:${schema}:${network}:watch-admission`]);
+      await client_.query(EXPIRE_WATCHES, [network, LEDGER_WATCH_TTL_SECONDS, WATCH_EXPIRY_BATCH]);
+      if (client !== '') {
+        const own = (await client_.query(`SELECT c.account FROM ledger_watch_clients c JOIN ledger_watch_accounts w ON w.network=c.network AND w.account=c.account
+          WHERE c.network=$1 AND c.client=$2 AND c.account<>$3 AND w.requested_at >= now() - make_interval(secs => $4)
+          ORDER BY c.requested_at, c.account`, [network, client, account, LEDGER_WATCH_TTL_SECONDS])).rows.map(row => row.account as string);
+        const released = own.slice(0, Math.max(0, own.length - perClient + 1));
+        if (released.length) {
+          await client_.query('DELETE FROM ledger_watch_clients WHERE network=$1 AND client=$2 AND account=ANY($3::text[])', [network, client, released]);
+          await client_.query(`DELETE FROM ledger_watch_accounts w WHERE w.network=$1 AND w.account=ANY($2::text[])
+            AND NOT EXISTS (SELECT 1 FROM ledger_watch_clients c WHERE c.network=w.network AND c.account=w.account)`, [network, released]);
+        }
+      }
+      const live = (await client_.query(`SELECT 1 FROM ledger_watch_accounts WHERE network=$1 AND account=$2 AND ${WATCH_LIVE}`,
         [network, account, LEDGER_WATCH_TTL_SECONDS])).rows.length > 0;
       if (!live) {
-        const count = Number((await client.query(`SELECT count(*)::text AS count FROM ledger_watch_accounts WHERE network=$1 AND ${WATCH_LIVE.replace('$3', '$2')}`,
+        const count = Number((await client_.query(`SELECT count(*)::text AS count FROM ledger_watch_accounts WHERE network=$1 AND ${WATCH_LIVE.replace('$3', '$2')}`,
           [network, LEDGER_WATCH_TTL_SECONDS])).rows[0].count);
         if (count >= maximum) return false;
-        await client.query('INSERT INTO ledger_accounts(network,account) VALUES($1,$2) ON CONFLICT DO NOTHING', [network, account]);
+        await client_.query('INSERT INTO ledger_accounts(network,account) VALUES($1,$2) ON CONFLICT DO NOTHING', [network, account]);
       }
-      await client.query(`INSERT INTO ledger_watch_accounts(network,account,requested_at) VALUES($1,$2,clock_timestamp())
+      await client_.query(`INSERT INTO ledger_watch_accounts(network,account,requested_at) VALUES($1,$2,clock_timestamp())
         ON CONFLICT(network,account) DO UPDATE SET requested_at=EXCLUDED.requested_at`, [network, account]);
+      await client_.query(`INSERT INTO ledger_watch_clients(network,client,account,requested_at) VALUES($1,$2,$3,clock_timestamp())
+        ON CONFLICT(network,client,account) DO UPDATE SET requested_at=EXCLUDED.requested_at`, [network, client, account]);
       return true;
     });
   }
@@ -372,6 +389,7 @@ export class PostgresLedgerStore {
       // This first-release schema must already be canonical; never infer old scope.
       await client.query("SELECT projection_scope,boundary_seqno,boundary_utime,oldest_utime,newest_utime,event_issues FROM ledger_projection_coverage LIMIT 0");
       await client.query("SELECT requested_at FROM ledger_watch_accounts LIMIT 0");
+      await client.query("SELECT client,requested_at FROM ledger_watch_clients LIMIT 0");
       await client.query("SELECT network,account,checked_at,boundary_seqno,boundary_utime,head_vector,pending_accounts,bindings,unresolved,error_code FROM ledger_owner_checks LIMIT 0");
       await client.query("SELECT network,wallet,owner,master,code_hash,verified_seqno FROM ledger_wallet_identities LIMIT 0");
       await client.query("SELECT discovery_revision,superseded_at FROM ledger_runs LIMIT 0");
