@@ -93,7 +93,9 @@ export class LedgerService {
           retry = !result.atBoundary;
         } else {
           const result = await (options.ownerRefresh ? options.ownerRefresh(key) : this.runOwnerCycle(key));
-          retry = result.retry;
+          // Unfinished work continues only while someone still asks for this owner;
+          // the next request resumes it from the stored cursors.
+          retry = result.retry && await store.watchLive(network, key).catch(() => true);
           for (const [phase, value] of Object.entries(result.timings))
             options.metrics?.observe('ledger_cycle_phase_ms', value, { phase: phase.replace(/Ms$/, '') });
           options.metrics?.count('ledger_confirmed_regressions_total', result.confirmedRegressions);
@@ -147,6 +149,7 @@ export class LedgerService {
   }
 
   private async sweep() {
+    await this.store.expireWatches(this.network);
     for (const account of await this.store.activeWatches(this.network)) this.enqueue(account, 'background');
   }
 

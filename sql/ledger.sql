@@ -109,6 +109,8 @@ CREATE TABLE IF NOT EXISTS ledger_account_states (
 );
 
 -- Only explicitly requested owner accounts are scheduled for graph projection.
+-- A row is a live request, not a registry: it lapses a fixed time after
+-- requested_at and is then deleted, so the table holds concurrent watches only.
 CREATE TABLE IF NOT EXISTS ledger_watch_accounts (
   network text NOT NULL,
   account text NOT NULL,
@@ -116,6 +118,7 @@ CREATE TABLE IF NOT EXISTS ledger_watch_accounts (
   PRIMARY KEY(network,account),
   FOREIGN KEY(network,account) REFERENCES ledger_accounts(network,account)
 );
+CREATE INDEX IF NOT EXISTS ledger_watch_accounts_requested ON ledger_watch_accounts(network,requested_at);
 
 -- Mutable owner rechecks are separate from immutable published coverage.
 CREATE TABLE IF NOT EXISTS ledger_owner_checks (

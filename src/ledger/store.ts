@@ -294,19 +294,36 @@ export type OwnerCheckRecord = {
 
 export class LedgerCursorError extends Error {}
 
+/** A watch asks for background refresh of one owner. It stays live this long
+ * after the latest request for that owner; capacity, sweeps and retries all
+ * follow this one window. */
+export const LEDGER_WATCH_TTL_SECONDS = 15 * 60;
+const WATCH_EXPIRY_BATCH = 1000;
+const WATCH_LIVE = 'requested_at >= now() - make_interval(secs => $3)';
+// The outer predicate repeats the selection so a watch renewed after the batch
+// was chosen is re-checked under its row lock and kept.
+const EXPIRE_WATCHES = `DELETE FROM ledger_watch_accounts WHERE network=$1 AND requested_at < now() - make_interval(secs => $2)
+  AND account IN (SELECT account FROM ledger_watch_accounts WHERE network=$1 AND requested_at < now() - make_interval(secs => $2)
+    ORDER BY requested_at LIMIT $3)`;
+
 export class PostgresLedgerStore {
   readonly pool: LedgerSqlPool;
   constructor(pool: LedgerSqlPool) { this.pool = timedPool(pool); }
 
-  /** Brief admission transaction: contention waits, capacity alone returns false. */
+  /** Brief admission transaction: contention waits, capacity alone returns false.
+   * Capacity counts live watches only, so it bounds concurrent work and never
+   * fills up for good. A watch that lapsed is admitted again like a new one. */
   async admitWatch(network: Network, account: string, maximum: number) {
     return ledgerTransaction(this.pool, async client => {
       const schema = (await client.query('SELECT current_schema() AS schema')).rows[0]?.schema;
       if (typeof schema !== 'string' || !schema) throw new Error('ledger_schema_unavailable');
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`ledger:${schema}:${network}:watch-admission`]);
-      const existing = (await client.query('SELECT 1 FROM ledger_watch_accounts WHERE network=$1 AND account=$2', [network, account])).rows.length > 0;
-      if (!existing) {
-        const count = Number((await client.query('SELECT count(*)::text AS count FROM ledger_watch_accounts WHERE network=$1', [network])).rows[0].count);
+      await client.query(EXPIRE_WATCHES, [network, LEDGER_WATCH_TTL_SECONDS, WATCH_EXPIRY_BATCH]);
+      const live = (await client.query(`SELECT 1 FROM ledger_watch_accounts WHERE network=$1 AND account=$2 AND ${WATCH_LIVE}`,
+        [network, account, LEDGER_WATCH_TTL_SECONDS])).rows.length > 0;
+      if (!live) {
+        const count = Number((await client.query(`SELECT count(*)::text AS count FROM ledger_watch_accounts WHERE network=$1 AND ${WATCH_LIVE.replace('$3', '$2')}`,
+          [network, LEDGER_WATCH_TTL_SECONDS])).rows[0].count);
         if (count >= maximum) return false;
         await client.query('INSERT INTO ledger_accounts(network,account) VALUES($1,$2) ON CONFLICT DO NOTHING', [network, account]);
       }
@@ -316,11 +333,24 @@ export class PostgresLedgerStore {
     });
   }
 
+  /** Owners with a live watch, most recently requested first. */
   async activeWatches(network: Network) {
-    return (await this.pool.query(`SELECT w.account FROM ledger_watch_accounts w
-      LEFT JOIN ledger_owner_checks c USING(network,account)
-      WHERE w.network=$1 AND (w.requested_at >= now() - interval '15 minutes' OR c.unresolved=true)
-      ORDER BY w.requested_at DESC,w.account`, [network])).rows.map(row => row.account as string);
+    return (await this.pool.query(`SELECT account FROM ledger_watch_accounts WHERE network=$1 AND ${WATCH_LIVE.replace('$3', '$2')}
+      ORDER BY requested_at DESC,account`, [network, LEDGER_WATCH_TTL_SECONDS])).rows.map(row => row.account as string);
+  }
+
+  /** Whether background work for this owner is still wanted. */
+  async watchLive(network: Network, account: string) {
+    return (await this.pool.query(`SELECT 1 FROM ledger_watch_accounts WHERE network=$1 AND account=$2 AND ${WATCH_LIVE}`,
+      [network, account, LEDGER_WATCH_TTL_SECONDS])).rows.length > 0;
+  }
+
+  /** Remove one bounded batch of lapsed watches; returns how many went. Only the
+   * request for background work is removed: stored chains, published pages and
+   * cursors are untouched, and a concurrent request that renews the watch wins
+   * because the row is re-checked when it is deleted. */
+  async expireWatches(network: Network, limit = WATCH_EXPIRY_BATCH) {
+    return (await this.pool.query(`${EXPIRE_WATCHES} RETURNING 1`, [network, LEDGER_WATCH_TTL_SECONDS, limit])).rows.length;
   }
 
   async firstPublicationLatencies(generation: string) {
