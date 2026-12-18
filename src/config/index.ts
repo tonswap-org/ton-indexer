@@ -165,6 +165,12 @@ const rateLimitBucketsFromEnv = (defaultBuckets: RateLimitBuckets): RateLimitBuc
   return merged;
 };
 
+/** The most requests one client can be admitted within one global window: every route class at its
+ * full budget, in every class window that can overlap the global one. */
+export const singleClientCeiling = (config: { rateLimitBuckets: RateLimitBuckets; rateLimitGlobalWindowMs: number }) =>
+  Object.values(config.rateLimitBuckets)
+    .reduce((sum, bucket) => sum + bucket.max * (Math.ceil(config.rateLimitGlobalWindowMs / bucket.windowMs) + 1), 0);
+
 const listensOnLoopback = (host: string) => {
   const address = host.replace(/^\[|\]$/g, '').toLowerCase();
   return address === 'localhost' || address === '::1' || (isIP(address) === 4 && address.startsWith('127.'));
@@ -225,6 +231,14 @@ export const loadConfig = (): Config => {
   if (mode === 'production' && !rateLimitEnabled) {
     throw new Error('RATE_LIMIT_ENABLED must be true when INDEXER_MODE=production.');
   }
+  const rateLimitBuckets = rateLimitBucketsFromEnv(defaultBuckets);
+  const rateLimitGlobalWindowMs = integerFromEnv('RATE_LIMIT_GLOBAL_WINDOW_MS', rateLimitWindowMs, 1);
+  const rateLimitGlobalMax = integerFromEnv('RATE_LIMIT_GLOBAL_MAX', mode === 'production' ? 50_000 : 250_000, 1);
+  // The process-wide ceiling is the last line of defence against many clients at once. If one client's
+  // own budgets could add up to it, that client alone could have every other client refused.
+  const oneClient = singleClientCeiling({ rateLimitBuckets, rateLimitGlobalWindowMs });
+  if (rateLimitEnabled && rateLimitGlobalMax <= oneClient)
+    throw new Error(`RATE_LIMIT_GLOBAL_MAX must be greater than ${oneClient}, the most one client can be admitted in one global window across all route classes (RATE_LIMIT_MAX, RATE_LIMIT_BUCKETS_JSON, RATE_LIMIT_GLOBAL_WINDOW_MS).`);
   const port = integerFromEnv('PORT', 8787, 0, 65_535);
   if (mode === 'production' && port === 0) throw new Error('PORT must be a fixed non-zero port in production.');
   const corsEnabled = booleanFromEnv('CORS_ENABLED', true);
@@ -263,9 +277,9 @@ export const loadConfig = (): Config => {
     rateLimitWindowMs,
     rateLimitMax,
     rateLimitMaxKeys: integerFromEnv('RATE_LIMIT_MAX_KEYS', mode === 'production' ? 20_000 : 50_000, 1, 1_000_000),
-    rateLimitGlobalWindowMs: integerFromEnv('RATE_LIMIT_GLOBAL_WINDOW_MS', rateLimitWindowMs, 1),
-    rateLimitGlobalMax: integerFromEnv('RATE_LIMIT_GLOBAL_MAX', mode === 'production' ? 50_000 : 250_000, 1),
-    rateLimitBuckets: rateLimitBucketsFromEnv(defaultBuckets),
+    rateLimitGlobalWindowMs,
+    rateLimitGlobalMax,
+    rateLimitBuckets,
     responseCacheEnabled: booleanFromEnv('RESPONSE_CACHE_ENABLED', true),
     initialHistoryTimeoutMs: integerFromEnv('INITIAL_HISTORY_TIMEOUT_MS', 10_000, 1, 120_000),
     txCacheTtlMs: integerFromEnv('TX_CACHE_TTL_MS', 1_000, 0),

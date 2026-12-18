@@ -859,9 +859,10 @@ have defaults or are required only for their documented feature:
 - `RATE_LIMIT_ENABLED` defaults to `true` and is required in production.
 - `RATE_LIMIT_WINDOW_MS` (default: `60000`)
 - `RATE_LIMIT_MAX` defaults to 2,000 in production and 10,000 in development.
-- `RATE_LIMIT_MAX_KEYS` bounds live client/route counters. It defaults to 20,000 in production and 50,000 in development.
+- `RATE_LIMIT_MAX_KEYS` bounds live client/route counters. It defaults to 20,000 in production and 50,000 in development. A full table gives up its oldest window; it never refuses a client for lack of room.
 - `RATE_LIMIT_GLOBAL_WINDOW_MS` defaults to `RATE_LIMIT_WINDOW_MS`.
-- `RATE_LIMIT_GLOBAL_MAX` bounds requests admitted per process per global window. It defaults to 50,000 in production and 250,000 in development.
+- `RATE_LIMIT_GLOBAL_MAX` bounds requests admitted per process per global window. It defaults to 50,000 in production and 250,000 in development. It is the last line of defence against many clients at once: a client's own route-class budget is checked first, and startup refuses a value that one client's budgets could add up to (12,520 with the production defaults, 63,500 in development).
+- A client is the edge-authenticated visitor address, or the socket address without a valid edge key. An IPv4-mapped IPv6 address is its IPv4 address; an IPv6 client is its /64, so rotating the low 64 bits does not make a new client. Rate limits, stream admission, the evidence gate and history enrolment all use this identity.
 - `RATE_LIMIT_BUCKETS_JSON` (optional endpoint-class limits override JSON)
 - `RESPONSE_CACHE_ENABLED` (`true` to enable response caching; default `true`)
 - `INITIAL_HISTORY_TIMEOUT_MS` (default: `10000`, range: `1..120000`; caps the first account-history source read and returns `504` if it expires)
