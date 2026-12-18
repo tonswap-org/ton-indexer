@@ -1066,9 +1066,13 @@ Set the selected network's `LITESERVER_POOL_MAINNET`, `LITESERVER_POOL_TESTNET` 
 
 ### Chain trust anchor
 
-No lite server is trusted for the masterchain head. A peer's last block is a claim; the peer must prove it from a trusted masterchain key block with `liteServer.getBlockProof`, and every link is checked against the validator signatures of the key block before it (`src/data/chainProof.ts`). An unproven claim moves nothing and benches its peer.
+No lite server is trusted for the masterchain head. A peer's last block is a claim; the peer must prove it from a trusted masterchain key block with `liteServer.getBlockProof`, and every link is checked against the validator signatures of the key block before it (`src/data/chainProof.ts`). An unproven claim moves nothing and benches its peer. No link may lead forward from a key block older than the newest trusted one, so trust never rests on validators who have since retired.
+
+An older masterchain block is no different. The block a peer names for a sequence number (`liteServer.lookupBlock`) is a claim; nothing is read at it until the same peer has proven it an ancestor of the proven head, by one link backwards through that head's state. This covers historical heads, account states and replays, the `seqno` parameter of the toncenter-compatible routes, configuration reads and recovery anchors. Proven blocks are kept in memory, so a block is proven once.
 
 The anchor is `validator.init_block` of the global-config file used as the pool; the file's zero state must be the network's. With an inline peer list, or when the file's block is older, the network's published init block compiled into `src/data/chainTrust.ts` is used. A local network has no published anchor and needs the file. The newest proven key block is saved as `chain-trust.<network>.json` in the directory of `SNAPSHOT_PATH`. Without `SNAPSHOT_PATH`, or on a first start, the chain of key blocks is proven from the anchor before the first head is served: a few hundred answers and several minutes from the published init blocks. A newer reviewed `init_block` shortens that walk and the period in which old validator keys are trusted.
+
+That walk ends on something proven, not on a server's word that its answer is complete: a block, proven from the newest key block, whose own time is at most ten minutes old. A peer whose answer reaches neither a later key block nor a recent block (it stopped at an old block, or it lies) is passed over for the next, and when all that answered stand there, every other connected peer is asked alone. Only if none leads further is the chain taken to stand still, for ten seconds, and its old last block may be claimed and proven as the head; current reads still refuse an old block. A claimed head is asked for only after the walk, so its proof is one or two links and has two seconds; an answer of the walk may be sixteen links (0.7 MB on mainnet) and has thirty.
 
 ### Exact perps ledger evidence
 

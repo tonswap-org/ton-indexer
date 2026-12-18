@@ -60,16 +60,20 @@ export function loadChainTrust(network: Network, pool: string | undefined, state
 type Saved = { network: string; anchor: { seqno: number; rootHash: string; fileHash: string }; keyBlock: { seqno: number; rootHash: string; fileHash: string } };
 const plain = (id: ProofBlockId) => ({ seqno: id.seqno, rootHash: id.rootHash.toString('hex'), fileHash: id.fileHash.toString('hex') });
 
+/** A proof was asked from a key block that is no longer the newest trusted one. */
+export class SupersededKeyBlockError extends Error {
+  constructor(asked: number, newest: number) { super(`Key block ${asked} was replaced by ${newest} while its proof was asked for.`); this.name = 'SupersededKeyBlockError'; }
+}
+
 /** The newest masterchain key block this process trusts: the configured anchor, or a key block proven from it.
  * Proofs are asked from it, so they stay one or two links long. It only moves forward, and only on a verified
- * proof. The saved copy is local state of the same standing as the configuration: it is read only for the same
+ * proof whose every signature is of that key block's validators or of a later proven key block's: never of an
+ * older set, whose keys may since have leaked. The saved copy is local state of the same standing as the configuration: it is read only for the same
  * network and anchor, and whoever can write it can already reconfigure the service. */
 export class ChainTrust {
   private newest: ProofBlockId;
   /** The newest key block as proven in this process (with its header), when it is not the configured or saved one. */
   private newestProven?: ProvenBlock;
-  /** True once a proof from the newest key block reached the chain's last block in one answer. */
-  current = false;
   constructor(private readonly network: Network, private readonly options: ChainTrustOptions,
     private readonly onSaveFailure?: (error: unknown) => void) {
     this.newest = options.anchor;
@@ -89,9 +93,12 @@ export class ChainTrust {
   keyBlock(): ProofBlockId { return this.newest; }
   /** The newest key block as a proven block, for the rare moment it is itself the chain's last block. */
   provenKeyBlock(): ProvenBlock | undefined { return this.newestProven; }
-  /** Verify one `liteServer.getBlockProof` answer asked from `known` (a key block this object returned), for
-   * `target` when one was named. */
+  /** Verify one `liteServer.getBlockProof` answer asked from `known`, for `target` when one was named. `known`
+   * must still be the newest trusted key block: its validators are the only ones whose signatures count, and no
+   * link of the answer may lead through an older set (`verifyBlockProof`). An answer asked from a key block that
+   * was replaced while it was on its way is refused as superseded, which is no fault of its server. */
   verify(known: ProofBlockId, answer: Buffer, target?: ProofBlockId): ProvenChain {
+    if (!sameProofBlock(known, this.newest)) throw new SupersededKeyBlockError(known.seqno, this.newest.seqno);
     const chain = verifyBlockProof(known, decodeBlockProof(answer), target);
     if (chain.keyBlock && chain.keyBlock.id.seqno > this.newest.seqno) {
       this.newest = chain.keyBlock.id; this.newestProven = chain.keyBlock;

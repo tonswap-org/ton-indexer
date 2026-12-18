@@ -39,8 +39,14 @@ const blockId = (cell: Cell, seqno: number): ProofBlockId & { kind: 'tonNode.blo
   rootHash: cell.hash(), fileHash: sha256(cell.toBoc()) });
 const emptyCurrencies = (builder: Builder) => builder.storeCoins(0).storeBit(false);
 
-export type SignedChainOptions = { validators?: TestValidator[]; main?: number; shuffle?: boolean; catchainSeqno?: number; keySeqno?: number; zeroState?: boolean };
 export type SignedBlock = { cell: Cell; id: ProofBlockId & { kind: 'tonNode.blockIdExt' } };
+export type SignedChain = ReturnType<typeof signedChain>;
+/** `parent`: the chain before this key block. Its validators sign the key block, so the header is theirs, as on a
+ * real chain. `ancestors`: earlier masterchain blocks this key block's state lists (prev_blocks), each a key block
+ * or not; with them the block commits to that state and `back` links lead to them. */
+export type SignedChainOptions = { validators?: TestValidator[]; main?: number; shuffle?: boolean; catchainSeqno?: number; keySeqno?: number; zeroState?: boolean;
+  utime?: number; parent?: { info: (seqno: number, utime: number, keyBlock: boolean, prevKeyBlockSeqno: number) => Builder; keyBlock: SignedBlock };
+  ancestors?: Array<{ id: ProofBlockId; keyBlock: boolean }> };
 
 /** One validator set and the block that states it: a key block, or the zero state. */
 export function signedChain(options: SignedChainOptions = {}) {
@@ -76,12 +82,13 @@ export function signedChain(options: SignedChainOptions = {}) {
     .storeUint(0, 64).storeUint(0, 64).storeUint(validatorListHash, 32).storeUint(catchainSeqno, 32).storeUint(0, 32).storeUint(prevKeyBlockSeqno, 32)
     .storeRef(beginCell().storeUint(0, 64).storeUint(seqno - 1, 32).storeUint(0, 256).storeUint(0, 256).endCell());
 
-  let source: SignedBlock, sourceProof: Cell;
+  const utime = options.utime ?? 1_700_000_000;
+  let source: SignedBlock, sourceProof: Cell, state: Cell | undefined;
   if (options.zeroState) {
     // shard_state#9023afe2 with seq_no 0 and a masterchain extra that carries the configuration.
     const extra = beginCell().storeUint(0xcc26, 16).storeBit(false).storeUint(0, 256).storeRef(configRoot).storeRef(Cell.EMPTY).store(emptyCurrencies).endCell();
     const cell = beginCell().storeUint(0x9023afe2, 32).storeInt(-3, 32).store(storeShardIdent({ workchainId: -1, shardPrefixBits: 0, shardPrefix: 0n }))
-      .storeUint(0, 32).storeUint(0, 32).storeUint(1_700_000_000, 32).storeUint(0, 64).storeUint(0, 32)
+      .storeUint(0, 32).storeUint(0, 32).storeUint(utime, 32).storeUint(0, 64).storeUint(0, 32)
       .storeRef(Cell.EMPTY).storeBit(false).storeRef(Cell.EMPTY).storeRef(Cell.EMPTY).storeBit(true).storeRef(extra).endCell();
     source = { cell, id: blockId(cell, 0) }; sourceProof = merkleProof(cell);
   } else {
@@ -90,7 +97,27 @@ export function signedChain(options: SignedChainOptions = {}) {
     const master = beginCell().storeUint(0xcca5, 16).storeBit(true).storeBit(false).storeBit(false).store(emptyCurrencies).store(emptyCurrencies)
       .storeRef(Cell.EMPTY).storeUint(0, 256).storeRef(configRoot).endCell();
     const extra = beginCell().storeUint(0x4a33f6fd, 32).storeRef(Cell.EMPTY).storeRef(Cell.EMPTY).storeRef(Cell.EMPTY).storeUint(0, 512).storeBit(true).storeRef(master).endCell();
-    const cell = beginCell().storeUint(0x11ef55aa, 32).storeInt(-3, 32).storeRef(info(seqno, 1_700_000_000, true, 0)).storeRef(Cell.EMPTY).storeRef(Cell.EMPTY).storeRef(extra).endCell();
+    let update = Cell.EMPTY;
+    if (options.ancestors) {
+      // OldMcBlocksInfo: KeyMaxLt (key:Bool max_end_lt:uint64), then KeyExtBlkRef (key:Bool end_lt seq_no root_hash file_hash).
+      const previous = Dictionary.empty<number, { id: ProofBlockId; keyBlock: boolean }>(Dictionary.Keys.Uint(32), {
+        serialize: (block, builder) => { builder.storeBit(block.keyBlock).storeUint(0, 64).storeBit(block.keyBlock).storeUint(0, 64)
+          .storeUint(block.id.seqno, 32).storeBuffer(block.id.rootHash).storeBuffer(block.id.fileHash); },
+        parse: () => { throw new Error('write only'); },
+      });
+      for (const block of options.ancestors) previous.set(block.id.seqno, block);
+      // McStateExtra: no shards, the configuration, then flags, validator_info and prev_blocks.
+      const stateInfo = beginCell().storeUint(0, 16).storeUint(0, 32).storeUint(0, 32).storeBit(false).storeDict(previous).storeBit(false).storeBit(false).endCell();
+      const stateExtra = beginCell().storeUint(0xcc26, 16).storeBit(false).storeUint(0, 256).storeRef(configRoot).storeRef(stateInfo).store(emptyCurrencies).endCell();
+      state = beginCell().storeUint(0x9023afe2, 32).storeInt(-3, 32).store(storeShardIdent({ workchainId: -1, shardPrefixBits: 0, shardPrefix: 0n }))
+        .storeUint(seqno, 32).storeUint(0, 32).storeUint(utime, 32).storeUint(0, 64).storeUint(0, 32)
+        .storeRef(Cell.EMPTY).storeBit(false).storeRef(beginCell().storeBit(false).storeUint(0, 5).store(emptyCurrencies).endCell())
+        .storeRef(Cell.EMPTY).storeMaybeRef(stateExtra).endCell();
+      update = beginCell().storeUint(CellType.MerkleUpdate, 8).storeBuffer(state.hash(0)).storeBuffer(state.hash(0))
+        .storeUint(state.depth(0), 16).storeUint(state.depth(0), 16).storeRef(state).storeRef(state).endCell({ exotic: true });
+    }
+    const header = options.parent ? options.parent.info(seqno, utime, true, options.parent.keyBlock.id.seqno) : info(seqno, utime, true, 0);
+    const cell = beginCell().storeUint(0x11ef55aa, 32).storeInt(-3, 32).storeRef(header).storeRef(Cell.EMPTY).storeRef(update).storeRef(extra).endCell();
     source = { cell, id: blockId(cell, seqno) }; sourceProof = merkleProof(cell);
   }
 
@@ -112,11 +139,17 @@ export function signedChain(options: SignedChainOptions = {}) {
   /** The forward link from this chain's key block (or zero state) to `block`. */
   const link = (block: SignedBlock, signers?: readonly TestValidator[], kind?: 'ordinary' | 'simplex'): BlockLink & { kind: 'forward' } => ({ kind: 'forward', toKeyBlock: false, from: source.id, to: block.id,
     destProof: merkleProof(block.cell).toBoc(), proof: sourceProof.toBoc(), signatures: signatures(block, signers, kind) });
+  /** The back link from this chain's key block to `to`, one of its `ancestors` (the zero state has no header to prove). */
+  const back = (to: { id: ProofBlockId; cell?: Cell }, toKeyBlock: boolean): BlockLink & { kind: 'back' } => {
+    if (!state) throw new Error('This key block lists no ancestors.');
+    return { kind: 'back', toKeyBlock, from: source.id, to: to.id, destProof: to.id.seqno && to.cell ? merkleProof(to.cell).toBoc() : Buffer.alloc(0),
+      proof: sourceProof.toBoc(), stateProof: merkleProof(state).toBoc() };
+  };
   /** One complete `liteServer.getBlockProof` answer from the key block to `block`, as the server's bytes. */
   const proof = (block: SignedBlock, signers?: readonly TestValidator[]): Buffer =>
     encodeBlockProof({ complete: true, from: source.id, to: block.id, steps: [link(block, signers)] });
   const trust: ChainTrustOptions = { anchor: source.id };
-  return { validators, members, validatorListHash, catchainSeqno, keyBlock: source, trust, info, signatures, link, proof };
+  return { validators, members, validatorListHash, catchainSeqno, keyBlock: source, trust, info, signatures, link, back, proof };
 }
 
 class TlWriter {
@@ -149,7 +182,9 @@ export function encodeBlockProof(answer: BlockProofAnswer): Buffer {
   return writer.end();
 }
 
+/** The zero state of the synthetic chain. Its validators retired long ago; a test may sign with their keys. */
+export const TEST_GENESIS = signedChain({ zeroState: true, validators: ['w', 'x', 'y', 'z'].map(name => testValidator(name)) });
 /** The chain the synthetic lite-server tests run on: `proofBlock` (fakeLiteEngine.ts) makes its masterchain blocks
  * and `headProof` there proves them. A source that reads it is configured with `TEST_TRUST`. */
-export const TEST_CHAIN = signedChain();
+export const TEST_CHAIN = signedChain({ ancestors: [{ id: TEST_GENESIS.keyBlock.id, keyBlock: false }] });
 export const TEST_TRUST = TEST_CHAIN.trust;

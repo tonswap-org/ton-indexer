@@ -20,6 +20,8 @@ import { boundState, proofRoots, provenDictionaryValue, sameProofBlock, type Pro
  *   the previous-blocks dictionary of the source block's state, and that state must be the one the source block's
  *   header commits to.
  * - Links join end to end from the trusted block to the declared destination.
+ * - No forward link leaves a key block older than the newest one trusted or proven. Each link holding on its own
+ *   is not enough: a server could lead back to any old key block and forward again on its long-retired validators.
  *
  * Nothing here is trusted beyond the starting block: every other byte comes from the server and is checked
  * against a hash or a signature. What a proof cannot show is that the destination is the newest block, or that
@@ -434,9 +436,19 @@ export type ProvenChain = {
 
 /** Verify one answer to `liteServer.getBlockProof` whose known block was `trusted`. Throws unless every link
  * holds and the links join `trusted` to the answer's destination. With `target` (the block asked for), a
- * complete answer must end at exactly that block: a valid proof of some other block is not an answer. */
-export function verifyBlockProof(trusted: ProofBlockId, answer: BlockProofAnswer, target?: ProofBlockId): ProvenChain {
+ * complete answer must end at exactly that block: a valid proof of some other block is not an answer.
+ *
+ * `keyFloor` is the sequence number of the newest key block the caller trusts. A real key block's validators
+ * speak for the chain only until the next key block: afterwards their stake is returned and their keys are worth
+ * nothing, so whoever holds them can sign any block. A back link from the trusted block to an older key block is
+ * real, and a forward link from there is signed by exactly such validators. So a forward link may leave only a
+ * key block at or above the floor, and the floor rises to every key block the links prove: trust never moves to
+ * a validator set older than the newest one proven. The default is `trusted` itself, which is right when it is
+ * that newest key block; a caller that starts at a later block which is not a key block names the key block
+ * before it (`prevKeyBlockSeqno` of the proven block), whose validators signed it. */
+export function verifyBlockProof(trusted: ProofBlockId, answer: BlockProofAnswer, target?: ProofBlockId, keyFloor = trusted.seqno): ProvenChain {
   if (!isMasterchain(trusted) || !isMasterchain(answer.from) || !isMasterchain(answer.to)) throw new Error('Block proofs join masterchain blocks.');
+  if (!Number.isSafeInteger(keyFloor) || keyFloor < 0) throw new Error('Invalid key block floor.');
   if (!sameProofBlock(answer.from, trusted)) throw new Error('Block proof does not start at the trusted block.');
   if (target && answer.complete && !sameProofBlock(answer.to, target)) throw new Error('Block proof is not of the block asked for.');
   let current = answer.from, block: ProvenBlock | undefined, keyBlock: ProvenBlock | undefined;
@@ -444,16 +456,36 @@ export function verifyBlockProof(trusted: ProofBlockId, answer: BlockProofAnswer
     if (!isMasterchain(link.from) || !isMasterchain(link.to)) throw new Error('Block proofs join masterchain blocks.');
     if (!sameProofBlock(link.from, current)) throw new Error('Block proof links do not join.');
     if (link.from.seqno === link.to.seqno || (link.kind === 'forward') !== (link.from.seqno < link.to.seqno)) throw new Error('Block proof link has the wrong direction.');
+    if (link.kind === 'forward' && link.from.seqno < keyFloor) throw new Error(`A forward link leaves block ${link.from.seqno}, older than the newest trusted key block ${keyFloor}.`);
     const header = link.kind === 'forward' ? forwardLink(link) : backLink(link);
     if (header && header.keyBlock !== link.toKeyBlock) throw new Error('Block proof link misstates its key block.');
     block = undefined;
     if (header) {
       block = Object.freeze({ id: link.to, utime: header.utime, keyBlock: header.keyBlock, prevKeyBlockSeqno: header.prevKeyBlockSeqno });
       proven.add(block);
-      if (header.keyBlock && (!keyBlock || keyBlock.id.seqno < link.to.seqno)) keyBlock = block;
+      if (header.keyBlock) {
+        if (!keyBlock || keyBlock.id.seqno < link.to.seqno) keyBlock = block;
+        keyFloor = Math.max(keyFloor, link.to.seqno);
+      }
     }
     current = link.to;
   }
   if (!sameProofBlock(current, answer.to)) throw new Error('Block proof does not end at its declared block.');
   return { block, keyBlock, complete: answer.complete };
+}
+
+/** `ancestor` as the block of its sequence number in the chain of `descendant`, a block proven here. A lite
+ * server's word for which block has a sequence number (`liteServer.lookupBlock`) is only a claim; this is its
+ * proof, and what an honest server sends for an older block: one link backwards, through the previous-blocks
+ * dictionary of the state `descendant` commits to. Nothing in it is signed and nothing needs to be: every byte
+ * hangs from the root hash of `descendant`. Returns the proven block with the link, whose proofs a caller may
+ * pass on. */
+export function verifyAncestor(descendant: ProvenBlock, answer: BlockProofAnswer, ancestor: ProofBlockId): { block: ProvenBlock; link: BlockLink & { kind: 'back' } } {
+  if (!isProvenBlock(descendant)) throw new Error('An ancestor is proven from a proven block.');
+  const [link] = answer.steps;
+  if (!answer.complete || answer.steps.length !== 1 || link.kind !== 'back') throw new Error('An ancestor is proven by one link backwards.');
+  const { block } = verifyBlockProof(descendant.id, answer, ancestor);
+  // The zero state has no header and is no block.
+  if (!block || !sameProofBlock(block.id, ancestor)) throw new Error('Block proof is not of the block asked for.');
+  return { block, link };
 }

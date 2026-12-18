@@ -4,11 +4,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join, resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { decodeBlockProof, isProvenBlock, verifyBlockProof, type BlockLink, type BlockProofAnswer } from '../data/chainProof';
-import { ChainTrust, loadChainTrust } from '../data/chainTrust';
+import { ChainTrust, loadChainTrust, SupersededKeyBlockError } from '../data/chainTrust';
 import { sameProofBlock, type ProofBlockId } from '../data/liteProof';
 import { PUBLIC_RPC_ZERO_STATES } from '../api/rpcNetwork';
 import { proofBlock } from './support/fakeLiteEngine';
-import { encodeBlockProof, signedChain, testValidator, TEST_CHAIN } from './support/signedChain';
+import { encodeBlockProof, signedChain, testValidator, TEST_CHAIN, type SignedBlock, type SignedChain } from './support/signedChain';
 
 /** Real `liteServer.getBlockProof` answers of public lite servers (recapture/chainProofFixtures.ts). `anchor` is
  * the network's published init block; `keyBlock` was reached from it by verified proofs at capture time. */
@@ -59,8 +59,15 @@ function realChain(network: 'mainnet' | 'testnet', firstKind: 'ordinary' | 'simp
   const back = answer('back'), backProof = verifyBlockProof(headA.block!.id, back);
   assert.deepEqual(back.steps.map(link => link.kind), ['back']);
   assert.ok(backProof.block?.keyBlock && backProof.block === backProof.keyBlock && sameProofBlock(backProof.block.id, key));
-  const mixed = answer('back-forward'), mixedProof = verifyBlockProof(headA.block!.id, mixed);
+  // The forward link leaves the key block before block A, whose validators signed block A itself: that key block,
+  // which block A's proven header names, is the floor. Without it a forward link below the trusted block is
+  // refused, and so is one below any later floor.
+  const mixed = answer('back-forward');
   assert.deepEqual(mixed.steps.map(link => link.kind), ['back', 'forward']);
+  assert.equal(headA.block!.prevKeyBlockSeqno, key.seqno); assert.equal(mixed.steps[1].from.seqno, key.seqno);
+  assert.throws(() => verifyBlockProof(headA.block!.id, mixed), /older than the newest trusted key block/);
+  assert.throws(() => verifyBlockProof(headA.block!.id, mixed, undefined, key.seqno + 1), /older than the newest trusted key block/);
+  const mixedProof = verifyBlockProof(headA.block!.id, mixed, undefined, headA.block!.prevKeyBlockSeqno);
   assert.ok(mixedProof.block && sameProofBlock(mixedProof.block.id, headB.block!.id) && mixedProof.block.utime === headB.block!.utime);
   assert.ok(mixedProof.keyBlock && sameProofBlock(mixedProof.keyBlock.id, key));
 
@@ -146,8 +153,14 @@ function realChain(network: 'mainnet' | 'testnet', firstKind: 'ordinary' | 'simp
     flip(bytes, bytes.length - 40);
     assert.throws(() => verifyBlockProof(key, forged), `${network} forward link ${field}`);
   }
-  refused(headA.block!.id, mixed, /links do not join/, forged => { forged.steps.shift(); });
-  refused(headA.block!.id, mixed, /does not end at its declared block/, forged => { forged.steps.pop(); });
+  const refusedMixed = (reason: RegExp, change: (answer: BlockProofAnswer) => void) => {
+    const forged = copy(mixed); change(forged);
+    assert.throws(() => verifyBlockProof(headA.block!.id, forged, undefined, headA.block!.prevKeyBlockSeqno), reason);
+  };
+  refusedMixed(/links do not join/, forged => { forged.steps.shift(); });
+  refusedMixed(/does not end at its declared block/, forged => { forged.steps.pop(); });
+  refusedMixed(/Invalid block signature/, forged => flip(forward(forged.steps[1]).signatures.signatures[0].signature, 17));
+  assert.throws(() => verifyBlockProof(key, a, undefined, -1), /Invalid key block floor/);
 
   // The server's bytes are read strictly.
   const raw = bytes('head-a');
@@ -188,8 +201,8 @@ function manyLinks() {
     assert.ok(sameProofBlock(trust.keyBlock(), anchor), 'a refused proof moves nothing, not even by its valid links');
     assert.equal(trust.verify(anchor, bytes('init-many')).complete, false);
     assert.ok(sameProofBlock(trust.keyBlock(), many.to) && trust.provenKeyBlock()?.id === trust.keyBlock());
-    // A proof from an older key block does not move trust back.
-    trust.verify(anchor, bytes('init-step'));
+    // A proof asked from a key block that has since been replaced is refused, and moves nothing.
+    assert.throws(() => trust.verify(anchor, bytes('init-step')), SupersededKeyBlockError);
     assert.ok(sameProofBlock(trust.keyBlock(), many.to));
     const restarted = new ChainTrust('testnet', options);
     assert.ok(sameProofBlock(restarted.keyBlock(), many.to) && !restarted.provenKeyBlock());
@@ -206,9 +219,10 @@ function manyLinks() {
     // From there, one link at a time, as a caught-up service follows new key blocks.
     for (let index = 1; index < many.steps.length; index++) {
       const from = many.steps[index].from, to = many.steps[index].to;
+      assert.throws(() => second.verify(from, encodeBlockProof({ complete: true, from, to, steps: [many.steps[index]] }), many.steps[0].to), /not of the block asked for/);
       const chain = second.verify(from, encodeBlockProof({ complete: true, from, to, steps: [many.steps[index]] }), to);
       assert.ok(chain.complete && chain.block === chain.keyBlock && sameProofBlock(second.keyBlock(), to) && second.provenKeyBlock() === chain.keyBlock);
-      assert.throws(() => second.verify(from, encodeBlockProof({ complete: true, from, to, steps: [many.steps[index]] }), many.steps[0].to), /not of the block asked for/);
+      assert.throws(() => second.verify(from, encodeBlockProof({ complete: true, from, to, steps: [many.steps[index]] }), to), SupersededKeyBlockError);
     }
     first.adoptSaved();
     assert.ok(sameProofBlock(first.keyBlock(), many.to));
@@ -317,8 +331,79 @@ function syntheticChain() {
   assert.equal(isProvenBlock({ id: future.id, utime: now, keyBlock: false, prevKeyBlockSeqno: 1 }), false);
 }
 
+/** Trust must never move to a validator set older than the newest one proven. Validators of an old key block
+ * have their stake back and nothing to lose: their keys sign whatever their holder likes. Every link below is
+ * valid on its own (the back links are real, the signatures are those validators' own), which was enough before. */
+function noOlderValidators() {
+  const now = 1_800_000_000, farFuture = 4_000_000_000;
+  const retired = ['w', 'x', 'y', 'z'].map(name => testValidator(name));
+  const blockOf = (chain: SignedChain, seqno: number, keyBlock = false): SignedBlock => {
+    const cell = new Cell({ bits: proofBlock(1, now, -1).cell.bits, refs: [chain.info(seqno, now, keyBlock, chain.keyBlock.id.seqno).endCell(), Cell.EMPTY, Cell.EMPTY, Cell.EMPTY] });
+    return { cell, id: { kind: 'tonNode.blockIdExt', workchain: -1, shard: '-9223372036854775808', seqno, rootHash: cell.hash(), fileHash: Buffer.alloc(32, 7) } };
+  };
+  const refusedOlder = (trusted: SignedChain, steps: BlockLink[]) => {
+    const answer: BlockProofAnswer = { complete: true, from: trusted.keyBlock.id, to: steps.at(-1)!.to, steps };
+    assert.throws(() => verifyBlockProof(trusted.keyBlock.id, copy(answer), answer.to), /older than the newest trusted key block/);
+    return answer;
+  };
+
+  // An old key block (10) of retired validators; the trusted key block (500) really lists it as an ancestor.
+  const old = signedChain({ keySeqno: 10, validators: retired });
+  const trusted = signedChain({ keySeqno: 500, utime: now, ancestors: [{ id: old.keyBlock.id, keyBlock: true }] });
+  const backToOld = trusted.back(old.keyBlock, true);
+  const real = verifyBlockProof(trusted.keyBlock.id, { complete: true, from: trusted.keyBlock.id, to: old.keyBlock.id, steps: [backToOld] });
+  assert.ok(real.block?.keyBlock && sameProofBlock(real.block.id, old.keyBlock.id), 'the back link itself is real');
+  // A block far ahead that only the retired validators signed; it even calls itself a key block.
+  const forged = blockOf(old, farFuture, true);
+  const forwardFromOld = { ...old.link(forged), toKeyBlock: true };
+  assert.ok(verifyBlockProof(old.keyBlock.id, { complete: true, from: old.keyBlock.id, to: forged.id, steps: [forwardFromOld] }).block,
+    'and the forward link is well signed by the retired validators');
+  const downgrade = refusedOlder(trusted, [backToOld, forwardFromOld]);
+  // Nor is the forged key block kept as the trusted one, in memory or across a restart.
+  mkdirSync(resolve('.local'), { recursive: true });
+  const directory = mkdtempSync(join(resolve('.local'), 'chain-downgrade-'));
+  try {
+    const options = { anchor: trusted.keyBlock.id, statePath: join(directory, 'chain-trust.testnet.json') };
+    const trust = new ChainTrust('testnet', options);
+    assert.throws(() => trust.verify(trusted.keyBlock.id, encodeBlockProof(downgrade), forged.id), /older than the newest trusted key block/);
+    assert.throws(() => trust.verify(trusted.keyBlock.id, encodeBlockProof(downgrade)), /older than the newest trusted key block/);
+    assert.ok(sameProofBlock(trust.keyBlock(), trusted.keyBlock.id) && !trust.provenKeyBlock());
+    assert.ok(sameProofBlock(new ChainTrust('testnet', options).keyBlock(), trusted.keyBlock.id), 'nothing was saved');
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+
+  // The same through the zero state, whose validators retired first of all.
+  const genesis = signedChain({ zeroState: true, validators: retired });
+  const afterGenesis = signedChain({ keySeqno: 500, utime: now, ancestors: [{ id: genesis.keyBlock.id, keyBlock: false }] });
+  const backToGenesis = afterGenesis.back(genesis.keyBlock, false);
+  assert.equal(verifyBlockProof(afterGenesis.keyBlock.id, { complete: true, from: afterGenesis.keyBlock.id, to: genesis.keyBlock.id, steps: [backToGenesis] }).block, undefined);
+  const fromGenesis = blockOf(genesis, farFuture);
+  refusedOlder(afterGenesis, [backToGenesis, genesis.link(fromGenesis)]);
+
+  // The floor rises with every key block proven. First to the next key block, whose validators are new...
+  const first = signedChain({ keySeqno: 100 });
+  const next = signedChain({ keySeqno: 500, utime: now, validators: ['e', 'f', 'g', 'h'].map(name => testValidator(name)), parent: first,
+    ancestors: [{ id: first.keyBlock.id, keyBlock: true }] });
+  const toNext = { ...first.link(next.keyBlock), toKeyBlock: true };
+  const head = blockOf(next, 600);
+  const onward = verifyBlockProof(first.keyBlock.id, { complete: true, from: first.keyBlock.id, to: head.id, steps: [toNext, next.link(head)] }, head.id);
+  assert.ok(onward.block && sameProofBlock(onward.block.id, head.id) && onward.keyBlock && sameProofBlock(onward.keyBlock.id, next.keyBlock.id));
+  // ...then back to the key block the proof started from, and forward on the validators it has just seen replaced.
+  const stale = blockOf(first, 700);
+  assert.ok(verifyBlockProof(first.keyBlock.id, { complete: true, from: first.keyBlock.id, to: stale.id, steps: [first.link(stale)] }).block,
+    'the old validators alone do sign it');
+  refusedOlder(first, [toNext, next.back(first.keyBlock, true), first.link(stale)]);
+  // A proof asked from the replaced key block is refused before any of its links is read.
+  const trust = new ChainTrust('testnet', { anchor: first.keyBlock.id });
+  trust.verify(first.keyBlock.id, encodeBlockProof({ complete: true, from: first.keyBlock.id, to: next.keyBlock.id, steps: [toNext] }), next.keyBlock.id);
+  assert.ok(sameProofBlock(trust.keyBlock(), next.keyBlock.id));
+  assert.throws(() => trust.verify(first.keyBlock.id, encodeBlockProof({ complete: true, from: first.keyBlock.id, to: stale.id, steps: [first.link(stale)] }), stale.id), SupersededKeyBlockError);
+  assert.ok(trust.verify(next.keyBlock.id, encodeBlockProof({ complete: true, from: next.keyBlock.id, to: head.id, steps: [next.link(head)] }), head.id).block);
+  assert.ok(sameProofBlock(trust.keyBlock(), next.keyBlock.id));
+}
+
 realChain('mainnet', 'ordinary');
 manyLinks();
+noOlderValidators();
 anchors();
 syntheticChain();
 console.log('chain-proof-test passed');
