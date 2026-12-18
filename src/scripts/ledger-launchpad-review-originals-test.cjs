@@ -14,9 +14,9 @@ const { originalProductCaptureAdapter } = require('./current-launchpad-native-ev
 const dir = join(__dirname, 'fixtures/current-launchpad-native');
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const bytes = readFileSync(join(dir, '../current-launchpad-review/launchpad-review-originals.json.gz'));
-assert.equal(sha(bytes), 'd641ebeb44feb7c10a9aeb8276c6baf603050c2be421a5c2a6bafe892e9af740');
+assert.equal(sha(bytes), '8590ac1010ca0ab86d4fdd14e56c21e351782ca5f9c8ffc6bcb3186def12f077');
 const corpus = JSON.parse(gunzipSync(bytes));
-assert.equal(corpus.contractsCommit, '73f335ed079714e3bb18cb08ac2bc2a3c87fcb2f');
+assert.equal(corpus.contractsCommit, '2539e47a2f219d14813a1063e0e8e9baa6216525');
 assert.equal(corpus.workerSha256, '971e65ce610d21fe5fa662f2c7e7e6f5bba4d1eae93927bef31400794897e91f');
 assert.equal(corpus.buildHash, JSON.parse(readFileSync(join(dir, '../current-capture-build/manifest.json'))).buildHash);
 assert.equal(corpus.producerSha256, sha(readFileSync(join(__dirname, 'support/recordLaunchpadReviewCases.cjs'))));

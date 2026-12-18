@@ -66,9 +66,9 @@ async function races(backend: Awaited<ReturnType<typeof replayBackendFromEnv>>) 
   // instead and writes the three there (the recapture re-records them from the corpus it packs); every later answer of
   // the same kind must still match it.
   const pins: Record<'early' | 'last' | 'behind', string> = {
-    early: '6fe28540769bb3a2491efb6d6e0dba1a01c2c10c74623d067bae407d20830948',
-    last: '8bacfb9c498b0faab7d72ea268064e27e5604f85e5126bf0fb1fe882a4192b01',
-    behind: '3bd213378c9595ff9cc6b2823e3b339055d090750255f61a964e66a223dd46aa',
+    early: '01d4dd01b86f331687a998b5e533b8c77197c73dd314f0ad24920e9380b748fd',
+    last: '4775466bbf6ab429a8030ec6bc550f259cb60ec9904d31d9483e2e9ee2b3dd27',
+    behind: '91069a9e5216445e0d5dd713b037b667d4819d0a0834e84609ff0b850a6b2134',
   };
   // ACCOUNT_REPLAY_DUMP=<directory> writes each full answer there as <name>.json and lists every answer that differs
   // from its recorded digest before failing (as the differential does), so a re-record can be checked field by field.
