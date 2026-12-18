@@ -12,7 +12,7 @@ import { createLiteChainSource } from '../data/liteClientSource';
 import { FakeLiteEngine, proofBlock } from './support/fakeLiteEngine';
 import { encodeBlockProof, signedChain, testValidator, type SignedBlock, type SignedChain } from './support/signedChain';
 import type { BlockLink } from '../data/chainProof';
-import type { ChainHead } from '../data/dataSource';
+import { ChainReadError, type ChainHead } from '../data/dataSource';
 
 const logger = { info() {}, debug() {}, error() {}, warn() {} };
 const now = Math.floor(Date.now() / 1_000);
@@ -152,10 +152,50 @@ async function main() {
       if (request.kind !== 'liteServer.getBlockProof') throw new Error('not served');
       return encodeBlockProof({ complete: request.mode === 2, from: request.knownBlock, to: request.knownBlock, steps: [] });
     });
-    const peers = [empty, stopped()], { source } = sourceFor(peers);
+    const peers = [empty, honest()], { source } = sourceFor(peers);
     try {
-      assert.deepEqual(await headWithin(source, 5_000), headOf(stale, now - 86_400 * 17), 'the block the other peer proves is the head');
+      assert.deepEqual(await headWithin(source, 12_000), lastHead, 'the block the other peer proves is the head');
       assert.deepEqual(source.health().peers.map(row => row.open), [true, false], 'the peer that proved nothing of its claim is benched');
+    } finally { await source.close(); }
+  }
+
+  // The chain stands still only when every configured peer says so. A peer that is not connected has said
+  // nothing: while it is away, the one connected peer cannot end the walk at the old key block with "that is
+  // all" and then have a real but old block of its own served as the head.
+  {
+    const early = blockOf(keys[0], 120, now - 86_400 * 21 + 60);
+    const lone = peer(async request => {
+      if (request.kind === 'liteServer.getMasterchainInfoExt') return claim(early, now - 86_400 * 21 + 60);
+      if (request.kind !== 'liteServer.getBlockProof') throw new Error('not served');
+      if (request.mode === 2) return encodeBlockProof({ complete: true, from: request.knownBlock, to: request.knownBlock, steps: [] });
+      return encodeBlockProof({ complete: true, from: request.knownBlock, to: early.id, steps: [keys[0].link(early)] });
+    });
+    const away = honest(); away.ready = false;
+    const peers = [lone, away], { source, trusted } = sourceFor(peers);
+    try {
+      await assert.rejects(source.head(), (error: unknown) => error instanceof ChainReadError && error.code === 'upstream_unavailable',
+        'one connected peer does not decide that the chain stands still');
+      assert.equal(await headWithin(source, 1_500), undefined, 'and its old block is not served while the other peer is away');
+      assert.equal(source.health().head, null);
+      assert.equal(lone.requests.filter(row => row.request.kind === 'liteServer.getMasterchainInfoExt').length, 0, 'it was asked for no claim');
+      assert.equal(trusted(), keys[0].keyBlock.id.seqno);
+      assert.deepEqual(source.health().peers.map(row => row.open), [false, false], 'standing is no fault');
+      away.ready = true; away.emit('ready');
+      assert.deepEqual(await headWithin(source, 12_000), lastHead, 'the peer that connects leads on to the chain\'s last block');
+      assert.equal(trusted(), newestKey);
+    } finally { await source.close(); }
+  }
+  // Nor has a peer that is benched: here for a proof that did not verify.
+  {
+    const forger = peer(async request => {
+      if (request.kind === 'liteServer.getBlockProof') return Buffer.from('not a block proof');
+      throw new Error('not served');
+    });
+    const peers = [forger, stopped()], { source } = sourceFor(peers);
+    try {
+      assert.equal(await headWithin(source, 1_500), undefined, 'a standing peer beside a benched one decides nothing');
+      assert.deepEqual(source.health().peers.map(row => row.open), [true, false]);
+      assert.equal(source.health().head, null);
     } finally { await source.close(); }
   }
   console.log('chain catch-up: the walk ends on a proven recent block or on every peer standing, never on a server\'s word');
