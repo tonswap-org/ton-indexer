@@ -4,6 +4,7 @@ import type { TLFunction } from 'ton-tl';
 import { BoundedLiteEngine, BoundedLiteQueryError, LiteServerAnswerError, answeredUnavailable } from '../data/boundedLiteEngine';
 import { createLiteChainSource } from '../data/liteClientSource';
 import { FakeLiteEngine, proofBlock, proofMasterchain } from './support/fakeLiteEngine';
+import { TEST_TRUST } from './support/signedChain';
 
 const method: TLFunction<{ kind?: string }, number> = { encodeRequest() {}, decodeResponse: r => r.readInt32() };
 const history = { kind: 'liteServer.getTransactions' };
@@ -140,7 +141,7 @@ async function freshLaneWhileSharedIsFull() {
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   const lanes: FakeLiteEngine[] = [];
-  const source = createLiteChainSource({ network: 'testnet', logger: { info() {}, debug() {}, warn() {}, error() {} },
+  const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger: { info() {}, debug() {}, warn() {}, error() {} },
     peers: [{ host: 'unused', port: 1000, publicKey: Buffer.alloc(32, 1) }], engineFactory() {
       const shared = lanes.length === 0;
       const lane = new FakeLiteEngine(async req => {

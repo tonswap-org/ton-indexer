@@ -5,6 +5,7 @@ import { LiteServerAnswerError } from '../data/boundedLiteEngine';
 import { ChainReadError, TransactionNotHeldError } from '../data/dataSource';
 import { createLiteChainSource } from '../data/liteClientSource';
 import { FakeLiteEngine } from './support/fakeLiteEngine';
+import { TEST_TRUST } from './support/signedChain';
 
 async function main() {
   const chain = await Blockchain.create();
@@ -38,7 +39,7 @@ async function main() {
       peer.ready = index === prunedPeer;
       return peer;
     });
-    const source = createLiteChainSource({ network: 'testnet',
+    const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST,
       peers: peers.map((_, i) => ({ host: '127.0.0.1', port: i + 1, publicKey: Buffer.alloc(32, i + 1) })),
       engineFactory: peer => peers[peer.port - 1],
       logger: { info(msg, fields) { if (msg === 'exact transaction census') census = fields; }, warn() {}, error() {}, debug() {} },

@@ -9,6 +9,7 @@ import { IndexerService } from '../indexerService';
 import { MemoryStore } from '../store/memoryStore';
 import { loadOpcodes } from '../utils/opcodes';
 import { FakeLiteEngine, masterAnswer, proofBlock, proofMasterchain } from './support/fakeLiteEngine';
+import { TEST_TRUST } from './support/signedChain';
 
 const address = '0:' + 'a'.repeat(64);
 const methods = ['getAddressInformation', 'getAddressBalance', 'runGetMethod'];
@@ -47,7 +48,7 @@ function fixture(url: string) {
       state: Buffer.alloc(0), proof: b.shard.proof, shardProof: b.master.proof };
     throw Error('unexpected query ' + req.kind);
   });
-  const source = createLiteChainSource({ network: 'testnet', peers: [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }],
+  const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, peers: [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }],
     logger: { info() {}, debug() {}, error() {}, warn() {} }, engineFactory: () => peer });
   const app = Fastify(), config = loadConfig();
   registerRoutes(app, config, new IndexerService(config, new MemoryStore(config), source, loadOpcodes(), []),

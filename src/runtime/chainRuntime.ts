@@ -1,14 +1,18 @@
+import { dirname, resolve } from 'node:path';
 import type { LiteEngine } from 'ton-lite-client';
 import type { Config } from '../config';
 import { loadLiteserverPool, type LiteserverPeer } from '../data/liteserverPool';
 import { createLiteChainSource } from '../data/liteClientSource';
+import { loadChainTrust, type ChainTrustOptions } from '../data/chainTrust';
 import type { Logger } from '../utils/logger';
 import type { RuntimeMetrics } from '../runtimeMetrics';
 import { createHeadFeed } from './headFeed';
 
 export function createChainRuntime(config: Config, logger: Logger, metrics: RuntimeMetrics,
-  options: { engineFactory?: (peer: LiteserverPeer) => LiteEngine } = {}) {
-  const source = createLiteChainSource({ network: config.network, peers: loadLiteserverPool(config.liteserverPool), logger,
+  options: { engineFactory?: (peer: LiteserverPeer) => LiteEngine; trust?: ChainTrustOptions } = {}) {
+  // Every head is proven from the configured trust anchor; the newest proven key block is kept beside the snapshots.
+  const trust = options.trust ?? loadChainTrust(config.network, config.liteserverPool, config.snapshotPath ? dirname(resolve(config.snapshotPath)) : undefined);
+  const source = createLiteChainSource({ network: config.network, peers: loadLiteserverPool(config.liteserverPool), trust, logger,
     engineFactory: options.engineFactory, observer: {
       query(peer, ok, ms) {
         const labels = { peer: String(peer), outcome: ok ? 'success' : 'failure' };

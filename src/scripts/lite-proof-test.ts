@@ -5,6 +5,7 @@ import { Address, Cell, CellType, Dictionary, beginCell, loadShardAccount, store
 import { provenShardAccount, provenConfig, provenDictionaryValue, proofRoots } from '../data/liteProof';
 import { createLiteChainSource } from '../data/liteClientSource';
 import { FakeLiteEngine, proofBlock, proofMasterchain, merkleProof, multiProof } from './support/fakeLiteEngine';
+import { TEST_TRUST } from './support/signedChain';
 import type { ChainHead } from '../data/dataSource';
 
 const before = Cell.fromBoc(readFileSync(join(__dirname, 'fixtures/perps-intermediate-state/predecessor.boc')))[0];
@@ -85,7 +86,7 @@ async function main() {
         stateProof: good.master.headerProof, configProof: merkleProof(responseMode === 'wrong-state' ? good.shard.state : good.master.state).toBoc() };
       throw Error(`unexpected query ${request.kind}`);
     });
-    const source = createLiteChainSource({ network: 'testnet', logger: { info() {}, warn() {}, debug() {}, error() {} },
+    const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger: { info() {}, warn() {}, debug() {}, error() {} },
       peers: [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }], engineFactory: () => engine });
     try {
       const result = await source.getAccountState(address.toRawString(), { at: good.head });
@@ -113,7 +114,7 @@ async function main() {
           proof: mode === 'missing-proof' ? Buffer.alloc(0) : p.shard.proof, shardProof: p.master.proof };
         throw Error(`unexpected query ${request.kind}`);
       });
-      const source = createLiteChainSource({ network: 'testnet', logger: { info() {}, warn() {}, debug() {}, error() {} },
+      const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger: { info() {}, warn() {}, debug() {}, error() {} },
         peers: [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }], engineFactory: () => engine });
       try {
         const read = source.getAccountState(address.toRawString(), { at: p.head, signal: AbortSignal.timeout(500) });
@@ -132,7 +133,7 @@ async function main() {
       if (request.kind === 'liteServer.lookupBlock') return { id: good.master.id, headerProof: good.master.headerProof };
       return new Promise(() => {});
     });
-    const source = createLiteChainSource({ network: 'testnet', logger: { info() {}, warn() {}, debug() {}, error() {} },
+    const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger: { info() {}, warn() {}, debug() {}, error() {} },
       peers: [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }], engineFactory: () => engine });
     try {
       await assert.rejects(source.getConfig({ at: good.head, signal: AbortSignal.timeout(30) }));
