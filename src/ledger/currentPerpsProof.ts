@@ -211,7 +211,8 @@ const OWED_CREDITED=0x4a4f5743;
  * removing exactly the request's admission, and the engine must log the refusal of that admission's owner, market and
  * query. The deposit is either transferred back (refunded, or accepted until the transfer lands) or, in a sweep, joins
  * the owner's one liquidation debt: a debt account the engine opens in the same transaction, committed by its journal. */
-function preemptedAdmission(p:PerpsEvidenceRequest,b:NativePerpsProofBinding,a:Exclude<ReturnType<typeof nativePerpsIntake>,{status:'pending'}>):PerpsEffect|null{
+type NativePerpsAdmission=Pick<Exclude<ReturnType<typeof nativePerpsIntake>,{status:'pending'}>,'txs'|'graph'|'intake'|'started'|'key'|'query'|'deposit'|'trade'>;
+function preemptedAdmission(p:PerpsEvidenceRequest,b:NativePerpsProofBinding,a:NativePerpsAdmission):PerpsEffect|null{
  const{txs,graph,intake,started,key,query,deposit,trade}=a,pending=started.book.pendings.get(key);if(!pending)return null;
  const prior=decodeNativePerpsPending(pending);
  check(raw(prior.owner)===p.owner&&prior.queryId===query&&prior.marketId===p.marketId&&prior.deposit===deposit&&prior.terms.size===trade.size&&prior.terms.limit===trade.limit&&prior.terms.deadline===trade.deadline&&prior.terms.gen===(p.gen===null?prior.nonce:BigInt(p.gen)),'original pending');
@@ -236,7 +237,7 @@ export function inspectNativePerpsEvidence(p:PerpsEvidenceRequest,b:NativePerpsP
   const a=nativePerpsIntake(p,b,evidence);if(a.status)return{status:a.status};const{txs,graph,intake,initial,started,key,query,deposit,trade}=a;
   const events=txs.filter(t=>t.account===p.engine&&t.succeeded&&graph.has(t.hash)).flatMap(t=>t.tx.outMessages.values().flatMap(m=>{if(m.info.type!=='external-out'||raw(m.info.src)!==p.engine)return[];const e=maybe(()=>decodeNativePerpsEvent(m.body));return e&&raw(e.owner)===p.owner&&e.marketId===p.marketId&&e.queryId===query&&e.kind<=8?[{t,e}]:[];}));
   const terminal=one(events);if(!terminal){
-   if(events.length===0&&(p.kind==='open'||p.kind==='increase')){const preempted=preemptedAdmission(p,b,a);if(preempted)return preempted;}
+   if(events.length===0&&(p.kind==='open'||p.kind==='increase')){const preempted=preemptedAdmission(p,b,{txs,graph,intake,started,key,query,deposit,trade});if(preempted)return preempted;}
    if(p.sourceWallet&&events.length===0&&equalCell(initial.book.positions.get(key),started.book.positions.get(key))&&equalCell(initial.book.pendings.get(key),started.book.pendings.get(key))){const wallet=raw(started.ledger.slots.get(0)?.wallet);check(wallet,'intake refund wallet');const refund=paid(intake,wallet,p.engine,p.owner,query,Cell.EMPTY,b,txs);if(refund.amount===deposit)return effect(p,intake,refund.delivered?'refunded':'accepted',deposit,p.gen===null?null:BigInt(p.gen),null);}
    return{status:'pending'};
   }
