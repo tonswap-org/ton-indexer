@@ -253,6 +253,9 @@ export class PostgresMarketStore<P extends StoredMarketProjection = StoredMarket
     }
     const limit=query.limit??100;
     const records=(await this.pool.query(`SELECT ${item} AS item,dependencies FROM market_candidates WHERE ${scope} AND ($4::bigint IS NULL OR execution_utime >= $4) AND ($5::bigint IS NULL OR execution_utime < $5) AND ($6::bigint IS NULL OR (execution_utime,candidate_id)<($6::bigint,$7::text)) ORDER BY execution_utime DESC,candidate_id DESC LIMIT $8`,[...scoped,from,to,cursor?.utime??null,cursor?.id??null,limit+1])).rows;
+    // A superseded generation can be pruned, with the rows only it still saw, between these statements: the page
+    // stands only if its generation survived the read.
+    if(!(await this.pool.query('SELECT 1 FROM market_generations WHERE generation=$1 AND network=$2 AND pool=$3',[generation,network,pool])).rows.length) throw new MarketCursorError('Market generation not found');
     const items=records.slice(0,limit).map(r=>r.item as CurrentDlmmMarketObservation|CurrentDlmmMarketCandidate);
     // Coverage names the pool and every chain this page's proofs rest on, each at
     // the newest head recorded for it.
