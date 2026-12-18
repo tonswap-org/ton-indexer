@@ -37,7 +37,9 @@ async function main(){
  const source=createLiteChainSource({network:'testnet',trust:TEST_TRUST,logger:{info(){},warn(){},debug(){},error(){}},peers:[{host:'127.0.0.1',port:1,publicKey:Buffer.alloc(32)}],engineFactory:()=>engine});
  try{const actual=await source.getRecoveryProofAnchor(address.toRawString(),{at:head});assert.deepEqual(actual,a);const old=await source.getRecoveryProofHistory(head,{at:newHead});assert.deepEqual(old,history);
   await assert.rejects(source.getRecoveryProofAnchor(address.toRawString(),{at:{...head,rootHashHex:'ff'.repeat(32)}}));
+  // A caller names the block and states its time. The masterchain proof under the block's hash carries the block's own time: any other is refused, never echoed.
+  for(const off of[1,600,-1])await assert.rejects(source.getRecoveryProofAnchor(address.toRawString(),{at:{...head,utime:head.utime+off}}),(e:any)=>/Masterchain proof time mismatch/.test(String(e?.cause?.message)));
  }finally{await source.close();}
- console.log('PASS T3 original anchor, native account cursor, historical prev_blocks and ChainSource transport (17 checks)');
+ console.log('PASS T3 original anchor, native account cursor, historical prev_blocks, block time and ChainSource transport (20 checks)');
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
