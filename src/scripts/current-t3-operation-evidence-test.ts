@@ -112,7 +112,6 @@ export function t3OperationFixture(root = resolve(__dirname, 'fixtures/current-t
         else { b.loadAddress(); intent = b.loadMaybeRef()!; }
         const terms = intent.beginParse(); assert.equal(terms.loadUint(32), kind === 'mint' ? 0x54334d4e : 0x54335244);
         const single = kind === 'redeem' ? terms.loadBit() : false, outputToken = kind === 'redeem' ? terms.loadUint(2) as 0 | 1 | 2 : 0;
-        if (kind === 'redeem') assert.equal(terms.loadBit(), false);
         const minimumRaw = terms.loadCoins().toString(), recipient = terms.loadAddress().toRawString(); terms.endParse();
         const common = { network: 'localnet', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash, owner: message.info.src.toRawString(), hub,
           queryId, amountRaw, recipient, minimumRaw, bodyBoc: message.body.toBoc().toString('base64'), bodyHash: message.body.hash().toString('hex'),
