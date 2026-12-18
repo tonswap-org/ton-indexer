@@ -38,6 +38,9 @@ reject(o=>{o.assetPrecision.input.archive!.before.state.codeBoc='!'.repeat(8*102
 reject(o=>{o.proof.transactions[0].transactionBoc='!'.repeat(CURRENT_MARKET_PROOF_BYTES+1);});
 assert.throws(()=>projectCurrentDlmmMarket(final.binding,[{...final.evidence[0],transactionBoc:'!'.repeat(CURRENT_MARKET_GRAPH_BYTES+1)}],final.wallets,final.dependencies,final.seqnos,final.archives,final.anchors),/byte bound/);
 assert.throws(()=>projectCurrentDlmmMarket(final.binding,new Array(10001).fill(null),final.wallets,final.dependencies,final.seqnos,final.archives,final.anchors),/graph bound/);
+// Only the pool's own token wallets can tell it of a payment. The same notifications, were they sent by any other account, are not trade candidates at all.
+const foreign=final.wallets.map(w=>w.owner===final.binding.pool?{...w,address:'0:'+'9'.repeat(64)}:w),ignored=projectCurrentDlmmMarket(final.binding,final.evidence,foreign,final.dependencies,final.seqnos,final.archives,final.anchors);
+assert(final.projection.candidates.length>0);assert.deepEqual(ignored.candidates,[]);assert.deepEqual(ignored.observations,[]);
 const unanchored=projectCurrentDlmmMarket(final.binding,final.evidence,final.wallets,final.dependencies,final.seqnos,final.archives);assert(unanchored.observations.length>0);assert(unanchored.observations.every(o=>o.assetPrecision.input.status==='unresolved'));assert.equal(unanchored.historyComplete,false);
 console.log('Configured-source execution anchors, independent shard/masterchain identities, foreign/malformed/time/size negatives and missing-context precision refusals passed.');
 

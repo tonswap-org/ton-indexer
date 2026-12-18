@@ -601,6 +601,30 @@ export class PostgresLedgerStore {
     return true;
   }
 
+  /** Stored transactions of one account in (afterLt, throughLt], oldest first.
+   * The caller bounds the range by a complete run's head, below which the
+   * stored chain is whole. */
+  async transactionsAfter(network: Network, account: string, afterLt: string, throughLt: string, limit: number): Promise<RawTransaction[]> {
+    return (await this.pool.query(`SELECT raw FROM ledger_transactions WHERE network=$1 AND account=$2 AND lt>$3 AND lt<=$4 ORDER BY lt ASC LIMIT $5`,
+      [network, account, afterLt, throughLt, limit])).rows.map(row => row.raw as RawTransaction);
+  }
+  async transactionAt(network: Network, account: string, lt: string, hash: string): Promise<RawTransaction | null> {
+    return (await this.pool.query(`SELECT raw FROM ledger_transactions WHERE network=$1 AND account=$2 AND lt=$3 AND hash=$4`,
+      [network, account, lt, canonicalLedgerHash(hash)])).rows[0]?.raw ?? null;
+  }
+  /** The stored transaction of `account` that can have created a message with
+   * this logical time: its latest one before it. The caller checks the message. */
+  async messageSender(network: Network, account: string, createdLt: string): Promise<RawTransaction | null> {
+    return (await this.pool.query(`SELECT raw FROM ledger_transactions WHERE network=$1 AND account=$2 AND lt<$3 ORDER BY lt DESC LIMIT 1`,
+      [network, account, createdLt])).rows[0]?.raw ?? null;
+  }
+  /** The stored transaction of `account` whose inbound message has this logical time, when exactly one does. */
+  async messageReceiver(network: Network, account: string, createdLt: string): Promise<RawTransaction | null> {
+    const rows = (await this.pool.query(`SELECT raw FROM ledger_transactions WHERE network=$1 AND account=$2 AND (raw->'inMessage'->>'createdLt')=$3 LIMIT 2`,
+      [network, account, createdLt])).rows;
+    return rows.length === 1 ? rows[0].raw : null;
+  }
+
   async rawHistory(
     generation: string,
   ): Promise<Array<{ account: string; raw: RawTransaction }>> {

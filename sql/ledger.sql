@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS ledger_transactions (
   PRIMARY KEY (network, account, lt, hash)
 );
 CREATE INDEX IF NOT EXISTS ledger_transactions_date ON ledger_transactions(network, account, utime);
+-- Finds the transaction that received one message without reading the chain.
+CREATE INDEX IF NOT EXISTS ledger_transactions_received ON ledger_transactions(network, account, ((raw->'inMessage'->>'createdLt')));
 CREATE TABLE IF NOT EXISTS ledger_membership (
   generation uuid NOT NULL REFERENCES ledger_runs(generation),
   network text NOT NULL,
@@ -145,42 +147,65 @@ CREATE TABLE IF NOT EXISTS ledger_wallet_identities (
   PRIMARY KEY (network, wallet)
 );
 
--- Immutable market evidence is separate from account/owner projections and from
--- display candles. Publication pins qualified code/root bindings and every raw
--- chain dependency; new generations never overwrite older observations.
+-- Market evidence is separate from account/owner projections and from display
+-- candles. A pool's trades are proved incrementally: cursor_lt is the pool
+-- logical time through which every pool transaction has been examined, so no
+-- pass depends on how long the pool has existed. A candidate row version lives
+-- for the revisions [since,until); a generation names one revision. Readers that
+-- pin a generation keep a stable set, and generations share rows instead of
+-- copying them. Superseded generations and the row versions only they could see
+-- are deleted after a retention window.
 CREATE TABLE IF NOT EXISTS market_heads (
   network text NOT NULL CHECK (network IN ('mainnet','testnet','localnet')),
   pool text NOT NULL,
   current_generation uuid,
+  revision bigint NOT NULL DEFAULT 0 CHECK (revision >= 0),
+  cursor_lt numeric(20,0) NOT NULL DEFAULT 0 CHECK (cursor_lt >= 0),
+  digest text NOT NULL DEFAULT repeat('0',64) CHECK (digest ~ '^[a-f0-9]{64}$'),
+  settled bigint NOT NULL DEFAULT 0 CHECK (settled >= 0),
+  refunded bigint NOT NULL DEFAULT 0 CHECK (refunded >= 0),
+  unresolved bigint NOT NULL DEFAULT 0 CHECK (unresolved >= 0),
+  imprecise bigint NOT NULL DEFAULT 0 CHECK (imprecise >= 0),
   PRIMARY KEY(network,pool)
 );
 CREATE TABLE IF NOT EXISTS market_generations (
   generation uuid PRIMARY KEY,
   network text NOT NULL,
   pool text NOT NULL,
+  revision bigint NOT NULL CHECK (revision >= 0),
   fingerprint text NOT NULL CHECK (fingerprint ~ '^[a-f0-9]{64}$'),
   metadata jsonb NOT NULL,
   published_at timestamptz NOT NULL DEFAULT now(),
+  -- When the pool's head moved on to another generation; NULL while current.
+  superseded_at timestamptz,
   UNIQUE(network,pool,fingerprint),
   FOREIGN KEY(network,pool) REFERENCES market_heads(network,pool)
 );
-CREATE TABLE IF NOT EXISTS market_observations (
-  generation uuid NOT NULL REFERENCES market_generations(generation),
-  observation_id text NOT NULL,
-  execution_utime bigint NOT NULL CHECK (execution_utime >= 0),
-  observation jsonb NOT NULL,
-  PRIMARY KEY(generation,observation_id)
-);
-CREATE INDEX IF NOT EXISTS market_observations_page ON market_observations(generation,execution_utime DESC,observation_id DESC);
+CREATE INDEX IF NOT EXISTS market_generations_superseded ON market_generations(network,pool,superseded_at) WHERE superseded_at IS NOT NULL;
+-- One row per version of a pool acceptance. A settled candidate carries its
+-- observation; dependencies are the chain heads that cover its proof. pending
+-- marks a version that a later pass must try again.
 CREATE TABLE IF NOT EXISTS market_candidates (
-  generation uuid NOT NULL REFERENCES market_generations(generation),
+  network text NOT NULL,
+  pool text NOT NULL,
   candidate_id text NOT NULL,
+  since bigint NOT NULL CHECK (since > 0),
+  until bigint CHECK (until > since),
   execution_utime bigint NOT NULL CHECK (execution_utime >= 0),
+  status text NOT NULL CHECK (status IN ('settled','refunded','unresolved')),
+  pending boolean NOT NULL,
   candidate jsonb NOT NULL,
-  PRIMARY KEY(generation,candidate_id)
+  observation jsonb,
+  dependencies jsonb NOT NULL,
+  checked_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(network,pool,candidate_id,since),
+  CHECK ((status = 'settled') = (observation IS NOT NULL)),
+  FOREIGN KEY(network,pool) REFERENCES market_heads(network,pool)
 );
-CREATE INDEX IF NOT EXISTS market_candidates_page ON market_candidates(generation,execution_utime DESC,candidate_id DESC);
-
+CREATE INDEX IF NOT EXISTS market_candidates_page ON market_candidates(network,pool,execution_utime DESC,candidate_id DESC);
+CREATE INDEX IF NOT EXISTS market_observations_page ON market_candidates(network,pool,execution_utime DESC,candidate_id DESC) WHERE observation IS NOT NULL;
+CREATE INDEX IF NOT EXISTS market_candidates_pending ON market_candidates(network,pool,checked_at,candidate_id) WHERE pending AND until IS NULL;
+CREATE INDEX IF NOT EXISTS market_candidates_superseded ON market_candidates(network,pool,until) WHERE until IS NOT NULL;
 -- Raw archival root state at a masterchain boundary, separate from mutable
 -- display metadata and from transaction-state caches. Parsed precision is always
 -- requalified against the current explicit root-code binding before publication.
@@ -192,6 +217,7 @@ CREATE TABLE IF NOT EXISTS market_root_archive_states (
   observed_at timestamptz NOT NULL,
   PRIMARY KEY(network,root,seqno)
 );
+CREATE INDEX IF NOT EXISTS market_root_archive_states_observed ON market_root_archive_states(network,observed_at);
 
 -- Scoped perps proofs are independent of all-history cursors. A completed row is
 -- immutable; its physical chains share one masterchain boundary. Only this

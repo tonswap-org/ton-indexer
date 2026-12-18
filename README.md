@@ -438,7 +438,7 @@ Run `npm run build` before starting the indexer. A database-backed manifest work
 
 `INDEXER_LEDGER_WORKERS` defaults to three and accepts 2–8. Foreground ledger requests precede background work, which may occupy at most workers−1 slots. Running requests coalesce into one follow-up; failures retry after 2, 4, 8, 16, 32 and then 60 seconds. A thirty-second sweep removes lapsed watches and revisits the live ones; unfinished work for an owner is retried only while its watch is live and resumes from its stored cursors on the next request. Startup prewarms physical history for the manifest T3 hub/root, Perps engine, Options factory/vault and spot pools without consuming wallet-watch capacity.
 
-`INDEXER_MAX_WATCHED_ACCOUNTS` defaults to 1,000 (maximum 100,000) and bounds the watches that are live at one time, not the accounts ever requested: a watch lapses fifteen minutes after the latest request for its owner, is then deleted and frees its slot, and the owner's stored history and published pages stay for its next request. Overflow reports `watch_capacity_reached` and creates no watch/account row. `INDEXER_MAX_PAGES_PER_SYNC` defaults to 20 (maximum 100) **per physical account** per cycle, each page at most 100 transactions. Resumable backfills retain their exact cursor, and an old completed head never certifies a newer boundary. `INDEXER_MAX_RELATED_ACCOUNTS` defaults to 256 (maximum 1,024). Related refresh uses four concurrent account operations and one account-scoped lock shared across processes.
+`INDEXER_MAX_WATCHED_ACCOUNTS` defaults to 1,000 (maximum 100,000) and bounds the watches that are live at one time, not the accounts ever requested: a watch lapses fifteen minutes after the latest request for its owner, is then deleted and frees its slot, and the owner's stored history and published pages stay for its next request. Overflow reports `watch_capacity_reached` and creates no watch/account row. `INDEXER_MAX_PAGES_PER_SYNC` defaults to 20 (maximum 100) **per physical account** per cycle, each page at most 100 transactions. Resumable backfills retain their exact cursor, and an old completed head never certifies a newer boundary. `INDEXER_MAX_RELATED_ACCOUNTS` defaults to 256 (maximum 1,024). It bounds the chains one owner's ledger loads for the release's own contracts and the owner's positions; accounts that only a message names (a counterparty of a transfer, say) have a separate allowance of the same size, so messages anyone can send do not use up the first. Of a chain that serves every user (a pool, a factory, a vault and their token wallets) an owner's ledger takes only the transactions joined by messages to the owner's own accounts and positions. Related refresh uses four concurrent account operations and one account-scoped lock shared across processes.
 
 The worker PostgreSQL budget is workers×5+4 connections (19 by default). The runtime reserves workers×3+2 for the refresh thread and workers×2+2 for the remaining worker tasks. API pages, admission and readiness have a separate ten-connection read pool. Use a dedicated database role for each release or project and budget both pools for that role. The host connection budget must also cover any side-by-side release workers with their separate roles. Keep these capacities distinct from the bounded perps-range collectors.
 
@@ -532,14 +532,25 @@ those pins is refused. Code hashes come only from the reviewed deployment
 manifest; an address that appears in discovery never enrolls a live code hash.
 Use `INDEXER_DATABASE_URL` and the existing ledger database initialization. The
 canonical `sql/ledger.sql` also creates independent `market_heads`,
-`market_generations`, `market_observations`, `market_candidates`, and
-`market_root_archive_states` tables.
+`market_generations`, `market_candidates`, and `market_root_archive_states`
+tables.
 
 Configured pools refresh through the durable account backfill every 30 seconds;
 work is serialized locally, coordinated by a PostgreSQL advisory lock, and
-published with an expected-generation fence. `INDEXER_MAX_RELATED_ACCOUNTS` and
-`INDEXER_MAX_PAGES_PER_SYNC` bound each pass. Missing archives, incomplete backfill,
-or an account cap remain explicit coverage issues. Auxiliary reads never submit
+published with an expected-generation fence. A pool's market is built
+incrementally: each pass resumes at a stored pool cursor, reads a bounded number
+of new pool transactions, proves the trades among them from only the
+transactions their messages join, and retries a few candidates that are not yet
+proved. The length of a pool's history, of a trader's history and the number of
+past traders are therefore not bounds; `INDEXER_MAX_RELATED_ACCOUNTS` and
+`INDEXER_MAX_PAGES_PER_SYNC` bound one pass, and a pass that did not reach the
+pool head is followed at once by the next. Only a transfer notification from one
+of the pool's own two token wallets is a trade candidate; any other message to
+the pool costs nothing. A candidate is stored once and versioned, generations
+share those rows, a pass that finds nothing new makes no generation, and
+superseded generations stay readable for one hour and are then deleted. Missing
+archives, incomplete backfill, or trades waiting for a later pass remain explicit
+coverage issues. Auxiliary reads never submit
 wallet transactions. Worker shutdown completes market work before closing the
 shared account ledger.
 
