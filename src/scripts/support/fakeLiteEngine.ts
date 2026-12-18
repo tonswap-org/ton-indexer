@@ -8,17 +8,42 @@ import type { LiteEngine } from 'ton-lite-client';
 import type { TLFunction } from 'ton-tl';
 import type { LiteQueryOptions } from '../../data/boundedLiteEngine';
 import { ChainReadError } from '../../data/dataSource';
-import { PUBLIC_RPC_ZERO_STATES } from '../../api/rpcNetwork';
 import type { ProofBlockId } from '../../data/liteProof';
+import { decodeBlockProof, verifyBlockProof, type ProvenBlock } from '../../data/chainProof';
+import { PUBLIC_RPC_ZERO_STATES } from '../../api/rpcNetwork';
+import { encodeBlockProof, TEST_CHAIN, type SignedBlock } from './signedChain';
+
+/** Every masterchain block `proofBlock` made, by root hash: what an honest server of the synthetic chain can prove. */
+const provable = new Map<string, SignedBlock>();
+/** A request for a proof from the synthetic chain's key block: to a named block (what a source sends for a head a
+ * peer claimed), or to the server's last block (what it sends once, to learn of later key blocks). */
+export const isHeadProofRequest = (request: any): boolean => request?.kind === 'liteServer.getBlockProof' && (request.mode === 1 || request.mode === 2)
+  && Buffer.isBuffer(request.knownBlock?.rootHash) && request.knownBlock.rootHash.equals(TEST_CHAIN.keyBlock.id.rootHash);
+/** The honest answer to it: the block, signed by the synthetic chain's validators. Asked for no block, an answer
+ * without links: the synthetic chain has no key block after its first. */
+export function headProof(request: any): Buffer {
+  if (!request.targetBlock) return encodeBlockProof({ complete: true, from: TEST_CHAIN.keyBlock.id, to: TEST_CHAIN.keyBlock.id, steps: [] });
+  const block = provable.get(request.targetBlock.rootHash.toString('hex'));
+  if (!block || !block.id.fileHash.equals(request.targetBlock.fileHash)) throw new Error('The synthetic chain has no such block.');
+  return TEST_CHAIN.proof(block);
+}
+
+/** `block` as the verifier proves it from the synthetic chain's key block. */
+export const provenBlock = (block: SignedBlock): ProvenBlock => verifyBlockProof(TEST_CHAIN.keyBlock.id, decodeBlockProof(TEST_CHAIN.proof(block)), block.id).block!;
 
 export class FakeLiteEngine extends EventEmitter implements LiteEngine {
   ready = true;
   closed = false;
   active = 0;
   maximumActive = 0;
+  /** As an honest server does, prove the synthetic chain's blocks without the handler's help; these requests are
+   * counted in `proofs`, not in `requests`. A test of a dishonest or failing prover turns this off. */
+  provesHeads = true;
+  proofs = 0;
   requests: Array<{ request: any; options: LiteQueryOptions }> = [];
   constructor(public handler: (request: any, options: LiteQueryOptions) => Promise<unknown> = async () => { throw new Error('unexpected lite query'); }) { super(); }
   async query<REQ, RES>(_f: TLFunction<REQ, RES>, request: REQ, options: LiteQueryOptions = {}): Promise<RES> {
+    if (this.provesHeads && isHeadProofRequest(request)) { this.proofs++; return headProof(request) as RES; }
     this.requests.push({ request, options }); this.active++;
     this.maximumActive = Math.max(this.maximumActive, this.active);
     try {
@@ -66,6 +91,8 @@ export function transactionAccountBlocks(transaction: Cell): Cell {
   return beginCell().storeBit(true).storeRef(leaf).storeCoins(0).storeBit(false).endCell();
 }
 
+/** A masterchain block (workchain -1) carries the full header of a block of `TEST_CHAIN`, so `headProof` can
+ * prove it; a shard block keeps the short header its readers need. */
 export function proofBlock(seqno: number, utime: number, workchain = 0, options: {
   accounts?: Cell; extras?: Cell; masterRef?: ProofBlockId; transaction?: Cell; randomSeed?: Buffer;
 } = {}) {
@@ -76,8 +103,9 @@ export function proofBlock(seqno: number, utime: number, workchain = 0, options:
     .storeRef(Cell.EMPTY).storeMaybeRef(options.extras).endCell();
   const update = beginCell().storeUint(CellType.MerkleUpdate, 8).storeBuffer(state.hash(0)).storeBuffer(state.hash(0))
     .storeUint(state.depth(0), 16).storeUint(state.depth(0), 16).storeRef(state).storeRef(state).endCell({ exotic: true });
-  const info = beginCell().storeUint(0x9bc7a987, 32).storeUint(0, 32).storeUint(workchain === -1 ? 0 : 128, 8).storeUint(0, 8)
-    .storeUint(seqno, 32).storeUint(0, 32).store(storeShardIdent(shard)).storeUint(utime, 32);
+  const info = workchain === -1 ? TEST_CHAIN.info(seqno, utime, false, TEST_CHAIN.keyBlock.id.seqno)
+    : beginCell().storeUint(0x9bc7a987, 32).storeUint(0, 32).storeUint(128, 8).storeUint(0, 8)
+      .storeUint(seqno, 32).storeUint(0, 32).store(storeShardIdent(shard)).storeUint(utime, 32);
   if (options.masterRef) info.storeRef(beginCell().storeUint(0, 64).storeUint(options.masterRef.seqno, 32)
     .storeBuffer(options.masterRef.rootHash).storeBuffer(options.masterRef.fileHash).endCell());
   const extra = options.transaction ? beginCell().storeUint(0x4a33f6fd, 32).storeRef(Cell.EMPTY).storeRef(Cell.EMPTY)
@@ -85,6 +113,7 @@ export function proofBlock(seqno: number, utime: number, workchain = 0, options:
   const cell = beginCell().storeUint(0x11ef55aa, 32).storeInt(-3, 32).storeRef(info).storeRef(Cell.EMPTY).storeRef(update).storeRef(extra).endCell();
   const id = { kind: 'tonNode.blockIdExt' as const, workchain, shard: '-9223372036854775808', seqno,
     rootHash: cell.hash(), fileHash: createHash('sha256').update(cell.toBoc()).digest() };
+  if (workchain === -1) provable.set(id.rootHash.toString('hex'), { cell, id });
   return { cell, state, id, headerProof: merkleProof(cell).toBoc(), proof: multiProof(merkleProof(cell), merkleProof(state)) };
 }
 /** Synthetic, cryptographically linked MC→shard proof; never release evidence. */
@@ -98,6 +127,7 @@ export function proofMasterchain(seqno: number, utime: number, shard: ReturnType
     .storeRef(Cell.EMPTY).storeCoins(0).storeBit(false).endCell();
   return proofBlock(seqno, utime, -1, { extras });
 }
+/** A server's word for its last block: a claim, which `headProof` proves. */
 export const masterAnswer = (block: ReturnType<typeof proofBlock>) => ({ kind: 'liteServer.masterchainInfoExt', mode: 0, version: 0, capabilities: '0',
   last: block.id, lastUtime: blockHeaderUtime(block), now: blockHeaderUtime(block), stateRootHash: Buffer.alloc(32),
   init: { kind: 'tonNode.zeroStateIdExt', workchain: -1, rootHash: Buffer.from(PUBLIC_RPC_ZERO_STATES.testnet.root_hash, 'base64'),
