@@ -1173,12 +1173,16 @@ const testSnapshotFileLoaderRejectsMalformedFiles = () => {
     assert.equal(loadSnapshotFile(invalidJson), null);
 
     const wrongVersion = join(dir, 'wrong-version.json');
-    writeFileSync(wrongVersion, JSON.stringify({ version: 2, entries: [] }), 'utf8');
+    writeFileSync(wrongVersion, `${JSON.stringify({ version: 1, createdAt: 1, entries: 0 })}\n`, 'utf8');
     assert.equal(loadSnapshotFile(wrongVersion), null);
 
     const wrongEntries = join(dir, 'wrong-entries.json');
-    writeFileSync(wrongEntries, JSON.stringify({ version: 1, entries: {} }), 'utf8');
-    assert.equal(loadSnapshotFile(wrongEntries), null);
+    for (const entries of [{}, [], -1, 1.5, 1]) {
+      writeFileSync(wrongEntries, `${JSON.stringify({ version: 2, createdAt: 1, entries })}\n`, 'utf8');
+      assert.equal(loadSnapshotFile(wrongEntries), null);
+    }
+    writeFileSync(wrongEntries, `${JSON.stringify({ version: 2, createdAt: 1, entries: 0 })}\n`, 'utf8');
+    assert.deepEqual(loadSnapshotFile(wrongEntries), { version: 1, createdAt: 1, entries: [] });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -1,5 +1,5 @@
 import type { ServerResponse } from 'node:http';
-import { isIP } from 'node:net';
+import { canonicalClient } from './rateLimit';
 
 export const BALANCE_STREAM_LIMITS = Object.freeze({
   connections: 128, perClient: 8, lifetimeMs: 300_000,
@@ -7,20 +7,11 @@ export const BALANCE_STREAM_LIMITS = Object.freeze({
 });
 
 /** Use only the authenticated edge-or-socket identity supplied by rateLimitKey. */
-export function canonicalStreamClient(value: string): string {
-  if (isIP(value) !== 6) return value;
-  const address = new URL(`http://[${value.split('%')[0]}]/`).hostname.slice(1, -1);
-  const mapped = /^::ffff:([0-9a-f]+):([0-9a-f]+)$/.exec(address);
-  if (!mapped) return address;
-  const high = parseInt(mapped[1], 16), low = parseInt(mapped[2], 16);
-  return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
-}
-
 export class BalanceStreamAdmission {
   private active = 0;
   private readonly clients = new Map<string, number>();
   reserve(value: string): { release(): void } | { status: 429 | 503 } {
-    const client = canonicalStreamClient(value), count = this.clients.get(client) ?? 0;
+    const client = canonicalClient(value), count = this.clients.get(client) ?? 0;
     if (count >= BALANCE_STREAM_LIMITS.perClient) return { status: 429 };
     if (this.active >= BALANCE_STREAM_LIMITS.connections) return { status: 503 };
     this.active++; this.clients.set(client, count + 1);

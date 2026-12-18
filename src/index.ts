@@ -2,6 +2,7 @@ import { writeSync } from 'node:fs';
 import { loadConfig } from './config';
 import { createLogger, errorDiagnostic } from './utils/logger';
 import { createIndexerShutdown } from './shutdown';
+import { installFaultHandlers } from './processFaults';
 import { parseCanonicalReleaseManifest } from './config/releaseManifest';
 import { loadRuntimeManifest, ManifestTransportError } from './config/manifestSource';
 import { createManifestSupervisor } from './manifestSupervisor';
@@ -27,6 +28,7 @@ if (process.argv.includes('--manifest-worker')) {
     const shutdown = createIndexerShutdown({ close: async () => { await starting; await worker?.close(); },
       onFailure: reason => logger.error('shutdown failed', { reason }) });
     process.on('SIGINT', shutdown); process.on('SIGTERM', shutdown);
+    installFaultHandlers({ logger, shutdown: shutdown.afterFault });
     process.once('message', (message: any) => {
       starting = (async () => {
         if (message?.type !== 'manifest-start') throw Error('Invalid manifest worker initialization');
@@ -61,6 +63,7 @@ if (process.argv.includes('--manifest-worker')) {
     const shutdown = createIndexerShutdown({ close: () => supervisor.stop(), timeoutMs: 30_000,
       onFailure: reason => logger.error('manifest supervisor shutdown failed', { reason }) });
     process.on('SIGTERM', shutdown); process.on('SIGINT', shutdown);
+    installFaultHandlers({ logger, shutdown: shutdown.afterFault });
     void supervisor.start().catch(startupFailure);
   }
 }

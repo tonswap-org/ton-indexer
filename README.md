@@ -107,8 +107,14 @@ The service reconstructs complete hub receipt history at each current boundary
 using retained original transaction facts, never cached current roots. Missing
 history produces explicit `coverage.gaps` and `complete: false`.
 
-T3 and Spot evidence share a maximum of two concurrent requests and a 20-second
-collection deadline. T3 permits
+Every evidence endpoint shares one gate (`src/runtime/operationEvidenceGate.ts`): two
+collections run at once (one orders worker connection each) with a 20-second
+collection deadline. A request that finds both taken waits up to 4 seconds; a
+freed slot goes to the client with the fewest running collections, then to the
+one served longest ago. One client holds at most 4 running plus waiting places
+(HTTP 429 beyond that); at most 32 requests wait, and fewer when the measured
+collection time says they could not start within the wait (HTTP 503). Both
+refusals carry a `Retry-After` computed from the measured collection time. T3 permits
 64 new historical boundaries per request, 10,000 internal hub-history rows,
 256 scanned related transactions, 16 related accounts, 32 selected receipt
 candidates, 256 returned physical boundaries and an 8 MiB response limit. Hitting
@@ -828,6 +834,10 @@ have defaults or are required only for their documented feature:
 - `LITESERVER_POOL_MAINNET` / `LITESERVER_POOL_TESTNET` / `LITESERVER_POOL_LOCALNET` (lite client pool; see below)
 - `INDEXER_RELEASE_MANIFEST` (reviewed `tonswap-release-v2` file path or HTTPS URL; HTTP is allowed only on loopback; polled every five seconds)
 - `INDEXER_DATABASE_URL` or `INDEXER_DATABASE_URL_FILE` (exactly one PostgreSQL secret source; each manifest hash receives a separate release schema)
+- `INDEXER_DATABASE_TLS` is `verify` or `off`. `verify` encrypts the PostgreSQL connection and verifies the server certificate and its host name, against `INDEXER_DATABASE_CA_FILE` (a PEM file) when set and the system authorities otherwise. Unset, it is `verify` for a database on another host and `off` for one on this host (loopback or a Unix socket), so a remote database is never used in clear by omission. A database URL that carries its own TLS parameters (`sslmode`, `sslrootcert`, ...) keeps them and cannot be combined with these settings.
+- `INDEXER_DATABASE_STATEMENT_TIMEOUT_MS` (default: `120000`, range `1000..3600000`) is the PostgreSQL `statement_timeout` of the ledger worker pools: a background statement, or its wait for a lock, that takes longer is cancelled and retried by its cycle.
+- `INDEXER_DATABASE_READ_STATEMENT_TIMEOUT_MS` (default: `15000`, range `1000..300000`, at most `INDEXER_REQUEST_DEADLINE_MS`) is the `statement_timeout` of the pool that serves HTTP ledger reads. The order runtime keeps its own 5 s.
+- `INDEXER_REQUEST_DEADLINE_MS` (default: `30000`, range `20000..300000`) is the longest any HTTP request may take. A request still unanswered receives `504 upstream_timeout` with `Retry-After`; a response that has started (a balance stream) is not cut. Routes keep their own shorter deadlines (5 to 18 s).
 - `INDEXER_EDGE_KEY` or `INDEXER_EDGE_KEY_FILE` (optional authenticated-edge secret, at least 32 characters)
 - `INDEXER_LEDGER_WORKERS` (default `3`, range `2..8`)
 - `INDEXER_DISK_GUARD_PATH` (filesystem to monitor; defaults to the snapshot parent)
@@ -847,15 +857,17 @@ have defaults or are required only for their documented feature:
 - `CORS_EXPOSE_HEADERS` (rate-limit headers plus mandatory `retry-after`)
 - `CORS_MAX_AGE` (default: `600`)
 - `SNAPSHOT_PATH` (snapshot path prefix; the actual file includes the manifest hash and is loaded only for that release)
+  The file is lines of JSON: a header `{"version":2,"createdAt":<ms>,"entries":<count>}` and then one line for each retained address. It is written about a megabyte at a time, so an autosave does not hold the HTTP thread while it encodes the store and its size is not limited by the longest string the runtime can build; a file with fewer or more lines than its header counts is refused on load.
 - `SNAPSHOT_ON_EXIT` (`true` to write snapshot on shutdown; default `false`)
 - `SNAPSHOT_AUTOSAVE_ENABLED` (`true` to periodically persist snapshots; default `true` in production when `SNAPSHOT_PATH` is set)
 - `SNAPSHOT_AUTOSAVE_INTERVAL_MS` (default: `30000`)
 - `RATE_LIMIT_ENABLED` defaults to `true` and is required in production.
 - `RATE_LIMIT_WINDOW_MS` (default: `60000`)
 - `RATE_LIMIT_MAX` defaults to 2,000 in production and 10,000 in development.
-- `RATE_LIMIT_MAX_KEYS` bounds live client/route counters. It defaults to 20,000 in production and 50,000 in development.
+- `RATE_LIMIT_MAX_KEYS` bounds live client/route counters. It defaults to 20,000 in production and 50,000 in development. A full table gives up its oldest window; it never refuses a client for lack of room.
 - `RATE_LIMIT_GLOBAL_WINDOW_MS` defaults to `RATE_LIMIT_WINDOW_MS`.
-- `RATE_LIMIT_GLOBAL_MAX` bounds requests admitted per process per global window. It defaults to 50,000 in production and 250,000 in development.
+- `RATE_LIMIT_GLOBAL_MAX` bounds requests admitted per process per global window. It defaults to 50,000 in production and 250,000 in development. It is the last line of defence against many clients at once: a client's own route-class budget is checked first, and startup refuses a value that one client's budgets could add up to (12,520 with the production defaults, 63,500 in development).
+- A client is the edge-authenticated visitor address, or the socket address without a valid edge key. An IPv4-mapped IPv6 address is its IPv4 address; an IPv6 client is its /64, so rotating the low 64 bits does not make a new client. Rate limits, stream admission, the evidence gate and history enrolment all use this identity.
 - `RATE_LIMIT_BUCKETS_JSON` (optional endpoint-class limits override JSON)
 - `RESPONSE_CACHE_ENABLED` (`true` to enable response caching; default `true`)
 - `INITIAL_HISTORY_TIMEOUT_MS` (default: `10000`, range: `1..120000`; caps the first account-history source read and returns `504` if it expires)
@@ -865,11 +877,17 @@ have defaults or are required only for their documented feature:
 - `PAGE_SIZE` (default: `10`)
 - `MAX_PAGES_PER_ADDRESS` (default: `150`)
 - `GLOBAL_MAX_PAGES` (default: `200000`)
-- `IDLE_TTL_MS` (default: `7200000`)
+- `MAX_ADDRESSES` (default: `5000`) bounds the account histories retained in memory. Over the limit, histories nobody is looking at are given up first, least recently requested first.
+- `IDLE_TTL_MS` (default: `7200000`) is how long a history is retained after its last request.
 - `BACKFILL_PAGE_BATCH` (default: `5`)
 - `BACKFILL_MAX_PAGES_PER_ADDRESS` (default: `150`)
-- `BACKFILL_CONCURRENCY` (default: `2`)
+- `BACKFILL_CONCURRENCY` (default: `2`) is how many addresses have older history read at once; one client has at most one of them.
+- `BACKFILL_QUEUE_MAX` (default: `128`) and `BACKFILL_QUEUE_PER_CLIENT` (default: `8`) bound the queue of addresses waiting for older history. Clients are served in turn. The newest request is never refused: a client over its share gives up its oldest queued address, and a full queue gives up the oldest address of the client holding the most. The next request for a dropped address queues it again.
 - `WATCHLIST_REFRESH_MS` (default: `5000`)
+- `WATCH_ACTIVE_MS` (default: `300000`, at most `IDLE_TTL_MS`) is how long an address is re-read at new heads after a client last asked for its history. After that the history is only retained, and the next request for it brings it up to the account head itself.
+- `WATCH_MAX_PER_CLIENT` (default: `32`) is how many addresses one client can have followed. Beyond it the client gives up the address it asked for longest ago.
+- `WATCH_REFRESH_PER_HEAD` (default: `200`) is how many followed addresses one head re-reads. When more are followed, release-manifest markets go first and clients then take turns.
+- `WATCH_ENROL_PER_CLIENT` (default: `120`) and `WATCH_ENROL_GLOBAL` (default: `1200`, at least twice the per-client value) are how many history requests may read the chain per `WATCH_ENROL_WINDOW_MS` (default: `60000`): requests for an address that is not retained, has no transactions, or is no longer current. Over its own budget a client receives `429 rate_limited`; over the global one, `503 upstream_unavailable`; both carry `Retry-After`. Requests for followed, current histories are not counted.
 - `BLOCK_POLL_MS` (default: `5000`)
 - `LOG_LEVEL` (default: `info`)
 - `INDEXER_ADMIN_TOKEN` or `INDEXER_ADMIN_TOKEN_FILE` supplies a 32–256 character token for metrics, snapshot save/load and debug endpoints. Pass it as `Authorization: Bearer ...` or `X-Indexer-Admin-Token`.
@@ -1095,6 +1113,25 @@ accrual inputs, not cash movements. Production archive availability must be qual
 independently. `npm run test:ledger` includes exact numerical/provenance perps fixtures
 and PGlite ingestion, dependency coverage, and immutable snapshot reuse tests; it does
 not replace live release qualification.
+
+### Work kept off the HTTP thread
+
+Historical account replay runs each TVM transaction (tens of milliseconds of synchronous
+WebAssembly, up to 32 for one replay) on a worker thread that starts with the first replay,
+stops after 60 s without one, and is replaced if it fails or a transaction does not return
+within 10 s. The HTTP thread only hands the transaction over and verifies the answer
+against the chain commitments as before. Snapshot saves are encoded and written about a
+megabyte at a time. Run `npx tsx src/scripts/replay-thread-test.ts` and
+`npx tsx src/scripts/snapshot-test.ts`; both print the longest event-loop hold they measured.
+
+### Process faults
+
+A promise rejection nothing handled is logged as `unhandled promise rejection` and the
+process keeps serving. An exception nothing caught is logged as `uncaught exception`; the
+process then drains as on `SIGTERM` and exits with status 1, so the manifest supervisor (or
+systemd, for the supervisor itself) starts a clean one. A second uncaught exception while
+draining exits at once. Run `npx tsx src/scripts/process-hardening-test.ts` after changing
+this, the request deadline or the database connection settings.
 
 ### Graceful shutdown
 
@@ -1328,6 +1365,8 @@ source failure returns HTTP 503 with `balance_unavailable`, and the next request
 page size is configured by the service. Trimming or replacing an account's retained
 history invalidates cached responses for both page and cursor requests. Run
 `npx tsx src/scripts/response-cache-test.ts` for eviction and snapshot restoration. Run
+`npx tsx src/scripts/watchlist-budget-test.ts` for what one client's history requests may
+cost (chain reads, followed addresses per head, queued backfills) and
 `npx tsx src/scripts/history-integrity-test.ts` to check backfill and watchlist updates
 with one-transaction source pages and empty accounts. An uninitialized account with a
 zero logical time and zero transaction hash has complete, empty history. Cursors

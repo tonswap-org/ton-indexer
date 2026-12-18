@@ -4,6 +4,7 @@ import { MemoryStore } from '../store/memoryStore';
 import { IndexerService } from '../indexerService';
 import { registerRoutes } from '../api/routes';
 import { installErrorHandlers } from '../api/errors';
+import { installRequestDeadline } from '../api/deadline';
 import { createJettonWalletReader } from '../data/jettonWallet';
 import { BalanceService } from '../balances/balanceService';
 import { BalanceStreamHub } from '../balances/balanceStream';
@@ -42,7 +43,8 @@ export function createApiRuntime(deps: RuntimeDeps & { ledger: LedgerRuntime; or
   const streams = new BalanceStreamHub({ service: balances, heads: deps.heads });
   const backfillWorker = new BackfillWorker(config, store, source, opcodes, logger, metricsCollector, poolTracker);
   const blockFollower = new BlockFollower(config, store, source, opcodes, logger, service, poolTracker, deps.heads);
-  service.setBackfillEnqueue(address => backfillWorker.enqueue(address));
+  service.setBackfillEnqueue((address, client) => backfillWorker.enqueue(address, client));
+  service.setCatchUp((address, signal) => blockFollower.catchUpWithinAddressLock(address, signal));
   const app = fastify({ logger: false });
   installErrorHandlers(app);
   void app.register(helmet, { contentSecurityPolicy: false, crossOriginEmbedderPolicy: false });
@@ -50,6 +52,7 @@ export function createApiRuntime(deps: RuntimeDeps & { ledger: LedgerRuntime; or
     setCorsHeaders(request as any, reply, config);
     if (request.method === 'OPTIONS') return reply.status(204).send();
   });
+  installRequestDeadline(app, config.requestDeadlineMs, () => deps.metrics?.count('http_request_deadline_exceeded'));
   const metrics = new MetricsService(config, store, backfillWorker, service, metricsCollector, deps.metrics);
   registerRoutes(app, config, service, metrics, new SnapshotService(config, store),
     new DebugService(config, store, backfillWorker, poolTracker), new RateLimiter(config), registry, { ...manifest }, { source, balances, streams, orders: deps.orders, metrics: deps.metrics, logger });

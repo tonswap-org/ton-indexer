@@ -1,4 +1,4 @@
-import { readDatabaseUrl } from './database';
+import { readDatabaseConnection } from './database';
 import { readSecretText } from './secrets';
 import { mainnetOriginProblem } from './mainnetValues';
 import { dirname, resolve } from 'node:path';
@@ -24,6 +24,9 @@ export type Config = {
   corsMaxAge: number;
   snapshotPath?: string;
   databaseUrl?: string;
+  databaseStatementTimeoutMs: number;
+  databaseReadStatementTimeoutMs: number;
+  requestDeadlineMs: number;
   ledgerMaxWatchedAccounts: number;
   ledgerMaxPagesPerSync: number;
   ledgerMaxRelatedAccounts: number;
@@ -50,7 +53,15 @@ export type Config = {
   backfillPageBatch: number;
   backfillMaxPagesPerAddress: number;
   backfillConcurrency: number;
+  backfillQueueMax: number;
+  backfillQueuePerClient: number;
   watchlistRefreshMs: number;
+  watchActiveMs: number;
+  watchMaxPerClient: number;
+  watchRefreshPerHead: number;
+  watchEnrolWindowMs: number;
+  watchEnrolPerClient: number;
+  watchEnrolGlobal: number;
   blockPollMs: number;
   enableWriteRpc: boolean;
   liteserverPool?: string;
@@ -165,6 +176,12 @@ const rateLimitBucketsFromEnv = (defaultBuckets: RateLimitBuckets): RateLimitBuc
   return merged;
 };
 
+/** The most requests one client can be admitted within one global window: every route class at its
+ * full budget, in every class window that can overlap the global one. */
+export const singleClientCeiling = (config: { rateLimitBuckets: RateLimitBuckets; rateLimitGlobalWindowMs: number }) =>
+  Object.values(config.rateLimitBuckets)
+    .reduce((sum, bucket) => sum + bucket.max * (Math.ceil(config.rateLimitGlobalWindowMs / bucket.windowMs) + 1), 0);
+
 const listensOnLoopback = (host: string) => {
   const address = host.replace(/^\[|\]$/g, '').toLowerCase();
   return address === 'localhost' || address === '::1' || (isIP(address) === 4 && address.startsWith('127.'));
@@ -225,11 +242,34 @@ export const loadConfig = (): Config => {
   if (mode === 'production' && !rateLimitEnabled) {
     throw new Error('RATE_LIMIT_ENABLED must be true when INDEXER_MODE=production.');
   }
+  const rateLimitBuckets = rateLimitBucketsFromEnv(defaultBuckets);
+  const rateLimitGlobalWindowMs = integerFromEnv('RATE_LIMIT_GLOBAL_WINDOW_MS', rateLimitWindowMs, 1);
+  const rateLimitGlobalMax = integerFromEnv('RATE_LIMIT_GLOBAL_MAX', mode === 'production' ? 50_000 : 250_000, 1);
+  // The process-wide ceiling is the last line of defence against many clients at once. If one client's
+  // own budgets could add up to it, that client alone could have every other client refused.
+  const oneClient = singleClientCeiling({ rateLimitBuckets, rateLimitGlobalWindowMs });
+  if (rateLimitEnabled && rateLimitGlobalMax <= oneClient)
+    throw new Error(`RATE_LIMIT_GLOBAL_MAX must be greater than ${oneClient}, the most one client can be admitted in one global window across all route classes (RATE_LIMIT_MAX, RATE_LIMIT_BUCKETS_JSON, RATE_LIMIT_GLOBAL_WINDOW_MS).`);
+  const idleTtlMs = integerFromEnv('IDLE_TTL_MS', 2 * 60 * 60 * 1000, 1);
+  // A history is followed only while somebody keeps asking for it; it is retained for IDLE_TTL_MS.
+  const watchActiveMs = integerFromEnv('WATCH_ACTIVE_MS', Math.min(5 * 60_000, idleTtlMs), 1);
+  if (watchActiveMs > idleTtlMs) throw new Error('WATCH_ACTIVE_MS must not exceed IDLE_TTL_MS: a history cannot be followed longer than it is retained.');
+  const watchEnrolPerClient = integerFromEnv('WATCH_ENROL_PER_CLIENT', 120, 1);
+  const watchEnrolGlobal = integerFromEnv('WATCH_ENROL_GLOBAL', 1_200, 1);
+  if (watchEnrolGlobal < 2 * watchEnrolPerClient) throw new Error('WATCH_ENROL_GLOBAL must be at least twice WATCH_ENROL_PER_CLIENT, so that one client cannot use up the budget of all.');
+  const backfillQueuePerClient = integerFromEnv('BACKFILL_QUEUE_PER_CLIENT', 8, 1);
+  const backfillQueueMax = integerFromEnv('BACKFILL_QUEUE_MAX', 128, 1, 100_000);
+  if (backfillQueueMax < 2 * backfillQueuePerClient) throw new Error('BACKFILL_QUEUE_MAX must be at least twice BACKFILL_QUEUE_PER_CLIENT, so that one client cannot fill the queue.');
+  // No request outlives this: the longest route deadline is 18 s, so the floor leaves every route its own.
+  const requestDeadlineMs = integerFromEnv('INDEXER_REQUEST_DEADLINE_MS', 30_000, 20_000, 300_000);
+  const databaseReadStatementTimeoutMs = integerFromEnv('INDEXER_DATABASE_READ_STATEMENT_TIMEOUT_MS', 15_000, 1_000, 300_000);
+  if (databaseReadStatementTimeoutMs > requestDeadlineMs)
+    throw new Error('INDEXER_DATABASE_READ_STATEMENT_TIMEOUT_MS must not exceed INDEXER_REQUEST_DEADLINE_MS: a statement must not outlive the request it serves.');
   const port = integerFromEnv('PORT', 8787, 0, 65_535);
   if (mode === 'production' && port === 0) throw new Error('PORT must be a fixed non-zero port in production.');
   const corsEnabled = booleanFromEnv('CORS_ENABLED', true);
   const corsAllowOrigins = listFromEnv(['CORS_ALLOW_ORIGINS']);
-  const databaseUrl = readDatabaseUrl();
+  const databaseUrl = readDatabaseConnection();
   const host = stringFromEnv('HOST', '127.0.0.1')!;
   if (network === 'mainnet') assertMainnetConfig({ corsEnabled, corsAllowOrigins, databaseUrl, host, edgeKey });
 
@@ -250,6 +290,9 @@ export const loadConfig = (): Config => {
     corsMaxAge: integerFromEnv('CORS_MAX_AGE', 600, 0),
     snapshotPath: stringFromEnv('SNAPSHOT_PATH'),
     databaseUrl,
+    databaseStatementTimeoutMs: integerFromEnv('INDEXER_DATABASE_STATEMENT_TIMEOUT_MS', 120_000, 1_000, 3_600_000),
+    databaseReadStatementTimeoutMs,
+    requestDeadlineMs,
     ledgerMaxWatchedAccounts: integerFromEnv('INDEXER_MAX_WATCHED_ACCOUNTS', 1000, 1, 100000),
     ledgerMaxPagesPerSync: integerFromEnv('INDEXER_MAX_PAGES_PER_SYNC', 20, 1, 100),
     ledgerMaxRelatedAccounts: integerFromEnv('INDEXER_MAX_RELATED_ACCOUNTS', 256, 1, 1024),
@@ -263,9 +306,9 @@ export const loadConfig = (): Config => {
     rateLimitWindowMs,
     rateLimitMax,
     rateLimitMaxKeys: integerFromEnv('RATE_LIMIT_MAX_KEYS', mode === 'production' ? 20_000 : 50_000, 1, 1_000_000),
-    rateLimitGlobalWindowMs: integerFromEnv('RATE_LIMIT_GLOBAL_WINDOW_MS', rateLimitWindowMs, 1),
-    rateLimitGlobalMax: integerFromEnv('RATE_LIMIT_GLOBAL_MAX', mode === 'production' ? 50_000 : 250_000, 1),
-    rateLimitBuckets: rateLimitBucketsFromEnv(defaultBuckets),
+    rateLimitGlobalWindowMs,
+    rateLimitGlobalMax,
+    rateLimitBuckets,
     responseCacheEnabled: booleanFromEnv('RESPONSE_CACHE_ENABLED', true),
     initialHistoryTimeoutMs: integerFromEnv('INITIAL_HISTORY_TIMEOUT_MS', 10_000, 1, 120_000),
     txCacheTtlMs: integerFromEnv('TX_CACHE_TTL_MS', 1_000, 0),
@@ -274,12 +317,20 @@ export const loadConfig = (): Config => {
     pageSize: integerFromEnv('PAGE_SIZE', 10, 1),
     maxPagesPerAddress: integerFromEnv('MAX_PAGES_PER_ADDRESS', 150, 1),
     maxAddresses: integerFromEnv('MAX_ADDRESSES', 5_000, 1),
-    idleTtlMs: integerFromEnv('IDLE_TTL_MS', 2 * 60 * 60 * 1000, 1),
+    idleTtlMs,
     globalMaxPages: integerFromEnv('GLOBAL_MAX_PAGES', 200_000, 1),
     backfillPageBatch: integerFromEnv('BACKFILL_PAGE_BATCH', 5, 1),
     backfillMaxPagesPerAddress: integerFromEnv('BACKFILL_MAX_PAGES_PER_ADDRESS', 150, 1),
     backfillConcurrency: integerFromEnv('BACKFILL_CONCURRENCY', 2, 1),
+    backfillQueueMax,
+    backfillQueuePerClient,
     watchlistRefreshMs: integerFromEnv('WATCHLIST_REFRESH_MS', 5_000, 1),
+    watchActiveMs,
+    watchMaxPerClient: integerFromEnv('WATCH_MAX_PER_CLIENT', 32, 1),
+    watchRefreshPerHead: integerFromEnv('WATCH_REFRESH_PER_HEAD', 200, 1, 100_000),
+    watchEnrolWindowMs: integerFromEnv('WATCH_ENROL_WINDOW_MS', 60_000, 1),
+    watchEnrolPerClient,
+    watchEnrolGlobal,
     blockPollMs: integerFromEnv('BLOCK_POLL_MS', 5_000, 1),
     enableWriteRpc: booleanFromEnv('INDEXER_ENABLE_WRITE_RPC', false),
     liteserverPool: stringFromEnv(

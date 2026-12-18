@@ -15,7 +15,7 @@ import { collectT3OperationEvidence, type CurrentT3OperationEvidence } from './t
 import { T3EvidenceError, type readT3OperationRequest } from './t3OperationRequest';
 import { collectSpotOperationEvidence, type CurrentSpotOperationEvidence } from './spotOperationEvidence';
 import { SpotEvidenceError, type ParsedSpotOperationRequest } from './spotOperationRequest';
-import { createOperationEvidenceGate } from './operationEvidenceGate';
+import { createOperationEvidenceGate, EVIDENCE_GATE_LIMITS } from './operationEvidenceGate';
 import { collectT3RecordBurnEvidence, type T3RecordBurnEvidence, type readT3WalletClaimRequest } from './t3RecordBurnEvidence';
 import { collectOrderWalletClaimEvidence, type CurrentOrderWalletClaimEvidence, type readOrderWalletClaimRequest } from './orderWalletClaimEvidence';
 import { collectOptionsOperationEvidence, type CurrentOptionsOperationEvidence, type readOptionsOperationRequest } from './optionsOperationEvidence';
@@ -39,26 +39,26 @@ export class OrderPageError extends Error {
 }
 export type CurrentOrdersRuntime = { start(): void; stop(): Promise<void>; status(): 'disabled' | 'connecting' | 'ready' | 'unavailable';
   page(options: { cursor?: string; limit?: number; owner?: string }): Promise<ReturnType<typeof pageOpenOrders>>;
-  operationEvidence(request: ReturnType<typeof readT3OperationRequest>, signal?: AbortSignal): Promise<CurrentT3OperationEvidence>;
-  walletClaimEvidence(request: ReturnType<typeof readT3WalletClaimRequest>, signal?: AbortSignal): Promise<T3RecordBurnEvidence>;
-  orderWalletClaimEvidence(request: ReturnType<typeof readOrderWalletClaimRequest>, signal?: AbortSignal): Promise<CurrentOrderWalletClaimEvidence>;
-  poolExecutionEvidence(request: ReturnType<typeof readPoolOperationRequest>, signal?: AbortSignal): Promise<CurrentPoolExecutionEvidence>;
-  poolOperationEvidence(request: ReturnType<typeof readPoolOperationRequest>, signal?: AbortSignal): Promise<CurrentPoolOperationEvidence>;
-  launchpadTokenEvidence(request: ReturnType<typeof readLaunchpadTokenRequest>, signal?: AbortSignal): Promise<CurrentLaunchpadTokenEvidence>;
-  perpsExecutionEvidence(request: ReturnType<typeof readPerpsOperationRequest>, signal?: AbortSignal): Promise<CurrentPerpsExecutionEvidence>;
-  perpsOperationEvidence(request: ReturnType<typeof readPerpsOperationRequest>, signal?: AbortSignal): Promise<CurrentPerpsOperationEvidence>;
-  walletTransferEvidence(request: ReturnType<typeof readWalletTransferEvidenceRequest>, signal?: AbortSignal): Promise<CurrentWalletTransferEvidence>;
-  owedEvidence(request: OwedRequest, signal?: AbortSignal): Promise<Awaited<ReturnType<typeof collectReleaseOwedEvidence>>>;
-  owedOperationEvidence(request: ReturnType<typeof readOwedOperationRequest>, signal?: AbortSignal): Promise<Awaited<ReturnType<typeof collectOwedOperationEvidence>>>;
-  launchpadHolderRecoveryEvidence(request: ReturnType<typeof readLaunchpadHolderRecoveryRequest>, signal?: AbortSignal): Promise<CurrentLaunchpadHolderRecoveryEvidence>;
-  launchpadHolderProofSession(request: ReturnType<typeof readLaunchpadHolderProofSessionRequest>, signal?: AbortSignal): Promise<LaunchpadHolderProofSessionEvidence>;
-  launchpadSales(request: CurrentLaunchpadSalesRequest, signal?: AbortSignal): Promise<CurrentLaunchpadSalesEvidence>;
-  launchpadOperationEvidence(request: ReturnType<typeof readLaunchpadOperationRequest>, signal?: AbortSignal): Promise<CurrentLaunchpadOperationEvidence>;
-  optionsOperationEvidence(request: ReturnType<typeof readOptionsOperationRequest>, signal?: AbortSignal): Promise<CurrentOptionsOperationEvidence>;
-  faucetOperationEvidence(request: ReturnType<typeof readFaucetOperationRequest>, signal?: AbortSignal): Promise<CurrentFaucetOperationEvidence>;
-  faucetProofSession(request: ReturnType<typeof readFaucetProofSessionRequest>, signal?: AbortSignal): Promise<FaucetProofSessionEvidence>;
-  faucetRecoveryEvidence(request: ReturnType<typeof readFaucetRecoveryRequest>, signal?: AbortSignal): Promise<CurrentFaucetRecoveryEvidence>;
-  spotOperationEvidence(request: ParsedSpotOperationRequest, signal?: AbortSignal): Promise<CurrentSpotOperationEvidence> };
+  operationEvidence(request: ReturnType<typeof readT3OperationRequest>, signal?: AbortSignal, client?: string): Promise<CurrentT3OperationEvidence>;
+  walletClaimEvidence(request: ReturnType<typeof readT3WalletClaimRequest>, signal?: AbortSignal, client?: string): Promise<T3RecordBurnEvidence>;
+  orderWalletClaimEvidence(request: ReturnType<typeof readOrderWalletClaimRequest>, signal?: AbortSignal, client?: string): Promise<CurrentOrderWalletClaimEvidence>;
+  poolExecutionEvidence(request: ReturnType<typeof readPoolOperationRequest>, signal?: AbortSignal, client?: string): Promise<CurrentPoolExecutionEvidence>;
+  poolOperationEvidence(request: ReturnType<typeof readPoolOperationRequest>, signal?: AbortSignal, client?: string): Promise<CurrentPoolOperationEvidence>;
+  launchpadTokenEvidence(request: ReturnType<typeof readLaunchpadTokenRequest>, signal?: AbortSignal, client?: string): Promise<CurrentLaunchpadTokenEvidence>;
+  perpsExecutionEvidence(request: ReturnType<typeof readPerpsOperationRequest>, signal?: AbortSignal, client?: string): Promise<CurrentPerpsExecutionEvidence>;
+  perpsOperationEvidence(request: ReturnType<typeof readPerpsOperationRequest>, signal?: AbortSignal, client?: string): Promise<CurrentPerpsOperationEvidence>;
+  walletTransferEvidence(request: ReturnType<typeof readWalletTransferEvidenceRequest>, signal?: AbortSignal, client?: string): Promise<CurrentWalletTransferEvidence>;
+  owedEvidence(request: OwedRequest, signal?: AbortSignal, client?: string): Promise<Awaited<ReturnType<typeof collectReleaseOwedEvidence>>>;
+  owedOperationEvidence(request: ReturnType<typeof readOwedOperationRequest>, signal?: AbortSignal, client?: string): Promise<Awaited<ReturnType<typeof collectOwedOperationEvidence>>>;
+  launchpadHolderRecoveryEvidence(request: ReturnType<typeof readLaunchpadHolderRecoveryRequest>, signal?: AbortSignal, client?: string): Promise<CurrentLaunchpadHolderRecoveryEvidence>;
+  launchpadHolderProofSession(request: ReturnType<typeof readLaunchpadHolderProofSessionRequest>, signal?: AbortSignal, client?: string): Promise<LaunchpadHolderProofSessionEvidence>;
+  launchpadSales(request: CurrentLaunchpadSalesRequest, signal?: AbortSignal, client?: string): Promise<CurrentLaunchpadSalesEvidence>;
+  launchpadOperationEvidence(request: ReturnType<typeof readLaunchpadOperationRequest>, signal?: AbortSignal, client?: string): Promise<CurrentLaunchpadOperationEvidence>;
+  optionsOperationEvidence(request: ReturnType<typeof readOptionsOperationRequest>, signal?: AbortSignal, client?: string): Promise<CurrentOptionsOperationEvidence>;
+  faucetOperationEvidence(request: ReturnType<typeof readFaucetOperationRequest>, signal?: AbortSignal, client?: string): Promise<CurrentFaucetOperationEvidence>;
+  faucetProofSession(request: ReturnType<typeof readFaucetProofSessionRequest>, signal?: AbortSignal, client?: string): Promise<FaucetProofSessionEvidence>;
+  faucetRecoveryEvidence(request: ReturnType<typeof readFaucetRecoveryRequest>, signal?: AbortSignal, client?: string): Promise<CurrentFaucetRecoveryEvidence>;
+  spotOperationEvidence(request: ParsedSpotOperationRequest, signal?: AbortSignal, client?: string): Promise<CurrentSpotOperationEvidence> };
 function cursorSnapshot(cursor: string): string {
   try {
     if (!cursor || cursor.length > 1024 || !/^[A-Za-z0-9_-]+$/.test(cursor)) throw Error();
@@ -97,7 +97,10 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
   let stopped = false, started = false, failures = 0;
   let timer: NodeJS.Timeout | undefined, work: Promise<void> | undefined, controller: AbortController | undefined;
   let state: ReturnType<CurrentOrdersRuntime['status']> = config.databaseUrl ? 'connecting' : 'disabled';
-  const evidenceRequests = createOperationEvidenceGate();
+  const evidenceRequests = createOperationEvidenceGate({ observe: (event, detail) => {
+    if (event === 'started') deps.metrics.observe('evidence_gate_wait_ms', detail.waitedMs ?? 0);
+    else deps.metrics.count('evidence_gate_refused', 1, { scope: detail.scope ?? 'service' });
+  } });
   const schedule = (ms: number) => { if (!stopped) { timer = setTimeout(run, ms); timer.unref(); } };
   const cycle = async () => {
     try {
@@ -107,7 +110,8 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
         runningLedgerBuild?.assertCurrent();
         const open = options.poolFactory ?? createReleaseLedgerPool;
         const settings = { statementTimeoutMs: 5_000, metrics: deps.metrics };
-        const workers = await open(config.databaseUrl!, native.manifestHash, { ...settings, size: 3, role: 'worker' });
+        // One connection for each running evidence collection, and one for this cycle.
+        const workers = await open(config.databaseUrl!, native.manifestHash, { ...settings, size: EVIDENCE_GATE_LIMITS.concurrency + 1, role: 'worker' });
         pools.push(workers);
         await new PostgresLedgerStore(workers).initialize();
         await assertLedgerDatabaseReady(workers, native.manifestHash, catalog);
@@ -141,16 +145,17 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
     }
   };
   const run = () => { timer = undefined; if (!stopped && !work) work = cycle().finally(() => { work = undefined; }); };
-  // All operation collectors share the worker pool and the same live-work cap.
+  // All operation collectors share the worker pool and the same live-work cap; a request
+  // that finds it taken waits its client's fair turn (see operationEvidenceGate.ts).
   // Completed results are never reused for a later current-chain request.
   const evidence = async <T>(collect: (store: PostgresOrderStore, signal: AbortSignal) => Promise<T>,
-    unavailable: () => Error, signal?: AbortSignal): Promise<T> => {
+    unavailable: () => Error, signal?: AbortSignal, client?: string): Promise<T> => {
     const currentStore = store;
     if (!currentStore || stopped) throw unavailable();
     runningLedgerBuild?.assertCurrent();
     return evidenceRequests.run(async active => {
       const result = await collect(currentStore, active); runningLedgerBuild?.assertCurrent(); return result;
-    }, unavailable, signal);
+    }, unavailable, signal, client);
   };
   return {
     status: () => state,
@@ -165,79 +170,79 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
       runningLedgerBuild?.assertCurrent();
       return readOrderPage(pageStore, release, query);
     },
-    operationEvidence(request, signal) {
+    operationEvidence(request, signal, client) {
       return evidence((store, active) => collectT3OperationEvidence(native, source, store, request, active),
-        () => new T3EvidenceError(503, 'upstream_unavailable'), signal);
+        () => new T3EvidenceError(503, 'upstream_unavailable'), signal, client);
     },
-    walletClaimEvidence(request, signal) {
+    walletClaimEvidence(request, signal, client) {
       return evidence((store, active) => collectT3RecordBurnEvidence(native, source, store, request, active),
-        () => new T3EvidenceError(503, 'upstream_unavailable'), signal);
+        () => new T3EvidenceError(503, 'upstream_unavailable'), signal, client);
     },
-    orderWalletClaimEvidence(request, signal) {
+    orderWalletClaimEvidence(request, signal, client) {
       return evidence((store, active) => collectOrderWalletClaimEvidence(native, source, store, request, active),
-        () => new SpotEvidenceError(503, 'upstream_unavailable'), signal);
+        () => new SpotEvidenceError(503, 'upstream_unavailable'), signal, client);
     },
-    spotOperationEvidence(request, signal) {
+    spotOperationEvidence(request, signal, client) {
       return evidence((store, active) => collectSpotOperationEvidence(native, source, store, request, active),
-        () => new SpotEvidenceError(503, 'upstream_unavailable'), signal);
+        () => new SpotEvidenceError(503, 'upstream_unavailable'), signal, client);
     },
-    poolExecutionEvidence(request, signal) {
+    poolExecutionEvidence(request, signal, client) {
       return evidence((store, active) => collectPoolExecutionEvidence(native, source, store, request, active),
-        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
+        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
     },
-    poolOperationEvidence(request, signal) {
+    poolOperationEvidence(request, signal, client) {
       return evidence((store, active) => collectPoolOperationEvidence(native, source, store, request, active),
-        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
+        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
     },
-    launchpadTokenEvidence(request, signal) {
+    launchpadTokenEvidence(request, signal, client) {
       return evidence((store, active) => collectLaunchpadTokenEvidence(native, source, store, request, active),
-        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
+        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
     },
-    perpsExecutionEvidence(request, signal) {
+    perpsExecutionEvidence(request, signal, client) {
       return evidence((store, active) => collectPerpsExecutionEvidence(native, source, store, request, active),
-        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
+        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
     },
-    perpsOperationEvidence(request, signal) {
+    perpsOperationEvidence(request, signal, client) {
       return evidence((store, active) => collectPerpsOperationEvidence(native, source, store, request, active),
-        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
+        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
     },
-    walletTransferEvidence(request, signal) {
+    walletTransferEvidence(request, signal, client) {
       return evidence((store, active) => collectWalletTransferEvidence(native, source, store, request, active),
-        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
+        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
     },
-    owedEvidence(request, signal) { return evidence((store, active) => collectReleaseOwedEvidence(native, source, store, request, active), () => new ProductEvidenceError(503, 'upstream_unavailable'), signal); },
-    owedOperationEvidence(request, signal) { return evidence((store, active) => collectOwedOperationEvidence(native, source, store, request, active), () => new ProductEvidenceError(503, 'upstream_unavailable'), signal); },
-    launchpadHolderRecoveryEvidence(request, signal) {
+    owedEvidence(request, signal, client) { return evidence((store, active) => collectReleaseOwedEvidence(native, source, store, request, active), () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client); },
+    owedOperationEvidence(request, signal, client) { return evidence((store, active) => collectOwedOperationEvidence(native, source, store, request, active), () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client); },
+    launchpadHolderRecoveryEvidence(request, signal, client) {
       return evidence((store, active) => collectLaunchpadHolderRecoveryEvidence(native, source, store, request, active),
-        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
+        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
     },
-    launchpadHolderProofSession(request, signal) {
+    launchpadHolderProofSession(request, signal, client) {
       return evidence((store, active) => collectLaunchpadHolderProofSession(native, source, store, request, active),
-        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
+        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
     },
-    launchpadSales(request, signal) {
+    launchpadSales(request, signal, client) {
       return evidence((store, active) => collectLaunchpadSalesEvidence(native, source, store, request, active),
-        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
+        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
     },
-    launchpadOperationEvidence(request, signal) {
+    launchpadOperationEvidence(request, signal, client) {
       return evidence((store, active) => collectLaunchpadOperationEvidence(native, source, store, request, active),
-        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
+        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
     },
-    optionsOperationEvidence(request, signal) {
+    optionsOperationEvidence(request, signal, client) {
       return evidence((store, active) => collectOptionsOperationEvidence(native, source, store, request, active),
-        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
+        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
     },
-    faucetProofSession(request, signal) {
+    faucetProofSession(request, signal, client) {
       return evidence((store, active) => collectFaucetProofSession(native, source, store, request, active),
-        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
+        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
     },
-    faucetRecoveryEvidence(request, signal) {
+    faucetRecoveryEvidence(request, signal, client) {
       return evidence((store, active) => collectFaucetRecoveryEvidence(native, source, store, request, active),
-        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
+        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
     },
-    faucetOperationEvidence(request, signal) {
+    faucetOperationEvidence(request, signal, client) {
       return evidence((store, active) => collectFaucetOperationEvidence(native, source, store, request, active),
-        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal);
+        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
     },
   };
 }

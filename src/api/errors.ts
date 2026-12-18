@@ -1,6 +1,7 @@
 import { FastifyInstance, FastifyReply } from 'fastify';
 import { ChainReadError, TransactionNotHeldError } from '../data/dataSource';
 import { FreshReadUnavailableError } from '../data/freshRead';
+import { HistoryBusyError } from '../store/watchInterest';
 
 export type ErrorCode = 'upstream_timeout' | 'upstream_unavailable' | 'indexer_unavailable' | 'ledger_unavailable' | 'internal_error'
   | 'invalid_address'
@@ -39,6 +40,9 @@ export function sendFailure(reply: FastifyReply, error: unknown, fallback: { cod
   // Final for this id: no retry hint (only exact-id original-transaction reads raise it).
   if (error instanceof TransactionNotHeldError) return sendError(reply, 404, 'transaction_not_held', TRANSACTION_NOT_HELD_MESSAGE);
   if (error instanceof FreshReadUnavailableError) return sendError(reply, 503, 'upstream_unavailable', fallback.message);
+  // The client's own budget is a 429; the budget of all clients is a 503. Both say when to retry.
+  if (error instanceof HistoryBusyError) return sendError(reply, error.status, error.status === 429 ? 'rate_limited' : 'upstream_unavailable',
+    error.message, { retryAfterSeconds: error.retryAfterSeconds });
   if (error instanceof ChainReadError) return sendError(reply, error.code === 'upstream_timeout' ? 504 : 503, error.code, fallback.message);
   return sendError(reply, 500, 'internal_error', fallback.message);
 }

@@ -1,5 +1,6 @@
 import { Config } from '../config';
 import { MemoryStore } from '../store/memoryStore';
+import { SHARED_CLIENT } from '../store/watchInterest';
 import {
   RawTransaction,
   ChainSource,
@@ -41,6 +42,12 @@ const retainedExactInclusiveBackfillPage = (
   return rawIdentities.every((identity) => afterIdentities.has(identity));
 };
 
+/** Older history is read in the background, for whoever asked for the address. The work is bounded:
+ * BACKFILL_CONCURRENCY addresses at a time of which one client has at most one, and a queue of
+ * BACKFILL_QUEUE_MAX addresses of which one client holds at most BACKFILL_QUEUE_PER_CLIENT. Clients are
+ * served in turn. A full queue never refuses the newest request: a client over its own share gives up
+ * its oldest queued address, and a full queue gives up the oldest address of the client holding the
+ * most. A dropped address is queued again by the next request for it. */
 export class BackfillWorker {
   private config: Config;
   private store: MemoryStore;
@@ -51,9 +58,12 @@ export class BackfillWorker {
   private poolTracker?: PoolTracker;
   private timer?: NodeJS.Timeout;
   private controller = new AbortController();
-  private pending: string[] = [];
-  private pendingSet = new Set<string>();
-  private inFlight = new Set<string>();
+  /** client -> its queued addresses, oldest first. Clients are in the order they are next served. */
+  private readonly queues = new Map<string, string[]>();
+  /** queued address -> the client it is queued for. */
+  private readonly queued = new Map<string, string>();
+  private readonly inFlight = new Map<string, string>();
+  private dropped = 0;
 
   constructor(
     config: Config,
@@ -73,10 +83,43 @@ export class BackfillWorker {
     this.poolTracker = poolTracker;
   }
 
-  enqueue(address: string) {
-    if (this.pendingSet.has(address) || this.inFlight.has(address)) return;
-    this.pending.push(address);
-    this.pendingSet.add(address);
+  enqueue(address: string, client: string = SHARED_CLIENT) {
+    if (this.queued.has(address) || this.inFlight.has(address)) return;
+    let own = this.queues.get(client);
+    if (client !== SHARED_CLIENT && own && own.length >= this.config.backfillQueuePerClient) this.drop(client);
+    else if (this.queued.size >= this.config.backfillQueueMax) {
+      let largest = client, size = own?.length ?? 0;
+      // Among equally long queues the asking client gives way first, then whoever is served last.
+      for (const [other, addresses] of this.queues)
+        if (addresses.length > size || (addresses.length === size && largest !== client)) { largest = other; size = addresses.length; }
+      if (!size) { this.dropped++; return; }
+      this.drop(largest);
+    }
+    own = this.queues.get(client);
+    if (!own) { own = []; this.queues.set(client, own); }
+    own.push(address);
+    this.queued.set(address, client);
+  }
+
+  private drop(client: string) {
+    const own = this.queues.get(client)!;
+    this.queued.delete(own.shift()!);
+    if (!own.length) this.queues.delete(client);
+    this.dropped++;
+  }
+
+  /** The next address of the first client in turn that has nothing running; that client then goes last. */
+  private next(): [string, string] | undefined {
+    const running = new Set(this.inFlight.values());
+    for (const [client, own] of this.queues) {
+      if (client !== SHARED_CLIENT && running.has(client)) continue;
+      const address = own.shift()!;
+      this.queued.delete(address);
+      this.queues.delete(client);
+      if (own.length) this.queues.set(client, own);
+      return [address, client];
+    }
+    return undefined;
   }
 
   start() {
@@ -95,26 +138,26 @@ export class BackfillWorker {
 
   getStats() {
     return {
-      pending: this.pending.length,
+      pending: this.queued.size,
       inflight: this.inFlight.size,
+      dropped: this.dropped,
     };
   }
 
   private async tick() {
     const { signal } = this.controller;
-    if (signal.aborted || this.pending.length === 0) return;
+    if (signal.aborted) return;
     const limit = this.config.backfillConcurrency;
 
-    while (this.inFlight.size < limit && this.pending.length > 0) {
-      const address = this.pending.shift();
-      if (!address) break;
-      this.pendingSet.delete(address);
-      this.inFlight.add(address);
-      void this.runQueuedAddress(address, signal);
+    while (this.inFlight.size < limit) {
+      const job = this.next();
+      if (!job) break;
+      this.inFlight.set(job[0], job[1]);
+      void this.runQueuedAddress(job[0], job[1], signal);
     }
   }
 
-  private async runQueuedAddress(address: string, signal: AbortSignal) {
+  private async runQueuedAddress(address: string, client: string, signal: AbortSignal) {
     let resume = false;
     try {
       resume = await this.processAddress(address, signal) === true;
@@ -123,7 +166,7 @@ export class BackfillWorker {
     } finally {
       this.inFlight.delete(address);
       const entry = this.store.get(address);
-      if ((resume || signal.aborted) && entry && !entry.stats.historyComplete) this.enqueue(address);
+      if ((resume || signal.aborted) && entry && !entry.stats.historyComplete) this.enqueue(address, client);
     }
   }
 

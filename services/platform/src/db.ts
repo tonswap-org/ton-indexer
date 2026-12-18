@@ -2,8 +2,12 @@ import pg from 'pg';
 export interface QueryResult<T> { rows: T[]; rowCount?: number | null }
 export interface Sql { query<T = Record<string, unknown>>(text: string, values?: unknown[]): Promise<QueryResult<T>> }
 export interface Database extends Sql { transaction<T>(fn: (sql: Sql) => Promise<T>): Promise<T>; close(): Promise<void> }
-export function postgres(databaseUrl: string): Database {
-  const pool = new pg.Pool({ connectionString: databaseUrl, max: 12, connectionTimeoutMillis: 5000,
+/** Connections the API and a worker's own bookkeeping use beside the jobs a worker runs. */
+export const BASE_CONNECTIONS = 8;
+/** `workerJobs` is how many jobs run at once in this process: each holds at most one connection, so
+ * raising WORKER_CONCURRENCY can never leave jobs waiting out the connection timeout. */
+export function postgres(databaseUrl: string, workerJobs = 4): Database {
+  const pool = new pg.Pool({ connectionString: databaseUrl, max: BASE_CONNECTIONS + workerJobs, connectionTimeoutMillis: 5000,
     statement_timeout: 15000, application_name: 'tonswap-platform' });
   // pg-pool has already removed an idle client by the time it emits the error.
   pool.on('error', () => console.warn('Platform PostgreSQL lost an idle connection'));

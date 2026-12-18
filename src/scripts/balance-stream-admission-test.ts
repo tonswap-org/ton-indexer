@@ -6,7 +6,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Address } from '@ton/core';
 import Fastify from 'fastify';
 import { registerRoutes } from '../api/routes';
-import { BalanceStreamAdmission, BalanceStreamWriter, BALANCE_STREAM_LIMITS, canonicalStreamClient } from '../api/balanceStreamTransport';
+import { BalanceStreamAdmission, BalanceStreamWriter, BALANCE_STREAM_LIMITS } from '../api/balanceStreamTransport';
+import { canonicalClient } from '../api/rateLimit';
 import { BalanceStreamHub, BalanceStreamCapacityError, BALANCE_STREAM_MAX_OWNERS, BALANCE_STREAM_MAX_SUBSCRIPTIONS } from '../balances/balanceStream';
 import type { BalanceSnapshot } from '../balances/balanceService';
 import { fixtureHead } from './support/chainFixture';
@@ -18,14 +19,15 @@ const until = async (predicate: () => boolean) => {
 };
 function admission() {
   const capacity = new BalanceStreamAdmission(), releases: Array<() => void> = [];
-  assert.equal(canonicalStreamClient('2001:0db8:0:0:0:0:0:1'), '2001:db8::1');
-  assert.equal(canonicalStreamClient('::ffff:192.0.2.1'), '192.0.2.1');
-  assert.equal(canonicalStreamClient('::ffff:c000:201'), '192.0.2.1');
+  assert.equal(canonicalClient('2001:0db8:0:0:0:0:0:1'), '2001:db8:0:0::/64');
+  assert.equal(canonicalClient('::ffff:192.0.2.1'), '192.0.2.1');
+  assert.equal(canonicalClient('::ffff:c000:201'), '192.0.2.1');
   for (let i = 0; i < BALANCE_STREAM_LIMITS.perClient; i++) {
     const reserved = capacity.reserve(i % 2 ? '2001:db8::1' : '2001:0db8:0:0:0:0:0:1');
     assert('release' in reserved); releases.push(reserved.release);
   }
   assert.deepEqual(capacity.reserve('2001:db8::1'), { status: 429 });
+  assert.deepEqual(capacity.reserve('2001:db8::dead:beef'), { status: 429 }, 'another address of the same /64 is the same client');
   releases.pop()!(); const reused = capacity.reserve('2001:db8::1'); assert('release' in reused);
   reused.release(); reused.release(); releases.forEach(release => release());
   const full: Array<() => void> = [];
