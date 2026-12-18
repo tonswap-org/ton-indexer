@@ -553,19 +553,24 @@ export class PostgresLedgerStore {
   /** The chain is held whole from genesis to the run's head, as unpublished physical history. */
   async sourceComplete(generation: string) {
     await ledgerTransaction(this.pool, async client => {
-      const run = (await client.query('UPDATE ledger_runs SET source_complete=true,next_lt=NULL,next_hash=NULL WHERE generation=$1 RETURNING network,account', [generation])).rows[0];
+      const run = (await client.query('UPDATE ledger_runs SET source_complete=true,next_lt=NULL,next_hash=NULL,superseded_at=NULL WHERE generation=$1 RETURNING network,account', [generation])).rows[0];
       if (run) await this.supersede(client, run.network, run.account);
     });
   }
   /** Mark the runs of one account that nothing uses any more: all but its
-   * published run, its latest run and its newest whole chain. */
+   * published run, its latest run and its newest whole chain. A run that another
+   * transaction is writing is left for the next call, never waited for: two
+   * publications for one account each hold their own run and must not wait on
+   * the other's. */
   private async supersede(client: LedgerSqlClient, network: Network, account: string) {
-    await client.query(`UPDATE ledger_runs r SET superseded_at=clock_timestamp() WHERE r.network=$1 AND r.account=$2 AND r.superseded_at IS NULL
+    await client.query(`UPDATE ledger_runs SET superseded_at=clock_timestamp() WHERE generation IN (
+      SELECT r.generation FROM ledger_runs r WHERE r.network=$1 AND r.account=$2 AND r.superseded_at IS NULL
       AND r.generation NOT IN (SELECT g FROM (
         SELECT current_generation AS g FROM ledger_accounts WHERE network=$1 AND account=$2
         UNION ALL SELECT latest_generation FROM ledger_accounts WHERE network=$1 AND account=$2
         UNION ALL (SELECT generation FROM ledger_runs WHERE network=$1 AND account=$2 AND source_complete=true
-          ORDER BY head_lt DESC NULLS LAST,created_at DESC,generation DESC LIMIT 1)) kept WHERE g IS NOT NULL)`, [network, account]);
+          ORDER BY head_lt DESC NULLS LAST,created_at DESC,generation DESC LIMIT 1)) kept WHERE g IS NOT NULL)
+      FOR UPDATE OF r SKIP LOCKED)`, [network, account]);
   }
   /** Delete up to `limit` runs superseded longer ago than the retention window,
    * with their projected events and coverage. Stored transactions are shared by
@@ -703,7 +708,7 @@ export class PostgresLedgerStore {
         LEFT JOIN ledger_runs r ON r.generation=a.current_generation
         WHERE a.network=$1 AND a.account=$2 FOR UPDATE OF a`, [network, account])).rows[0];
       await client.query(
-        "UPDATE ledger_runs SET complete=true,source_complete=true,next_lt=NULL,next_hash=NULL,published_at=clock_timestamp(),verified_through=COALESCE($2::timestamptz,head_observed_at) WHERE generation=$1",
+        "UPDATE ledger_runs SET complete=true,source_complete=true,next_lt=NULL,next_hash=NULL,superseded_at=NULL,published_at=clock_timestamp(),verified_through=COALESCE($2::timestamptz,head_observed_at) WHERE generation=$1",
         [generation, checkedAt],
       );
       await publishDiscoveries(client, network, account, generation);
