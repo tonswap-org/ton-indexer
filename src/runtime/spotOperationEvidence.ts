@@ -1,5 +1,7 @@
 import { debtAccountAddress, debtAccountCode, readDebtAccount } from './debtAccount';
 import { productRecoveryChild } from '../ledger/currentRecoveryPayments';
+import { decodeLaunchOwedCredited, verifyLaunchOwedCredit } from '../ledger/currentLaunchpadRecovery';
+import { readHolderLedger } from './currentOwedState';
 import { orderCreationKey, readOrderInit } from '../orders/factoryQueue';
 import { Address, Cell, beginCell, contractAddress, loadMessage, storeStateInit } from '@ton/core';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
@@ -44,6 +46,21 @@ function pinnedAccount(address: string, state: AccountStateResponse, hash: strin
 /** Returns original physical facts and their current authenticated boundary.
  * The browser independently decides whether a swap delivered or an order was
  * initialized; events and mutable accounting never become settlement labels. */
+/** A pool's debt record `entry` for debt `id` is its own when the same transaction logged exactly one OwedCredited of
+ * it and moved the pool's debt journal from `before` to `after` by exactly that entry (next id, slot total, journal hash),
+ * read against the release's pool identity and peers. */
+export function isPoolDeferredDebt(manifest: RuntimeReleaseManifest, pool: string, before: Cell, after: Cell, logs: readonly Cell[], id: bigint, entry: Cell) {
+  try {
+    const credited = logs.filter(body => !body.isExotic && body.bits.length >= 32 && body.beginParse().preloadUint(32) === 0x4a4f5743);
+    if (credited.length !== 1) return false;
+    const log = decodeLaunchOwedCredited(credited[0]);
+    if (log.id !== id || log.reason === 255) return false;
+    const ledger = (data: Cell) => ({ debtJournal: readHolderLedger(data, 'DlmmPool', manifest, pool) });
+    verifyLaunchOwedCredit(ledger(before), ledger(after), log, entry);
+    return true;
+  } catch { return false; }
+}
+
 export async function collectSpotOperationEvidence(manifest: RuntimeReleaseManifest, source: ChainSource,
   store: PhysicalEvidenceStore, parsed: ParsedSpotOperationRequest, signal?: AbortSignal): Promise<CurrentSpotOperationEvidence> {
   if (parsed.request.kind === 'route') return collectSpotRouteEvidence(manifest, source, store, parsed as ParsedRouteSpotOperationRequest, signal);
@@ -353,25 +370,49 @@ export async function collectSpotOperationEvidence(manifest: RuntimeReleaseManif
     };
     // A pool-originated opening belongs to this order only when reached from its causal transactions.
     // A later signed claim starts a new message chain on the same derived child.
-    const addPoolDebt = async (row:PhysicalBoundary, message:ReturnType<typeof loadMessage>) => {
+    // A deferred opening (a refusal whose value funded neither a refund nor the account) carries no value or
+    // StateInit: its account stays EMPTY until anyone repairs it from the pool's journal, and its delivery moves
+    // nothing. It is the pool's own debt only with the pool's OwedCredited log and journal commitment in the same
+    // transaction; the delivery is then not walked, and the account's later repair and claim are its own chain.
+    const deferredOpenings = new Set<string>();
+    const addPoolDebt = async (row:PhysicalBoundary, message:ReturnType<typeof loadMessage>, cell:Cell) => {
       const pin = manifest.templates.JettonOwedAccount;
-      if (!pin || row.evidence.account !== request.pool || !checked(row).succeeded) return;
-      const child = productRecoveryChild(message, [request.pool], [], pin);
-      if (!child || allowed.has(child.account)) return;
+      if (!pin || row.evidence.account !== request.pool || !checked(row).succeeded || message.info.type !== 'internal') return;
+      const issued = productRecoveryChild(message, [request.pool], [], pin);
+      const address = message.info.dest.toRawString();
+      if (issued ? allowed.has(issued.account) : allowed.has(address)) return;
       const holder = Address.parse(request.pool);
       const opening = message.body.beginParse();
-      opening.skip(32);
+      if (message.body.isExotic || message.body.bits.length !== 96 || message.body.refs.length !== 1 || opening.loadUint(32) !== 0x4f574f50) return;
       const id = opening.loadUintBig(64), entry = opening.loadRef();
       opening.endParse();
       const record = entry.beginParse();
       const slot = record.loadUint(8), owner = record.loadAddress().toRawString();
-      if (slot > 1 || owner !== (slot === creation.terms.sellIndex ? request.owner : creation.terms.recipient.toRawString())) return;
-      const poolState = activeOrderAccount(checked(row).after, manifest.templates.DlmmPool);
+      // The input slot is owed to the order (the slice's refund address), the output slot to the order's recipient.
+      if (slot > 1 || owner !== (slot === creation.terms.sellIndex ? request.order : creation.terms.recipient.toRawString())) return;
+      const poolBefore = activeOrderAccount(checked(row).before, manifest.templates.DlmmPool), poolState = activeOrderAccount(checked(row).after, manifest.templates.DlmmPool);
       const code = debtAccountCode(poolState.code, pin);
-      if (debtAccountAddress(holder, id, code).toRawString() !== child.account) return;
-      allowed.add(child.account);
+      if (debtAccountAddress(holder, id, code).toRawString() !== address || issued && issued.account !== address) return;
+      if (!issued) {
+        if (message.init || message.info.bounced || message.info.value.coins !== 0n || message.info.value.other?.size) return;
+        const logs = [...checked(row).tx.outMessages.values()].flatMap(m => m.info.type === 'external-out' ? [m.body] : []);
+        if (!isPoolDeferredDebt(manifest, request.pool, poolBefore.data, poolState.data, logs, id, entry)) return;
+        deferredOpenings.add(messageHash(cell));
+      }
+      allowed.add(address);
       if (allowed.size > limits.accounts) throw unavailable();
-      const rows = await history(child.account);
+      if (!issued) {
+        // An account never repaired has no state: its proven absence at the head says nothing was claimed.
+        const state = await source.getAccountState(address, { at: head, signal });
+        if (!state.shardAccountBoc) {
+          if (state.provenAbsent === true && state.anchor && state.anchor.genUtime <= head.utime && state.accountState === 'uninitialized'
+            && state.balance === '0' && state.codeBoc === null && state.dataBoc === null && state.lastTxLt === undefined && state.lastTxHash === undefined)
+            settlement.absentAccounts.push(address);
+          else gaps.push({ code: 'current_account_unavailable', account: address });
+          return;
+        }
+      }
+      const rows = await history(address);
       for (const claim of rows) {
         const tx = checked(claim), input = tx.tx.inMessage;
         if (!tx.succeeded || tx.tx.lt <= checked(row).tx.lt || input?.info.type !== 'internal' || input.info.bounced
@@ -401,8 +442,9 @@ export async function collectSpotOperationEvidence(manifest: RuntimeReleaseManif
           && address === manifest.contracts.GasVault?.address && message.info.src.toRawString() === request.factory
           && !message.info.bounced && !message.info.bounce && !message.info.value.other?.size && !message.init
           && !message.body.isExotic && message.body.bits.length === 0 && message.body.refs.length === 0) continue;
-        if (!allowed.has(address)) await addPoolDebt(row, message);
+        if (!allowed.has(address)) await addPoolDebt(row, message, cell);
         if (!allowed.has(address)) { gaps.push({ code: 'related_account_outside_operation', account: address }); continue; }
+        if (deferredOpenings.has(messageHash(cell))) continue;
         if (absent.has(address)) {
           // Only a never-funded, zero-execution closed order may account for its
           // failed refund using proven current absence plus its original bounce.
