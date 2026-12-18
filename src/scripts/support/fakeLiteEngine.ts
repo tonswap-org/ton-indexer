@@ -18,14 +18,18 @@ const provable = new Map<string, SignedBlock & { state: Cell }>();
 /** The synthetic chain: the masterchain block last made for each sequence number. A block's state lists those
  * below it as its previous blocks, so a test makes its blocks in chain order. */
 const chain = new Map<number, SignedBlock>();
+/** The synthetic chain's last block: the masterchain block of the latest time made so far. */
+let newest: (SignedBlock & { utime: number }) | undefined;
 /** A request for a proof from the synthetic chain's key block: to a named block (what a source sends for a head a
  * peer claimed), or to the server's last block (what it sends once, to learn of later key blocks). */
 export const isHeadProofRequest = (request: any): boolean => request?.kind === 'liteServer.getBlockProof' && (request.mode === 1 || request.mode === 2)
   && Buffer.isBuffer(request.knownBlock?.rootHash) && request.knownBlock.rootHash.equals(TEST_CHAIN.keyBlock.id.rootHash);
-/** The honest answer to it: the block, signed by the synthetic chain's validators. Asked for no block, an answer
- * without links: the synthetic chain has no key block after its first. */
+/** The honest answer to it: the block, signed by the synthetic chain's validators. Asked for no block, the
+ * chain's last one, as a server in sync answers (the synthetic chain has no key block after its first); before
+ * any block was made, an answer without links. */
 export function headProof(request: any): Buffer {
-  if (!request.targetBlock) return encodeBlockProof({ complete: true, from: TEST_CHAIN.keyBlock.id, to: TEST_CHAIN.keyBlock.id, steps: [] });
+  if (!request.targetBlock) return newest ? TEST_CHAIN.proof(newest)
+    : encodeBlockProof({ complete: true, from: TEST_CHAIN.keyBlock.id, to: TEST_CHAIN.keyBlock.id, steps: [] });
   const block = provable.get(request.targetBlock.rootHash.toString('hex'));
   if (!block || !block.id.fileHash.equals(request.targetBlock.fileHash)) throw new Error('The synthetic chain has no such block.');
   return TEST_CHAIN.proof(block);
@@ -145,7 +149,10 @@ export function proofBlock(seqno: number, utime: number, workchain = 0, options:
   const cell = beginCell().storeUint(0x11ef55aa, 32).storeInt(-3, 32).storeRef(info).storeRef(Cell.EMPTY).storeRef(update).storeRef(extra).endCell();
   const id = { kind: 'tonNode.blockIdExt' as const, workchain, shard: '-9223372036854775808', seqno,
     rootHash: cell.hash(), fileHash: createHash('sha256').update(cell.toBoc()).digest() };
-  if (workchain === -1) { provable.set(id.rootHash.toString('hex'), { cell, id, state }); chain.set(seqno, { cell, id }); }
+  if (workchain === -1) {
+    provable.set(id.rootHash.toString('hex'), { cell, id, state }); chain.set(seqno, { cell, id });
+    if (!newest || utime >= newest.utime) newest = { cell, id, utime };
+  }
   return { cell, state, id, headerProof: merkleProof(cell).toBoc(), proof: multiProof(merkleProof(cell), merkleProof(state)) };
 }
 /** Synthetic, cryptographically linked MC→shard proof; never release evidence. */

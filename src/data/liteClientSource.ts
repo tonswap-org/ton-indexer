@@ -394,14 +394,18 @@ export class LiteClientDataSource implements ChainSource {
    * The walk is over when an answer proves a recent block. That an answer is complete is its server's word and
    * ends nothing: a server that stopped at an old block, or one that lies, says so too. Such a peer stands: its
    * verified answer reaches no later key block and no recent block. Another peer is asked in its place, and when
-   * all that answered stand, each remaining peer is asked alone. Only when none of them leads further does the
+   * all that answered stand, each remaining peer is asked alone. Only when every configured peer stands does the
    * walk return without a recent block: the chain itself stands still (a stopped local network, an outage), and
-   * its last block, old as it is, is the head a peer may then claim and prove. That finding holds for ten
-   * seconds, and only when every connected peer was heard: with one left out (benched, or silent), the next head
-   * read walks again, so a peer that returns far ahead is asked here, with the time a long answer needs. */
+   * its last block, old as it is, is the head a peer may then claim and prove; that finding holds for ten
+   * seconds. A configured peer that was not heard (not connected, benched, silent) has agreed to nothing. With
+   * one such the walk decides nothing and the head read fails as unavailable: the peers that are connected
+   * first, or that an attacker leaves reachable, cannot alone have an old block of theirs served as the head.
+   * The public lite-server lists are no reason to ask for less (two agreeing servers, say): their servers are
+   * few operators' and fall behind together. A list with an entry that never connects serves no head while
+   * the chain stands still, until the chain moves or the entry is removed. */
   private async catchUp(): Promise<void> {
     const started = Date.now(), from = this.trust.keyBlock().seqno;
-    let answers = 0, failures = 0;
+    let answers = 0, failures = 0, undecided: ChainReadError | undefined;
     while (!this.walked()) {
       if (this.closed) throw new ChainReadError('upstream_unavailable');
       // Another thread of the service may have walked further meanwhile.
@@ -437,28 +441,31 @@ export class LiteClientDataSource implements ChainSource {
           // Every peer that answered stands. The peers not yet heard are asked each alone, all at once; the first
           // that leads further ends the wait for the others.
           const stop = new AbortController(), signal = AbortSignal.any([this.closing.signal, stop.signal]);
-          let further = false, everyone = true;
-          await Promise.all(engine.health().map(async (row, peer) => {
-            if (standing.has(peer) || !row.ready) return;
-            if (row.open) { everyone = false; return; }
+          const health = engine.health();
+          let further = false;
+          await Promise.all(health.map(async (row, peer) => {
+            if (standing.has(peer) || !row.ready || row.open) return;
             try { await engine.query(BLOCK_PROOF, request, { ...options, signal, peer }); further = true; stop.abort(); }
             catch (failure) {
-              if (standing.has(peer)) return;
-              everyone = false;
               // A peer that lets the whole time for an answer pass is not waited for again soon.
-              if (!stop.signal.aborted && !this.closed && boundedFailure(failure)?.timedOut) engine.bench(peer, FORGED_PROOF_BENCH_MS);
+              if (!standing.has(peer) && !stop.signal.aborted && !this.closed && boundedFailure(failure)?.timedOut) engine.bench(peer, FORGED_PROOF_BENCH_MS);
             }
           }));
           if (this.closed) throw cause;
           if (!further) {
-            if (everyone) this.standingUntil = Date.now() + STANDING_CHAIN_MS;
-            return;
+            const unheard = health.length - standing.size;
+            if (!unheard) { this.standingUntil = Date.now() + STANDING_CHAIN_MS; return; }
+            undecided = new ChainReadError('upstream_unavailable', { cause: new Error(
+              `The ${standing.size} peers that answered know no recent block and ${unheard} configured peers were not heard.`) });
+            throw undecided;
           }
         }
         failures = 0;
         if (++answers % 50 === 0) this.logger.info('chain trust catching up', { keyBlock: this.trust.keyBlock().seqno, answers });
       } catch (cause) {
         if (this.closed) throw new ChainReadError('upstream_unavailable', { cause });
+        // Asking the same peers again at once decides nothing more: the next head read walks again.
+        if (cause === undecided) throw cause;
         // Keep what is proven; give the peers a moment and go on from there.
         if (++failures >= 5) throw new ChainReadError('upstream_unavailable', { cause });
         await new Promise<void>(resolve => { afterIo(250 * failures, resolve); });
