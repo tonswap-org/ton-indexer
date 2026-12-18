@@ -82,7 +82,7 @@ export class LedgerGraphBuilder {
       runGetMethod: (account: string, method: string, args: Parameters<ChainSource['runGetMethod']>[2] = []) =>
         this.source.runGetMethod(account, method, args, options),
     };
-    const bindings: Record<string, boolean> = {}, pendingAccounts = new Set<string>();
+    const bindings: Record<string, boolean> = {}, pendingAccounts = new Set<string>(), unsolicited = new Set<string>();
     const loading = new Map<string, Promise<void>>();
     let buildFailure: unknown;
     let active = 0;
@@ -93,12 +93,23 @@ export class LedgerGraphBuilder {
       try { return await work(); }
       finally { const next = waiters.shift(); if (next) next(); else active--; }
     };
-    const load = async (account: string, role: LedgerRelatedAccount["role"], knownGeneration?: string) => {
+    // `named` marks an account that only a message names (a counterparty of some
+    // transfer). Anyone can make an owner's history name any number of those, so
+    // they have their own allowance and can never use up the one that the
+    // release's contracts and the owner's positions are loaded under.
+    const load = async (account: string, role: LedgerRelatedAccount["role"], knownGeneration?: string, named = false) => {
       if (chains.has(account)) {
         if (role === "owned_jetton_wallet") chains.get(account)!.role = role;
+        if (!named) unsolicited.delete(account);
         await loading.get(account); return;
       }
-      if (chains.size >= maxRelatedAccounts) { issues.add("related_account_limit_reached"); pendingAccounts.add(account); return; }
+      if (named ? unsolicited.size >= maxRelatedAccounts : chains.size - unsolicited.size >= maxRelatedAccounts) {
+        issues.add("related_account_limit_reached");
+        // Reading the same history again cannot shrink what it names; only discovery work is retried.
+        if (!named) pendingAccounts.add(account);
+        return;
+      }
+      if (named) unsolicited.add(account);
       const chain: LedgerChain = { account, generation: null, historyComplete: false, atBoundary: false, role, transactions: [] };
       chains.set(account, chain);
       const work = limited(async () => {
@@ -130,6 +141,7 @@ export class LedgerGraphBuilder {
     const wallet = async (
       value: string,
       role: LedgerRelatedAccount["role"],
+      named = false,
     ) => {
       const canonical = addr(value);
       if (!canonical) return null;
@@ -139,6 +151,8 @@ export class LedgerGraphBuilder {
       await load(
         canonical,
         identity.owner === owner ? "owned_jetton_wallet" : role,
+        undefined,
+        named && identity.owner !== owner,
       );
       return identity;
     };
@@ -170,9 +184,9 @@ export class LedgerGraphBuilder {
           addr(msg.source) === owner &&
           msg.destination
         )
-          await wallet(msg.destination, "owned_jetton_wallet");
+          await wallet(msg.destination, "owned_jetton_wallet", true);
         if (op === NOTIFY && addr(msg.destination) === owner && msg.source)
-          await wallet(msg.source, "owned_jetton_wallet");
+          await wallet(msg.source, "owned_jetton_wallet", true);
       }
     }
     const inspected = new Set<string>();
@@ -197,7 +211,7 @@ export class LedgerGraphBuilder {
                 counterpart &&
                 counterpart !== wallets.get(chain.account)?.master
               )
-                await wallet(counterpart, "counterparty");
+                await wallet(counterpart, "counterparty", true);
             }
           }
         }
@@ -352,7 +366,10 @@ export class LedgerGraphBuilder {
       currentDlmmBinding={release:configured.release,pools:qualified,...(routeWallet?{routeWallet}:{})};
       if(orderFactory&&orderCandidates.size){
         try{
-          const originals:import('../orders/evidence').OrderTransactionEvidence[]=[];
+          // The factory serves every owner. Only its transactions that exchange a
+          // message with this owner or one of its orders belong to this proof, so
+          // the factory's lifetime, and whoever else writes to it, is no bound here.
+          const originals:import('../orders/evidence').OrderTransactionEvidence[]=[],orderParties=new Set([owner,...orderCandidates.keys()]);
           for(const account of [owner,orderFactory.address,...orderCandidates.keys()]){
             const chain=chains.get(account);if(!chain?.atBoundary)throw Error('Order original interval unavailable');
             if(orderCandidates.has(account)&&!chain.historyComplete)throw Error('Complete current order history unavailable');
@@ -360,7 +377,7 @@ export class LedgerGraphBuilder {
               // Only the owner's original factory dispatches authorize child discovery.
               // Unrelated owner history supplies no additional order authority.
               if(account===owner&&!raw.outMessages.some(m=>!m.bounced&&addr(m.destination)===orderFactory.address&&opcode(m)===0x4f435254))continue;
-              if(originals.length>=10000)throw Error('Order original history bound');
+              if(account===orderFactory.address&&!orderParties.has(addr(raw.inMessage?.source)??'')&&!raw.outMessages.some(m=>orderParties.has(addr(m.destination)??'')))continue;
               if(!raw.rawBoc||!raw.prevTransactionLt||!raw.prevTransactionHash)throw Error('Original order transaction unavailable');
               const before=await stateAt(account,raw.prevTransactionLt,raw.prevTransactionHash,raw),after=await stateAt(account,raw.lt,raw.hash);
               if(!before?.state.shardAccountBoc||!after?.state.shardAccountBoc)throw Error('Original order boundary unavailable');
@@ -513,6 +530,15 @@ export class LedgerGraphBuilder {
     // Product discovery catches transport/qualification failures locally. A
     // failed durable history read must still abort the whole projection.
     if (buildFailure) throw buildFailure;
+    // Chains that serve every user: the release's own contracts, the token
+    // wallets those contracts own, and counterparties named only by a message.
+    const releases = [this.options.currentDlmmBinding?.release, this.options.currentLaunchpadBinding?.manifest];
+    const singletons = new Set([...releases.flatMap(release => release ? [...Object.values(release.contracts).map(pin => pin?.address), ...release.spotMarkets.map(market => market.pool)] : []),
+      this.options.t3Hub, this.options.t3Root, this.options.perpsEngine, this.options.optionFactory, this.options.optionVault,
+      ...(currentOptionsBinding ? [currentOptionsBinding.options.factory, currentOptionsBinding.options.vault, currentOptionsBinding.options.manager].map(a => a.toRawString()) : []),
+    ].map(addr).filter((value): value is string => !!value));
+    const sharedAccounts = [...chains.keys()].filter(account => account !== owner && wallets.get(account)?.owner !== owner
+      && (singletons.has(account) || singletons.has(wallets.get(account)?.owner ?? '') || unsolicited.has(account))).sort();
     const checkedTimes = [...chains.values()]
       .map((chain) => chain.checkedAt)
       .filter((value): value is string => Boolean(value))
@@ -525,6 +551,7 @@ export class LedgerGraphBuilder {
       currentDlmmBinding,
       currentLaunchpadBinding,
       currentProtocolRelease: this.options.currentDlmmBinding?.release,
+      sharedAccounts,
       optionControllers: [
         addr(this.options.optionFactory),
         addr(this.options.optionVault),
