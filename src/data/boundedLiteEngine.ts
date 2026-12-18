@@ -12,7 +12,8 @@ import { ChainReadError } from './dataSource';
  * peer's own answer. */
 export type LiteQueryOptions = { timeout?: number; awaitSeqno?: number; signal?: AbortSignal; archive?: boolean;
   validate?: (value: unknown, peer: number) => void; peer?: number };
-const context = new AsyncLocalStorage<LiteQueryOptions>();
+type PageRoute = { preferred?: number; winner?: number };
+const context = new AsyncLocalStorage<LiteQueryOptions & { pageRoute?: PageRoute }>();
 const cancelled = () => new ChainReadError('upstream_timeout');
 const hedgeCancelled = new Error('Redundant liteserver hedge cancelled');
 
@@ -195,6 +196,7 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
   private closed = false;
   private readonly shutdown = new AbortController();
   private readonly peers: PeerState[];
+  private readonly pagePeers = new Map<string, { peer: number; until: number }>();
   private readonly waiting = new Set<() => void>();
   private hedges = 0;
   constructor(private readonly engines: LiteEngine[],
@@ -217,12 +219,34 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
     return this.peers.map((peer, index) => ({ index, ready: !this.closed && this.engines[index].isReady() && !this.engines[index].isClosed(),
       open: peer.until > performance.now() || peer.probing, failures: peer.failures, latencyMs: peer.latencyMs }));
   }
-  private candidates(used: Set<number>, archive: boolean, only?: number): number[] {
+  /** Remember only the peer that delivered a verified, nonempty page. A quick
+   * current-state peer may have pruned that exact cursor. Re-reading the page
+   * should not periodically exhaust the attempt budget rediscovering this. */
+  async withArchivePage<T>(key: string, read: () => Promise<T[]>): Promise<T[]> {
+    const prior = this.pagePeers.get(key);
+    const route: PageRoute = { preferred: prior && prior.until > performance.now() ? prior.peer : undefined };
+    const options = context.getStore();
+    let accepted = false;
+    try {
+      const page = await context.run({ ...options, pageRoute: route }, read);
+      if (page.length && route.winner !== undefined && !this.closed && !options?.signal?.aborted) {
+        this.pagePeers.delete(key);
+        if (this.pagePeers.size >= 256) this.pagePeers.delete(this.pagePeers.keys().next().value!);
+        this.pagePeers.set(key, { peer: route.winner, until: performance.now() + 120_000 });
+        accepted = true;
+      }
+      return page;
+    } finally {
+      if (!accepted && prior && this.pagePeers.get(key) === prior) this.pagePeers.delete(key);
+    }
+  }
+  private candidates(used: Set<number>, archive: boolean, only?: number, preferred?: number): number[] {
     const now = performance.now();
     return this.peers.map((_, index) => index).filter(index => (only === undefined || index === only) && !used.has(index) && !this.engines[index].isClosed()
       && this.engines[index].isReady() && this.peers[index].until <= now && !this.peers[index].probing)
       .sort((a, b) => Number(archive && this.peers[a].archiveMissUntil > now) - Number(archive && this.peers[b].archiveMissUntil > now)
         || this.peers[a].failures - this.peers[b].failures
+        || Number(b === preferred) - Number(a === preferred)
         || (this.peers[a].latencyMs ?? 500) - (this.peers[b].latencyMs ?? 500)
         || this.peers[a].active - this.peers[b].active || a - b);
   }
@@ -274,6 +298,8 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
     const targeted = args.peer !== undefined;
     const maxAttempts = send || targeted ? 1 : this.options.maxAttempts;
     const archive = !send && !targeted && args.archive === true;
+    const route = archive && (req as { kind?: string }).kind === 'liteServer.getTransactions'
+      ? context.getStore()?.pageRoute : undefined;
     const heavy = HEAVY_ANSWERS.has((req as { kind?: string }).kind ?? '');
     const controllers = new Set<AbortController>();
     let waitedForCapacity = false;
@@ -310,6 +336,7 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
           state.failures = 0; state.until = 0;
         }
         if (unusable) throw unusable;
+        if (route) route.winner ??= index;
         return value;
       } catch (cause) {
         if (cause instanceof LiteServerAnswerError) {
@@ -350,10 +377,10 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
     try {
       while (!signal.aborted && attempts < maxAttempts && Math.floor(deadline - performance.now()) >= 1) {
         const scannedAt = performance.now();
-        let available = this.candidates(used, archive, args.peer);
+        let available = this.candidates(used, archive, args.peer, route?.preferred);
         if (!available.length && used.size) {
           used.clear(); for (const index of answered) used.add(index);
-          available = this.candidates(used, archive, args.peer);
+          available = this.candidates(used, archive, args.peer, route?.preferred);
         }
         const first = available.find(index => this.peers[index].active < MAX_ACTIVE_PER_PEER);
         if (first === undefined) {
@@ -375,7 +402,7 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
           ]);
           if (initial.kind === 'value') return initial.value;
           if (initial.kind === 'error') continue;
-          const second = this.candidates(used, archive, args.peer).find(index => this.peers[index].active < MAX_ACTIVE_PER_PEER);
+          const second = this.candidates(used, archive, args.peer, route?.preferred).find(index => this.peers[index].active < MAX_ACTIVE_PER_PEER);
           if (signal.aborted || second === undefined || this.hedges >= 8) return await primary;
           hedged = true; this.hedges++;
           try { return await Promise.any([primary, attempt(second)]); }
@@ -404,6 +431,7 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
   close(): void {
     if (this.closed) return;
     this.closed = true; this.shutdown.abort(new Error('Engine is closed'));
+    this.pagePeers.clear();
     for (const engine of this.engines) engine.close();
     this.emit('close');
   }

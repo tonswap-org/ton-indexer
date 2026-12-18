@@ -60,6 +60,12 @@ export async function runCurrentMarketStoreSuite(pool:LedgerSqlPool,label:string
   assert.equal(marketProjectionFingerprint(p),marketProjectionFingerprint(reversed));
   assert.equal((await store.page(network,address)).coverage,null);
   const first=await store.publish(p,null),same=await store.publish(reversed,null);assert.equal(first.generation,same.generation);assert(same.reused);assert.equal(JSON.stringify(p),before);
+  assert.equal(first.fingerprint,marketProjectionFingerprint(reversed),'publication must hash the validated canonical snapshot');
+  const altered = structuredClone(p);
+  altered.observations[0].proof.transactions[0].afterShardAccountBoc = '!';
+  assert.throws(()=>marketProjectionFingerprint(altered),Error,'fingerprinting must still validate the original evidence');
+  await assert.rejects(()=>store.publish(altered,first.generation),Error,'publication must reject modified original evidence');
+  assert.equal((await store.current(network,address))!.generation,first.generation);
   await assert.rejects(()=>store.publish({schema:'dlmm-market-ledger-v1'} as never,first.generation),/admitted schema/,'current publication rejects v1 before archived validation');
   const admittedMetadata=(await pool.query('SELECT metadata FROM market_generations WHERE generation=$1',[first.generation])).rows[0].metadata;
   const oldSchema={...admittedMetadata,schema:'dlmm-market-ledger-v1',binding:null};

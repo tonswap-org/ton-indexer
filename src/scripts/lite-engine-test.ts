@@ -3,6 +3,7 @@ import { EventEmitter, once } from 'node:events';
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { performance } from 'node:perf_hooks';
+import { mock } from 'node:test';
 import type { ADNLClientTCP } from 'adnl';
 import { Codecs } from 'ton-lite-client/dist/schema';
 import { TLReadBuffer, TLWriteBuffer, type TLFunction } from 'ton-tl';
@@ -148,6 +149,43 @@ async function main() {
     assert.deepEqual(historyPeers.map(peer => peer.requests.length), [2, 1, 1, 1]);
     assert.ok(historyPool.health().every(peer => !peer.open && peer.failures === 0));
   } finally { historyPool.close(); }
+
+  // A busy cursor used to lose a full request each time the one-minute
+  // archive-miss timer expired. Keep real reads and the same two attempts.
+  const archivePeers = Array.from({ length: 4 }, (_, index) => new FakeLiteEngine(async request => {
+    if (request.current || index >= 2) return index;
+    throw new LiteServerAnswerError(651, 'cannot find block: lt not in db');
+  }));
+  const pages = new BoundedLiteEngine(archivePeers, { timeoutMs: 1000, attemptTimeoutMs: 400, maxAttempts: 2 });
+  const requestPage = (key: string, check: (peer: number) => number[] = peer => [peer]) =>
+    pages.withOptions({ archive: true }, () => pages.withArchivePage(key, async () =>
+      check(await pages.query(method, { kind: 'liteServer.getTransactions' }))));
+  let elapsed = 0;
+  const originalNow = performance.now.bind(performance);
+  const clock = mock.method(performance, 'now', () => originalNow() + elapsed);
+  try {
+    await assert.rejects(requestPage('cursor'), BoundedLiteQueryError);
+    assert.deepEqual(await requestPage('cursor'), [2]);
+    for (let i = 0; i < 3; ++i) {
+      elapsed += 65_000;
+      assert.deepEqual(await requestPage('cursor'), [2]);
+    }
+    assert.deepEqual(archivePeers.map(p => p.requests.length), [1, 1, 4, 0], 'no response was cached');
+    assert.equal(await pages.query(method, { current: true }), 0, 'current reads retain their own order');
+    await assert.rejects(requestPage('other'), BoundedLiteQueryError, 'preference is cursor-specific');
+    archivePeers[2].ready = false;
+    assert.deepEqual(await requestPage('cursor'), [3], 'unready peer never blocks fallback');
+    archivePeers[2].ready = true;
+    elapsed += 65_000;
+    await assert.rejects(requestPage('cursor', () => { throw Error('bad predecessor'); }), /bad predecessor/);
+    await assert.rejects(requestPage('cursor'), BoundedLiteQueryError, 'rejected evidence drops affinity');
+    assert.deepEqual(await requestPage('cursor', () => []), []);
+    elapsed += 65_000;
+    await assert.rejects(requestPage('cursor'), BoundedLiteQueryError, 'empty response cannot establish affinity');
+    assert.deepEqual(await requestPage('cursor'), [2]);
+    elapsed += 121_000;
+    await assert.rejects(requestPage('cursor'), BoundedLiteQueryError, 'an idle preference expires');
+  } finally { clock.mock.restore(); pages.close(); }
   const pruned = new FakeLiteEngine(async () => { throw new LiteServerAnswerError(651, 'cannot find block: lt not in db'); });
   const archival = new FakeLiteEngine(async () => 11);
   const answering = new BoundedLiteEngine([pruned, archival]);

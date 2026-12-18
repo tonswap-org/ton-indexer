@@ -5,6 +5,9 @@ import { currentDlmmMarketOriginals } from './support/currentDlmmFixture';
 import { currentDlmmMarketGraphFixture } from './support/currentDlmmMarketGraphFixture';
 import type { AccountStateResponse } from '../data/dataSource';
 import { CurrentDlmmMarketGraphBuilder, provenEmptyMarketWallet } from '../ledger/currentDlmmMarketGraph';
+import { currentT3MarketBoundary, currentT3OriginalBoundary } from '../ledger/currentT3Proof';
+import { verifyCurrentT3Transaction, type CurrentT3TransactionEvidence } from '../ledger/currentDlmmPhysical';
+import { boundaryState, boundaryTransaction } from '../runtime/physicalEvidence';
 import { projectCurrentDlmmMarket } from '../ledger/currentDlmmMarketProjection';
 import { DlmmMarketService } from '../ledger/marketService';
 import { registerMarketLedgerRoutes } from '../ledger/marketRoutes';
@@ -13,6 +16,29 @@ import type { CurrentDlmmMarketProjection } from '../ledger/currentDlmmMarketTyp
 import type { LedgerSqlPool } from '../ledger/store';
 import type { Logger } from '../utils/logger';
 const logger:Logger={info:()=>{},warn:()=>{},error:()=>{},debug:()=>{}};
+
+function checkMarketBoundary(original: CurrentT3TransactionEvidence) {
+ const {account} = original;
+ const node = {account,raw:boundaryTransaction({evidence:original,seqno:2})} as Parameters<typeof currentT3MarketBoundary>[0];
+ const before = boundaryState(account,original.beforeShardAccountBoc,1);
+ const after = boundaryState(account,original.afterShardAccountBoc,2);
+ const {evidence,hash} = currentT3MarketBoundary(node,before,after);
+ assert.deepEqual(evidence,original);
+ assert.equal(hash,currentT3OriginalBoundary(node,before,after).hash);
+ const verified = verifyCurrentT3Transaction(evidence);
+ assert.equal(verified.hash,hash);
+ assert.equal(verifyCurrentT3Transaction(evidence),verified);
+ for (const key of ['account','transactionBoc','beforeShardAccountBoc','afterShardAccountBoc'] as const) {
+  evidence[key] = key === 'account' ? '0:'+'a'.repeat(64) : '!';
+  assert.throws(()=>verifyCurrentT3Transaction(evidence),Error,'changed '+key+' must invalidate verification');
+  evidence[key] = original[key];
+ }
+ assert.throws(()=>currentT3MarketBoundary({...node,account:'0:'+'b'.repeat(64)},before,after));
+ assert.throws(()=>currentT3MarketBoundary({...node,raw:{...node.raw,rawBoc:'!'}},before,after));
+ assert.throws(()=>currentT3MarketBoundary(node,before,{...after,state:{...after.state,balance:'-1'}}),/state_snapshot_mismatch/);
+ assert.throws(()=>currentT3MarketBoundary(node,before,{...after,state:{...after.state,lastTxLt:'0'}}),/state_snapshot_cursor_mismatch/);
+}
+
 async function main(){
  const wallet='0:'+'1'.repeat(64);
  const boundary={workchain:-1,shard:'-9223372036854775808',seqno:22,utime:88,rootHashHex:'a'.repeat(64),fileHashHex:'b'.repeat(64)};
@@ -39,6 +65,8 @@ async function main(){
  const originals=currentDlmmMarketOriginals();for(const config of ['default','x6']){
  const f=currentDlmmMarketGraphFixture(originals.find(c=>c.file===`order-0-filled-${config}.json`)),builder=new CurrentDlmmMarketGraphBuilder(f.ledger,f.source),g=await builder.build(f.binding);
  if(g.issues.length)console.log('graph diagnostic',g.issues,f.adapter.control,f.adapter.refusedAccounts);assert.deepEqual(g.issues,[],`${config} actual current graph`);const p=projectCurrentDlmmMarket(f.binding,g.evidence,g.wallets,g.dependencies,g.executionSeqnos,g.archives,g.anchors);assert.equal(p.observations.length,3,JSON.stringify(p.candidates));assert.equal(p.historyComplete,true,JSON.stringify(p.issues));
+ checkMarketBoundary(g.evidence.find(e=>e.account===f.binding.pool)!);
+ checkMarketBoundary(g.evidence.find(e=>e.account!==f.binding.pool)!);
  const db=new PGlite(),pool={query:async(sql:string,args?:any[])=>args===undefined?(await db.exec(sql)).at(-1)??{rows:[]}:db.query(sql,args),connect:async()=>({...pool,release:()=>{}}),end:async()=>db.close()} as unknown as LedgerSqlPool,store=new PostgresMarketStore<CurrentDlmmMarketProjection>(pool,'dlmm-market-ledger-v2');await store.initialize();
  const service=new DlmmMarketService(f.ledger,f.source,store,[f.binding],logger);await service.stop();await service.sync(f.binding.pool);const first=await service.page(f.binding.pool,{});assert.equal(first.coverage?.schema,'dlmm-market-ledger-v2');assert.equal(first.coverage?.historyComplete,true);const generation=first.coverage!.generation;
  const app=fastify();registerMarketLedgerRoutes(app,service);await app.ready();const url=`/api/indexer/v1/markets/${encodeURIComponent(f.binding.pool)}`;

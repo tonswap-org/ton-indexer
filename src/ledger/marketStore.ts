@@ -79,7 +79,14 @@ function canonicalProjection<P extends StoredMarketProjection>(input: P): P {
   for(const c of value.candidates) c.issues.sort();
   return stable(value) as P;
 }
-export function marketProjectionFingerprint(projection: StoredMarketProjection): string { return createHash('sha256').update(JSON.stringify(canonicalProjection(projection))).digest('hex'); }
+// Only hash a private, validated snapshot. Each public entry point prepares
+// that snapshot once, before any asynchronous database work.
+function hashCanonicalProjection(value: StoredMarketProjection): string {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+export function marketProjectionFingerprint(projection: StoredMarketProjection): string {
+  return hashCanonicalProjection(canonicalProjection(projection));
+}
 function queryContext(network: Network,pool: string,query: MarketQuery) {
   if(!['mainnet','testnet','localnet'].includes(network) || !RAW.test(pool)) throw new MarketCursorError('Invalid market identity');
   for(const n of [query.from,query.to]) if(n!==undefined && (!Number.isSafeInteger(n) || n<0 || n>253402300799)) throw new MarketCursorError('Invalid market time range');
@@ -113,7 +120,7 @@ export class PostgresMarketStore<P extends StoredMarketProjection = StoredMarket
   }
   async publish(input: P,expectedCurrentGeneration: string|null): Promise<MarketGeneration & {reused:boolean}> {
     this.requireSchema(input?.schema);
-    const projection=canonicalProjection(input), fingerprint=marketProjectionFingerprint(projection),{network,pool}=projection.binding;
+    const projection=canonicalProjection(input), fingerprint=hashCanonicalProjection(projection),{network,pool}=projection.binding;
     if(expectedCurrentGeneration!==null && !UUID.test(expectedCurrentGeneration)) throw new MarketPublicationConflict('Invalid expected market generation');
     return ledgerTransaction(this.pool, async client => {
       await client.query('INSERT INTO market_heads(network,pool) VALUES($1,$2) ON CONFLICT DO NOTHING',[network,pool]);

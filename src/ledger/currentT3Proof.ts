@@ -10,6 +10,7 @@ import { readCurrentT3RecordState, readT3Hub, readCurrentT3Wallet, t3WalletRecor
 import type { t3Attempt } from './currentT3Wire';
 import type { LedgerT3RedemptionBinding } from './bindings';
 import { verifyOrderTransaction } from '../orders/evidence';
+import { verifyCurrentT3Transaction } from './currentDlmmPhysical';
 export function authenticT3Node(node: Node) {
     try {
         if (!node.raw.rawBoc)
@@ -32,11 +33,23 @@ function match(snapshot: LedgerStateSnapshot | null, lt: string, hash: string, c
     return s.accountState === 'active' && !!s.codeBoc && !!s.dataBoc && !replayCell(s.codeBoc).isExotic && replayCell(s.codeBoc).hash().toString('hex') === codeHash;
 }
 export function currentT3OriginalBoundary(node: Node, before: LedgerStateSnapshot, after: LedgerStateSnapshot) {
+    return checkBoundary(node, before, after, false).physical;
+}
+
+// Return only the exact row built and verified here. The market projector
+// can reuse its mutation-checked verification without re-decoding the graph.
+export function currentT3MarketBoundary(node: Node, before: LedgerStateSnapshot, after: LedgerStateSnapshot) {
+    const { evidence, physical } = checkBoundary(node, before, after, true);
+    return { evidence, hash: physical.hash };
+}
+
+function checkBoundary(node: Node, before: LedgerStateSnapshot, after: LedgerStateSnapshot, market: boolean) {
     if (!authenticT3Node(node) || !before.state.shardAccountBoc || !after.state.shardAccountBoc)
         throw Error('original_state_boundary_unavailable');
     if (!Number.isSafeInteger(before.seqno) || before.seqno < 0 || !Number.isSafeInteger(after.seqno) || after.seqno < before.seqno)
         throw Error('state_boundary_seqno_mismatch');
-    const physical = verifyOrderTransaction({ account: node.account, transactionBoc: node.raw.rawBoc!, beforeShardAccountBoc: before.state.shardAccountBoc, afterShardAccountBoc: after.state.shardAccountBoc });
+    const evidence = { account: node.account, transactionBoc: node.raw.rawBoc!, beforeShardAccountBoc: before.state.shardAccountBoc, afterShardAccountBoc: after.state.shardAccountBoc };
+    const physical = market ? verifyCurrentT3Transaction(evidence) : verifyOrderTransaction(evidence);
     for (const [snapshot, shard] of [[before, physical.before], [after, physical.after]] as const) {
         const state = shard.account?.storage.state;
         if (snapshot.state.lastTxLt !== String(shard.lastTransactionLt) || !snapshot.state.lastTxHash || canonicalLedgerHash(snapshot.state.lastTxHash) !== Buffer.from(shard.lastTransactionHash.toString(16).padStart(64, '0'), 'hex').toString('base64'))
@@ -48,7 +61,7 @@ export function currentT3OriginalBoundary(node: Node, before: LedgerStateSnapsho
         if (state?.type !== 'active' && (snapshot.state.codeBoc || snapshot.state.dataBoc))
             throw Error('state_snapshot_mismatch');
     }
-    return physical;
+    return { evidence, physical };
 }
 export async function currentT3Boundary(input: ProjectionInput, node: Node, codeHash: string, cold = false, frozen = false) {
     try {

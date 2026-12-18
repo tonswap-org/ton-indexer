@@ -377,6 +377,10 @@ Wallet receipt readers use `GET /api/indexer/v1/accounts/{addr}/original-transac
 
 When a peer reports that it cannot serve an archive read, later historical reads prefer other ready peers for one minute. Current reads retain their usual peer order. Every request still uses its configured attempt limit and deadline.
 
+For an explicit transaction cursor, the engine also remembers which eligible peer supplied a nonempty, verified page for that account, LT, hash and limit. Up to 256 routing hints per engine expire after two idle minutes. They only break ties after the archive and health checks. Every request still retrieves and validates the original cells. An empty page or failed validation clears the hint. Run `npx tsx src/scripts/lite-engine-test.ts` to exercise cooldown expiry, fallback and invalidation.
+
+DLMM graph construction keeps the evidence object that passed the transaction and account boundary checks. Pool discovery reuses that verification after checking the fields for mutation. Publication computes its fingerprint from the same validated private copy that is written to the store. Run `npm run test:ledger:market` for the native fixtures, boundary checks and publication tests. Run `npx tsc --noEmit` to check types without touching a release build.
+
 Run `npm run test:fresh-read`, `npx tsx src/scripts/service-deadline-test.ts`, `npx tsx src/scripts/error-contract-test.ts`, `npx tsx src/scripts/transaction-evidence-test.ts` and `npx tsx src/scripts/jsonrpc-anchor-test.ts` for these boundaries.
 
 ## Durable account ledger

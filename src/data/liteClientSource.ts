@@ -543,7 +543,10 @@ export class LiteClientDataSource implements ChainSource {
       this.exactReads++;
     }
     try {
-      return await this.scope({ ...options, archive: !!lt && !!hash }, signal => this.readTransactions(address, limit, lt, hash, signal));
+      return await this.scope({ ...options, archive: !!lt && !!hash }, signal => {
+        const read = () => this.readTransactions(address, limit, lt, hash, signal);
+        return lt && hash ? this.ensure().withArchivePage(JSON.stringify([address, lt, hash, limit]), read) : read();
+      });
     } catch (error) {
       // Only a read that some lite server answered, rather than one no peer could serve, can turn out not held.
       if (!censusEligible || !liteAnswer(boundedFailure(error))) throw error;
