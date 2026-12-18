@@ -98,12 +98,49 @@ async function main(){
   assert(!older.evidence.some(e=>e.account!==f.binding.pool),'wallet evidence from after the pinned market head must not enter the projection');
   for(const [key,row] of cached)f.states.set(key,row);
  }
+ const openStore=async()=>{const db=new PGlite(),pool={query:async(sql:string,args?:any[])=>args===undefined?(await db.exec(sql)).at(-1)??{rows:[]}:db.query(sql,args),connect:async()=>({...pool,release:()=>{}}),end:async()=>db.close()} as unknown as LedgerSqlPool,store=new PostgresMarketStore<CurrentDlmmMarketProjection>(pool,'dlmm-market-ledger-v2');await store.initialize();return store;};
+ // A pool with more history than one pass may read is served completely: each
+ // pass resumes at the stored cursor, however many transactions the pool has.
+ const smallStore=await openStore(),small=new DlmmMarketService(f.ledger,f.source,smallStore,[f.binding],logger);await small.stop();
+ (small as any).graph=new CurrentDlmmMarketGraphBuilder(f.ledger,f.source,256,2);
+ const poolRows=f.histories.get(f.binding.pool)!.length;assert(poolRows>4,'the pool has more transactions than two passes read');
+ let cursor='0',seenTotals:number[]=[];
+ for(let passes=0;passes<poolRows;passes++){await small.sync(f.binding.pool);const page=await small.page(f.binding.pool,{});seenTotals.push(page.coverage!.totalObservations);
+  assert(!page.coverage!.issues.includes('market_original_history_limit'));
+  const next=(await smallStore.pool.query('SELECT cursor_lt::text FROM market_heads')).rows[0].cursor_lt;assert(BigInt(next)>=BigInt(cursor),'the cursor never moves back');cursor=next;}
+ const whole=await small.page(f.binding.pool,{});
+ assert.equal(whole.coverage!.totalObservations,3,`every trade is found across passes: ${seenTotals}`);assert.equal(whole.coverage!.historyComplete,true,JSON.stringify(whole.coverage!.issues));
+ assert.deepEqual((whole as any).observations,(first as any).observations);assert.equal(cursor,f.histories.get(f.binding.pool)!.at(-1)!.raw.lt,'the cursor reaches the pool head');
+ assert(seenTotals[0]<3&&seenTotals.some((n,i)=>i>0&&n>seenTotals[i-1]),'trades appear pass by pass');
+ // Nothing new: later passes write no row and make no generation.
+ const settledRows=async()=>(await smallStore.pool.query('SELECT (SELECT count(*)::int FROM market_generations) AS generations,(SELECT count(*)::int FROM market_candidates) AS candidates')).rows[0];
+ const before=await settledRows();await small.sync(f.binding.pool);await small.sync(f.binding.pool);assert.deepEqual(await settledRows(),before);
+ assert.equal((await small.page(f.binding.pool,{})).coverage!.generation,whole.coverage!.generation);
+ await smallStore.pool.end();
+ // A proved trade is final: a later pass that cannot read the execution block
+ // again neither retracts it nor makes a new generation.
  f.control.badExecutionSeqno=true;
  await service.sync(f.binding.pool);
- const mismatched=await service.page(f.binding.pool,{});
+ const kept=await service.page(f.binding.pool,{});
+ assert.equal(kept.coverage!.generation,generation);assert.equal(kept.coverage!.totalObservations,3);assert.equal(kept.coverage!.historyComplete,true);
+ // The same outage on a first pass leaves every candidate on record as unresolved.
+ // Later passes prove them from the stored cursor's retry set; the generation a
+ // reader pinned in between keeps showing exactly what it showed.
+ const lateStore=await openStore(),late=new DlmmMarketService(f.ledger,f.source,lateStore,[f.binding],logger);await late.stop();await late.sync(f.binding.pool);
+ const mismatched=await late.page(f.binding.pool,{});
  assert(mismatched.coverage!.issues.includes('market_execution_block_unavailable'));
  assert.equal(mismatched.coverage!.historyComplete,false);
  assert.equal(mismatched.coverage!.totalObservations,0,'transactions with no in-bound pool evidence cannot qualify an observation');
+ assert.equal(mismatched.coverage!.candidateCounts.unresolved,3);
+ f.control.badExecutionSeqno=false;
+ await late.sync(f.binding.pool);
+ const recovered=await late.page(f.binding.pool,{});
+ assert.equal(recovered.coverage!.totalObservations,3);assert.equal(recovered.coverage!.candidateCounts.unresolved,0);assert.equal(recovered.coverage!.historyComplete,true,JSON.stringify(recovered.coverage!.issues));
+ assert.deepEqual((recovered as any).observations,(first as any).observations,'a trade proved on a retry is the same observation');
+ const pinned=await late.page(f.binding.pool,{generation:mismatched.coverage!.generation},true);
+ assert.equal(pinned.coverage!.totalObservations,0);assert.equal((pinned as any).candidates.length,3);assert((pinned as any).candidates.every((c:any)=>c.status==='unresolved'));
+ assert.equal(Number((await lateStore.pool.query('SELECT count(*)::int AS n FROM market_candidates')).rows[0].n),6,'each candidate is stored once per version, not once per generation');
+ await lateStore.pool.end();
  assert.equal((await service.page(f.binding.pool,{generation})).coverage!.historyComplete,true);
  f.control.badExecutionSeqno=false;
  f.control.missingRootCacheContext=true;const sourceReads=f.control.rootSourceReads,refreshed=await builder.build(f.binding);assert(f.control.rootSourceReads>sourceReads,'old cache context refreshed from configured source');assert.equal(projectCurrentDlmmMarket(f.binding,refreshed.evidence,refreshed.wallets,refreshed.dependencies,refreshed.executionSeqnos,refreshed.archives,refreshed.anchors).historyComplete,true);f.control.missingRootSourceContext=true;const noContext=await builder.build(f.binding);assert(noContext.issues.includes('market_historical_precision_unavailable'));assert.equal(projectCurrentDlmmMarket(f.binding,noContext.evidence,noContext.wallets,noContext.dependencies,noContext.executionSeqnos,noContext.archives,noContext.anchors).historyComplete,false);f.control.missingRootCacheContext=false;f.control.missingRootSourceContext=false;

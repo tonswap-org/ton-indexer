@@ -294,19 +294,39 @@ export type OwnerCheckRecord = {
 
 export class LedgerCursorError extends Error {}
 
+/** A watch asks for background refresh of one owner. It stays live this long
+ * after the latest request for that owner; capacity, sweeps and retries all
+ * follow this one window. */
+export const LEDGER_WATCH_TTL_SECONDS = 15 * 60;
+/** A superseded run stays this long, so a reader paging through it keeps its pinned pages. */
+export const LEDGER_RUN_RETENTION_SECONDS = 60 * 60;
+const RUN_PRUNE_BATCH = 50;
+const WATCH_EXPIRY_BATCH = 1000;
+const WATCH_LIVE = 'requested_at >= now() - make_interval(secs => $3)';
+// The outer predicate repeats the selection so a watch renewed after the batch
+// was chosen is re-checked under its row lock and kept.
+const EXPIRE_WATCHES = `DELETE FROM ledger_watch_accounts WHERE network=$1 AND requested_at < now() - make_interval(secs => $2)
+  AND account IN (SELECT account FROM ledger_watch_accounts WHERE network=$1 AND requested_at < now() - make_interval(secs => $2)
+    ORDER BY requested_at LIMIT $3)`;
+
 export class PostgresLedgerStore {
   readonly pool: LedgerSqlPool;
   constructor(pool: LedgerSqlPool) { this.pool = timedPool(pool); }
 
-  /** Brief admission transaction: contention waits, capacity alone returns false. */
+  /** Brief admission transaction: contention waits, capacity alone returns false.
+   * Capacity counts live watches only, so it bounds concurrent work and never
+   * fills up for good. A watch that lapsed is admitted again like a new one. */
   async admitWatch(network: Network, account: string, maximum: number) {
     return ledgerTransaction(this.pool, async client => {
       const schema = (await client.query('SELECT current_schema() AS schema')).rows[0]?.schema;
       if (typeof schema !== 'string' || !schema) throw new Error('ledger_schema_unavailable');
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`ledger:${schema}:${network}:watch-admission`]);
-      const existing = (await client.query('SELECT 1 FROM ledger_watch_accounts WHERE network=$1 AND account=$2', [network, account])).rows.length > 0;
-      if (!existing) {
-        const count = Number((await client.query('SELECT count(*)::text AS count FROM ledger_watch_accounts WHERE network=$1', [network])).rows[0].count);
+      await client.query(EXPIRE_WATCHES, [network, LEDGER_WATCH_TTL_SECONDS, WATCH_EXPIRY_BATCH]);
+      const live = (await client.query(`SELECT 1 FROM ledger_watch_accounts WHERE network=$1 AND account=$2 AND ${WATCH_LIVE}`,
+        [network, account, LEDGER_WATCH_TTL_SECONDS])).rows.length > 0;
+      if (!live) {
+        const count = Number((await client.query(`SELECT count(*)::text AS count FROM ledger_watch_accounts WHERE network=$1 AND ${WATCH_LIVE.replace('$3', '$2')}`,
+          [network, LEDGER_WATCH_TTL_SECONDS])).rows[0].count);
         if (count >= maximum) return false;
         await client.query('INSERT INTO ledger_accounts(network,account) VALUES($1,$2) ON CONFLICT DO NOTHING', [network, account]);
       }
@@ -316,11 +336,24 @@ export class PostgresLedgerStore {
     });
   }
 
+  /** Owners with a live watch, most recently requested first. */
   async activeWatches(network: Network) {
-    return (await this.pool.query(`SELECT w.account FROM ledger_watch_accounts w
-      LEFT JOIN ledger_owner_checks c USING(network,account)
-      WHERE w.network=$1 AND (w.requested_at >= now() - interval '15 minutes' OR c.unresolved=true)
-      ORDER BY w.requested_at DESC,w.account`, [network])).rows.map(row => row.account as string);
+    return (await this.pool.query(`SELECT account FROM ledger_watch_accounts WHERE network=$1 AND ${WATCH_LIVE.replace('$3', '$2')}
+      ORDER BY requested_at DESC,account`, [network, LEDGER_WATCH_TTL_SECONDS])).rows.map(row => row.account as string);
+  }
+
+  /** Whether background work for this owner is still wanted. */
+  async watchLive(network: Network, account: string) {
+    return (await this.pool.query(`SELECT 1 FROM ledger_watch_accounts WHERE network=$1 AND account=$2 AND ${WATCH_LIVE}`,
+      [network, account, LEDGER_WATCH_TTL_SECONDS])).rows.length > 0;
+  }
+
+  /** Remove one bounded batch of lapsed watches; returns how many went. Only the
+   * request for background work is removed: stored chains, published pages and
+   * cursors are untouched, and a concurrent request that renews the watch wins
+   * because the row is re-checked when it is deleted. */
+  async expireWatches(network: Network, limit = WATCH_EXPIRY_BATCH) {
+    return (await this.pool.query(`${EXPIRE_WATCHES} RETURNING 1`, [network, LEDGER_WATCH_TTL_SECONDS, limit])).rows.length;
   }
 
   async firstPublicationLatencies(generation: string) {
@@ -336,11 +369,11 @@ export class PostgresLedgerStore {
         readFileSync(resolve(__dirname, "../../sql/ledger.sql"), "utf8"),
       );
       // This first-release schema must already be canonical; never infer old scope.
-      await client.query("SELECT projection_scope,boundary_seqno,boundary_utime FROM ledger_projection_coverage LIMIT 0");
+      await client.query("SELECT projection_scope,boundary_seqno,boundary_utime,oldest_utime,newest_utime,event_issues FROM ledger_projection_coverage LIMIT 0");
       await client.query("SELECT requested_at FROM ledger_watch_accounts LIMIT 0");
       await client.query("SELECT network,account,checked_at,boundary_seqno,boundary_utime,head_vector,pending_accounts,bindings,unresolved,error_code FROM ledger_owner_checks LIMIT 0");
       await client.query("SELECT network,wallet,owner,master,code_hash,verified_seqno FROM ledger_wallet_identities LIMIT 0");
-      await client.query("SELECT discovery_revision FROM ledger_runs LIMIT 0");
+      await client.query("SELECT discovery_revision,superseded_at FROM ledger_runs LIMIT 0");
       await client.query("SELECT generation_order,backoff_seconds,retry_after FROM ledger_perps_ranges LIMIT 0");
     });
   }
@@ -502,73 +535,82 @@ export class PostgresLedgerStore {
             JSON.stringify(raws[i]),
           ],
         );
-        await client.query(
-          `INSERT INTO ledger_projection_events(generation,event_id,network,account,lt,hash,utime,event)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb) ON CONFLICT DO NOTHING`,
-          [
-            generation,
-            e.id,
-            e.network,
-            e.account,
-            e.lt,
-            e.hash,
-            e.utime,
-            JSON.stringify(e),
-          ],
-        );
-        await client.query(
-          `INSERT INTO ledger_membership(generation,network,account,lt,hash) VALUES($1,$2,$3,$4,$5)
-          ON CONFLICT DO NOTHING`,
-          [generation, e.network, e.account, e.lt, e.hash],
-        );
       }
     });
   }
 
-  async copyKnownTail(
-    generation: string,
-    previousGeneration: string,
-    lt: string,
-    hash: string,
-  ): Promise<boolean> {
-    await this.assertWritable(this.pool, generation);
-    const match = await this.pool.query(
-      `SELECT 1 FROM ledger_membership m JOIN ledger_runs r USING(generation)
-      WHERE m.generation=$1 AND m.lt=$2 AND m.hash=$3 AND r.complete=true`,
-      [previousGeneration, lt, hash],
-    );
-    if (!match.rows.length) return false;
-    await this.pool.query(
-      `INSERT INTO ledger_membership(generation,network,account,lt,hash)
-      SELECT $1,network,account,lt,hash FROM ledger_membership WHERE generation=$2 AND lt <= $3
-      ON CONFLICT DO NOTHING`,
-      [generation, previousGeneration, lt],
-    );
-    await this.pool.query(
-      `INSERT INTO ledger_projection_events(generation,event_id,network,account,lt,hash,utime,event)
-      SELECT $1,t.event_id,t.network,t.account,t.lt,t.hash,t.utime,t.event FROM ledger_membership m JOIN ledger_transactions t USING(network,account,lt,hash)
-      WHERE m.generation=$1 ON CONFLICT DO NOTHING`,
-      [generation],
-    );
-    return true;
+  /** True when (lt, hash) is a stored transaction of a chain that `sourceGeneration`
+   * already holds whole from genesis, for the same account as `generation`. The
+   * new run then needs to read nothing below it, and nothing is copied: a run's
+   * transactions are the stored ones of its account inside its range. Callers
+   * hold the account lock and mark the run source-complete. */
+  async reachesStoredHistory(generation: string, sourceGeneration: string, lt: string, hash: string): Promise<boolean> {
+    const target = await this.assertWritable(this.pool, generation);
+    return (await this.pool.query(`SELECT 1 FROM ledger_runs r JOIN ledger_transactions t ON t.network=r.network AND t.account=r.account
+      WHERE r.generation=$1 AND r.source_complete=true AND r.network=$4 AND r.account=$5 AND t.lt=$2 AND t.hash=$3 AND t.lt<=r.head_lt`,
+      [sourceGeneration, lt, hash, target.network, target.account])).rows.length > 0;
+  }
+  /** The chain is held whole from genesis to the run's head, as unpublished physical history. */
+  async sourceComplete(generation: string) {
+    await ledgerTransaction(this.pool, async client => {
+      const run = (await client.query('UPDATE ledger_runs SET source_complete=true,next_lt=NULL,next_hash=NULL,superseded_at=NULL WHERE generation=$1 RETURNING network,account', [generation])).rows[0];
+      if (run) await this.supersede(client, run.network, run.account);
+    });
+  }
+  /** Mark the runs of one account that nothing uses any more: all but its
+   * published run, its latest run and its newest whole chain. A run that another
+   * transaction is writing is left for the next call, never waited for: two
+   * publications for one account each hold their own run and must not wait on
+   * the other's. */
+  private async supersede(client: LedgerSqlClient, network: Network, account: string) {
+    await client.query(`UPDATE ledger_runs SET superseded_at=clock_timestamp() WHERE generation IN (
+      SELECT r.generation FROM ledger_runs r WHERE r.network=$1 AND r.account=$2 AND r.superseded_at IS NULL
+      AND r.generation NOT IN (SELECT g FROM (
+        SELECT current_generation AS g FROM ledger_accounts WHERE network=$1 AND account=$2
+        UNION ALL SELECT latest_generation FROM ledger_accounts WHERE network=$1 AND account=$2
+        UNION ALL (SELECT generation FROM ledger_runs WHERE network=$1 AND account=$2 AND source_complete=true
+          ORDER BY head_lt DESC NULLS LAST,created_at DESC,generation DESC LIMIT 1)) kept WHERE g IS NOT NULL)
+      FOR UPDATE OF r SKIP LOCKED)`, [network, account]);
+  }
+  /** Delete up to `limit` runs superseded longer ago than the retention window,
+   * with their projected events and coverage. Stored transactions are shared by
+   * all runs of an account and stay. Returns the number of runs deleted. */
+  async pruneRuns(network: Network, limit = RUN_PRUNE_BATCH): Promise<number> {
+    return ledgerTransaction(this.pool, async client => {
+      const runs = (await client.query(`SELECT r.generation FROM ledger_runs r WHERE r.network=$1 AND r.superseded_at < now() - make_interval(secs => $2)
+        AND NOT EXISTS (SELECT 1 FROM ledger_accounts a WHERE a.network=r.network AND a.account=r.account AND (a.current_generation=r.generation OR a.latest_generation=r.generation))
+        AND NOT EXISTS (SELECT 1 FROM ledger_discovery_heads h WHERE h.generation=r.generation)
+        ORDER BY r.superseded_at LIMIT $3 FOR UPDATE OF r SKIP LOCKED`, [network, LEDGER_RUN_RETENTION_SECONDS, limit])).rows.map(row => row.generation);
+      if (!runs.length) return 0;
+      await client.query('DELETE FROM ledger_projection_events WHERE generation = ANY($1::uuid[])', [runs]);
+      await client.query('DELETE FROM ledger_projection_coverage WHERE generation = ANY($1::uuid[])', [runs]);
+      await client.query('DELETE FROM ledger_runs WHERE generation = ANY($1::uuid[])', [runs]);
+      return runs.length;
+    });
   }
 
-  /** Reuse a chain linked to genesis without publishing its owner projection.
-   * Callers hold the account lock. Scope and exact tail membership are checked;
-   * no projected events or coverage are copied from the source generation. */
-  async copySourceTail(generation: string, sourceGeneration: string, lt: string, hash: string): Promise<boolean> {
-    const target = await this.assertWritable(this.pool, generation);
-    const match = await this.pool.query(`SELECT 1 FROM ledger_membership m JOIN ledger_runs r USING(generation)
-      WHERE m.generation=$1 AND m.lt=$2 AND m.hash=$3 AND r.source_complete=true
-      AND r.network=$4 AND r.account=$5`, [sourceGeneration, lt, hash, target.network, target.account]);
-    if (!match.rows.length) return false;
-    await this.pool.query(`INSERT INTO ledger_membership(generation,network,account,lt,hash)
-      SELECT $1,network,account,lt,hash FROM ledger_membership WHERE generation=$2 AND lt <= $3
-      ON CONFLICT DO NOTHING`, [generation, sourceGeneration, lt]);
-    await this.pool.query(`INSERT INTO ledger_projection_events(generation,event_id,network,account,lt,hash,utime,event)
-      SELECT $1,t.event_id,t.network,t.account,t.lt,t.hash,t.utime,t.event FROM ledger_membership m
-      JOIN ledger_transactions t USING(network,account,lt,hash) WHERE m.generation=$1 ON CONFLICT DO NOTHING`, [generation]);
-    return true;
+  /** Stored transactions of one account in (afterLt, throughLt], oldest first.
+   * The caller bounds the range by a complete run's head, below which the
+   * stored chain is whole. */
+  async transactionsAfter(network: Network, account: string, afterLt: string, throughLt: string, limit: number): Promise<RawTransaction[]> {
+    return (await this.pool.query(`SELECT raw FROM ledger_transactions WHERE network=$1 AND account=$2 AND lt>$3 AND lt<=$4 ORDER BY lt ASC LIMIT $5`,
+      [network, account, afterLt, throughLt, limit])).rows.map(row => row.raw as RawTransaction);
+  }
+  async transactionAt(network: Network, account: string, lt: string, hash: string): Promise<RawTransaction | null> {
+    return (await this.pool.query(`SELECT raw FROM ledger_transactions WHERE network=$1 AND account=$2 AND lt=$3 AND hash=$4`,
+      [network, account, lt, canonicalLedgerHash(hash)])).rows[0]?.raw ?? null;
+  }
+  /** The stored transaction of `account` that can have created a message with
+   * this logical time: its latest one before it. The caller checks the message. */
+  async messageSender(network: Network, account: string, createdLt: string): Promise<RawTransaction | null> {
+    return (await this.pool.query(`SELECT raw FROM ledger_transactions WHERE network=$1 AND account=$2 AND lt<$3 ORDER BY lt DESC LIMIT 1`,
+      [network, account, createdLt])).rows[0]?.raw ?? null;
+  }
+  /** The stored transaction of `account` whose inbound message has this logical time, when exactly one does. */
+  async messageReceiver(network: Network, account: string, createdLt: string): Promise<RawTransaction | null> {
+    const rows = (await this.pool.query(`SELECT raw FROM ledger_transactions WHERE network=$1 AND account=$2 AND (raw->'inMessage'->>'createdLt')=$3 LIMIT 2`,
+      [network, account, createdLt])).rows;
+    return rows.length === 1 ? rows[0].raw : null;
   }
 
   async rawHistory(
@@ -576,7 +618,8 @@ export class PostgresLedgerStore {
   ): Promise<Array<{ account: string; raw: RawTransaction }>> {
     return (
       await this.pool.query(
-        `SELECT t.account,t.raw FROM ledger_membership m JOIN ledger_transactions t USING(network,account,lt,hash) WHERE m.generation=$1 ORDER BY t.lt ASC,t.hash ASC`,
+        `SELECT t.account,t.raw FROM ledger_runs r JOIN ledger_transactions t ON t.network=r.network AND t.account=r.account
+          AND t.lt<=r.head_lt AND (r.source_complete OR t.lt>r.next_lt) WHERE r.generation=$1 ORDER BY t.lt ASC,t.hash ASC`,
         [generation],
       )
     ).rows;
@@ -600,6 +643,15 @@ export class PostgresLedgerStore {
         "DELETE FROM ledger_projection_events WHERE generation=$1",
         [generation],
       );
+      // What every unbounded page of this generation reports about its events.
+      let oldest: number | null = null, newest: number | null = null;
+      const eventIssues = new Set<string>();
+      for (const e of projection.events) {
+        if (oldest === null || e.utime < oldest) oldest = e.utime;
+        if (newest === null || e.utime > newest) newest = e.utime;
+        for (const issue of e.issues ?? []) eventIssues.add(issue);
+      }
+      const summary = [oldest, newest, JSON.stringify([...eventIssues].sort())];
       for (const e of projection.events)
         await client.query(
           `INSERT INTO ledger_projection_events(generation,event_id,network,account,lt,hash,utime,event) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb)`,
@@ -615,7 +667,7 @@ export class PostgresLedgerStore {
           ],
         );
       await client.query(
-        `INSERT INTO ledger_projection_coverage(generation,projection_scope,related_accounts,issues,fingerprint,boundary_seqno,boundary_utime) VALUES($1,$2::jsonb,$3::jsonb,$4::jsonb,$5,$6,$7) ON CONFLICT(generation) DO UPDATE SET projection_scope=EXCLUDED.projection_scope,related_accounts=EXCLUDED.related_accounts,issues=EXCLUDED.issues,fingerprint=EXCLUDED.fingerprint,boundary_seqno=EXCLUDED.boundary_seqno,boundary_utime=EXCLUDED.boundary_utime`,
+        `INSERT INTO ledger_projection_coverage(generation,projection_scope,related_accounts,issues,fingerprint,boundary_seqno,boundary_utime,oldest_utime,newest_utime,event_issues) VALUES($1,$2::jsonb,$3::jsonb,$4::jsonb,$5,$6,$7,$8,$9,$10::jsonb) ON CONFLICT(generation) DO UPDATE SET projection_scope=EXCLUDED.projection_scope,related_accounts=EXCLUDED.related_accounts,issues=EXCLUDED.issues,fingerprint=EXCLUDED.fingerprint,boundary_seqno=EXCLUDED.boundary_seqno,boundary_utime=EXCLUDED.boundary_utime,oldest_utime=EXCLUDED.oldest_utime,newest_utime=EXCLUDED.newest_utime,event_issues=EXCLUDED.event_issues`,
         [
           generation,
           JSON.stringify(projection.projectionScope),
@@ -623,6 +675,7 @@ export class PostgresLedgerStore {
           JSON.stringify(issues),
           projectionFingerprint(projection, related, issues),
           boundary?.seqno ?? null, boundary?.utime ?? null,
+          ...summary,
         ],
       );
     });
@@ -655,7 +708,7 @@ export class PostgresLedgerStore {
         LEFT JOIN ledger_runs r ON r.generation=a.current_generation
         WHERE a.network=$1 AND a.account=$2 FOR UPDATE OF a`, [network, account])).rows[0];
       await client.query(
-        "UPDATE ledger_runs SET complete=true,source_complete=true,next_lt=NULL,next_hash=NULL,published_at=clock_timestamp(),verified_through=COALESCE($2::timestamptz,head_observed_at) WHERE generation=$1",
+        "UPDATE ledger_runs SET complete=true,source_complete=true,next_lt=NULL,next_hash=NULL,superseded_at=NULL,published_at=clock_timestamp(),verified_through=COALESCE($2::timestamptz,head_observed_at) WHERE generation=$1",
         [generation, checkedAt],
       );
       await publishDiscoveries(client, network, account, generation);
@@ -674,6 +727,7 @@ export class PostgresLedgerStore {
           throw new Error('Ledger publication checkpoint generation mismatch');
         await this.saveOwnerCheck(network, account, ownerCheck, client);
       }
+      await this.supersede(client, network, account);
     });
   }
 
@@ -787,12 +841,12 @@ export class PostgresLedgerStore {
       };
     const projection = (
       await this.pool.query(
-        "SELECT projection_scope,related_accounts,issues,fingerprint,boundary_seqno,boundary_utime FROM ledger_projection_coverage WHERE generation=$1",
+        "SELECT projection_scope,related_accounts,issues,fingerprint,boundary_seqno,boundary_utime,oldest_utime::text AS oldest,newest_utime::text AS newest,event_issues FROM ledger_projection_coverage WHERE generation=$1",
         [generation],
       )
     ).rows[0];
     if (!projection || !validProjectionScope(projection.projection_scope, account) ||
-      !Array.isArray(projection.related_accounts) || !Array.isArray(projection.issues) ||
+      !Array.isArray(projection.related_accounts) || !Array.isArray(projection.issues) || !Array.isArray(projection.event_issues) ||
       projection.issues.some((issue: unknown) => typeof issue !== "string") ||
       typeof projection.fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(projection.fingerprint))
       return {
@@ -817,18 +871,21 @@ export class PostgresLedgerStore {
       )
     ).rows;
     const events = rows.slice(0, limit).map((row) => row.event as LedgerEvent);
-    const extent = (
+    // A page without date bounds reports the extent and issues recorded when the
+    // generation was projected. Only a date-bounded page reads them from its range.
+    const bounded = from !== null || to !== null;
+    const extent: { oldest: string | null; newest: string | null } = bounded ? (
       await this.pool.query(
         `SELECT min(t.utime)::text AS oldest,max(t.utime)::text AS newest ${join} WHERE ${where}`,
         params,
       )
-    ).rows[0];
-    const issueRows = (
+    ).rows[0] : projection;
+    const issueRows: Array<{ issue: unknown }> = bounded ? (
       await this.pool.query(
         `SELECT DISTINCT jsonb_array_elements_text(t.event->'issues') AS issue ${join} WHERE ${where}`,
         params,
       )
-    ).rows;
+    ).rows : projection.event_issues.map((issue: unknown) => ({ issue }));
     const related = projection?.related_accounts as
       LedgerRelatedAccount[] | undefined;
     const graphComplete =

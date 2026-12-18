@@ -93,7 +93,9 @@ export class LedgerService {
           retry = !result.atBoundary;
         } else {
           const result = await (options.ownerRefresh ? options.ownerRefresh(key) : this.runOwnerCycle(key));
-          retry = result.retry;
+          // Unfinished work continues only while someone still asks for this owner;
+          // the next request resumes it from the stored cursors.
+          retry = result.retry && await store.watchLive(network, key).catch(() => true);
           for (const [phase, value] of Object.entries(result.timings))
             options.metrics?.observe('ledger_cycle_phase_ms', value, { phase: phase.replace(/Ms$/, '') });
           options.metrics?.count('ledger_confirmed_regressions_total', result.confirmedRegressions);
@@ -147,6 +149,8 @@ export class LedgerService {
   }
 
   private async sweep() {
+    await this.store.expireWatches(this.network);
+    await this.store.pruneRuns(this.network);
     for (const account of await this.store.activeWatches(this.network)) this.enqueue(account, 'background');
   }
 
@@ -309,7 +313,7 @@ export class LedgerService {
           generation = randomUUID();
           await this.store.begin(this.network, account, generation, ownerHead.headLt && ownerHead.headHash
             ? { lt: ownerHead.headLt, hash: ownerHead.headHash } : undefined);
-          if (ownerHead.headLt && ownerHead.headHash && !await this.store.copySourceTail(generation, sourceGeneration, ownerHead.headLt, ownerHead.headHash))
+          if (ownerHead.headLt && ownerHead.headHash && !await this.store.reachesStoredHistory(generation, sourceGeneration, ownerHead.headLt, ownerHead.headHash))
             throw new Error('owner_history_unavailable');
         }
         const previousEvents: LedgerEvent[] = old ? (await this.store.pool.query(

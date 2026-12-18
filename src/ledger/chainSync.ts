@@ -79,8 +79,8 @@ async function syncLocked(deps: ChainSyncDeps, account: string, cycle: OwnerCycl
       cycle.signal?.throwIfAborted();
       if (!cursor) throw new SyncFailure('history_predecessor_unavailable');
       // A completed physical run may be unpublished owner history. Reuse only
-      // its authenticated membership, never its projection or owner coverage.
-      if (reusable && await store.copySourceTail(run.generation, reusable, cursor.lt, cursor.hash)) {
+      // its authenticated chain, never its projection or owner coverage.
+      if (reusable && await store.reachesStoredHistory(run.generation, reusable, cursor.lt, cursor.hash)) {
         run.source_complete = true; break;
       }
       if (pages <= 0) throw new SyncFailure('page_allowance');
@@ -104,7 +104,7 @@ async function syncLocked(deps: ChainSyncDeps, account: string, cycle: OwnerCycl
     }
     cycle.signal?.throwIfAborted();
     if (publish) await store.complete(network, account, run.generation, observedAt);
-    else await store.pool.query('UPDATE ledger_runs SET source_complete=true,next_lt=NULL,next_hash=NULL WHERE generation=$1', [run.generation]);
+    else await store.sourceComplete(run.generation);
     cycle.signal?.throwIfAborted();
     const head = runHead(run);
     if (sameHead(head, boundaryHead)) return { generation: run.generation, head };
