@@ -402,7 +402,7 @@
     "source/web/types.ts": "a7bdb1afbb146a89ff19bca2a1d0cd576dffad21b6962128fbc73d3665229320",
     "source/web/urlSecurity.ts": "ed614b12e9acd4e65d0c717ca1c7077665b9eb50148ed7f3d27c3f525677065c",
     "source/web/vitest.config.ts": "d144a34546a4135fa1786a3fa801890463b323738471e13cfe7ff292900bcee7",
-    "target-verification.json": "b90363b19965459847e9f616796c8675dd31e629539a365a2be8423392910ae3",
+    "target-verification.json": "87d1ecccdb1c1142aa989d649e4179987fc3f93f11d9869477245c6328f46572",
     "virtual/contracts/generated/JettonMinter.code.tolk": "679464ba3fbf363f76737f32aaec15c403b18f2a499d213f8783a23bfd4816de",
     "virtual/contracts/generated/JettonWallet.code.tolk": "3ed2954e59a955cd3ae4c0fbf21d8c1541de54bb2e5ba7d9e12ee6a589f68298",
     "virtual/contracts/generated/op/automation.tolk": "950ba922363905158558f6a8759800e55e5beab0becd7bc0366b64f54dacdc4d",
