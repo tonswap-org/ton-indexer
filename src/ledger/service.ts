@@ -58,6 +58,7 @@ export class LedgerService {
     private options: LedgerGraphOptions & {
       tokens?: Array<JettonTokenPin & { symbol?: string; decimals?: number }>;
       perpsEngineCodeHash?: string;
+      ownerRefresh?: (account: string) => Promise<Pick<OwnerCycleResult, 'status' | 'retry' | 'timings' | 'generation' | 'confirmedRegressions'>>;
       maxWatchedAccounts?: number;
       maxPagesPerSync?: number;
       dependencyPools?: string[];
@@ -91,7 +92,8 @@ export class LedgerService {
           const result = await this.refreshDependency(key.slice(11), { boundary: await this.source.head() });
           retry = !result.atBoundary;
         } else {
-          const result = await this.runOwnerCycle(key); retry = result.retry;
+          const result = await (options.ownerRefresh ? options.ownerRefresh(key) : this.runOwnerCycle(key));
+          retry = result.retry;
           for (const [phase, value] of Object.entries(result.timings))
             options.metrics?.observe('ledger_cycle_phase_ms', value, { phase: phase.replace(/Ms$/, '') });
           options.metrics?.count('ledger_confirmed_regressions_total', result.confirmedRegressions);

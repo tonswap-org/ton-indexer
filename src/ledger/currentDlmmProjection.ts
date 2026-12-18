@@ -2,7 +2,7 @@ import { Address } from '@ton/core';
 import { decodeCurrentDlmmOrders } from './currentDlmmOrderProof';
 import { decodeCurrentDlmmOperations, type CurrentDlmmCashLeg, type CurrentDlmmEconomics } from './currentDlmmEconomics';
 import type { CurrentDlmmProofBinding } from './currentDlmmPhysical';
-import { currentT3OriginalBoundary } from './currentT3Proof';
+import { currentT3ProjectionBoundary } from './currentT3Proof';
 import { canonicalLedgerHash } from './normalize';
 import { chainCoversTransaction, type Node, type ProjectionInput } from './project';
 import type { OrderTransactionEvidence } from '../orders/evidence';
@@ -40,7 +40,7 @@ function legMessages(leg:CurrentDlmmCashLeg,debit:Node,credit:Node,from:string,t
 export async function projectCurrentDlmm(input:ProjectionInput&{currentDlmmBinding?:CurrentDlmmProofBinding},nodes:Node[],attach:(a:Node,b:Node)=>void):Promise<CurrentDlmmLedgerOperation[]>{
  const binding=input.currentDlmmBinding;if(!binding)return[];
  const evidence:OrderTransactionEvidence[]=[],byHash=new Map(nodes.map(n=>[Buffer.from(canonicalLedgerHash(n.raw.hash),'base64').toString('hex'),n]));
- for(const n of nodes){if(!n.raw.rawBoc||!n.raw.prevTransactionLt||!n.raw.prevTransactionHash)continue;try{const before=await input.stateAt(n.account,n.raw.prevTransactionLt,n.raw.prevTransactionHash,n.raw),after=await input.stateAt(n.account,n.raw.lt,n.raw.hash);if(!before||!after)continue;currentT3OriginalBoundary(n,before,after);evidence.push({account:n.account,transactionBoc:n.raw.rawBoc,beforeShardAccountBoc:before.state.shardAccountBoc!,afterShardAccountBoc:after.state.shardAccountBoc!});}catch{/* Missing original archive remains unavailable. */}}
+ for(const n of nodes){if(!n.raw.rawBoc||!n.raw.prevTransactionLt||!n.raw.prevTransactionHash)continue;try{const before=await input.stateAt(n.account,n.raw.prevTransactionLt,n.raw.prevTransactionHash,n.raw),after=await input.stateAt(n.account,n.raw.lt,n.raw.hash);if(!before||!after)continue;evidence.push(currentT3ProjectionBoundary(n,before,after, 'dlmm').evidence);}catch{/* Missing original archive remains unavailable. */}}
  const result:CurrentDlmmLedgerOperation[]=[];
  for(const operation of [...decodeCurrentDlmmOperations(input.owner,binding,evidence),...decodeCurrentDlmmOrders(input.owner,binding,evidence)]){
   const {request,economics}=operation,anchor=byHash.get(request.dispatch.hash);if(!anchor?.event)continue;

@@ -5,7 +5,10 @@ import { currentDlmmMarketOriginals } from './support/currentDlmmFixture';
 import { currentDlmmMarketGraphFixture } from './support/currentDlmmMarketGraphFixture';
 import type { AccountStateResponse } from '../data/dataSource';
 import { CurrentDlmmMarketGraphBuilder, provenEmptyMarketWallet } from '../ledger/currentDlmmMarketGraph';
-import { currentT3MarketBoundary, currentT3OriginalBoundary } from '../ledger/currentT3Proof';
+import { currentT3MarketBoundary, currentT3OriginalBoundary, currentT3ProjectionBoundary } from '../ledger/currentT3Proof';
+import { verifyCurrentPerpsTransaction } from '../ledger/currentPerpsProof';
+import { verifyCurrentOptionTransaction } from '../ledger/currentOptionsProof';
+import { verifyLaunchpadTransaction } from '../ledger/currentLaunchpadProof';
 import { verifyCurrentT3Transaction, type CurrentT3TransactionEvidence } from '../ledger/currentDlmmPhysical';
 import { boundaryState, boundaryTransaction } from '../runtime/physicalEvidence';
 import { projectCurrentDlmmMarket } from '../ledger/currentDlmmMarketProjection';
@@ -25,13 +28,23 @@ function checkMarketBoundary(original: CurrentT3TransactionEvidence) {
  const {evidence,hash} = currentT3MarketBoundary(node,before,after);
  assert.deepEqual(evidence,original);
  assert.equal(hash,currentT3OriginalBoundary(node,before,after).hash);
- const verified = verifyCurrentT3Transaction(evidence);
- assert.equal(verified.hash,hash);
- assert.equal(verifyCurrentT3Transaction(evidence),verified);
- for (const key of ['account','transactionBoc','beforeShardAccountBoc','afterShardAccountBoc'] as const) {
-  evidence[key] = key === 'account' ? '0:'+'a'.repeat(64) : '!';
-  assert.throws(()=>verifyCurrentT3Transaction(evidence),Error,'changed '+key+' must invalidate verification');
-  evidence[key] = original[key];
+ for (const [product, verify] of [
+  ['dlmm', verifyCurrentT3Transaction], ['perps', verifyCurrentPerpsTransaction],
+  ['options', verifyCurrentOptionTransaction], ['launchpad', verifyLaunchpadTransaction],
+ ] as const) {
+  const checked = currentT3ProjectionBoundary(node,before,after,product);
+  assert.deepEqual(checked, {evidence:original,hash});
+  const row = checked.evidence;
+  const verified = verify(row);
+  assert.equal(verified.hash,hash);
+  assert.equal(verify(row),verified);
+  for (const key of ['account','transactionBoc','beforeShardAccountBoc','afterShardAccountBoc'] as const) {
+   row[key] = key === 'account' ? '0:'+'a'.repeat(64) : '!';
+   assert.throws(()=>verify(row),Error,product+' changed '+key+' must invalidate verification');
+   row[key] = original[key];
+  }
+  assert.throws(()=>currentT3ProjectionBoundary(node,before,{...after,state:{...after.state,balance:'-1'}},product),/state_snapshot_mismatch/);
+  assert.throws(()=>currentT3ProjectionBoundary(node,before,{...after,state:{...after.state,shardAccountBoc:undefined}},product),/original_state_boundary_unavailable/);
  }
  assert.throws(()=>currentT3MarketBoundary({...node,account:'0:'+'b'.repeat(64)},before,after));
  assert.throws(()=>currentT3MarketBoundary({...node,raw:{...node.raw,rawBoc:'!'}},before,after));

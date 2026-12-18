@@ -1,5 +1,5 @@
 import { decodeCurrentLaunchpadOperations, type CurrentLaunchpadEconomics } from './currentLaunchpad';
-import { currentT3OriginalBoundary } from './currentT3Proof';
+import { currentT3ProjectionBoundary } from './currentT3Proof';
 import { canonicalLedgerAddress, canonicalLedgerHash } from './normalize';
 import { INTERNAL, tokenWire } from './wire';
 import { chainCoversTransaction, type Node, type ProjectionInput } from './project';
@@ -29,9 +29,7 @@ export async function projectCurrentLaunchpad(input: ProjectionInput, nodes: Nod
       const before = await input.stateAt(node.account, node.raw.prevTransactionLt, node.raw.prevTransactionHash, node.raw);
       const after = await input.stateAt(node.account, node.raw.lt, node.raw.hash);
       if (!before || !after) continue;
-      currentT3OriginalBoundary(node, before, after);
-      evidence.push({ account: node.account, transactionBoc: node.raw.rawBoc,
-        beforeShardAccountBoc: before.state.shardAccountBoc!, afterShardAccountBoc: after.state.shardAccountBoc! });
+      evidence.push(currentT3ProjectionBoundary(node, before, after, 'launchpad').evidence);
     } catch { /* An unavailable original boundary remains an explicit proof gap. */ }
   }
   const result: CurrentLaunchpadLedgerOperation[] = [];

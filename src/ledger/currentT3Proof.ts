@@ -11,6 +11,9 @@ import type { t3Attempt } from './currentT3Wire';
 import type { LedgerT3RedemptionBinding } from './bindings';
 import { verifyOrderTransaction } from '../orders/evidence';
 import { verifyCurrentT3Transaction } from './currentDlmmPhysical';
+import { verifyCurrentPerpsTransaction } from './currentPerpsProof';
+import { verifyCurrentOptionTransaction } from './currentOptionsProof';
+import { verifyLaunchpadTransaction } from './currentLaunchpadProof';
 export function authenticT3Node(node: Node) {
     try {
         if (!node.raw.rawBoc)
@@ -33,23 +36,34 @@ function match(snapshot: LedgerStateSnapshot | null, lt: string, hash: string, c
     return s.accountState === 'active' && !!s.codeBoc && !!s.dataBoc && !replayCell(s.codeBoc).isExotic && replayCell(s.codeBoc).hash().toString('hex') === codeHash;
 }
 export function currentT3OriginalBoundary(node: Node, before: LedgerStateSnapshot, after: LedgerStateSnapshot) {
-    return checkBoundary(node, before, after, false).physical;
+    return checkBoundary(node, before, after, verifyOrderTransaction).physical;
 }
 
-// Return only the exact row built and verified here. The market projector
-// can reuse its mutation-checked verification without re-decoding the graph.
-export function currentT3MarketBoundary(node: Node, before: LedgerStateSnapshot, after: LedgerStateSnapshot) {
-    const { evidence, physical } = checkBoundary(node, before, after, true);
+// Keep the same evidence object from the original boundary check through the
+// product decoder. Each verifier guards its own cache against field changes.
+// The caller selects a product, never a verifier or a preverified transaction.
+export function currentT3ProjectionBoundary(node: Node, before: LedgerStateSnapshot, after: LedgerStateSnapshot,
+    product: 'dlmm' | 'perps' | 'options' | 'launchpad') {
+    const verify = product === 'dlmm' ? verifyCurrentT3Transaction
+        : product === 'perps' ? verifyCurrentPerpsTransaction
+        : product === 'options' ? verifyCurrentOptionTransaction
+        : product === 'launchpad' ? verifyLaunchpadTransaction : undefined;
+    if (!verify) throw Error('unknown_projection_product');
+    const { evidence, physical } = checkBoundary(node, before, after, verify);
     return { evidence, hash: physical.hash };
 }
 
-function checkBoundary(node: Node, before: LedgerStateSnapshot, after: LedgerStateSnapshot, market: boolean) {
+export function currentT3MarketBoundary(node: Node, before: LedgerStateSnapshot, after: LedgerStateSnapshot) {
+    return currentT3ProjectionBoundary(node, before, after, 'dlmm');
+}
+
+function checkBoundary(node: Node, before: LedgerStateSnapshot, after: LedgerStateSnapshot, verify: typeof verifyOrderTransaction) {
     if (!authenticT3Node(node) || !before.state.shardAccountBoc || !after.state.shardAccountBoc)
         throw Error('original_state_boundary_unavailable');
     if (!Number.isSafeInteger(before.seqno) || before.seqno < 0 || !Number.isSafeInteger(after.seqno) || after.seqno < before.seqno)
         throw Error('state_boundary_seqno_mismatch');
     const evidence = { account: node.account, transactionBoc: node.raw.rawBoc!, beforeShardAccountBoc: before.state.shardAccountBoc, afterShardAccountBoc: after.state.shardAccountBoc };
-    const physical = market ? verifyCurrentT3Transaction(evidence) : verifyOrderTransaction(evidence);
+    const physical = verify(evidence);
     for (const [snapshot, shard] of [[before, physical.before], [after, physical.after]] as const) {
         const state = shard.account?.storage.state;
         if (snapshot.state.lastTxLt !== String(shard.lastTransactionLt) || !snapshot.state.lastTxHash || canonicalLedgerHash(snapshot.state.lastTxHash) !== Buffer.from(shard.lastTransactionHash.toString(16).padStart(64, '0'), 'hex').toString('base64'))

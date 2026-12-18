@@ -4,8 +4,8 @@ import { createReleaseLedgerPool, type ReleasePoolOptions } from '../ledger/rele
 import { PostgresLedgerStore, type LedgerSqlPool } from '../ledger/store';
 import { LedgerService } from '../ledger/service';
 import { DlmmMarketService } from '../ledger/marketService';
-import { PostgresMarketStore } from '../ledger/marketStore';
-import type { CurrentDlmmMarketProjection } from '../ledger/currentDlmmMarketTypes';
+import { RefreshClient } from './refreshClient';
+import { createRefreshServices } from './refreshServices';
 import { registerLedgerRoutes } from '../ledger/routes';
 import { registerMarketLedgerRoutes } from '../ledger/marketRoutes';
 import { registerLedgerReadinessRoute } from '../ledger/readiness';
@@ -17,6 +17,7 @@ import type { RuntimeDeps } from './worker';
 export type LedgerRuntime = { ledger(): LedgerService | undefined; market(): DlmmMarketService | undefined; readPool(): LedgerSqlPool | undefined;
   status(): 'disabled' | 'connecting' | 'ready' | 'unavailable'; start(): void; stop(): Promise<void>; registerRoutes(app: FastifyInstance): void };
 export function createLedgerRuntime(deps: RuntimeDeps, options: {
+  isolateRefreshes?: boolean;
   poolFactory?: (url: string, manifestHash: string, options?: ReleasePoolOptions) => Promise<LedgerSqlPool>;
   /** Tests supply a catalog generated from canonical SQL in their isolated DB. */
   catalog?: LedgerCatalog;
@@ -24,6 +25,8 @@ export function createLedgerRuntime(deps: RuntimeDeps, options: {
   const { config, manifest, bindings, registry, source, opcodes, logger } = deps;
   let pool: LedgerSqlPool | undefined, readPool: LedgerSqlPool | undefined, ledger: LedgerService | undefined, market: DlmmMarketService | undefined;
   let status: ReturnType<LedgerRuntime['status']> = config.databaseUrl ? 'connecting' : 'disabled';
+  let refresh: RefreshClient | undefined;
+  const available = () => !refresh || refresh.available();
   let stopped = false, started = false, failures = 0;
   let sizeTimer: NodeJS.Timeout | undefined, sizeWork: Promise<void> | undefined;
   let timer: NodeJS.Timeout | undefined, work: Promise<void> | undefined, lastError: string | undefined;
@@ -32,7 +35,7 @@ export function createLedgerRuntime(deps: RuntimeDeps, options: {
     try {
       status = 'connecting';
       if (!bindings.currentLedgerDecodersQualified) throw new Error('Current contract ledger decoders are not qualified');
-      candidate = await (options.poolFactory ?? createReleaseLedgerPool)(config.databaseUrl!, manifest.runtime.manifestHash, { size: config.ledgerWorkers * 5 + 4, metrics: deps.metrics, role: 'worker' });
+      candidate = await (options.poolFactory ?? createReleaseLedgerPool)(config.databaseUrl!, manifest.runtime.manifestHash, { size: options.isolateRefreshes ? config.ledgerWorkers * 2 + 2 : config.ledgerWorkers * 5 + 4, metrics: deps.metrics, role: 'worker' });
       const store = new PostgresLedgerStore(candidate);
       await store.initialize();
       const catalog = options.catalog ?? runningLedgerBuild?.catalog;
@@ -40,23 +43,16 @@ export function createLedgerRuntime(deps: RuntimeDeps, options: {
       runningLedgerBuild?.assertCurrent();
       await assertLedgerDatabaseReady(candidate, manifest.runtime.manifestHash, catalog);
       readCandidate = await (options.poolFactory ?? createReleaseLedgerPool)(config.databaseUrl!, manifest.runtime.manifestHash, { size: 10, metrics: deps.metrics, role: 'read' });
-      const readStore = new PostgresLedgerStore(readCandidate);
       const t3RedemptionBinding = await deriveT3RedemptionBinding(manifest.runtime, source);
       if (stopped) return;
-      ledger = new LedgerService(config.network, store, source, opcodes, logger, config.ledgerWorkers, {
-        readStore, metrics: deps.metrics, dependencyPools: manifest.runtime.spotMarkets.map(market => market.pool),
-        tokens: bindings.jettonRoots,
-        jettonRoots: bindings.jettonRoots.map(root => root.master),
-        optionFactory: registry.OptionFactory, optionVault: registry.OptionVault,
-        currentOptionsBinding: bindings.currentOptionsBinding,
-        t3Hub: bindings.t3Hub, t3Root: bindings.t3Hub, t3RedemptionBinding,
-        perpsEngine: registry.PerpsEngine, perpsEngineCodeHash: bindings.perpsEngineCodeHash,
-        currentPerpsBinding: bindings.currentPerpsBinding,
-        currentDlmmBinding: bindings.currentDlmmBinding, currentLaunchpadBinding: bindings.currentLaunchpadBinding,
-        maxWatchedAccounts: config.ledgerMaxWatchedAccounts, maxPagesPerSync: config.ledgerMaxPagesPerSync,
-        maxRelatedAccounts: config.ledgerMaxRelatedAccounts,
-      });
-      market = new DlmmMarketService(ledger, source, new PostgresMarketStore<CurrentDlmmMarketProjection>(candidate, 'dlmm-market-ledger-v2'), bindings.currentMarketBindings, logger, config.ledgerMaxRelatedAccounts, new PostgresMarketStore<CurrentDlmmMarketProjection>(readCandidate, 'dlmm-market-ledger-v2'));
+      if (options.isolateRefreshes) {
+        if (!runningLedgerBuild) throw Error('Canonical compiled ledger catalog is unavailable');
+        refresh = new RefreshClient({ manifest: manifest.runtime, build: runningLedgerBuild.identity.sha256,
+          redemption: t3RedemptionBinding, workers: config.ledgerWorkers }, deps.metrics, logger);
+        await refresh.start();
+        if (stopped) return;
+      }
+      ({ ledger, market } = createRefreshServices(deps, candidate, readCandidate, t3RedemptionBinding, refresh));
       pool = candidate; readPool = readCandidate; candidate = undefined; readCandidate = undefined; status = 'ready';
       ledger.start(); market.start(); logger.info('durable ledger ready');
       const size = () => {
@@ -67,6 +63,7 @@ export function createLedgerRuntime(deps: RuntimeDeps, options: {
       };
       size(); sizeTimer = setInterval(size, 300_000); sizeTimer.unref();
     } catch (error) {
+      if (refresh) { await refresh.stop(true); refresh = undefined; }
       status = 'unavailable';
       const message = error instanceof Error ? error.message : String(error);
       if (message !== lastError) logger.warn('durable ledger unavailable', { error: errorDiagnostic(error) });
@@ -85,11 +82,14 @@ export function createLedgerRuntime(deps: RuntimeDeps, options: {
   };
   const requireLedger = () => { if (!ledger) throw new Error('Ledger unavailable'); return ledger; };
   return {
-    ledger: () => ledger, market: () => market, readPool: () => readPool, status: () => status,
+    ledger: () => ledger, market: () => market, readPool: () => readPool, status: () => status === 'ready' && !available() ? 'unavailable' : status,
     start() { if (started || stopped || !config.databaseUrl) return; started = true; work = attempt(); },
     async stop() {
       stopped = true; clearTimeout(timer); clearInterval(sizeTimer); await work; await sizeWork;
-      await market?.stop(); await ledger?.stop(); for (const value of new Set([pool, readPool])) await value?.end();
+      const limit = setTimeout(() => { void refresh?.stop(true); }, 15_000);
+      try { await Promise.all([market?.stop(), ledger?.stop()]); }
+      finally { clearTimeout(limit); await refresh?.stop(); }
+      for (const value of new Set([pool, readPool])) await value?.end();
       ledger = undefined; market = undefined; pool = undefined; readPool = undefined;
       status = config.databaseUrl ? 'unavailable' : 'disabled';
     },
@@ -112,7 +112,7 @@ export function createLedgerRuntime(deps: RuntimeDeps, options: {
           page: (...args: Parameters<DlmmMarketService['page']>) => market!.page(...args),
         } as DlmmMarketService);
       });
-      registerLedgerReadinessRoute(app, { config, metadata: { ...manifest }, get pool() { return readPool; } });
+      registerLedgerReadinessRoute(app, { config, metadata: { ...manifest }, get pool() { return available() ? readPool : undefined; } });
     },
   };
 }

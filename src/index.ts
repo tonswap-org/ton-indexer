@@ -32,7 +32,7 @@ if (process.argv.includes('--manifest-worker')) {
         if (message?.type !== 'manifest-start') throw Error('Invalid manifest worker initialization');
         const config = readConfiguration(loadConfig);
         const manifest = readConfiguration(() => parseCanonicalReleaseManifest(message.manifest, config.network));
-        worker = await startWorker(manifest, { config, logger,
+        worker = await startWorker(manifest, { config, logger, ledger: { isolateRefreshes: true },
           onReady: () => { process.send?.({ type: 'manifest-ready', manifestHash: manifest.runtime.manifestHash }); } });
       })();
       void starting.catch(startupFailure);

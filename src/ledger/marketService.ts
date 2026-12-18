@@ -19,7 +19,8 @@ export class DlmmMarketService {
   private bindings: Map<string, CurrentDlmmMarketBinding>;
   private graph: CurrentDlmmMarketGraphBuilder;
   constructor(private ledger: LedgerService, private source: ChainSource, readonly store: PostgresMarketStore<CurrentDlmmMarketProjection>,
-    bindings: CurrentDlmmMarketBinding[], private logger: Logger, maxAccounts = 256, private readStore: PostgresMarketStore<CurrentDlmmMarketProjection> = store) {
+    bindings: CurrentDlmmMarketBinding[], private logger: Logger, maxAccounts = 256, private readStore: PostgresMarketStore<CurrentDlmmMarketProjection> = store,
+    private readonly marketRefresh?: (pool: string) => Promise<void>) {
     bindings.forEach(validateCurrentDlmmMarketBinding);
     this.bindings = new Map(bindings.map(binding => [binding.pool, binding]));
     this.graph = new CurrentDlmmMarketGraphBuilder(ledger, source, maxAccounts);
@@ -38,7 +39,7 @@ export class DlmmMarketService {
   private drain() {
     if (this.work || this.stopped || !this.pending.size) return;
     const pool = this.pending.values().next().value!; this.pending.delete(pool); this.attempts.set(pool, Date.now()); this.activePool = pool;
-    this.work = this.sync(pool).then(() => { this.errors.delete(pool); }, () => {
+    this.work = (this.marketRefresh ? this.marketRefresh(pool) : this.sync(pool)).then(() => { this.errors.delete(pool); }, () => {
       this.errors.add(pool); this.logger.warn('historical market refresh unavailable', { pool });
     }).finally(() => { this.work = undefined; this.activePool = undefined; this.drain(); });
   }
