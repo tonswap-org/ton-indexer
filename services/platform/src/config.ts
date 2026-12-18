@@ -4,7 +4,7 @@ import { validateApplicationServerKey } from './push.js';
 import type { Network } from './types.js';
 import { valuationPathsSchema, type ValuationPath } from './valuations.js';
 import { loadDexReleaseManifest, mainnetHostProblem, type DexReleaseBinding } from './dexPrices.js';
-import { readDatabaseUrl, readSecretText } from './secrets.js';
+import { readDatabaseConnection, readSecretText } from './secrets.js';
 
 export interface Config {
   host: string; port: number; mode: 'api' | 'worker' | 'all'; databaseUrl: string;
@@ -55,7 +55,7 @@ function assertMainnetEnvironment(env: NodeJS.ProcessEnv) {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (env.GOVERNANCE_CONTRACT_TESTNET || env.GOVERNANCE_CONTRACT_MAINNET)
     throw new Error('Governance identity comes only from INDEXER_RELEASE_MANIFEST; remove GOVERNANCE_CONTRACT_* inputs.');
-  const databaseUrl = readDatabaseUrl(env);
+  const databaseUrl = readDatabaseConnection(env);
   const encryptionText = readSecretText(env, 'DATA_ENCRYPTION_KEY', true);
   const indexerApiKey = readSecretText(env, 'INDEXER_API_KEY');
   const tonRpcApiKey = readSecretText(env, 'TON_RPC_API_KEY');

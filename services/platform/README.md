@@ -67,6 +67,7 @@ for this boundary, followed by the ordinary `npm run verify` release gate.
 | Setting | Purpose |
 | --- | --- |
 | `DATABASE_URL` | Dedicated PostgreSQL connection string |
+| `DATABASE_TLS`, `DATABASE_CA_FILE` | `verify` or `off`, as the indexer's `INDEXER_DATABASE_TLS`: `verify` encrypts and verifies the server certificate and host name (against the absolute PEM path `DATABASE_CA_FILE` when set, else the system authorities). Unset, it is `verify` for a database on another host and `off` on this host (loopback or a Unix socket). A URL with its own TLS parameters keeps them and cannot be combined with these. The Compose template sets `off` for its private-network database. |
 | `DATA_ENCRYPTION_KEY` | Base64 32-byte AES-GCM key; generate with `node -e "process.stdout.write(require('crypto').randomBytes(32).toString('base64'))"` |
 | `APP_ORIGIN` | Comma-separated exact allowed frontend origins |
 | `PLATFORM_URL` | Public service URL, including proxy prefix when used |
