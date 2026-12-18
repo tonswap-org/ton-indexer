@@ -8,6 +8,7 @@ import { deriveRuntimeManifestBindings, type RuntimeManifestBindings } from '../
 import { loadOpcodes, type OpcodeSets } from '../utils/opcodes';
 import type { LiteClientDataSource } from '../data/liteClientSource';
 import type { LiteserverPeer } from '../data/liteserverPool';
+import type { ChainTrustOptions } from '../data/chainTrust';
 import type { HeadFeed } from './headFeed';
 import { releaseSnapshotPath } from '../releaseState';
 import { createChainRuntime } from './chainRuntime';
@@ -20,7 +21,7 @@ export type RuntimeDeps = { config: Config; manifest: LoadedManifest; bindings: 
   source: LiteClientDataSource; heads: HeadFeed; opcodes: OpcodeSets; logger: Logger; metrics: RuntimeMetrics; disk: ReturnType<typeof createDiskGuard> };
 
 export async function startWorker(manifest: LoadedManifest, options: {
-  config?: Config; logger?: Logger; engineFactory?: (peer: LiteserverPeer) => LiteEngine;
+  config?: Config; logger?: Logger; engineFactory?: (peer: LiteserverPeer) => LiteEngine; trust?: ChainTrustOptions;
   ledger?: Parameters<typeof createLedgerRuntime>[1]; orders?: Parameters<typeof createOrdersRuntime>[1];
   onReady?: () => void;
 } = {}) {
@@ -30,7 +31,7 @@ export async function startWorker(manifest: LoadedManifest, options: {
   const metrics = createRuntimeMetrics();
   const bindings = deriveRuntimeManifestBindings(manifest.runtime), opcodes = loadOpcodes();
   // This thread serves HTTP: historical replay runs its TVM transactions on a thread of its own.
-  const chain = createChainRuntime(config, logger, metrics, { engineFactory: options.engineFactory, replayExecutor: new ReplayThreadExecutor() });
+  const chain = createChainRuntime(config, logger, metrics, { engineFactory: options.engineFactory, replayExecutor: new ReplayThreadExecutor(), trust: options.trust });
   const disk = createDiskGuard({ paths: [config.diskGuardPath], softFloorBytes: config.diskSoftFloorBytes, hardFloorBytes: config.diskHardFloorBytes,
     onChange: (state, path, freeBytes) => { metrics.gauge('disk_free_bytes', freeBytes); logger.info('disk state changed', { state, path, freeBytes }); } });
   const deps: RuntimeDeps = { config, manifest, registry: manifest.contracts, bindings,

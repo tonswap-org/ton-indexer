@@ -15,6 +15,7 @@ import { loadOpcodes } from '../utils/opcodes';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 import { fakeChainSource } from './support/fakeChainSource';
 import { FakeLiteEngine, masterAnswer, proofBlock, proofMasterchain } from './support/fakeLiteEngine';
+import { TEST_TRUST } from './support/signedChain';
 
 /** `code: 'hash'` on a readFresh account call returns `code_hash` instead of `code_boc`: the representation
  * hash of the code root that the full answer carries, from the same proven account state. */
@@ -51,7 +52,7 @@ const serviceFor = (source: ConstructorParameters<typeof IndexerService>[2]) => 
 
 async function sourceHashesTheProvenCodeRoot() {
   const engine = newEngine();
-  const source = createLiteChainSource({ network: 'testnet', logger, engineFactory: () => engine,
+  const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger, engineFactory: () => engine,
     peers: [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }] });
   try {
     const state = await source.getAccountState(raw, { at: head });
@@ -65,7 +66,7 @@ async function sourceHashesTheProvenCodeRoot() {
 async function routeReturnsHashFromTheSameRead() {
   const clock = mock.method(Date, 'now', () => blockTime * 1_000 + 500); // the fixture head is current
   const engine = newEngine();
-  const source = createLiteChainSource({ network: 'testnet', logger, engineFactory: () => engine,
+  const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger, engineFactory: () => engine,
     peers: [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }] });
   const app = Fastify({ logger: false });
   registerRoutes(app, { network: 'testnet' }, serviceFor(source), undefined, undefined, undefined, undefined, {}, metadata);

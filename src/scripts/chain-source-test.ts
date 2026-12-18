@@ -4,7 +4,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createLiteChainSource } from '../data/liteClientSource';
 import { ChainReadError, type ChainHead } from '../data/dataSource';
 import { HeadTracker } from '../data/headTracker';
-import { FakeLiteEngine, masterAnswer, proofBlock, proofMasterchain } from './support/fakeLiteEngine';
+import { FakeLiteEngine, masterAnswer, proofBlock, proofMasterchain, provenBlock } from './support/fakeLiteEngine';
+import { TEST_TRUST } from './support/signedChain';
 
 const currentTime = 1_700_000_100;
 const logger = { info() {}, debug() {}, error() {}, warn() {} };
@@ -18,7 +19,7 @@ function answer(req: any): unknown {
   if (req.kind === 'liteServer.getAccountState') return { id: req.id, shardblk: shard.id, state: Buffer.alloc(0), proof: shard.proof, shardProof: mc.proof };
   throw new Error(`unexpected wire ${req.kind}`);
 }
-const sourceFor = (...engines: FakeLiteEngine[]) => createLiteChainSource({ network: 'testnet', logger,
+const sourceFor = (...engines: FakeLiteEngine[]) => createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger,
   peers: engines.map((_, port) => ({ host: '127.0.0.1', port: 1000 + port, publicKey: Buffer.alloc(32) })),
   engineFactory: peer => engines[peer.port - 1000] });
 const code = (name: string) => (error: unknown) => error instanceof ChainReadError && error.code === name;
@@ -27,7 +28,7 @@ async function main() {
   let created = 0;
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => { throw new Error('Network discovery forbidden'); };
-  const lazy = createLiteChainSource({ network: 'testnet', logger, peers: [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }],
+  const lazy = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger, peers: [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }],
     engineFactory: () => { created++; return new FakeLiteEngine(async req => answer(req)); } });
   try {
     assert.equal(created, 0); assert.equal(lazy.health().peersReady, 0); await lazy.head();
@@ -54,13 +55,14 @@ async function main() {
     assert.deepEqual(health.peers.map(row => [row.open, row.failures > 0]), [[true, true]], 'the shared lane failure still shows');
   } finally { await laned.close(); }
 
-  const tracker = new HeadTracker('testnet');
-  assert.equal(tracker.accept(masterAnswer(mc)).seqno, 100);
-  assert.throws(() => tracker.accept(masterAnswer(proofBlock(99, currentTime - 1, -1))));
-  assert.throws(() => tracker.accept(masterAnswer(proofBlock(100, currentTime + 1, -1))));
-  assert.throws(() => tracker.accept({ ...masterAnswer(mc), lastUtime: 0 }));
+  const tracker = new HeadTracker();
+  assert.equal(tracker.accept(provenBlock(mc)).seqno, 100);
+  assert.throws(() => tracker.accept(provenBlock(proofBlock(99, currentTime - 1, -1))));
+  assert.throws(() => tracker.accept(provenBlock(proofBlock(100, currentTime + 1, -1))));
+  assert.throws(() => tracker.accept(provenBlock(proofBlock(101, 0, -1))));
+  assert.throws(() => tracker.accept(masterAnswer(proofBlock(101, currentTime + 1, -1)) as never), 'a peer\'s word is not a proven block');
   assert.equal(tracker.current()!.seqno, 100);
-  assert.equal(new HeadTracker('testnet', () => { throw new Error('observer failed'); }).accept(masterAnswer(mc)).seqno, 100);
+  assert.equal(new HeadTracker(() => { throw new Error('observer failed'); }).accept(provenBlock(mc)).seqno, 100);
 
   let firstHead = mc;
   const lagging = new FakeLiteEngine(async req => req.kind === 'liteServer.getMasterchainInfoExt' ? masterAnswer(firstHead) : answer(req));

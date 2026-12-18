@@ -1053,6 +1053,12 @@ independent payments, amount validation, reserved bits and both history paginati
 
 Set the selected network's `LITESERVER_POOL_MAINNET`, `LITESERVER_POOL_TESTNET` or `LITESERVER_POOL_LOCALNET` to an absolute path containing a reviewed TON global-config JSON, or an inline comma-separated `host:port:base64-public-key` list. IPv4 and bracketed IPv6 endpoints are accepted. Pool files and endpoints are operator-supplied; URLs, relative paths, implicit public defaults and remote peer discovery are rejected. Missing or malformed pools fail configuration before listen.
 
+### Chain trust anchor
+
+No lite server is trusted for the masterchain head. A peer's last block is a claim; the peer must prove it from a trusted masterchain key block with `liteServer.getBlockProof`, and every link is checked against the validator signatures of the key block before it (`src/data/chainProof.ts`). An unproven claim moves nothing and benches its peer.
+
+The anchor is `validator.init_block` of the global-config file used as the pool; the file's zero state must be the network's. With an inline peer list, or when the file's block is older, the network's published init block compiled into `src/data/chainTrust.ts` is used. A local network has no published anchor and needs the file. The newest proven key block is saved as `chain-trust.<network>.json` in the directory of `SNAPSHOT_PATH`. Without `SNAPSHOT_PATH`, or on a first start, the chain of key blocks is proven from the anchor before the first head is served: a few hundred answers and several minutes from the published init blocks. A newer reviewed `init_block` shortens that walk and the period in which old validator keys are trusted.
+
 ### Exact perps ledger evidence
 
 The release manifest supplies the current-network `PerpsEngine` identity and

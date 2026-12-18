@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Address, beginCell, Cell, Dictionary, loadShardAccount } from '@ton/core';
 import { FakeLiteEngine, proofBlock, proofMasterchain, merkleProof } from './support/fakeLiteEngine';
+import { TEST_TRUST } from './support/signedChain';
 import { createLiteChainSource } from '../data/liteClientSource';
 import { validateRecoveryProofAnchor, validateRecoveryProofHistory, recoveryAccountPath } from '../data/t3ProofBundle';
 import { recoveryInitialData, readRecoverySessionData } from '../runtime/t3ProofSession';
@@ -32,7 +33,7 @@ async function main(){
   if(q.kind==='liteServer.getBlockProof')return{complete:true,from:newer.id,to:master.id,steps:[{kind:'liteServer.blockLinkBack',from:newer.id,to:master.id,proof:newer.headerProof,stateProof:merkleProof(newer.state).toBoc(),destProof:master.headerProof,toKeyBlock:false}]};
   throw Error(q.kind);
  });
- const source=createLiteChainSource({network:'testnet',logger:{info(){},warn(){},debug(){},error(){}},peers:[{host:'127.0.0.1',port:1,publicKey:Buffer.alloc(32)}],engineFactory:()=>engine});
+ const source=createLiteChainSource({network:'testnet',trust:TEST_TRUST,logger:{info(){},warn(){},debug(){},error(){}},peers:[{host:'127.0.0.1',port:1,publicKey:Buffer.alloc(32)}],engineFactory:()=>engine});
  try{const actual=await source.getRecoveryProofAnchor(address.toRawString(),{at:head});assert.deepEqual(actual,a);const old=await source.getRecoveryProofHistory(head,{at:newHead});assert.deepEqual(old,history);
   await assert.rejects(source.getRecoveryProofAnchor(address.toRawString(),{at:{...head,rootHashHex:'ff'.repeat(32)}}));
  }finally{await source.close();}

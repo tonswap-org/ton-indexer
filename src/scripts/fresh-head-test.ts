@@ -3,36 +3,40 @@ import { mock } from 'node:test';
 import { ChainReadError } from '../data/dataSource';
 import { FreshReadUnavailableError } from '../data/freshRead';
 import { HeadTracker } from '../data/headTracker';
-import { assertFreshHeadTime, assertFreshLiteHeadTime } from '../data/freshHead';
+import { assertFreshHeadTime } from '../data/freshHead';
 import { createLiteChainSource } from '../data/liteClientSource';
-import { FakeLiteEngine, masterAnswer, proofBlock, proofMasterchain } from './support/fakeLiteEngine';
+import { FakeLiteEngine, headProof, isHeadProofRequest, masterAnswer, proofBlock, proofMasterchain, provenBlock } from './support/fakeLiteEngine';
+import { encodeBlockProof, signedChain, testValidator, TEST_CHAIN, TEST_TRUST } from './support/signedChain';
 
 const logger = { info() {}, debug() {}, error() {}, warn() {} };
 const address = `0:${'1'.repeat(64)}`;
 const calls = [{ kind: 'getter' as const, address, method: 'oracle_market_preview', args: [] }];
 const now = Math.floor(Date.now() / 1_000);
-const sourceFor = (...peers: FakeLiteEngine[]) => createLiteChainSource({ network: 'testnet', logger,
+const sourceFor = (...peers: FakeLiteEngine[]) => createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger,
   peers: peers.map((_, port) => ({ host: '127.0.0.1', port: 1000 + port, publicKey: Buffer.alloc(32) })),
   engineFactory: peer => peers[peer.port - 1000] });
 const getter = (request: any) => ({ id: request.id, shardblk: request.id, exitCode: 17, result: null });
 
 function timeAndIdentity() {
   const wall = now * 1_000;
-  for (const age of [0, 30]) assertFreshLiteHeadTime({ lastUtime: now - age, now }, wall);
-  assertFreshLiteHeadTime({ lastUtime: now + 5, now: now + 5 }, wall);
+  for (const age of [0, 30]) assertFreshHeadTime(now - age, wall);
   assertFreshHeadTime(now + 5, wall);
-  for (const candidate of [{ lastUtime: now - 31, now }, { lastUtime: now + 6, now: now + 6 },
-    { lastUtime: now, now: now - 1 }, { lastUtime: now, now: now + 31 },
-    { lastUtime: NaN, now }, { lastUtime: now, now: Infinity }])
-    assert.throws(() => assertFreshLiteHeadTime(candidate, wall));
-  const tracker = new HeadTracker('testnet');
-  const accepted = tracker.accept(masterAnswer(proofBlock(100, now, -1)));
+  for (const utime of [now - 31, now + 6, NaN, -1]) assert.throws(() => assertFreshHeadTime(utime, wall));
+  const tracker = new HeadTracker();
+  const accepted = tracker.accept(provenBlock(proofBlock(100, now, -1)));
   assert(Object.isFrozen(accepted));
   assert.throws(() => { accepted.seqno = 1; });
-  assert.throws(() => tracker.accept(masterAnswer(proofBlock(99, now, -1))), ChainReadError);
-  assert.throws(() => tracker.accept(masterAnswer(proofBlock(100, now + 1, -1))), ChainReadError);
-  assert.throws(() => tracker.accept(masterAnswer(proofBlock(101, now - 31, -1))), ChainReadError, 'A later block cannot have an earlier time');
-  assert.equal(tracker.current()?.seqno, 100, 'Rejected peers cannot replace the authenticated process head');
+  assert.throws(() => tracker.accept(provenBlock(proofBlock(99, now, -1))), ChainReadError);
+  assert.throws(() => tracker.accept(provenBlock(proofBlock(100, now + 1, -1))), ChainReadError);
+  assert.throws(() => tracker.accept(provenBlock(proofBlock(101, now - 31, -1))), ChainReadError, 'A later block cannot have an earlier time');
+  assert.equal(tracker.current()?.seqno, 100, 'Rejected blocks cannot replace the authenticated process head');
+  // Only a block the verifier proved moves the tracker: not a copy of one, not a peer's word in any shape.
+  const later = proofBlock(101, now, -1), proven = provenBlock(later);
+  for (const unproven of [{ ...proven }, { id: later.id, utime: now, keyBlock: false, prevKeyBlockSeqno: 1 }, masterAnswer(later), null])
+    assert.throws(() => tracker.accept(unproven as never), ChainReadError);
+  assert.equal(tracker.current(), accepted, 'An unproven head leaves the floor where it was');
+  assert.equal(new HeadTracker(() => { throw new Error('observer failed'); }).accept(proven).seqno, 101);
+  assert.throws(() => new HeadTracker().accept(provenBlock(proofBlock(100, 0, -1))), ChainReadError);
   tracker.assertCurrent(accepted);
   const clock = mock.method(Date, 'now', () => (now + 31) * 1_000);
   try {
@@ -41,14 +45,16 @@ function timeAndIdentity() {
   } finally { clock.mock.restore(); }
 
   // Wall-clock age is not head validity; only current reads check it.
-  const stalled = new HeadTracker('testnet');
-  const old = stalled.accept({ ...masterAnswer(proofBlock(100, now - 60, -1)), now });
+  const stalled = new HeadTracker();
+  const old = stalled.accept(provenBlock(proofBlock(100, now - 60, -1)));
   assert.equal(old.seqno, 100, 'A 60 s old block is a valid process head');
   assert.throws(() => stalled.assertCurrent(old), FreshReadUnavailableError);
-  const skewed = stalled.accept({ ...masterAnswer(proofBlock(101, now, -1)), now: now + 45 });
-  assert.equal(stalled.current(), skewed, 'A peer clock 45 s off still supplies a valid monotonic head');
-  assert.throws(() => stalled.assertCurrent(skewed), FreshReadUnavailableError, 'An inconsistent peer clock is not current');
-  assert.throws(() => stalled.assertCurrent({ ...skewed }), FreshReadUnavailableError, 'Only a head observed by this tracker can be current');
+  const next = stalled.accept(provenBlock(proofBlock(101, now, -1)));
+  assert.equal(stalled.current(), next);
+  stalled.assertCurrent(next);
+  assert.throws(() => stalled.assertCurrent({ ...next }), FreshReadUnavailableError, 'Only a head observed by this tracker can be current');
+  // A block that was already old when observed is not current, even to a host clock that runs behind.
+  assert.throws(() => stalled.assertCurrent(next, (now - 6) * 1_000), FreshReadUnavailableError);
 }
 
 async function boundedPeerSelection() {
@@ -176,9 +182,145 @@ async function stalePeerSkippedWithoutFault() {
   } finally { await source.close(); }
 }
 
+/** A peer's word for the last block is a claim. One peer naming a block far in the future used to raise the
+ * floor to it, after which every honest head was "lagging" and the service stalled until restart. Now the peer
+ * must prove its claim from the trusted key block; whatever it answers instead, nothing moves, the peer is
+ * benched and the honest peers' heads keep being served. */
+async function unprovenFarFutureHead() {
+  const farFuture = 4_000_000_000;
+  // Its own validators sign whatever it likes; a real proof of an older block is not a proof of this one.
+  const attacker = signedChain({ validators: ['w', 'x', 'y', 'z'].map(name => testValidator(name)) });
+  const answers: Record<string, (request: any, forged: ReturnType<typeof proofBlock>, real: ReturnType<typeof proofBlock>) => Promise<unknown>> = {
+    'refuses to prove': async () => { throw new Error('no proof'); },
+    'signs with its own validators': async (_request, forged) => encodeBlockProof({ complete: true, from: TEST_CHAIN.keyBlock.id, to: forged.id,
+      steps: [TEST_CHAIN.link(forged, attacker.members)] }),
+    'presents its own key block': async (_request, forged) => encodeBlockProof({ complete: true, from: TEST_CHAIN.keyBlock.id, to: forged.id,
+      steps: [{ ...attacker.link(forged), from: TEST_CHAIN.keyBlock.id }] }),
+    'replays the proof of a real block': async (_request, _forged, real) => headProof({ targetBlock: real.id }),
+    'sends bytes that are no proof': async () => Buffer.from('not a block proof'),
+    'copies real signatures under its block': async (_request, forged, real) => encodeBlockProof({ complete: true, from: TEST_CHAIN.keyBlock.id, to: forged.id,
+      steps: [{ ...TEST_CHAIN.link(forged, []), signatures: TEST_CHAIN.signatures(real) }] }),
+  };
+  for (const [label, prove] of Object.entries(answers)) {
+    let honestSeqno = 100, lying = false;
+    const honest = () => proofBlock(honestSeqno, now, -1);
+    // The forged block: a well-formed header at a far-future height with the current time, which no validator signed.
+    const forged = proofBlock(farFuture, now, -1);
+    const liar = new FakeLiteEngine(async request => {
+      if (request.kind === 'liteServer.getMasterchainInfoExt') return lying ? masterAnswer(forged) : masterAnswer(honest());
+      if (isHeadProofRequest(request)) return lying && request.targetBlock.seqno === farFuture ? prove(request, forged, honest()) : headProof(request);
+      return getter(request);
+    });
+    liar.provesHeads = false;
+    const peers = [liar, ...[0, 1].map(() => new FakeLiteEngine(async request => request.kind === 'liteServer.getMasterchainInfoExt' ? masterAnswer(honest()) : getter(request)))];
+    const source = sourceFor(...peers);
+    let wall = now * 1_000;
+    const clock = mock.method(Date, 'now', () => wall);
+    try {
+      assert.equal((await source.head()).seqno, 100, `${label}: the honest head before the lie`);
+      assert.equal(headQueries(liar), 1, `${label}: the first peer is asked first`);
+      lying = true; honestSeqno = 101; wall += 2_000;
+      const head = await source.head();
+      assert.equal(head.seqno, 101, `${label}: an unproven far-future claim is not the head; the next peer's proven head is`);
+      assert.equal(source.health().head!.seqno, 101, `${label}: the floor did not move to the claim`);
+      assert.equal(headQueries(liar), 2, `${label}: the liar made its claim`);
+      assert.equal(source.health().peers[0].open, true, `${label}: the peer that could not prove its claim is benched`);
+      assert.deepEqual(source.health().peers.slice(1).map(row => [row.failures, row.open]), [[0, false], [0, false]], `${label}: no honest peer is blamed`);
+      // The stall: every later honest head must still be accepted, and reads at it served.
+      for (honestSeqno = 102; honestSeqno <= 104; honestSeqno++) {
+        wall += 2_000;
+        assert.equal((await source.head()).seqno, honestSeqno, `${label}: honest heads keep ratcheting after the lie`);
+      }
+      honestSeqno = 104;
+      const result = await source.read(calls);
+      assert.equal(result.head.seqno, 104, `${label}: a current read is served at the proven head`);
+      assert.equal(peers.flatMap(peer => peer.requests).filter(row => row.request.kind === 'liteServer.runSmcMethod' && row.request.id.seqno === farFuture).length, 0,
+        `${label}: nothing is read at the forged block`);
+      assert.equal(headQueries(liar), 2, `${label}: the benched liar is not asked again`);
+    } finally { clock.mock.restore(); await source.close(); }
+  }
+
+  // Alone, the liar gets nowhere: no head, and the floor stays where the proven chain put it.
+  const forged = proofBlock(farFuture, now, -1);
+  const alone = new FakeLiteEngine(async request => {
+    if (request.kind === 'liteServer.getMasterchainInfoExt') return masterAnswer(forged);
+    if (isHeadProofRequest(request)) return encodeBlockProof({ complete: true, from: TEST_CHAIN.keyBlock.id, to: forged.id, steps: [TEST_CHAIN.link(forged, attacker.members)] });
+    return getter(request);
+  });
+  alone.provesHeads = false;
+  const source = sourceFor(alone);
+  try {
+    await assert.rejects(source.head(), unavailable);
+    assert.equal(source.health().head, null, 'no head was accepted');
+    await assert.rejects(source.read(calls), unavailable);
+    assert.equal(dispatchedGetters(alone), 0, 'no financial read is dispatched on an unproven head');
+  } finally { await source.close(); }
+}
+
+/** A peer that stopped at an old block says so truthfully and has proven it. It is the quickest to answer, and
+ * it must not hold the head at its last block while another peer is ahead. When every peer stands at the same
+ * block, the chain itself stands still and that block is its head. */
+async function stoppedPeerDoesNotHoldTheHead() {
+  const old = proofBlock(100, now - 20, -1);
+  let honestSeqno = 100;
+  const honest = () => honestSeqno === 100 ? old : proofBlock(honestSeqno, now, -1);
+  const stopped = new FakeLiteEngine(async request => request.kind === 'liteServer.getMasterchainInfoExt' ? masterAnswer(old) : getter(request));
+  // The peers that keep up answer a little later than the one that stopped, so it stays the first to be asked.
+  const others = [0, 1].map(() => new FakeLiteEngine(async request => {
+    await new Promise(resolve => setTimeout(resolve, 15));
+    return request.kind === 'liteServer.getMasterchainInfoExt' ? masterAnswer(honest()) : getter(request);
+  }));
+  const source = sourceFor(stopped, ...others);
+  let wall = now * 1_000;
+  const clock = mock.method(Date, 'now', () => wall);
+  try {
+    assert.equal((await source.head()).seqno, 100);
+    assert.deepEqual([stopped, ...others].map(headQueries), [1, 0, 0], 'the stopped peer is asked first');
+    wall += 2_000;
+    const started = performance.now();
+    assert.equal((await source.head()).seqno, 100, 'a block every peer stands at is the head of a chain that stands still');
+    assert.ok(performance.now() - started < 200, 'and is served without waiting');
+    assert.deepEqual([stopped, ...others].map(headQueries), [2, 1, 1], 'after the other peers were asked for a later one');
+    honestSeqno = 101; wall += 2_000;
+    assert.equal((await source.head()).seqno, 101, 'a peer that stopped does not hold the head at its last block');
+    assert.equal(headQueries(stopped), 3, 'it was asked first again');
+    assert.deepEqual(source.health().peers.map(row => [row.failures, row.open]), [[0, false], [0, false], [0, false]], 'standing still is not a fault');
+  } finally { clock.mock.restore(); await source.close(); }
+}
+
+/** An honest peer whose proof fails in transit is not treated as a forger: it sits out two seconds, not a minute. */
+async function failedProofIsNotForgery() {
+  const block = proofBlock(100, now, -1);
+  let fail = true;
+  const peer = new FakeLiteEngine(async request => {
+    if (request.kind === 'liteServer.getMasterchainInfoExt') return masterAnswer(block);
+    if (isHeadProofRequest(request)) { if (fail && request.targetBlock) throw new Error('connection reset'); return headProof(request); }
+    return getter(request);
+  });
+  peer.provesHeads = false;
+  const source = sourceFor(peer);
+  try {
+    const started = performance.now();
+    await assert.rejects(source.head(), unavailable);
+    assert.equal(source.health().head, null);
+    assert.equal(source.health().peers[0].open, true);
+    fail = false;
+    await assert.rejects(source.head(), unavailable, 'the peer sits out its bench');
+    for (;;) {
+      try { assert.equal((await source.head()).seqno, 100); break; }
+      catch (error) { if (performance.now() - started > 5_000) throw error; await new Promise(resolve => setTimeout(resolve, 100)); }
+    }
+    const elapsed = performance.now() - started;
+    assert.ok(elapsed >= 1_500 && elapsed < 5_000, `served again after two seconds, not the minute a forger gets (${Math.round(elapsed)} ms)`);
+    assert.deepEqual(source.health().peers.map(row => row.open), [false]);
+  } finally { await source.close(); }
+}
+
 async function main() {
   timeAndIdentity(); await boundedPeerSelection(); await currentAtCompletion(); await concurrentBoundary();
   await staleOrSkewedHeadServesExplicitBlocks(); await stalePeerSkippedWithoutFault();
+  await unprovenFarFutureHead(); await failedProofIsNotForgery(); await stoppedPeerDoesNotHoldTheHead();
+  console.log('fresh process head: an unproven far-future claim moves nothing, benches its peer and stalls no honest head');
   console.log('fresh process head: clock bounds, peer rejection, causal floor and concurrent pinned boundaries passed');
   console.log('fresh process head: a stalled chain or skewed clock serves explicit blocks, refuses unpinned current reads and fails no peer');
 }

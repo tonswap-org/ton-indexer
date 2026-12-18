@@ -1,5 +1,4 @@
 import { Address, type TupleItem } from '@ton/core';
-import { matchesPublicRpcNetwork } from '../api/rpcNetwork';
 import type { Network } from '../models';
 import type { AccountStateResponse, TonBlockIdExt } from './dataSource';
 import { assertAccountTransactionPointer } from './accountState';
@@ -45,13 +44,6 @@ export function freshMasterchainBlock(block: SourceBlock): TonBlockIdExt {
     || !Number.isSafeInteger(block.seqno) || block.seqno < 0) throw new FreshReadUnavailableError();
   return { workchain: block.workchain, shard: block.shard, seqno: block.seqno,
     rootHashHex: hashBytes(block.rootHash).toString('hex'), fileHashHex: hashBytes(block.fileHash).toString('hex') };
-}
-
-export function assertFreshNetwork(network: Network, init: { workchain?: number; rootHash: Buffer | string; fileHash: Buffer | string }): void {
-  if (!init) throw new FreshReadUnavailableError();
-  const identity = { init: { workchain: init.workchain ?? -1,
-    root_hash: hashBytes(init.rootHash).toString('base64'), file_hash: hashBytes(init.fileHash).toString('base64') } };
-  if (network !== 'localnet' && !matchesPublicRpcNetwork(identity, network)) throw new FreshReadUnavailableError();
 }
 
 export function assertFreshBlock(actual: SourceBlock, expected: TonBlockIdExt): void {
