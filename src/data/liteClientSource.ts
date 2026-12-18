@@ -81,12 +81,19 @@ type SourceOptions = { network: Network; peers: LiteserverPeer[]; trust: ChainTr
 const BLOCK_PROOF: TLFunction<liteServer_getBlockProof, Buffer> = {
   encodeRequest: Functions.liteServer_getBlockProof.encodeRequest, decodeResponse: decoder => Buffer.from(decoder.readObject()),
 };
-/** One answer while catching up may carry 16 links with a full validator set each (most of a megabyte on mainnet). */
+/** One answer while catching up may carry 16 links with a full validator set each: 0.7 MB on mainnet, which
+ * took 2 to 30 s to arrive from a public lite server 300 ms away. */
 const CATCH_UP_ANSWER_MS = 30_000;
 /** Claims of the last block tried, each with another peer, before a head read fails. */
 const HEAD_ATTEMPTS = 3;
-/** How long the peer that claimed a block has to prove it: one answer of one or two links. */
+/** How long the peer that claimed a block has to prove it: one answer of one or two links. A claim is asked for
+ * only after the walk along the key blocks (`catchUp`), so no honest proof of it is longer. */
 const HEAD_PROOF_MS = 2_000;
+/** The newest trusted key block is the chain's newest for this long after the time of a block proven from it in
+ * one complete answer. Key blocks are hours apart; proofs from one this recent are one or two links. */
+const TRUST_RECENT_SECONDS = 600;
+/** How long the finding that the chain stands still holds before the peers are asked again. */
+const STANDING_CHAIN_MS = 10_000;
 /** A peer whose block proof does not verify is left out this long. */
 const FORGED_PROOF_BENCH_MS = 60_000;
 /** How long an unproven claim counts against its peer. */
@@ -157,6 +164,10 @@ export class LiteClientDataSource implements ChainSource {
    * Nothing below a proven block changes, so an entry stays true; the bound is for memory only. */
   private readonly provenBlocks = new Map<number, ProvenBlock>();
   private catchingUp?: Promise<void>;
+  /** Wall-clock time until which the newest trusted key block is proven to be the chain's newest (`TRUST_RECENT_SECONDS`). */
+  private recentUntil = 0;
+  /** Wall-clock time until which the chain is taken to stand still at the newest trusted key block (`catchUp`). */
+  private standingUntil = 0;
   /** Claims in a row each peer of each lane made and did not prove. */
   private readonly unproven = new Map<string, { strikes: number; at: number }>();
   private readonly flights = new Map<string, Flight>();
@@ -263,7 +274,7 @@ export class LiteClientDataSource implements ChainSource {
     const engine = this.ensure(), lane = this.lane.getStore() ?? 'shared';
     let failure: unknown;
     for (let attempt = 0; attempt < HEAD_ATTEMPTS && !signal.aborted; attempt++) {
-      if (!this.trust.current) await this.caughtUp(signal);
+      if (!this.walked()) await this.caughtUp(signal);
       const known = this.trust.keyBlock(), floor = this.heads.current(), tip = this.tip;
       let claimant = -1, target: ProofBlockId | undefined, head: ChainHead | undefined, standing: ProvenBlock | undefined;
       /** Stand on a proven block; a current read needs it fresh, and another peer may hold a fresher one. */
@@ -325,9 +336,15 @@ export class LiteClientDataSource implements ChainSource {
               if (cause instanceof SupersededKeyBlockError) { superseded = true; throw new UnusableLiteAnswer(cause); }
               forged = true; throw cause;
             }
-            // More key blocks in between than one answer holds (a long pause): walk them before the next claim.
-            if (!chain.complete || !chain.block) { behind = true; this.trust.current = false; throw new UnusableLiteAnswer(new Error('The trusted key block is too far behind for one proof.')); }
+            if (!chain.complete || !chain.block) {
+              // Neither the block nor a later key block: no proof at all.
+              if (chain.complete || this.trust.keyBlock().seqno <= known.seqno) { forged = true; throw new Error('Block proof made no progress.'); }
+              // More key blocks in between than one answer holds (a long pause): walk them before the next claim.
+              behind = true; this.recentUntil = this.standingUntil = 0;
+              throw new UnusableLiteAnswer(new Error('The trusted key block is too far behind for one proof.'));
+            }
             proven = true;
+            this.provenFromNewest(chain.block);
             accept(chain.block);
           },
         });
@@ -350,7 +367,17 @@ export class LiteClientDataSource implements ChainSource {
     }
     throw new ChainReadError(signal.aborted ? 'upstream_timeout' : 'upstream_unavailable', { cause: failure });
   }
-  /** Resolves once the trusted key block is the chain's newest. The walk belongs to the source, not to the
+  /** True while the newest trusted key block is the chain's newest: proven so by a recent block, or with every
+   * connected peer found standing there a moment ago. */
+  private walked(): boolean { return Date.now() < Math.max(this.recentUntil, this.standingUntil); }
+  /** `block` was proven from the newest trusted key block in one complete answer. When it is recent, that key block
+   * is the chain's newest: this is proven, where a server's word that its answer is complete says only where
+   * that server's own chain ends. */
+  private provenFromNewest(block: ProvenBlock): void {
+    this.recentUntil = Math.max(this.recentUntil, (block.utime + TRUST_RECENT_SECONDS) * 1_000);
+  }
+  /** Resolves once the trusted key block is the chain's newest, as far as can be known: proven so by a recent
+   * block, or with no reachable peer leading further (`catchUp`). The walk belongs to the source, not to the
    * caller: a caller that gives up leaves it running, and the next caller joins it. */
   private caughtUp(signal: AbortSignal): Promise<void> {
     const walk = this.catchingUp ??= this.catchUp().finally(() => { this.catchingUp = undefined; });
@@ -362,33 +389,72 @@ export class LiteClientDataSource implements ChainSource {
     });
   }
   /** After a start from an old anchor the chain of key blocks to the present is long: the server answers 16
-   * links at a time, each verified before the next is asked from the key block it reached. */
+   * links at a time, each verified before the next is asked from the key block it reached.
+   *
+   * The walk is over when an answer proves a recent block. That an answer is complete is its server's word and
+   * ends nothing: a server that stopped at an old block, or one that lies, says so too. Such a peer stands: its
+   * verified answer reaches no later key block and no recent block. Another peer is asked in its place, and when
+   * all that answered stand, each remaining peer is asked alone. Only when none of them leads further does the
+   * walk return without a recent block: the chain itself stands still (a stopped local network, an outage), and
+   * its last block, old as it is, is the head a peer may then claim and prove. That finding holds for ten
+   * seconds, and only when every connected peer was heard: with one left out (benched, or silent), the next head
+   * read walks again, so a peer that returns far ahead is asked here, with the time a long answer needs. */
   private async catchUp(): Promise<void> {
     const started = Date.now(), from = this.trust.keyBlock().seqno;
     let answers = 0, failures = 0;
-    while (!this.trust.current) {
+    while (!this.walked()) {
       if (this.closed) throw new ChainReadError('upstream_unavailable');
       // Another thread of the service may have walked further meanwhile.
       this.trust.adoptSaved();
-      const known = this.trust.keyBlock();
+      const known = this.trust.keyBlock(), engine = this.ensure(), request = this.blockProofRequest(known);
+      const standing = new Set<number>();
+      /** Returns when the answer led further: to a later key block, or to a recent block and so to the walk's end. */
+      const validate = (answer: unknown, peer: number) => {
+        const refuse = (cause: unknown): never => {
+          engine.bench(peer, FORGED_PROOF_BENCH_MS);
+          this.logger.warn('lite server sent a block proof that does not verify', { peer, seqno: known.seqno, error: errorDiagnostic(cause) });
+          throw cause;
+        };
+        let chain: ProvenChain;
+        try { chain = this.trust.verify(known, answer as Buffer); }
+        catch (cause) {
+          // A head proof still on its way when the walk began reached a newer key block first: go on from it.
+          if (cause instanceof SupersededKeyBlockError) return;
+          return refuse(cause);
+        }
+        if (chain.complete && chain.block) this.provenFromNewest(chain.block);
+        if (this.walked() || this.trust.keyBlock().seqno > known.seqno) return;
+        if (!chain.complete) refuse(new Error('Block proof made no progress.'));
+        standing.add(peer);
+        throw new UnusableLiteAnswer(new Error('This peer has no block after an old one.'));
+      };
+      // Explicit options: this walk must not inherit the deadline or the lane wait of the caller that started it.
+      const options = { signal: this.closing.signal, awaitSeqno: undefined, archive: false, timeout: CATCH_UP_ANSWER_MS, bulk: true, validate };
       try {
-        // Explicit options: this walk must not inherit the deadline or the lane wait of the caller that started it.
-        const engine = this.ensure();
-        await engine.query(BLOCK_PROOF, this.blockProofRequest(known), {
-          signal: this.closing.signal, awaitSeqno: undefined, archive: false, timeout: CATCH_UP_ANSWER_MS, bulk: true, validate: (answer, peer) => {
-            try {
-              const chain = this.trust.verify(known, answer as Buffer);
-              if (chain.complete) this.trust.current = true;
-              else if (this.trust.keyBlock().seqno <= known.seqno) throw new Error('Block proof made no progress.');
-            } catch (cause) {
-              // A head proof still on its way when the walk began reached a newer key block first: go on from it.
-              if (cause instanceof SupersededKeyBlockError) return;
-              engine.bench(peer, FORGED_PROOF_BENCH_MS);
-              this.logger.warn('lite server sent a block proof that does not verify', { peer, seqno: known.seqno, error: errorDiagnostic(cause) });
-              throw cause;
+        try { await engine.query(BLOCK_PROOF, request, options); }
+        catch (cause) {
+          if (!standing.size || this.closed) throw cause;
+          // Every peer that answered stands. The peers not yet heard are asked each alone, all at once; the first
+          // that leads further ends the wait for the others.
+          const stop = new AbortController(), signal = AbortSignal.any([this.closing.signal, stop.signal]);
+          let further = false, everyone = true;
+          await Promise.all(engine.health().map(async (row, peer) => {
+            if (standing.has(peer) || !row.ready) return;
+            if (row.open) { everyone = false; return; }
+            try { await engine.query(BLOCK_PROOF, request, { ...options, signal, peer }); further = true; stop.abort(); }
+            catch (failure) {
+              if (standing.has(peer)) return;
+              everyone = false;
+              // A peer that lets the whole time for an answer pass is not waited for again soon.
+              if (!stop.signal.aborted && !this.closed && boundedFailure(failure)?.timedOut) engine.bench(peer, FORGED_PROOF_BENCH_MS);
             }
-          },
-        });
+          }));
+          if (this.closed) throw cause;
+          if (!further) {
+            if (everyone) this.standingUntil = Date.now() + STANDING_CHAIN_MS;
+            return;
+          }
+        }
         failures = 0;
         if (++answers % 50 === 0) this.logger.info('chain trust catching up', { keyBlock: this.trust.keyBlock().seqno, answers });
       } catch (cause) {

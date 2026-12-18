@@ -57,9 +57,10 @@ async function main() {
     if (first.length < 200_000) keep('init-many', options.anchor, undefined, first);
     keep('init-step', options.anchor, firstSteps[0].to, await ask(options.anchor, firstSteps[0].to));
     // Walk to the newest key block.
-    for (let answers = 0; !trust.current; answers++) {
+    // The one server asked is taken at its word for where the chain ends: the fixtures are checked when they are used.
+    for (let answers = 0, walked = false; !walked; answers++) {
       const known = trust.keyBlock(), chain = trust.verify(known, await ask(known));
-      trust.current = chain.complete;
+      walked = chain.complete;
       if (!chain.complete && trust.keyBlock().seqno <= known.seqno) throw new Error('Block proof made no progress.');
       if (answers % 20 === 0) console.log('walking', trust.keyBlock().seqno);
     }

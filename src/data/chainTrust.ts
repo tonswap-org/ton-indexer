@@ -74,8 +74,6 @@ export class ChainTrust {
   private newest: ProofBlockId;
   /** The newest key block as proven in this process (with its header), when it is not the configured or saved one. */
   private newestProven?: ProvenBlock;
-  /** True once a proof from the newest key block reached the chain's last block in one answer. */
-  current = false;
   constructor(private readonly network: Network, private readonly options: ChainTrustOptions,
     private readonly onSaveFailure?: (error: unknown) => void) {
     this.newest = options.anchor;
