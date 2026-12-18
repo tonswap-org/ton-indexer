@@ -6,6 +6,7 @@ import { isRetiredPerpsGetter } from './data/currentGetters';
 import { Address, Cell, TupleItem, parseTuple, serializeTuple } from '@ton/core';
 import { Config } from './config';
 import { MemoryStore, type AddressEntry } from './store/memoryStore';
+import { SHARED_CLIENT } from './store/watchInterest';
 import {
   RawTransaction,
   ChainSource, ChainHead, ChainReadError,
@@ -203,7 +204,11 @@ export class IndexerService {
   private network: Network;
   private lastHead?: ChainHead;
   private readonly snapshotReader: SnapshotReader;
-  private enqueueBackfill?: (address: string) => void;
+  private enqueueBackfill?: (address: string, client: string) => void;
+  private catchUp?: (address: string, signal: AbortSignal) => Promise<void>;
+  /** When the head before the current one arrived. A state read since then is at most one head behind. */
+  private previousHeadAt?: number;
+  private lastHeadAt?: number;
   private metrics?: MetricsCollector;
   private poolTracker?: PoolTracker;
   private txCache: LRUCache<string, { value: any; signature: string }>;
@@ -239,11 +244,20 @@ export class IndexerService {
     });
   }
 
-  setBackfillEnqueue(fn: (address: string) => void) {
+  setBackfillEnqueue(fn: (address: string, client: string) => void) {
     this.enqueueBackfill = fn;
   }
 
+  /** How a request brings a retained history that is no longer followed up to the account's head. */
+  setCatchUp(fn: (address: string, signal: AbortSignal) => Promise<void>) {
+    this.catchUp = fn;
+  }
+
   setMasterchainInfo(head: ChainHead) {
+    if (head.seqno !== this.lastHead?.seqno) {
+      this.previousHeadAt = this.lastHeadAt;
+      this.lastHeadAt = Date.now();
+    }
     this.lastHead = head;
     this.healthCache = undefined;
   }
@@ -416,15 +430,17 @@ export class IndexerService {
     return page.map(originalTransactionToToncenter);
   }
 
-  async getTransactions(address: string, page: number, options: ServiceReadOptions = {}) {
-    return this.readAccountHistory(address, options, account => this.getHistoryPage(account, page));
+  /** `client` is the visitor the history is read for. Its budgets bound what the request may cost;
+   * only the service's own reads leave it out. */
+  async getTransactions(address: string, page: number, options: ServiceReadOptions = {}, client: string = SHARED_CLIENT) {
+    return this.readAccountHistory(address, options, client, account => this.getHistoryPage(account, page, undefined, client));
   }
 
-  async getTransactionsByCursor(address: string, lt: string, hash: string, options: ServiceReadOptions = {}) {
-    return this.readAccountHistory(address, options, account => this.getHistoryPage(account, 1, { lt, hash }));
+  async getTransactionsByCursor(address: string, lt: string, hash: string, options: ServiceReadOptions = {}, client: string = SHARED_CLIENT) {
+    return this.readAccountHistory(address, options, client, account => this.getHistoryPage(account, 1, { lt, hash }, client));
   }
 
-  private getHistoryPage(address: string, page: number, cursor?: PageCursor) {
+  private getHistoryPage(address: string, page: number, cursor: PageCursor | undefined, client: string) {
     const signature = this.getTxHistorySignature(this.store.get(address));
     const cacheKey = cursor ? `${address}:cursor:${cursor.lt}:${cursor.hash}` : `${address}:page:${page}`;
     if (this.config.responseCacheEnabled && signature) {
@@ -454,7 +470,7 @@ export class IndexerService {
       );
       const backfillCapped = result.totalTxs >= this.config.pageSize * maxPages;
       if (!backfillCapped && page >= result.totalPagesMin) {
-        this.enqueueBackfill(address);
+        this.enqueueBackfill(address, client);
       }
     }
 
@@ -484,7 +500,7 @@ export class IndexerService {
       fromUtime?: number;
       toUtime?: number;
       limit?: number;
-    }, readOptions: ServiceReadOptions = {}
+    }, readOptions: ServiceReadOptions = {}, client: string = SHARED_CLIENT
   ): Promise<MarketCandlesResponse> {
     marketAddress = normalizeAddress(marketAddress);
     const syncedAt = Math.trunc(Date.now() / 1000);
@@ -517,7 +533,7 @@ export class IndexerService {
         ? Math.max(0, Math.min(30, Math.trunc(options.quoteDecimals)))
         : 9;
 
-    const entry = await this.readAccountHistory(marketAddress, readOptions, account => this.store.get(account));
+    const entry = await this.readAccountHistory(marketAddress, readOptions, client, account => this.store.get(account));
     if (!entry) {
       return {
         market_key: marketKey,
@@ -663,24 +679,39 @@ export class IndexerService {
     }
   }
 
-  async ensureInitialTransactions(address: string, options: ServiceReadOptions = {}) {
-    await this.readAccountHistory(address, options, () => undefined);
+  async ensureInitialTransactions(address: string, options: ServiceReadOptions = {}, client: string = SHARED_CLIENT) {
+    await this.readAccountHistory(address, options, client, () => undefined);
   }
 
-  private readAccountHistory<T>(address: string, options: ServiceReadOptions, read: (account: string) => T) {
+  private readAccountHistory<T>(address: string, options: ServiceReadOptions, client: string, read: (account: string) => T) {
     address = normalizeAddress(address);
     return withReadDeadline(options, this.config.initialHistoryTimeoutMs, signal =>
       this.store.withAddressLock(address, async () => {
         signal.throwIfAborted();
-        this.store.touch(address);
-        await this.ensureInitialTransactionsUnlocked(address, { signal });
+        const retained = this.store.get(address);
+        // A history is current while the follower re-reads it. One that is retained but no longer
+        // followed, or that the head budget passed over, is brought up to date by the request itself.
+        const behind = Boolean(this.catchUp && retained?.balance && retained.txs.length > 0
+          && this.previousHeadAt !== undefined && retained.balance.updatedAt < this.previousHeadAt);
+        // Reading the chain for an address is what a visitor can make the service do: it is budgeted
+        // per client and for all clients before anything is retained, followed or read.
+        if (behind || !retained?.balance || retained.txs.length === 0) this.store.interest.spend(client);
+        this.store.touch(address, client);
+        await this.ensureInitialTransactionsUnlocked(address, { signal }, client);
+        if (behind && this.store.get(address)?.balance === retained!.balance) {
+          await this.catchUp!(address, signal);
+          const current = this.store.get(address);
+          if (current && !current.stats.historyComplete
+            && current.stats.txCount < this.config.pageSize * Math.min(this.config.backfillMaxPagesPerAddress, this.store.maxPagesPerAddress))
+            this.enqueueBackfill?.(address, client);
+        }
         // Releasing the lock may immediately evict this account under capacity pressure.
         return read(address);
       })
     );
   }
 
-  private async ensureInitialTransactionsUnlocked(address: string, options: ServiceReadOptions) {
+  private async ensureInitialTransactionsUnlocked(address: string, options: ServiceReadOptions, client: string) {
     options.signal?.throwIfAborted();
     const entry = this.store.get(address);
     let replaceRetainedHistory = false;
@@ -734,7 +765,7 @@ export class IndexerService {
           entry.stats.txCount < maxTransactions &&
           this.enqueueBackfill
         ) {
-          this.enqueueBackfill(address);
+          this.enqueueBackfill(address, client);
         }
         return;
       }
@@ -780,7 +811,7 @@ export class IndexerService {
           !transactionPageIsLinkedInclusiveSegment(raw, { lt: lastTxLt, hash: lastTxHash }, oldest)) {
         this.store.setLastBackfillLt(address, undefined);
         this.store.markHistoryIncomplete(address);
-        if (hasObservedCursor) this.enqueueBackfill?.(address);
+        if (hasObservedCursor) this.enqueueBackfill?.(address, client);
         return;
       }
       break;
@@ -826,7 +857,7 @@ export class IndexerService {
     // canonical history-start marker, the page remains incomplete.
     this.store.markHistoryIncomplete(address);
     if (updated.stats.txCount < maxTransactions && this.enqueueBackfill) {
-      this.enqueueBackfill(address);
+      this.enqueueBackfill(address, client);
     }
   }
 

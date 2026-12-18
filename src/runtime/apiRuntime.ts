@@ -42,7 +42,8 @@ export function createApiRuntime(deps: RuntimeDeps & { ledger: LedgerRuntime; or
   const streams = new BalanceStreamHub({ service: balances, heads: deps.heads });
   const backfillWorker = new BackfillWorker(config, store, source, opcodes, logger, metricsCollector, poolTracker);
   const blockFollower = new BlockFollower(config, store, source, opcodes, logger, service, poolTracker, deps.heads);
-  service.setBackfillEnqueue(address => backfillWorker.enqueue(address));
+  service.setBackfillEnqueue((address, client) => backfillWorker.enqueue(address, client));
+  service.setCatchUp((address, signal) => blockFollower.catchUpWithinAddressLock(address, signal));
   const app = fastify({ logger: false });
   installErrorHandlers(app);
   void app.register(helmet, { contentSecurityPolicy: false, crossOriginEmbedderPolicy: false });

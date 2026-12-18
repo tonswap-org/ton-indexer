@@ -50,7 +50,15 @@ export type Config = {
   backfillPageBatch: number;
   backfillMaxPagesPerAddress: number;
   backfillConcurrency: number;
+  backfillQueueMax: number;
+  backfillQueuePerClient: number;
   watchlistRefreshMs: number;
+  watchActiveMs: number;
+  watchMaxPerClient: number;
+  watchRefreshPerHead: number;
+  watchEnrolWindowMs: number;
+  watchEnrolPerClient: number;
+  watchEnrolGlobal: number;
   blockPollMs: number;
   enableWriteRpc: boolean;
   liteserverPool?: string;
@@ -239,6 +247,16 @@ export const loadConfig = (): Config => {
   const oneClient = singleClientCeiling({ rateLimitBuckets, rateLimitGlobalWindowMs });
   if (rateLimitEnabled && rateLimitGlobalMax <= oneClient)
     throw new Error(`RATE_LIMIT_GLOBAL_MAX must be greater than ${oneClient}, the most one client can be admitted in one global window across all route classes (RATE_LIMIT_MAX, RATE_LIMIT_BUCKETS_JSON, RATE_LIMIT_GLOBAL_WINDOW_MS).`);
+  const idleTtlMs = integerFromEnv('IDLE_TTL_MS', 2 * 60 * 60 * 1000, 1);
+  // A history is followed only while somebody keeps asking for it; it is retained for IDLE_TTL_MS.
+  const watchActiveMs = integerFromEnv('WATCH_ACTIVE_MS', Math.min(5 * 60_000, idleTtlMs), 1);
+  if (watchActiveMs > idleTtlMs) throw new Error('WATCH_ACTIVE_MS must not exceed IDLE_TTL_MS: a history cannot be followed longer than it is retained.');
+  const watchEnrolPerClient = integerFromEnv('WATCH_ENROL_PER_CLIENT', 120, 1);
+  const watchEnrolGlobal = integerFromEnv('WATCH_ENROL_GLOBAL', 1_200, 1);
+  if (watchEnrolGlobal < 2 * watchEnrolPerClient) throw new Error('WATCH_ENROL_GLOBAL must be at least twice WATCH_ENROL_PER_CLIENT, so that one client cannot use up the budget of all.');
+  const backfillQueuePerClient = integerFromEnv('BACKFILL_QUEUE_PER_CLIENT', 8, 1);
+  const backfillQueueMax = integerFromEnv('BACKFILL_QUEUE_MAX', 128, 1, 100_000);
+  if (backfillQueueMax < 2 * backfillQueuePerClient) throw new Error('BACKFILL_QUEUE_MAX must be at least twice BACKFILL_QUEUE_PER_CLIENT, so that one client cannot fill the queue.');
   const port = integerFromEnv('PORT', 8787, 0, 65_535);
   if (mode === 'production' && port === 0) throw new Error('PORT must be a fixed non-zero port in production.');
   const corsEnabled = booleanFromEnv('CORS_ENABLED', true);
@@ -288,12 +306,20 @@ export const loadConfig = (): Config => {
     pageSize: integerFromEnv('PAGE_SIZE', 10, 1),
     maxPagesPerAddress: integerFromEnv('MAX_PAGES_PER_ADDRESS', 150, 1),
     maxAddresses: integerFromEnv('MAX_ADDRESSES', 5_000, 1),
-    idleTtlMs: integerFromEnv('IDLE_TTL_MS', 2 * 60 * 60 * 1000, 1),
+    idleTtlMs,
     globalMaxPages: integerFromEnv('GLOBAL_MAX_PAGES', 200_000, 1),
     backfillPageBatch: integerFromEnv('BACKFILL_PAGE_BATCH', 5, 1),
     backfillMaxPagesPerAddress: integerFromEnv('BACKFILL_MAX_PAGES_PER_ADDRESS', 150, 1),
     backfillConcurrency: integerFromEnv('BACKFILL_CONCURRENCY', 2, 1),
+    backfillQueueMax,
+    backfillQueuePerClient,
     watchlistRefreshMs: integerFromEnv('WATCHLIST_REFRESH_MS', 5_000, 1),
+    watchActiveMs,
+    watchMaxPerClient: integerFromEnv('WATCH_MAX_PER_CLIENT', 32, 1),
+    watchRefreshPerHead: integerFromEnv('WATCH_REFRESH_PER_HEAD', 200, 1, 100_000),
+    watchEnrolWindowMs: integerFromEnv('WATCH_ENROL_WINDOW_MS', 60_000, 1),
+    watchEnrolPerClient,
+    watchEnrolGlobal,
     blockPollMs: integerFromEnv('BLOCK_POLL_MS', 5_000, 1),
     enableWriteRpc: booleanFromEnv('INDEXER_ENABLE_WRITE_RPC', false),
     liteserverPool: stringFromEnv(

@@ -872,11 +872,17 @@ have defaults or are required only for their documented feature:
 - `PAGE_SIZE` (default: `10`)
 - `MAX_PAGES_PER_ADDRESS` (default: `150`)
 - `GLOBAL_MAX_PAGES` (default: `200000`)
-- `IDLE_TTL_MS` (default: `7200000`)
+- `MAX_ADDRESSES` (default: `5000`) bounds the account histories retained in memory. Over the limit, histories nobody is looking at are given up first, least recently requested first.
+- `IDLE_TTL_MS` (default: `7200000`) is how long a history is retained after its last request.
 - `BACKFILL_PAGE_BATCH` (default: `5`)
 - `BACKFILL_MAX_PAGES_PER_ADDRESS` (default: `150`)
-- `BACKFILL_CONCURRENCY` (default: `2`)
+- `BACKFILL_CONCURRENCY` (default: `2`) is how many addresses have older history read at once; one client has at most one of them.
+- `BACKFILL_QUEUE_MAX` (default: `128`) and `BACKFILL_QUEUE_PER_CLIENT` (default: `8`) bound the queue of addresses waiting for older history. Clients are served in turn. The newest request is never refused: a client over its share gives up its oldest queued address, and a full queue gives up the oldest address of the client holding the most. The next request for a dropped address queues it again.
 - `WATCHLIST_REFRESH_MS` (default: `5000`)
+- `WATCH_ACTIVE_MS` (default: `300000`, at most `IDLE_TTL_MS`) is how long an address is re-read at new heads after a client last asked for its history. After that the history is only retained, and the next request for it brings it up to the account head itself.
+- `WATCH_MAX_PER_CLIENT` (default: `32`) is how many addresses one client can have followed. Beyond it the client gives up the address it asked for longest ago.
+- `WATCH_REFRESH_PER_HEAD` (default: `200`) is how many followed addresses one head re-reads. When more are followed, release-manifest markets go first and clients then take turns.
+- `WATCH_ENROL_PER_CLIENT` (default: `120`) and `WATCH_ENROL_GLOBAL` (default: `1200`, at least twice the per-client value) are how many history requests may read the chain per `WATCH_ENROL_WINDOW_MS` (default: `60000`): requests for an address that is not retained, has no transactions, or is no longer current. Over its own budget a client receives `429 rate_limited`; over the global one, `503 upstream_unavailable`; both carry `Retry-After`. Requests for followed, current histories are not counted.
 - `BLOCK_POLL_MS` (default: `5000`)
 - `LOG_LEVEL` (default: `info`)
 - `INDEXER_ADMIN_TOKEN` or `INDEXER_ADMIN_TOKEN_FILE` supplies a 32–256 character token for metrics, snapshot save/load and debug endpoints. Pass it as `Authorization: Bearer ...` or `X-Indexer-Admin-Token`.
@@ -1335,6 +1341,8 @@ source failure returns HTTP 503 with `balance_unavailable`, and the next request
 page size is configured by the service. Trimming or replacing an account's retained
 history invalidates cached responses for both page and cursor requests. Run
 `npx tsx src/scripts/response-cache-test.ts` for eviction and snapshot restoration. Run
+`npx tsx src/scripts/watchlist-budget-test.ts` for what one client's history requests may
+cost (chain reads, followed addresses per head, queued backfills) and
 `npx tsx src/scripts/history-integrity-test.ts` to check backfill and watchlist updates
 with one-transaction source pages and empty accounts. An uninitialized account with a
 zero logical time and zero transaction hash has complete, empty history. Cursors

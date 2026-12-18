@@ -14,6 +14,7 @@ import { MetricsService } from '../metrics';
 import { SnapshotService } from '../snapshotService';
 import { DebugService } from '../debugService';
 import { RateLimiter, rateLimitKey } from './rateLimit';
+import { SHARED_CLIENT } from '../store/watchInterest';
 import { isValidAddress, isValidHashBase64, isValidLt, parsePositiveInt } from './validation';
 import {
   addressParamsSchema,
@@ -1215,8 +1216,8 @@ export const registerRoutes = (
         }
         const options = { signal: requestDeadline(request, ROUTE_DEADLINE_MS.rpc) };
         const history = cursorLt !== undefined && cursorHash !== undefined
-          ? await service.getTransactionsByCursor(addr, cursorLt, Buffer.from(cursorHash, 'base64').toString('base64'), options)
-          : await service.getTransactions(addr, page, options);
+          ? await service.getTransactionsByCursor(addr, cursorLt, Buffer.from(cursorHash, 'base64').toString('base64'), options, visitor(request))
+          : await service.getTransactions(addr, page, options, visitor(request));
         return { ...history, txs: history.txs.map(historyEntry) };
       } catch (error) {
         return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'transaction request failed' });
@@ -1321,7 +1322,9 @@ export const registerRoutes = (
           fromUtime: fromUtime ?? undefined,
           toUtime: toUtime ?? undefined,
           limit,
-          }, { signal: requestDeadline(request, ROUTE_DEADLINE_MS.snapshot) }
+          }, { signal: requestDeadline(request, ROUTE_DEADLINE_MS.snapshot) },
+          // A release-manifest market is the service's own choice of address; any other is the visitor's.
+          canonicalMarket ? SHARED_CLIENT : visitor(request)
         );
         return {...history,
           token_root: canonicalMarket?.tokenRoot ?? null,

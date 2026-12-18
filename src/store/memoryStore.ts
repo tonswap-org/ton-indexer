@@ -7,6 +7,7 @@ import { loadOpcodes } from '../utils/opcodes';
 import { refreshStoredTransfer } from '../utils/txClassifier';
 import { AccountState, AccountStats, historyActionAmounts, historyDetailAmounts, IndexedTx, PageCursor } from '../models';
 import { Config } from '../config';
+import { SHARED_CLIENT, WatchInterest } from './watchInterest';
 
 export type AddressEntry = {
   address: string;
@@ -126,9 +127,15 @@ export class MemoryStore {
   private workflowGeneration = 0;
   // Unique across entry eviction, recreation, and snapshot restoration.
   private nextHistoryRevision = 0;
+  /** Who is looking at which retained history. Retaining a history does not by itself follow it. */
+  readonly interest: WatchInterest;
 
   constructor(config: Config) {
     this.config = config;
+    this.interest = new WatchInterest({
+      activeMs: config.watchActiveMs, perClient: config.watchMaxPerClient, refreshPerHead: config.watchRefreshPerHead,
+      enrolWindowMs: config.watchEnrolWindowMs, enrolPerClient: config.watchEnrolPerClient, enrolGlobal: config.watchEnrolGlobal,
+    });
     this.cacheAccounting = { active: true };
     this.cache = this.createCache(this.cacheAccounting);
   }
@@ -140,8 +147,9 @@ export class MemoryStore {
       maxSize: Number.MAX_SAFE_INTEGER,
       sizeCalculation: () => 1,
       noDisposeOnSet: true,
-      dispose: (entry) => {
+      dispose: (entry, address) => {
         if (!accounting.active) return;
+        this.interest.forget(address);
         const count = entry?.txs?.length ?? 0;
         if (!count) return;
         this.totalTxs = Math.max(0, this.totalTxs - count);
@@ -228,10 +236,19 @@ export class MemoryStore {
     }
   }
 
-  touch(address: string) {
+  /** A request for this history: it is retained, and followed while the client keeps asking for it.
+   * Without a client the request is the service's own. */
+  touch(address: string, client: string = SHARED_CLIENT) {
+    const now = Date.now();
+    this.interest.request(address, client, now);
     const entry = this.getOrCreate(address);
-    entry.stats.lastRequestAt = Date.now();
+    entry.stats.lastRequestAt = now;
     this.cache.set(address, entry);
+  }
+
+  /** The retained addresses to re-read at this head, within the per-client and per-head budgets. */
+  followed(now = Date.now()): string[] {
+    return this.interest.select(now).filter(address => this.cache.has(address));
   }
 
   setBalance(address: string, balance: AccountState) {
@@ -371,6 +388,7 @@ export class MemoryStore {
   purgeStale() {
     const idleTtlMs = Math.max(0, this.config.idleTtlMs);
     const now = Date.now();
+    this.interest.expire(now);
     for (const [address, entry] of this.cache.rentries() as Iterable<
       [string, AddressEntry]
     >) {
@@ -425,6 +443,8 @@ export class MemoryStore {
     nextAccounting.active = true;
     this.cache = nextCache;
     this.cacheAccounting = nextAccounting;
+    // A restored history is retained, not followed: its first request brings it up to date.
+    this.interest.clear();
     this.totalTxs = nextTotalTxs;
     this.workflowGeneration += 1;
   }
@@ -617,21 +637,25 @@ export class MemoryStore {
 
   private enforceGlobalLimit() {
     const maxTxs = this.config.globalMaxPages * this.config.pageSize;
-    if (this.totalTxs <= maxTxs) return;
-
-    for (const [address, entry] of this.cache.rentries() as Iterable<[string, AddressEntry]>) {
-      if (this.totalTxs <= maxTxs) break;
-      if (this.addressLocks.has(normalizeAddress(address))) continue;
-      this.cache.delete(address);
-    }
+    this.evictWhile(() => this.totalTxs > maxTxs);
   }
 
   private enforceAddressLimit() {
-    if (this.cache.size <= this.config.maxAddresses) return;
-    for (const [address] of this.cache.rentries() as Iterable<[string, AddressEntry]>) {
-      if (this.cache.size <= this.config.maxAddresses) break;
-      if (this.addressLocks.has(normalizeAddress(address))) continue;
-      this.cache.delete(address);
+    this.evictWhile(() => this.cache.size > this.config.maxAddresses);
+  }
+
+  /** Gives up retained histories while over a limit: first those nobody is looking at any more, least
+   * recently requested first, and only then followed ones. A client that asks for many addresses once
+   * therefore cannot push out the histories other clients keep asking for. */
+  private evictWhile(over: () => boolean) {
+    if (!over()) return;
+    const now = Date.now();
+    for (const followed of [false, true]) {
+      for (const [address] of this.cache.rentries() as Iterable<[string, AddressEntry]>) {
+        if (!over()) return;
+        if (this.addressLocks.has(normalizeAddress(address)) || this.interest.watched(address, now) !== followed) continue;
+        this.cache.delete(address);
+      }
     }
   }
 
