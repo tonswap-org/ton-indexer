@@ -188,11 +188,11 @@ async function main() {
     await rejectsMutation('ALTER TABLE ledger_projection_coverage DROP COLUMN projection_scope');
     await rejectsMutation('ALTER TABLE ledger_projection_coverage ALTER COLUMN projection_scope DROP NOT NULL');
     await rejectsMutation('ALTER TABLE ledger_accounts ALTER COLUMN network SET DEFAULT \'testnet\'');
-    await rejectsMutation('ALTER TABLE ledger_membership DROP CONSTRAINT ledger_membership_generation_fkey');
+    await rejectsMutation('ALTER TABLE ledger_projection_events DROP CONSTRAINT ledger_projection_events_generation_fkey');
     await rejectsMutation(`ALTER TABLE ledger_accounts DROP CONSTRAINT ledger_accounts_network_check;
       ALTER TABLE ledger_accounts ADD CONSTRAINT ledger_accounts_network_check CHECK (network='testnet')`);
     await rejectsMutation('ALTER TABLE ledger_perps_ranges DROP CONSTRAINT ledger_perps_ranges_generation_order_key');
-    await rejectsMutation('ALTER TABLE ledger_membership DISABLE TRIGGER ALL');
+    await rejectsMutation('ALTER TABLE ledger_projection_events DISABLE TRIGGER ALL');
     await rejectsMutation(`CREATE OR REPLACE FUNCTION invalidate_account_replay() RETURNS trigger
       LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'`);
     await rejectsMutation('DROP INDEX ledger_projection_page');

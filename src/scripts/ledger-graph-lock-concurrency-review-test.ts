@@ -27,7 +27,7 @@ async function main() {
       return { rows: [{ generation: params![1], source_complete: true, head_lt: null, head_hash: null }] };
     }
     if (sql.includes('FROM ledger_runs WHERE generation=')) return { rows: [{ source_complete: true }] };
-    if (sql.includes('FROM ledger_membership m JOIN ledger_transactions')) return { rows: [] };
+    if (sql.includes('FROM ledger_runs r JOIN ledger_transactions')) return { rows: [] };
     throw new Error('Unexpected SQL: ' + sql);
   };
   const store = new PostgresLedgerStore({ query, connect: async () => ({ query }), end: async () => {} });

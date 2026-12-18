@@ -110,7 +110,7 @@ async function main(){
   const next=(await smallStore.pool.query('SELECT cursor_lt::text FROM market_heads')).rows[0].cursor_lt;assert(BigInt(next)>=BigInt(cursor),'the cursor never moves back');cursor=next;}
  const whole=await small.page(f.binding.pool,{});
  assert.equal(whole.coverage!.totalObservations,3,`every trade is found across passes: ${seenTotals}`);assert.equal(whole.coverage!.historyComplete,true,JSON.stringify(whole.coverage!.issues));
- assert.deepEqual(whole.observations,first.observations);assert.equal(cursor,f.histories.get(f.binding.pool)!.at(-1)!.raw.lt,'the cursor reaches the pool head');
+ assert.deepEqual((whole as any).observations,(first as any).observations);assert.equal(cursor,f.histories.get(f.binding.pool)!.at(-1)!.raw.lt,'the cursor reaches the pool head');
  assert(seenTotals[0]<3&&seenTotals.some((n,i)=>i>0&&n>seenTotals[i-1]),'trades appear pass by pass');
  // Nothing new: later passes write no row and make no generation.
  const settledRows=async()=>(await smallStore.pool.query('SELECT (SELECT count(*)::int FROM market_generations) AS generations,(SELECT count(*)::int FROM market_candidates) AS candidates')).rows[0];
@@ -136,7 +136,7 @@ async function main(){
  await late.sync(f.binding.pool);
  const recovered=await late.page(f.binding.pool,{});
  assert.equal(recovered.coverage!.totalObservations,3);assert.equal(recovered.coverage!.candidateCounts.unresolved,0);assert.equal(recovered.coverage!.historyComplete,true,JSON.stringify(recovered.coverage!.issues));
- assert.deepEqual(recovered.observations,first.observations,'a trade proved on a retry is the same observation');
+ assert.deepEqual((recovered as any).observations,(first as any).observations,'a trade proved on a retry is the same observation');
  const pinned=await late.page(f.binding.pool,{generation:mismatched.coverage!.generation},true);
  assert.equal(pinned.coverage!.totalObservations,0);assert.equal((pinned as any).candidates.length,3);assert((pinned as any).candidates.every((c:any)=>c.status==='unresolved'));
  assert.equal(Number((await lateStore.pool.query('SELECT count(*)::int AS n FROM market_candidates')).rows[0].n),6,'each candidate is stored once per version, not once per generation');

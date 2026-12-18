@@ -28,8 +28,18 @@ CREATE TABLE IF NOT EXISTS ledger_runs (
   source_complete boolean NOT NULL DEFAULT false,
   projected boolean NOT NULL DEFAULT false,
   discovery_revision numeric(30,0),
+  -- When the run stopped being one its account still uses; NULL while in use.
+  -- A superseded run is deleted after a retention window.
+  superseded_at timestamptz,
   FOREIGN KEY (network, account) REFERENCES ledger_accounts(network, account)
 );
+CREATE INDEX IF NOT EXISTS ledger_runs_account ON ledger_runs(network, account, head_lt DESC);
+CREATE INDEX IF NOT EXISTS ledger_runs_superseded ON ledger_runs(network, superseded_at) WHERE superseded_at IS NOT NULL;
+-- One row per transaction of an account chain, whichever runs read it. A run
+-- holds no copy: its transactions are the stored ones of its account in the
+-- range (next_lt, head_lt], or everything up to head_lt once source_complete.
+-- Rows enter only as hash-linked segments below a head read at a pinned
+-- boundary, so that range is exactly the chain.
 CREATE TABLE IF NOT EXISTS ledger_transactions (
   network text NOT NULL,
   account text NOT NULL,
@@ -44,17 +54,9 @@ CREATE TABLE IF NOT EXISTS ledger_transactions (
 CREATE INDEX IF NOT EXISTS ledger_transactions_date ON ledger_transactions(network, account, utime);
 -- Finds the transaction that received one message without reading the chain.
 CREATE INDEX IF NOT EXISTS ledger_transactions_received ON ledger_transactions(network, account, ((raw->'inMessage'->>'createdLt')));
-CREATE TABLE IF NOT EXISTS ledger_membership (
-  generation uuid NOT NULL REFERENCES ledger_runs(generation),
-  network text NOT NULL,
-  account text NOT NULL,
-  lt numeric(20,0) NOT NULL,
-  hash text NOT NULL,
-  PRIMARY KEY (generation, lt, hash),
-  FOREIGN KEY (network, account, lt, hash) REFERENCES ledger_transactions(network, account, lt, hash)
-);
 -- Immutable owner projections may group physical transactions from several
 -- controlled jetton wallets. Their raw account chains remain separate above.
+-- Only a projected run has rows here.
 CREATE TABLE IF NOT EXISTS ledger_projection_events (
   generation uuid NOT NULL REFERENCES ledger_runs(generation),
   event_id text NOT NULL,
@@ -91,7 +93,8 @@ CREATE TABLE IF NOT EXISTS ledger_discovery_events (
   network text NOT NULL,
   account text NOT NULL,
   revision numeric(30,0) NOT NULL CHECK(revision > 0),
-  generation uuid NOT NULL REFERENCES ledger_runs(generation),
+  -- The run that first published this revision. It may since have been deleted.
+  generation uuid NOT NULL,
   event_id text NOT NULL,
   fingerprint text NOT NULL CHECK(fingerprint ~ '^[a-f0-9]{64}$'),
   discovered_at timestamptz NOT NULL,
