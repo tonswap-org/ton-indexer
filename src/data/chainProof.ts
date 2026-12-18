@@ -473,3 +473,19 @@ export function verifyBlockProof(trusted: ProofBlockId, answer: BlockProofAnswer
   if (!sameProofBlock(current, answer.to)) throw new Error('Block proof does not end at its declared block.');
   return { block, keyBlock, complete: answer.complete };
 }
+
+/** `ancestor` as the block of its sequence number in the chain of `descendant`, a block proven here. A lite
+ * server's word for which block has a sequence number (`liteServer.lookupBlock`) is only a claim; this is its
+ * proof, and what an honest server sends for an older block: one link backwards, through the previous-blocks
+ * dictionary of the state `descendant` commits to. Nothing in it is signed and nothing needs to be: every byte
+ * hangs from the root hash of `descendant`. Returns the proven block with the link, whose proofs a caller may
+ * pass on. */
+export function verifyAncestor(descendant: ProvenBlock, answer: BlockProofAnswer, ancestor: ProofBlockId): { block: ProvenBlock; link: BlockLink & { kind: 'back' } } {
+  if (!isProvenBlock(descendant)) throw new Error('An ancestor is proven from a proven block.');
+  const [link] = answer.steps;
+  if (!answer.complete || answer.steps.length !== 1 || link.kind !== 'back') throw new Error('An ancestor is proven by one link backwards.');
+  const { block } = verifyBlockProof(descendant.id, answer, ancestor);
+  // The zero state has no header and is no block.
+  if (!block || !sameProofBlock(block.id, ancestor)) throw new Error('Block proof is not of the block asked for.');
+  return { block, link };
+}

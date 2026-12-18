@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Address, Cell, CellType, Dictionary, beginCell, loadShardAccount, storeShardAccount, type DictionaryValue } from '@ton/core';
 import { provenShardAccount, provenConfig, provenDictionaryValue, proofRoots } from '../data/liteProof';
 import { createLiteChainSource } from '../data/liteClientSource';
-import { FakeLiteEngine, proofBlock, proofMasterchain, merkleProof, multiProof } from './support/fakeLiteEngine';
+import { FakeLiteEngine, masterAnswer, proofBlock, proofMasterchain, merkleProof, multiProof } from './support/fakeLiteEngine';
 import { TEST_TRUST } from './support/signedChain';
 import type { ChainHead } from '../data/dataSource';
 
@@ -80,7 +80,7 @@ async function main() {
     const engine = new FakeLiteEngine(async request => {
       if (request.kind === 'liteServer.getAccountState') return { id: good.master.id, shardblk: good.shard.id,
         state: account.toBoc(), proof: good.shard.proof, shardProof: good.master.proof };
-      if (request.kind === 'liteServer.lookupBlock') return { id: good.master.id, headerProof: good.master.headerProof };
+      if (request.kind === 'liteServer.getMasterchainInfoExt') return masterAnswer(good.master);
       if (request.kind === 'liteServer.getBlock') return { id: good.master.id, data: good.master.cell.toBoc() };
       if (request.kind === 'liteServer.getConfigAll') return { id: good.master.id,
         stateProof: good.master.headerProof, configProof: merkleProof(responseMode === 'wrong-state' ? good.shard.state : good.master.state).toBoc() };
@@ -130,7 +130,7 @@ async function main() {
   });
   await check('config cancellation drains owned wire calls and leaves no completed config cache', async () => {
     const engine = new FakeLiteEngine(async request => {
-      if (request.kind === 'liteServer.lookupBlock') return { id: good.master.id, headerProof: good.master.headerProof };
+      if (request.kind === 'liteServer.getMasterchainInfoExt') return masterAnswer(good.master);
       return new Promise(() => {});
     });
     const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger: { info() {}, warn() {}, debug() {}, error() {} },

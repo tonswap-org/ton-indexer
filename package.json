@@ -42,7 +42,7 @@
     "test:ledger:readiness": "npm run build && tsx src/scripts/ledger-readiness-test.ts",
     "test:ledger:wire": "tsx src/scripts/ledger-wire-summary-test.ts && tsx src/scripts/message-encoding-test.ts",
     "test:current-orders": "tsx src/scripts/current-order-runtime-test.ts && tsx src/scripts/current-order-list-test.ts && tsx src/scripts/current-release-routes-test.ts && tsx src/scripts/current-order-expired-evidence-test.ts",
-    "test:authenticated-proof": "tsx src/scripts/chain-proof-test.ts && tsx src/scripts/lite-proof-test.ts && tsx src/scripts/config-prices-test.ts && tsx src/scripts/historical-genesis-test.ts",
+    "test:authenticated-proof": "tsx src/scripts/chain-proof-test.ts && tsx src/scripts/lite-proof-test.ts && tsx src/scripts/config-prices-test.ts && tsx src/scripts/historical-genesis-test.ts && tsx src/scripts/historical-block-proof-test.ts",
     "test:current-t3-evidence": "tsx src/scripts/current-t3-operation-request-test.ts && tsx src/scripts/operation-evidence-gate-test.ts && tsx src/scripts/current-release-routes-test.ts && tsx src/scripts/current-t3-basket-evidence-test.ts",
     "test:current-t3-evidence:capture": "tsx src/scripts/current-t3-operation-evidence-test.ts",
     "test:current-spot-evidence": "tsx src/scripts/current-spot-operation-request-test.ts && tsx src/scripts/operation-evidence-gate-test.ts && tsx src/scripts/current-release-routes-test.ts && tsx src/scripts/current-order-expired-evidence-test.ts",
