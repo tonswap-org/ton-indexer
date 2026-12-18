@@ -5,9 +5,13 @@ import { currentPerpsSlotCodec, decodeNativePerpsState, decodeNativePerpsPositio
 import { activeOrderAccount, orderCell as currentT3Cell, verifyOrderTransaction, type OrderTransactionEvidence as CurrentT3TransactionEvidence } from '../orders/evidence';
 import { currentT3WalletAddress, readCurrentT3Wallet } from './currentT3State';
 import { t3Attempt } from './currentT3Wire';
+import { decodeLaunchOwedCredited, verifyLaunchOwedCreditedTx } from './currentLaunchpadRecovery';
 const T3_OP = { T3_WALLET_DELIVERY: 0x5433444c };
 export type PerpsEvidenceRequest = import('../runtime/perpsOperationEvidence').CurrentPerpsEvidenceRequest;
-export type PerpsEffect = { status:'confirmed'|'refunded'|'rejected'|'accepted'; requestBodyHash:string; transactionHash:string; amountRaw:string; gen:string|null; reason:number|null };
+/** `debt`: the deposit of an admission a liquidation sweep removed is owed in this debt account of the engine (with the
+ * position's remainder, if any) until its owner claims it; the operation stays `accepted`. */
+export type PerpsEffect = { status:'confirmed'|'refunded'|'rejected'|'accepted'; requestBodyHash:string; transactionHash:string; amountRaw:string; gen:string|null; reason:number|null;
+  debt?: { holder:string; id:string; amountRaw:string } };
 export type PerpsEvidence = PerpsEffect | {status:'pending'|'unavailable'};
 const verifiedTransactions = new WeakMap<CurrentT3TransactionEvidence, {
     original: CurrentT3TransactionEvidence;
@@ -168,21 +172,71 @@ export function provePerpsRiskPayment(
  return paid(execution, wallet, vault, owner, 0n, marker.endCell(), binding, transactions, used, response);
 }
 function rvSettle(c:Cell){const s=c.beginParse();check(s.loadUint(32)===0x52565354,'RVST');const v={actionId:s.loadUintBig(64),bucket:s.loadUint(16),key:s.loadUintBig(256),payout:s.loadCoins(),notional:s.loadCoins(),reserved:s.loadCoins(),recipient:s.loadAddress()};s.endParse();return v;}
-export function inspectNativePerpsEvidence(p:PerpsEvidenceRequest,b:NativePerpsProofBinding,evidence:readonly CurrentT3TransactionEvidence[]):PerpsEvidence{
- try{
+/** The engine transaction that took the owner's admission `nonce` out of its pending book: before it the key held that
+ * admission, after it the key holds none or another. Admission nonces are unique per engine, so the transition names
+ * one admission whichever account sent the message (a keeper's liquidation, an activity notice's expiry). */
+export function consumesNativePerpsAdmission(t:CurrentT3Transaction,b:NativePerpsProofBinding,key:bigint,nonce:bigint){
+ const held=(after:boolean)=>{const c=currentPerpsEngineBoundary(t,b,after).book.pendings.get(key);return c?decodeNativePerpsPending(c).nonce:null;};
+ return t.account===raw(b.perps.engine)&&t.succeeded&&maybe(()=>held(false)===nonce&&held(true)!==nonce)===true;
+}
+/** The owner's admission as the engine recorded it when the request's T3 or command arrived: the original intake
+ * transaction and the pending record it created. Null while the request has not reached the engine. */
+function nativePerpsIntake(p:PerpsEvidenceRequest,b:NativePerpsProofBinding,evidence:readonly CurrentT3TransactionEvidence[]){
   check(exact(p,['network','releaseId','manifestHash','owner','engine','riskVault','kind','marketId','queryId','gen','depositRaw','sourceWallet','bodyBoc','bodyHash','valueNano','createdAt','dispatch'])&&exact(p.dispatch,['lt','hash','valueNano']),'request shape');
   const trade=perpsRequestTrade({...p,validUntil:1}),{dispatch,...saved}=p;check(validPerpsRequest({...saved,validUntil:trade.deadline})&&p.network===b.network&&p.releaseId===b.releaseId&&p.manifestHash===b.manifestHash&&p.engine===raw(b.perps.engine)&&p.riskVault===raw(b.perps.riskVault)&&digest(b.riskVaultHash)&&digest(b.proofCodeHash),'request release');
   check(digest(dispatch.hash)&&/^[1-9]\d*$/.test(dispatch.lt)&&dispatch.valueNano===p.valueNano&&evidence.length<=256,'dispatch bounds');
   const txs=evidence.map(verifyCurrentT3Transaction);check(new Set(txs.map(t=>t.hash)).size===txs.length,'duplicate originals');
-  const owner=one(txs.filter(t=>t.account===p.owner&&t.hash===dispatch.hash&&t.tx.lt.toString()===dispatch.lt));if(!owner)return{status:'pending'};check(owner.succeeded,'owner execution');
-  const body=currentT3Cell(p.bodyBoc),first=one(txs.filter(t=>t.account===(p.sourceWallet??p.engine)&&verifyCurrentT3MessageLink(owner,t)&&maybe(()=>{const m=input(t,p.owner);return m.body.equals(body)&&m.info.type==='internal'&&m.info.value.coins===BigInt(p.valueNano);})===true));if(!first)return{status:'pending'};
-  if(!first.succeeded)return{status:'pending'};const graph=reached(first,txs);let intake=first;
-  if(p.sourceWallet){const q=decodeSpotTokenTransfer(body),recipient=payoutTarget(first,q,b,p.owner,p.engine,txs);if(!recipient)return{status:'pending'};for(const hash of reached(recipient,txs))graph.add(hash);
-   const rows=txs.filter(t=>t.account===p.engine&&verifyCurrentT3MessageLink(recipient,t)&&maybe(()=>{const s=input(t,recipient.account).body.beginParse();check(s.loadUint(32)===0x7362d09c&&s.loadUintBig(64)===q.query&&s.loadCoins()===q.amount&&raw(s.loadAddress())===p.owner,'funding notification');return either(s).equals(q.payload);})===true);const chosen=one(rows);if(!chosen)return{status:'pending'};intake=chosen;
+  const owner=one(txs.filter(t=>t.account===p.owner&&t.hash===dispatch.hash&&t.tx.lt.toString()===dispatch.lt));if(!owner)return{status:'pending' as const};check(owner.succeeded,'owner execution');
+  const body=currentT3Cell(p.bodyBoc),first=one(txs.filter(t=>t.account===(p.sourceWallet??p.engine)&&verifyCurrentT3MessageLink(owner,t)&&maybe(()=>{const m=input(t,p.owner);return m.body.equals(body)&&m.info.type==='internal'&&m.info.value.coins===BigInt(p.valueNano);})===true));if(!first)return{status:'pending' as const};
+  if(!first.succeeded)return{status:'pending' as const};const graph=reached(first,txs);let intake=first;
+  if(p.sourceWallet){const q=decodeSpotTokenTransfer(body),recipient=payoutTarget(first,q,b,p.owner,p.engine,txs);if(!recipient)return{status:'pending' as const};for(const hash of reached(recipient,txs))graph.add(hash);
+   const rows=txs.filter(t=>t.account===p.engine&&verifyCurrentT3MessageLink(recipient,t)&&maybe(()=>{const s=input(t,recipient.account).body.beginParse();check(s.loadUint(32)===0x7362d09c&&s.loadUintBig(64)===q.query&&s.loadCoins()===q.amount&&raw(s.loadAddress())===p.owner,'funding notification');return either(s).equals(q.payload);})===true);const chosen=one(rows);if(!chosen)return{status:'pending' as const};intake=chosen;
   }
-  if(!intake.succeeded)return{status:'pending'};const initial=currentPerpsEngineBoundary(intake,b,false),started=currentPerpsEngineBoundary(intake,b),key=nativePerpsPositionKey(Address.parse(p.owner),p.marketId),query=BigInt(p.queryId),deposit=BigInt(p.depositRaw);
+  if(!intake.succeeded)return{status:'pending' as const};const initial=currentPerpsEngineBoundary(intake,b,false),started=currentPerpsEngineBoundary(intake,b),key=nativePerpsPositionKey(Address.parse(p.owner),p.marketId),query=BigInt(p.queryId),deposit=BigInt(p.depositRaw);
+  return{txs,graph,intake,initial,started,key,query,deposit,trade};
+}
+/** The pending admission of an open or increase whose evidence has not yet resolved: its intake transaction, position
+ * key and nonce. The evidence collector uses it to look for the engine transaction that consumed the admission. */
+export function nativePerpsPendingAdmission(p:PerpsEvidenceRequest,b:NativePerpsProofBinding,evidence:readonly CurrentT3TransactionEvidence[]){
+ try{
+  if(p.kind!=='open'&&p.kind!=='increase')return null;
+  const a=nativePerpsIntake(p,b,evidence);if(a.status)return null;const pending=a.started.book.pendings.get(a.key);if(!pending)return null;
+  const prior=decodeNativePerpsPending(pending);if(raw(prior.owner)!==p.owner||prior.queryId!==a.query||prior.marketId!==p.marketId)return null;
+  return{intakeHash:a.intake.hash,intakeLt:a.intake.tx.lt,key:a.key,nonce:prior.nonce};
+ }catch{return null;}
+}
+const OWED_CREDITED=0x4a4f5743;
+/** A refusal that consumed the owner's admission outside the owner's message graph: a keeper's liquidation of the position
+ * (a targeted PLIQ or the activity sweep) or an activity notice's expiry. The engine's state must show this transaction
+ * removing exactly the request's admission, and the engine must log the refusal of that admission's owner, market and
+ * query. The deposit is either transferred back (refunded, or accepted until the transfer lands) or, in a sweep, joins
+ * the owner's one liquidation debt: a debt account the engine opens in the same transaction, committed by its journal. */
+function preemptedAdmission(p:PerpsEvidenceRequest,b:NativePerpsProofBinding,a:Exclude<ReturnType<typeof nativePerpsIntake>,{status:'pending'}>):PerpsEffect|null{
+ const{txs,graph,intake,started,key,query,deposit,trade}=a,pending=started.book.pendings.get(key);if(!pending)return null;
+ const prior=decodeNativePerpsPending(pending);
+ check(raw(prior.owner)===p.owner&&prior.queryId===query&&prior.marketId===p.marketId&&prior.deposit===deposit&&prior.terms.size===trade.size&&prior.terms.limit===trade.limit&&prior.terms.deadline===trade.deadline&&prior.terms.gen===(p.gen===null?prior.nonce:BigInt(p.gen)),'original pending');
+ const t=one(txs.filter(t=>t.tx.lt>intake.tx.lt&&!graph.has(t.hash)&&consumesNativePerpsAdmission(t,b,key,prior.nonce)));if(!t)return null;
+ const before=currentPerpsEngineBoundary(t,b,false),after=currentPerpsEngineBoundary(t,b),old=position(before,key);
+ const refusals=t.tx.outMessages.values().flatMap(m=>{if(m.info.type!=='external-out'||raw(m.info.src)!==p.engine)return[];const e=maybe(()=>decodeNativePerpsEvent(m.body));return e&&e.kind===8&&raw(e.owner)===p.owner&&e.marketId===p.marketId&&e.queryId===query?[e]:[];});
+ const e=one(refusals);check(e&&e.reason>=1&&e.size===(old?.size??0n)&&e.fill===0n&&e.marginDelta===0n&&e.fee===0n&&e.lpPayout===0n&&e.unpaidLoss===0n,'admission refusal');
+ const generation=old?.gen??prior.terms.gen;
+ if(deposit===0n)return effect(p,t,'rejected',0n,generation,e.reason);
+ const wallet=raw(after.ledger.slots.get(0)?.wallet);check(wallet,'refund wallet');const refund=paid(t,wallet,p.engine,p.owner,query,Cell.EMPTY,b,txs);
+ if(refund.amount===deposit)return effect(p,t,refund.delivered?'refunded':'accepted',deposit,generation,e.reason);
+ check(refund.amount===0n,'exact deposit refund');
+ const logs=t.tx.outMessages.values().filter(m=>m.info.type==='external-out'&&raw(m.info.src)===p.engine&&!m.body.isExotic&&m.body.bits.length>=32&&m.body.beginParse().preloadUint(32)===OWED_CREDITED);
+ check(logs.length===1,'one liquidation debt');const log=decodeLaunchOwedCredited(logs[0].body);
+ // Reason 6: the liquidation remainder, which carries the dropped admission's deposit.
+ check(log.owner===p.owner&&log.slot===0&&log.reason===6&&log.amount>=deposit,'deposit in the owner debt');
+ verifyLaunchOwedCreditedTx(t,before.ledger,after.ledger,0,p.owner,log.amount,6);
+ return{...effect(p,t,'accepted',deposit,generation,e.reason),debt:{holder:p.engine,id:log.id.toString(),amountRaw:log.amount.toString()}};
+}
+export function inspectNativePerpsEvidence(p:PerpsEvidenceRequest,b:NativePerpsProofBinding,evidence:readonly CurrentT3TransactionEvidence[]):PerpsEvidence{
+ try{
+  const a=nativePerpsIntake(p,b,evidence);if(a.status)return{status:a.status};const{txs,graph,intake,initial,started,key,query,deposit,trade}=a;
   const events=txs.filter(t=>t.account===p.engine&&t.succeeded&&graph.has(t.hash)).flatMap(t=>t.tx.outMessages.values().flatMap(m=>{if(m.info.type!=='external-out'||raw(m.info.src)!==p.engine)return[];const e=maybe(()=>decodeNativePerpsEvent(m.body));return e&&raw(e.owner)===p.owner&&e.marketId===p.marketId&&e.queryId===query&&e.kind<=8?[{t,e}]:[];}));
   const terminal=one(events);if(!terminal){
+   if(events.length===0&&(p.kind==='open'||p.kind==='increase')){const preempted=preemptedAdmission(p,b,a);if(preempted)return preempted;}
    if(p.sourceWallet&&events.length===0&&equalCell(initial.book.positions.get(key),started.book.positions.get(key))&&equalCell(initial.book.pendings.get(key),started.book.pendings.get(key))){const wallet=raw(started.ledger.slots.get(0)?.wallet);check(wallet,'intake refund wallet');const refund=paid(intake,wallet,p.engine,p.owner,query,Cell.EMPTY,b,txs);if(refund.amount===deposit)return effect(p,intake,refund.delivered?'refunded':'accepted',deposit,p.gen===null?null:BigInt(p.gen),null);}
    return{status:'pending'};
   }
