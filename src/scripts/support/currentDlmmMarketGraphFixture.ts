@@ -1,3 +1,4 @@
+import { Address } from '@ton/core';
 import assert from 'node:assert/strict';
 import { boundaryState,boundaryTransaction } from '../../runtime/physicalEvidence';
 import { originalProductCaptureAdapter } from '../current-launchpad-native-evidence-test';
@@ -18,7 +19,7 @@ export function currentDlmmMarketGraphFixture(c:any){
   transactionsAfter:async(_n:string,account:string,after:string,through:string,limit:number)=>(histories.get(account)??[]).map(n=>n.raw).filter(r=>BigInt(r.lt)>BigInt(after)&&BigInt(r.lt)<=BigInt(through)).sort((a,b)=>BigInt(a.lt)<BigInt(b.lt)?-1:1).slice(0,limit),
   transactionAt:async(_n:string,account:string,lt:string,hash:string)=>(histories.get(account)??[]).map(n=>n.raw).find(r=>r.lt===lt&&canonicalLedgerHash(r.hash)===canonicalLedgerHash(hash))??null,
   messageSender:async(_n:string,account:string,createdLt:string)=>(histories.get(account)??[]).map(n=>n.raw).filter(r=>BigInt(r.lt)<BigInt(createdLt)).sort((a,b)=>BigInt(a.lt)<BigInt(b.lt)?1:-1)[0]??null,
-  messageReceiver:async(_n:string,account:string,createdLt:string)=>{const rows=(histories.get(account)??[]).map(n=>n.raw).filter(r=>r.inMessage?.createdLt===createdLt);return rows.length===1?rows[0]:null;},physicalAccount:async()=>null,pool:{query:async(sql:string,args:any[])=>{
+  messageReceiver:async(_n:string,account:string,sender:string,createdLt:string)=>{const rows=(histories.get(account)??[]).map(n=>n.raw).filter(r=>r.inMessage?.createdLt===createdLt&&!!r.inMessage.source&&Address.parse(r.inMessage.source).equals(Address.parse(sender)));return rows.length===1?rows[0]:null;},physicalAccount:async()=>null,pool:{query:async(sql:string,args:any[])=>{
   if(sql.startsWith('SELECT snapshot FROM ledger_account_states')){const s=states.get(key(args[1],args[2],args[3]));return{rows:s&&args[1]!==control.missingBoundary?[{snapshot:control.badExecutionSeqno&&args[1]===f.binding.pool?{...s,seqno:head.seqno+1}:s}]:[]};}
   if(sql.includes('FROM ledger_runs WHERE generation=')){const d=f.dependencies.find(d=>d.generation===args[0]);assert(d,'captured account dependency');return{rows:[{...d,generation:d.generation,network:f.binding.network,account:d.account,head_lt:d.headLt,head_hash:d.headHash,head_observed_at:d.checkedThrough,verified_through:d.checkedThrough,complete:true,source_complete:true}]};}
   if(sql.startsWith('INSERT INTO market_root_archive_states'))return{rows:[{snapshot:JSON.parse(args[3]),observed_at:args[4]}]};

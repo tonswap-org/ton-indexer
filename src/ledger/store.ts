@@ -1,3 +1,4 @@
+import { Address } from "@ton/core";
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { decodeBindings } from './publication';
 import { discoveryPage, publishDiscoveries } from './discovery';
@@ -606,10 +607,14 @@ export class PostgresLedgerStore {
     return (await this.pool.query(`SELECT raw FROM ledger_transactions WHERE network=$1 AND account=$2 AND lt<$3 ORDER BY lt DESC LIMIT 1`,
       [network, account, createdLt])).rows[0]?.raw ?? null;
   }
-  /** The stored transaction of `account` whose inbound message has this logical time, when exactly one does. */
-  async messageReceiver(network: Network, account: string, createdLt: string): Promise<RawTransaction | null> {
-    const rows = (await this.pool.query(`SELECT raw FROM ledger_transactions WHERE network=$1 AND account=$2 AND (raw->'inMessage'->>'createdLt')=$3 LIMIT 2`,
-      [network, account, createdLt])).rows;
+  /** The stored transaction of `account` whose inbound message `sender` created at this logical time, when exactly
+   * one does. Logical time is unique per sender only, so another sender's message with the same created_lt is not it. */
+  async messageReceiver(network: Network, account: string, sender: string, createdLt: string): Promise<RawTransaction | null> {
+    const from = Address.parse(sender), forms = [...new Set([from.toRawString(), ...[true, false].flatMap(bounceable =>
+      [true, false].map(testOnly => from.toString({ bounceable, testOnly })))])];
+    const rows = (await this.pool.query(`SELECT raw FROM ledger_transactions WHERE network=$1 AND account=$2 AND (raw->'inMessage'->>'createdLt')=$3
+      AND (raw->'inMessage'->>'source')=ANY($4::text[]) LIMIT 2`, [network, account, createdLt, forms])).rows
+      .filter(row => { try { return Address.parse(row.raw.inMessage.source).equals(from); } catch { return false; } });
     return rows.length === 1 ? rows[0].raw : null;
   }
 
@@ -845,6 +850,12 @@ export class PostgresLedgerStore {
         [generation],
       )
     ).rows[0];
+    // A superseded run can be pruned (with its coverage and events, in one transaction) between these separate
+    // statements. Each answer is confirmed against the run afterwards, so a pruned run is never read as an
+    // empty or partial page.
+    const pruned = async () => !(await this.pool.query("SELECT 1 FROM ledger_runs WHERE generation=$1 AND network=$2 AND account=$3",
+      [generation, network, account])).rows.length;
+    if (!projection && await pruned()) throw new LedgerCursorError("Ledger cursor snapshot not found");
     if (!projection || !validProjectionScope(projection.projection_scope, account) ||
       !Array.isArray(projection.related_accounts) || !Array.isArray(projection.issues) || !Array.isArray(projection.event_issues) ||
       projection.issues.some((issue: unknown) => typeof issue !== "string") ||
@@ -886,6 +897,7 @@ export class PostgresLedgerStore {
         params,
       )
     ).rows : projection.event_issues.map((issue: unknown) => ({ issue }));
+    if (await pruned()) throw new LedgerCursorError("Ledger cursor snapshot not found");
     const related = projection?.related_accounts as
       LedgerRelatedAccount[] | undefined;
     const graphComplete =

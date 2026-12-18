@@ -157,7 +157,7 @@ export class CurrentDlmmMarketGraphBuilder{
      for(const linked of previous)await add(linked);frontier=previous;}
     frontier=[node];
     for(let hop=0;hop<2;hop++){const following:MarketNode[]=[];for(const prior of frontier)for(const message of prior.raw.outMessages){const receiver=address(message.destination);if(!message.createdLt||!receiver||!accounts.has(receiver))continue;
-      const row=within(receiver,await store.messageReceiver(network,receiver,message.createdLt));if(row&&address(row.inMessage?.source)===prior.account)following.push({account:receiver,raw:row});}
+      const row=within(receiver,await store.messageReceiver(network,receiver,prior.account,message.createdLt));if(row&&address(row.inMessage?.source)===prior.account)following.push({account:receiver,raw:row});}
      for(const linked of following)await add(linked);frontier=following;}
    }catch{issues.add('market_wallet_identity_unavailable');}
    return true;
