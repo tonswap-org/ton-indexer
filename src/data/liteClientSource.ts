@@ -31,6 +31,7 @@ import {
   type RecoveryProofAnchor, type RecoveryProofHistory,
 } from './dataSource';
 import { validateRecoveryProofHistory } from './t3ProofBundle';
+import type { IExecutor } from '@ton/sandbox';
 import {
   MAX_HISTORICAL_REPLAY_TRANSACTIONS, replayHistoricalAccount, replayBlockContext,
   verifiedReplayBlock, replayShardInterval, type HistoricalReplayStep,
@@ -67,7 +68,9 @@ const bigintToBuffer = (value: bigint, bytes = 32) => {
 
 export type ChainSourceObserver = { query?(peer: number, ok: boolean, ms: number): void; head?(head: ChainHead): void };
 type SourceOptions = { network: Network; peers: LiteserverPeer[]; logger: Logger; observer?: ChainSourceObserver;
-  engineFactory?: (peer: LiteserverPeer) => LiteEngine };
+  engineFactory?: (peer: LiteserverPeer) => LiteEngine;
+  /** Where historical replay runs its transactions; without one they run on the calling thread. */
+  replayExecutor?: IExecutor };
 type Flight = { controller: AbortController; promise: Promise<unknown>; users: number };
 /** `shared` serves everything by default; `fresh` serves only reads that ask for it (`read` with
  * `lane: 'fresh'`, the public current-read route). */
@@ -485,7 +488,7 @@ export class LiteClientDataSource implements ChainSource {
       }
       steps.push({ transaction: item.transaction, ...context });
     }
-    const state = await replayHistoricalAccount({ address: parsed, cursor, predecessor, steps });
+    const state = await replayHistoricalAccount({ address: parsed, cursor, predecessor, steps }, this.options.replayExecutor);
     const final = selected.at(-1)!;
     const genUtime = blockHeaderTime(steps.at(-1)!.block, final.blockId);
     return Object.freeze({ ...state, sourceMasterchain: Object.freeze({ ...containingHead }), anchor: { shardBlock: { workchain: final.blockId.workchain, shard: final.blockId.shard,

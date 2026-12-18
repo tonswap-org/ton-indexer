@@ -1114,6 +1114,16 @@ independently. `npm run test:ledger` includes exact numerical/provenance perps f
 and PGlite ingestion, dependency coverage, and immutable snapshot reuse tests; it does
 not replace live release qualification.
 
+### Work kept off the HTTP thread
+
+Historical account replay runs each TVM transaction (tens of milliseconds of synchronous
+WebAssembly, up to 32 for one replay) on a worker thread that starts with the first replay,
+stops after 60 s without one, and is replaced if it fails or a transaction does not return
+within 10 s. The HTTP thread only hands the transaction over and verifies the answer
+against the chain commitments as before. Snapshot saves are encoded and written about a
+megabyte at a time. Run `npx tsx src/scripts/replay-thread-test.ts` and
+`npx tsx src/scripts/snapshot-test.ts`; both print the longest event-loop hold they measured.
+
 ### Process faults
 
 A promise rejection nothing handled is logged as `unhandled promise rejection` and the

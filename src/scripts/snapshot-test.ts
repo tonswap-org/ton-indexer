@@ -111,8 +111,8 @@ async function largeSave() {
     await new Promise(resolve => setTimeout(resolve, 20));
     longestMs = 0; started = last = performance.now();
     await writeSnapshotFile(path, large);
-    await new Promise(resolve => setImmediate(resolve));
-    const saveMs = performance.now() - started; clearInterval(probe);
+    const saveMs = performance.now() - started;
+    await new Promise(resolve => setTimeout(resolve, 2)); clearInterval(probe);
     console.log(`saving ${addresses * each} transactions (${(oneString / 1e6).toFixed(0)} MB): as one string the event loop is held ${oneStringMs.toFixed(0)} ms; `
       + `saved in ${saveMs.toFixed(0)} ms with the longest hold ${longestMs.toFixed(1)} ms`);
     assert(longestMs < oneStringMs / 3, `the save held the event loop for ${longestMs.toFixed(0)} ms; encoding it whole takes ${oneStringMs.toFixed(0)} ms`);
