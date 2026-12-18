@@ -373,7 +373,8 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
             schema: { type: 'string', const: 'tonswap-governance-snapshot-v1' },
             ...Object.fromEntries(['releaseId', 'manifestHash', 'network', 'governance', 'codeHash', 'dataHash', 'totalLockedRaw', 'escrowRaw', 'nextProposalId']
               .map(key => [key, { type: 'string' }])),
-            ...Object.fromEntries(['bucketSeconds', 'phase', 'bootstrapDeadline', 'handoffBucket', 'liveProposalCount'].map(key => [key, { type: 'integer', minimum: 0 }])),
+            ...Object.fromEntries(['bucketSeconds', 'bootstrapDeadline', 'handoffBucket', 'liveProposalCount'].map(key => [key, { type: 'integer', minimum: 0 }])),
+            phase: { type: 'integer', enum: [0, 1, 2], description: '0 setup (the bootstrap key relays and writes policy), 1 governed (holders propose), 2 sealed (the bootstrap key keeps only the gated handoff).' },
             asOf: { allOf: [{ $ref: '#/components/schemas/TonBlockId' }, { type: 'object', properties: { utime: { type: 'integer' } }, required: ['utime'] }] },
             owner: { type: ['string', 'null'] }, supplyBaseRaw: { type: ['string', 'null'] }, genesisTotalRaw: { type: ['string', 'null'] },
             lock: { oneOf: [{ $ref: '#/components/schemas/GovernanceLockResponse' }, { type: 'null' }] },

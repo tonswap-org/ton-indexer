@@ -115,6 +115,14 @@ describe('current Governance consumer', () => {
     expect((await store.checkpoint<any>(checkpoint)).proposals[result.proposals[0].id].proposer).toBe(result.proposals[0].proposer);
   });
 
+  it('accepts a sealed Governance (phase 2) and refuses a phase the contract has not', async () => {
+    const sealed = page(); sealed.phase = 2;
+    await worker(vi.fn(async () => response(sealed))).pollGovernance(job);
+    expect(await store.checkpoint(checkpoint)).not.toBeNull();
+    const unknown = page(); unknown.phase = 3;
+    await expect(worker(vi.fn(async () => response(unknown))).pollGovernance(job)).rejects.toThrow('governance_snapshot_invalid');
+  });
+
   it('does not call an unbound source or a second network', async () => {
     const fetcher = vi.fn(async () => response(page()));
     for (const config of [{ ...cfg, dexRelease: undefined }, { ...cfg, indexerUrls: {} },

@@ -30,7 +30,7 @@ const proposalSchema = z.object({ id, proposer: walletAddress, class: z.number()
 const snapshotSchema = z.object({ schema: z.literal('tonswap-governance-snapshot-v1'),
   releaseId: z.string().min(1).max(128), manifestHash: digest, network: z.enum(['testnet', 'mainnet']), governance: address,
   codeHash: digest, dataHash: digest, asOf: headSchema, bucketSeconds: z.number().int(), owner: z.null(), lock: z.null(),
-  phase: z.number().int().min(0).max(1), bootstrapDeadline: uint32, handoffBucket: uint32,
+  phase: z.number().int().min(0).max(2), bootstrapDeadline: uint32, handoffBucket: uint32,
   totalLockedRaw: atomic(120), supplyBaseRaw: atomic(120).nullable(), genesisTotalRaw: atomic(120).nullable(), escrowRaw: atomic(120),
   nextProposalId: id, liveProposalCount: z.number().int().min(0).max(48),
   proposals: z.array(proposalSchema).max(48), prunedProposalIds: z.array(id).max(64),
