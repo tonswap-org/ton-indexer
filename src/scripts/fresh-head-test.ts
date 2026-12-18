@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
+import { Cell } from '@ton/core';
 import { ChainReadError } from '../data/dataSource';
 import { FreshReadUnavailableError } from '../data/freshRead';
 import { HeadTracker } from '../data/headTracker';
 import { assertFreshHeadTime } from '../data/freshHead';
 import { createLiteChainSource } from '../data/liteClientSource';
 import { FakeLiteEngine, headProof, isHeadProofRequest, masterAnswer, proofBlock, proofMasterchain, provenBlock } from './support/fakeLiteEngine';
-import { encodeBlockProof, signedChain, testValidator, TEST_CHAIN, TEST_TRUST } from './support/signedChain';
+import { encodeBlockProof, signedChain, testValidator, TEST_CHAIN, TEST_GENESIS, TEST_TRUST } from './support/signedChain';
 
 const logger = { info() {}, debug() {}, error() {}, warn() {} };
 const address = `0:${'1'.repeat(64)}`;
@@ -190,7 +191,15 @@ async function unprovenFarFutureHead() {
   const farFuture = 4_000_000_000;
   // Its own validators sign whatever it likes; a real proof of an older block is not a proof of this one.
   const attacker = signedChain({ validators: ['w', 'x', 'y', 'z'].map(name => testValidator(name)) });
+  // A block the zero state's long-retired validators did sign, and the real way back to that zero state: every
+  // link holds on its own, and trust would rest on the oldest validators the chain ever had.
+  const retiredCell = new Cell({ bits: proofBlock(1, now, -1).cell.bits, refs: [TEST_GENESIS.info(farFuture, now, false, 0).endCell(), Cell.EMPTY, Cell.EMPTY, Cell.EMPTY] });
+  const signedByRetired = { ...proofBlock(1, now, -1), cell: retiredCell,
+    id: { kind: 'tonNode.blockIdExt' as const, workchain: -1, shard: '-9223372036854775808', seqno: farFuture, rootHash: retiredCell.hash(), fileHash: Buffer.alloc(32, 7) } };
+  const claims: Record<string, ReturnType<typeof proofBlock>> = { 'leads back to the zero state and forward on its retired validators': signedByRetired };
   const answers: Record<string, (request: any, forged: ReturnType<typeof proofBlock>, real: ReturnType<typeof proofBlock>) => Promise<unknown>> = {
+    'leads back to the zero state and forward on its retired validators': async (_request, forged) => encodeBlockProof({ complete: true, from: TEST_CHAIN.keyBlock.id, to: forged.id,
+      steps: [TEST_CHAIN.back(TEST_GENESIS.keyBlock, false), TEST_GENESIS.link(forged)] }),
     'refuses to prove': async () => { throw new Error('no proof'); },
     'signs with its own validators': async (_request, forged) => encodeBlockProof({ complete: true, from: TEST_CHAIN.keyBlock.id, to: forged.id,
       steps: [TEST_CHAIN.link(forged, attacker.members)] }),
@@ -205,7 +214,7 @@ async function unprovenFarFutureHead() {
     let honestSeqno = 100, lying = false;
     const honest = () => proofBlock(honestSeqno, now, -1);
     // The forged block: a well-formed header at a far-future height with the current time, which no validator signed.
-    const forged = proofBlock(farFuture, now, -1);
+    const forged = claims[label] ?? proofBlock(farFuture, now, -1);
     const liar = new FakeLiteEngine(async request => {
       if (request.kind === 'liteServer.getMasterchainInfoExt') return lying ? masterAnswer(forged) : masterAnswer(honest());
       if (isHeadProofRequest(request)) return lying && request.targetBlock.seqno === farFuture ? prove(request, forged, honest()) : headProof(request);

@@ -14,7 +14,7 @@ import { LiteClient, type LiteEngine } from 'ton-lite-client';
 import { AbortableLitePeer, afterIo, BoundedLiteEngine, BoundedLiteQueryError, LiteServerAnswerError, UnusableLiteAnswer } from './boundedLiteEngine';
 import type { LiteserverPeer } from './liteserverPool';
 import { HeadTracker } from './headTracker';
-import { ChainTrust, type ChainTrustOptions } from './chainTrust';
+import { ChainTrust, SupersededKeyBlockError, type ChainTrustOptions } from './chainTrust';
 import type { ProvenBlock, ProvenChain } from './chainProof';
 import { createLiteClientCache } from './liteAccountCache';
 import { readAccountAnchor, blockHeaderTime, blockHeaderLtRange, shardContainsAccount } from './accountAnchor';
@@ -300,13 +300,17 @@ export class LiteClientDataSource implements ChainSource {
       if (head) return head;
       if (!target) continue;
       const claimed = target;
-      let forged = false, behind = false, proven = false;
+      let forged = false, behind = false, proven = false, superseded = false;
       try {
         await engine.query(BLOCK_PROOF, this.blockProofRequest(known, claimed), {
           signal, peer: claimant, awaitSeqno: undefined, archive: false, timeout: HEAD_PROOF_MS, validate: answer => {
             let chain: ProvenChain;
             try { chain = this.trust.verify(known, answer as Buffer, claimed); }
-            catch (cause) { forged = true; throw cause; }
+            catch (cause) {
+              // The other lane proved a newer key block while this proof was on its way: ask again from that one.
+              if (cause instanceof SupersededKeyBlockError) { superseded = true; throw new UnusableLiteAnswer(cause); }
+              forged = true; throw cause;
+            }
             // More key blocks in between than one answer holds (a long pause): walk them before the next claim.
             if (!chain.complete || !chain.block) { behind = true; this.trust.current = false; throw new UnusableLiteAnswer(new Error('The trusted key block is too far behind for one proof.')); }
             proven = true;
@@ -320,7 +324,7 @@ export class LiteClientDataSource implements ChainSource {
         if (forged) {
           engine.bench(claimant, FORGED_PROOF_BENCH_MS);
           this.logger.warn('lite server sent a block proof that does not verify', { peer: claimant, seqno: claimed.seqno, error: errorDiagnostic(cause) });
-        } else if (!behind && !proven) {
+        } else if (!behind && !proven && !superseded) {
           // No proof in time. The first such claim costs the peer two seconds, repeated ones up to a minute. A proof
           // in between does not clear the count, only time does: a peer cannot buy a slow answer with each quick one.
           const key = `${lane}:${claimant}`, last = this.unproven.get(key), at = performance.now();
@@ -363,6 +367,8 @@ export class LiteClientDataSource implements ChainSource {
               if (chain.complete) this.trust.current = true;
               else if (this.trust.keyBlock().seqno <= known.seqno) throw new Error('Block proof made no progress.');
             } catch (cause) {
+              // A head proof still on its way when the walk began reached a newer key block first: go on from it.
+              if (cause instanceof SupersededKeyBlockError) return;
               engine.bench(peer, FORGED_PROOF_BENCH_MS);
               this.logger.warn('lite server sent a block proof that does not verify', { peer, seqno: known.seqno, error: errorDiagnostic(cause) });
               throw cause;
