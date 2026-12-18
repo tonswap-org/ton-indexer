@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS ledger_projection_events (
   PRIMARY KEY(generation,event_id)
 );
 CREATE INDEX IF NOT EXISTS ledger_projection_page ON ledger_projection_events(generation,lt DESC,hash DESC);
+CREATE INDEX IF NOT EXISTS ledger_projection_time ON ledger_projection_events(generation,utime);
 CREATE TABLE IF NOT EXISTS ledger_projection_coverage (
   generation uuid PRIMARY KEY REFERENCES ledger_runs(generation),
   projection_scope jsonb NOT NULL,
@@ -77,6 +78,11 @@ CREATE TABLE IF NOT EXISTS ledger_projection_coverage (
   issues jsonb NOT NULL,
   boundary_seqno bigint,
   boundary_utime bigint,
+  -- Time extent and distinct issues of the generation's events, recorded when it
+  -- is projected so that serving a page does not scan every event.
+  oldest_utime bigint,
+  newest_utime bigint,
+  event_issues jsonb NOT NULL DEFAULT '[]',
   CHECK ((boundary_seqno IS NULL) = (boundary_utime IS NULL))
 );
 -- Owner-specific publication order is allocated under one transactional row

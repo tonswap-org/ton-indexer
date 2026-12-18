@@ -369,7 +369,7 @@ export class PostgresLedgerStore {
         readFileSync(resolve(__dirname, "../../sql/ledger.sql"), "utf8"),
       );
       // This first-release schema must already be canonical; never infer old scope.
-      await client.query("SELECT projection_scope,boundary_seqno,boundary_utime FROM ledger_projection_coverage LIMIT 0");
+      await client.query("SELECT projection_scope,boundary_seqno,boundary_utime,oldest_utime,newest_utime,event_issues FROM ledger_projection_coverage LIMIT 0");
       await client.query("SELECT requested_at FROM ledger_watch_accounts LIMIT 0");
       await client.query("SELECT network,account,checked_at,boundary_seqno,boundary_utime,head_vector,pending_accounts,bindings,unresolved,error_code FROM ledger_owner_checks LIMIT 0");
       await client.query("SELECT network,wallet,owner,master,code_hash,verified_seqno FROM ledger_wallet_identities LIMIT 0");
@@ -638,6 +638,15 @@ export class PostgresLedgerStore {
         "DELETE FROM ledger_projection_events WHERE generation=$1",
         [generation],
       );
+      // What every unbounded page of this generation reports about its events.
+      let oldest: number | null = null, newest: number | null = null;
+      const eventIssues = new Set<string>();
+      for (const e of projection.events) {
+        if (oldest === null || e.utime < oldest) oldest = e.utime;
+        if (newest === null || e.utime > newest) newest = e.utime;
+        for (const issue of e.issues ?? []) eventIssues.add(issue);
+      }
+      const summary = [oldest, newest, JSON.stringify([...eventIssues].sort())];
       for (const e of projection.events)
         await client.query(
           `INSERT INTO ledger_projection_events(generation,event_id,network,account,lt,hash,utime,event) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb)`,
@@ -653,7 +662,7 @@ export class PostgresLedgerStore {
           ],
         );
       await client.query(
-        `INSERT INTO ledger_projection_coverage(generation,projection_scope,related_accounts,issues,fingerprint,boundary_seqno,boundary_utime) VALUES($1,$2::jsonb,$3::jsonb,$4::jsonb,$5,$6,$7) ON CONFLICT(generation) DO UPDATE SET projection_scope=EXCLUDED.projection_scope,related_accounts=EXCLUDED.related_accounts,issues=EXCLUDED.issues,fingerprint=EXCLUDED.fingerprint,boundary_seqno=EXCLUDED.boundary_seqno,boundary_utime=EXCLUDED.boundary_utime`,
+        `INSERT INTO ledger_projection_coverage(generation,projection_scope,related_accounts,issues,fingerprint,boundary_seqno,boundary_utime,oldest_utime,newest_utime,event_issues) VALUES($1,$2::jsonb,$3::jsonb,$4::jsonb,$5,$6,$7,$8,$9,$10::jsonb) ON CONFLICT(generation) DO UPDATE SET projection_scope=EXCLUDED.projection_scope,related_accounts=EXCLUDED.related_accounts,issues=EXCLUDED.issues,fingerprint=EXCLUDED.fingerprint,boundary_seqno=EXCLUDED.boundary_seqno,boundary_utime=EXCLUDED.boundary_utime,oldest_utime=EXCLUDED.oldest_utime,newest_utime=EXCLUDED.newest_utime,event_issues=EXCLUDED.event_issues`,
         [
           generation,
           JSON.stringify(projection.projectionScope),
@@ -661,6 +670,7 @@ export class PostgresLedgerStore {
           JSON.stringify(issues),
           projectionFingerprint(projection, related, issues),
           boundary?.seqno ?? null, boundary?.utime ?? null,
+          ...summary,
         ],
       );
     });
@@ -826,12 +836,12 @@ export class PostgresLedgerStore {
       };
     const projection = (
       await this.pool.query(
-        "SELECT projection_scope,related_accounts,issues,fingerprint,boundary_seqno,boundary_utime FROM ledger_projection_coverage WHERE generation=$1",
+        "SELECT projection_scope,related_accounts,issues,fingerprint,boundary_seqno,boundary_utime,oldest_utime::text AS oldest,newest_utime::text AS newest,event_issues FROM ledger_projection_coverage WHERE generation=$1",
         [generation],
       )
     ).rows[0];
     if (!projection || !validProjectionScope(projection.projection_scope, account) ||
-      !Array.isArray(projection.related_accounts) || !Array.isArray(projection.issues) ||
+      !Array.isArray(projection.related_accounts) || !Array.isArray(projection.issues) || !Array.isArray(projection.event_issues) ||
       projection.issues.some((issue: unknown) => typeof issue !== "string") ||
       typeof projection.fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(projection.fingerprint))
       return {
@@ -856,18 +866,21 @@ export class PostgresLedgerStore {
       )
     ).rows;
     const events = rows.slice(0, limit).map((row) => row.event as LedgerEvent);
-    const extent = (
+    // A page without date bounds reports the extent and issues recorded when the
+    // generation was projected. Only a date-bounded page reads them from its range.
+    const bounded = from !== null || to !== null;
+    const extent: { oldest: string | null; newest: string | null } = bounded ? (
       await this.pool.query(
         `SELECT min(t.utime)::text AS oldest,max(t.utime)::text AS newest ${join} WHERE ${where}`,
         params,
       )
-    ).rows[0];
-    const issueRows = (
+    ).rows[0] : projection;
+    const issueRows: Array<{ issue: unknown }> = bounded ? (
       await this.pool.query(
         `SELECT DISTINCT jsonb_array_elements_text(t.event->'issues') AS issue ${join} WHERE ${where}`,
         params,
       )
-    ).rows;
+    ).rows : projection.event_issues.map((issue: unknown) => ({ issue }));
     const related = projection?.related_accounts as
       LedgerRelatedAccount[] | undefined;
     const graphComplete =
