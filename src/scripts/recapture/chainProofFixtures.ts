@@ -31,12 +31,13 @@ async function main() {
   mkdirSync(stateDirectory, { recursive: true });
   const trust = new ChainTrust(network as 'mainnet' | 'testnet', options);
   const engine = new BoundedLiteEngine(loadLiteserverPool(pool).map(peer => new AbortableLitePeer(`tcp://${peer.host}:${peer.port}`, peer.publicKey)));
-  const ask = async (known: ProofBlockId, target?: ProofBlockId) => {
+  // `keyFloor`: for a proof asked from a block that is not a key block, the key block before it (see `verifyBlockProof`).
+  const ask = async (known: ProofBlockId, target?: ProofBlockId, keyFloor?: number) => {
     for (let failures = 0; ; failures++) {
       try {
         return await engine.query(BLOCK_PROOF, { kind: 'liteServer.getBlockProof', mode: target ? 1 : 2,
           knownBlock: { kind: 'tonNode.blockIdExt', ...known }, targetBlock: target ? { kind: 'tonNode.blockIdExt', ...target } : null },
-        { timeout: 20_000, bulk: true, validate: answer => { verifyBlockProof(known, decodeBlockProof(answer as Buffer)); } });
+        { timeout: 20_000, bulk: true, validate: answer => { verifyBlockProof(known, decodeBlockProof(answer as Buffer), undefined, keyFloor); } });
       } catch (error) {
         // Public peers connect slowly and drop requests; the proof itself is verified above.
         console.log('retrying', known.seqno, target?.seqno ?? 'last', String((error as { attempts?: { cause?: unknown }[] }).attempts?.at(-1)?.cause ?? error).slice(0, 200));
@@ -46,9 +47,9 @@ async function main() {
     }
   };
   const cases: Record<string, Case> = {};
-  const keep = (name: string, known: ProofBlockId, target: ProofBlockId | undefined, answer: Buffer) => {
+  const keep = (name: string, known: ProofBlockId, target: ProofBlockId | undefined, answer: Buffer, keyFloor?: number) => {
     cases[name] = { known: plain(known), ...(target ? { target: plain(target) } : {}), answer: answer.toString('base64') };
-    return verifyBlockProof(known, decodeBlockProof(answer));
+    return verifyBlockProof(known, decodeBlockProof(answer), undefined, keyFloor);
   };
   try {
     // From the published init block: what the server sends first (16 links, not complete), and the first link alone.
@@ -93,7 +94,7 @@ async function main() {
     // From an ordinary block back to its key block, and from it to a later block through that key block.
     const back = keep('back', a.id, key, await ask(a.id, key));
     if (!back.block?.keyBlock) throw new Error('The back link did not reach the key block.');
-    keep('back-forward', a.id, b.id, await ask(a.id, b.id));
+    keep('back-forward', a.id, b.id, await ask(a.id, b.id, a.prevKeyBlockSeqno), a.prevKeyBlockSeqno);
     const directory = join(__dirname, '../fixtures/chain-proof');
     mkdirSync(directory, { recursive: true });
     writeFileSync(join(directory, `${network}.json.gz`), gzipSync(JSON.stringify({ network, capturedAt: new Date().toISOString(),
