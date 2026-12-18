@@ -15,7 +15,7 @@ function startConfig() {
   }
 }
 const config = startConfig();
-const db = postgres(config.databaseUrl);
+const db = postgres(config.databaseUrl, config.mode === 'api' ? 0 : config.workerConcurrency);
 // Migrations are a deployment step; API and worker processes never race schema creation.
 await db.query('SELECT id FROM platform_migrations LIMIT 1');
 await db.query('SELECT asset_kind,asset_id,network,currency,quote_asset_id,release_manifest_hash FROM platform_price_rules LIMIT 0');
