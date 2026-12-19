@@ -329,6 +329,16 @@ Node 22 を使用し、`nginx` を `PATH` 上で実行できるようにして�
 を実行します。既定のテストでは指定リビジョンの検証コードを使い、生成したプロキシ設定で
 nginx を起動します。
 
+A new test file must be named by the npm script that covers its code (or imported by a
+test one names). `npm test` starts with `src/scripts/named-tests-test.ts`, which fails on any
+`src/scripts/*-test.*` or `src/**/*.test.*` file nothing runs; the few files CI runs directly
+are listed with their workflow in its `CI_DIRECT` exemption.
+
+新しいテストファイルは、そのコードを扱う npm スクリプトに追加してください(または、
+スクリプトに含まれるテストから import してください)。`npm test` は最初に
+`src/scripts/named-tests-test.ts` を実行し、どこからも実行されないテストファイルがあれば失敗します。
+CI が直接実行する少数のファイルは、ワークフロー名とともに `CI_DIRECT` に記載しています。
+
 The regression suite covers transaction-chain continuity, reorg replacement,
 snapshot integrity, bounded liteserver retries, classifier decoding, and public API
 validation/streaming behavior.
