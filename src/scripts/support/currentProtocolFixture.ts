@@ -10,9 +10,9 @@ import { assertCurrentCaptureProducer, currentCaptureSha256, readCurrentCaptureM
 export function currentProtocolFixture() {
   const root = join(__dirname, '../fixtures/current-protocol'), closure = join(root, 'source-closure');
   const metadata = readFileSync(join(root, 'packages.json'));
-  assert.equal(currentCaptureSha256(metadata), '6986490e8bd4a3169713b1a715b7d93011db054dfa9dae7830073f0bb41f406d');
+  assert.equal(currentCaptureSha256(metadata), 'b0f6025ea0b2b8866c0b6b8688700cda21f927eecb09d3c59fd67195b6573e50');
   const snapshot = readCurrentCaptureManifest({ nativeRoot: join(closure, 'source'), artifactRoot: join(closure, 'artifacts'),
-    manifestPath: join(closure, 'manifest.json'), expectedManifestSha256: 'a20e6f8693e4a50a0278c365f195c11cbef65a88b40618367ecfb6470c090499' });
+    manifestPath: join(closure, 'manifest.json'), expectedManifestSha256: 'a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e' });
   return Object.entries(JSON.parse(metadata.toString('utf8'))).map(([producer, meta]) => {
     const { binding } = assertCurrentCaptureProducer(snapshot, { ...(meta as { suite: string; tests: number; receiptSha256: string; bindingSha256: string }),
       producer, directory: join(root, producer), log: readFileSync(join(root, `${producer}.log`)) });

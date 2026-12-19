@@ -1,14 +1,14 @@
 {
   "schema": "tonswap-order-recovery-portable-v1",
   "scope": "Original native sandbox producer; no consensus/deployment attestation. Pooled strings reconstruct all 12 original capture JSON files byte-for-byte using JSON.stringify(value,null,2)+newline.",
-  "sourceLockSha256": "c7e74afc957e121ce70dfc8793413d19a11b747285e622d37659d6426f6f73a0",
-  "completionSha256": "a136f2bba6ad5da56a95dca32c5974ad63912ff8a2da9408cd7d25171670f413",
+  "sourceLockSha256": "966b8f0eb3d6d41017181c7ddc4a21b95aba035da708a29f713f5cdd214c0d85",
+  "completionSha256": "162da53aeb2f1f8f5d15ac72185e57e002795ab2c1567657c931fec2a42c3835",
   "files": {
-    "completion.json": "a136f2bba6ad5da56a95dca32c5974ad63912ff8a2da9408cd7d25171670f413",
-    "native.log": "568381c24a225afe5992097454409b3923546302cc58b7d7d1cf27d418675eb0",
-    "originals.json.gz": "433b1554b4d018dcbe2d8304480a8b7a7bd7574e881d8c3eb30f9a754b2a63b1",
+    "completion.json": "162da53aeb2f1f8f5d15ac72185e57e002795ab2c1567657c931fec2a42c3835",
+    "native.log": "898208c731dab2a8805cbe2e30fb112a81428588f9d6fe1afe1282ade22a1e80",
+    "originals.json.gz": "b102c378dc60b4c6955163389501732ce10fe9210e3bde066f8511912ea8b1da",
     "producer-runner.py": "1509c5e871094ae34653d5eac2a5b18772cacc296e2a750a05f5bb3c3a97f4be",
-    "source-lock.json": "c7e74afc957e121ce70dfc8793413d19a11b747285e622d37659d6426f6f73a0",
+    "source-lock.json": "966b8f0eb3d6d41017181c7ddc4a21b95aba035da708a29f713f5cdd214c0d85",
     "source/contracts/build/BounceWallet.boc": "5a4985401385aaf6b5ed851629b5e5db677cfa0f7f6541730cd03e45a6206091",
     "source/contracts/build/BuybackExecutor.boc": "409f5a31bf89c23bc2c2034c99af838f29a7d37895ff5bb8f8a6347c4209d75f",
     "source/contracts/build/CounterpartyHarness.boc": "bb2a1611b24c08340a50f8e763cb17d1d4b5716e150f089443dbd5f79eb8867a",
@@ -33,7 +33,7 @@
     "source/contracts/build/JettonV21Minter.boc": "e6e9ca2348b06b4414b966592fd895f4fcd7bbfc0ca3290bf9ad3c0722292234",
     "source/contracts/build/JettonV21Wallet.boc": "332b673ea75b5d30f7b467299ea8c6b8814dc6f439f573184843ee3ed640152c",
     "source/contracts/build/LpVault.boc": "af70689ae91e29b5097e2af83e8f630e903cdc0fd1bf0db33751c1b9e7e2fecb",
-    "source/contracts/build/manifest.json": "a20e6f8693e4a50a0278c365f195c11cbef65a88b40618367ecfb6470c090499",
+    "source/contracts/build/manifest.json": "a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e",
     "source/contracts/build/MerkleClaim.boc": "dd3efb9740bbe594a47f6744504ff8b690447c82c18d90038dcb5d1e7e618738",
     "source/contracts/build/ModuleGateHarness.boc": "a5777d2b4656f250d4888b70d0485582b2908cf4ce8c8fd032b8eeeeda92be2a",
     "source/contracts/build/ObsRingHarness.boc": "88ea2818215e9a15da06260acd39b7fa5feb2cf9f2f5ecede8a86044ba63092c",
@@ -43,7 +43,7 @@
     "source/contracts/build/OraclePoolStub.boc": "1b4e3478184e00b99ed921b1d99416716aa3e36d9509e4c70cdc2788eec02c16",
     "source/contracts/build/OutperformanceOption.boc": "c3d34715994d9cfce4666ff1b45b5256ea43bb274f3b90d8ba0b4d857afa5797",
     "source/contracts/build/ParisianPolicyManager.boc": "09bafd5c1271ddcfbe63f411e5f3d29e21e891cf99af1119b37fcf5021f30317",
-    "source/contracts/build/PerpsEngine.boc": "5f35db205249feb6a6dc4851e6f70f3f6e7f290e4090204e6d10703fe404f880",
+    "source/contracts/build/PerpsEngine.boc": "fc5764540ffbf3274748b61d9e4b650fca6afe4f75fab71edb69bfe464e97633",
     "source/contracts/build/PerpsFundingHarness.boc": "a3090198037ff804eb31353b988fc790ba96c10ac62534a7d369675172ca9622",
     "source/contracts/build/PolicyTypesHarness.boc": "c6e2c3e7d2ebcacbb2c80b0d160b232710896988cb327c7df9c01285a81263fc",
     "source/contracts/build/ReferralRegistry.boc": "36434830b513fea363b77b902abb7550268ade0096788c465ab2bc46bc6b1cdd",
@@ -139,7 +139,7 @@
     "source/contracts/contracts/perps/engine_recovery.tolk": "f2c6a8cf73db5be2a60c587934ec82b34c3ebb0bffb628fd430efe21c2ee2310",
     "source/contracts/contracts/perps/engine_state.tolk": "fcda53e670f4c1ae989c8faab6f8a868c6502799051649755a293358a9ff4fd3",
     "source/contracts/contracts/perps/engine_types.tolk": "43b2ecdd91ef7038031fd307489fe851a88648799c3ae559e80485134badad00",
-    "source/contracts/contracts/perps/engine.tolk": "b0f1659bb5275d954ca78bcd69ae6cef4c6e79258404ce0dc6c45af944e943dd",
+    "source/contracts/contracts/perps/engine.tolk": "31e492273d2c0652b331fc5625e313ab219a30f5c486e87c0f0ece4f3b102044",
     "source/contracts/contracts/perps/native_budget.tolk": "f7ad1286e950b95a799d7446247c3196769116e50673b3e8535921a1c33dd762",
     "source/contracts/contracts/referral/emissions_splitter.tolk": "06c9b96f0760bae0bfdb71405b599ab661b0dfd6e8d85419b944054f19f64494",
     "source/contracts/contracts/referral/registry.tolk": "a1cc667cd727ffdc5539778a88453c38ec68477e7acfaaa45a01f055c175e3a8",
@@ -286,11 +286,11 @@
     "source/web/composables/unverifiedOutcome.ts": "a8c228682125ec261fa904e9227534f1a967db0b9abecc3ab68c23ae91d542e6",
     "source/web/constants.ts": "34e79bd486c4957d34b8fee7fa3fb85c436cb14992c6be42bb3260cbe80e5d34",
     "source/web/i18n/format.ts": "095a9ee2baad657edf4b9908f6b9a8174d424e9e5318c17314ecaa1d20c51d34",
-    "source/web/i18n/index.ts": "c7ca8218dc9b80be695a1a3d653ba93d0e177ade66b355cc0f79197d6d65bcbd",
+    "source/web/i18n/index.ts": "1fee5eca5b2b60f8b8210ee7f691e36e3fd5bc757eb810fdfced04baf06bb174",
     "source/web/i18n/locales/en/farming.ts": "7acba0ed96c21fd8d418eace7deb19b1b247cd97b038ed1fb5a2863c5b08861a",
     "source/web/i18n/locales/en/review.ts": "26b75e2eba4f809b242d6121a5fd241d47cf84dae8b81a95038533f5d6d64ed0",
-    "source/web/i18n/message.ts": "7a0cf9c3ffe0f036d660ab7fb5bbb2ae9b7c90935d1cb8e202764030823dcd4f",
-    "source/web/i18n/meta.ts": "55c2adcbd7ef9ce9dcd6932a5e242b5f0a5a20561ebf495307ad2e863d77f77b",
+    "source/web/i18n/message.ts": "02f68abc4e752dc8ea07365e0ee8c207b03e0b820579fee7418f904f1afd1730",
+    "source/web/i18n/meta.ts": "687847efe4512e5336897b33d8fa3b3411869cffc4f3bff533800dfee46d9b52",
     "source/web/i18n/pseudo.ts": "c068a6dde18bb5a7013ef7778a3de578594bf3accf43600681007e0114545ba7",
     "source/web/package-lock.json": "4a407aa37fd11ea092774508a948571bd12af808936d474889023c8d61c76e4e",
     "source/web/package.json": "991fcce0949fe05f71eedb54a49c796b3897b88c752121bd81527a1d55ae0b75",
@@ -395,8 +395,8 @@
     "source/web/services/walletRequestCodec.ts": "cbe0a7269384186dc9cfd59cc9a991c52303682e9337c6f43a12d5d21db728bc",
     "source/web/services/walletRequestIntent.ts": "17df0b2b3be8c9342f17e6534a47eb39f58ad9914c68d64b215f04e775479616",
     "source/web/services/walletRequestNotSent.ts": "82be9b28d51b8ac3622f811bbc6ba8ee65b83b83b66a20fe139683da7efb12cb",
-    "source/web/tests/fixtures/release-manifest.localnet.json": "faa9ce7c5c5f52c938ba0c4cd9dde2266dfc64b32ef2684e2dce11f3fd9cb0cd",
-    "source/web/tests/fixtures/transaction-driven-wire-code.json": "5b69179193c35c37cd7f2c5dcdd6d0d92233250925a41ea57cc11d9b2064bdd3",
+    "source/web/tests/fixtures/release-manifest.localnet.json": "330f288d770e4b322757d12abbd15eedfaf759b59fe2970f91179604cecd8357",
+    "source/web/tests/fixtures/transaction-driven-wire-code.json": "c83d6e433ee1f87544ee5a0104e1406b046567ef802f0f21a10fa9e2d6a56f68",
     "source/web/tests/helpers/captureTimeLimit.ts": "8761168be327813782f69226f93a5763c4dde1403ee46b69094414b24ae58df1",
     "source/web/tests/helpers/contractSandbox.ts": "66a07b0132cbbe97325e0e9663238cd1db86000b4eb9d3726637cde281602d88",
     "source/web/tests/helpers/fundingPricesFixture.ts": "17321b6b04e0e585027b227ed01360d0b7c295bc6cd5d576ff8ae068a38872aa",
@@ -411,7 +411,7 @@
     "source/web/types.ts": "a7bdb1afbb146a89ff19bca2a1d0cd576dffad21b6962128fbc73d3665229320",
     "source/web/urlSecurity.ts": "ed614b12e9acd4e65d0c717ca1c7077665b9eb50148ed7f3d27c3f525677065c",
     "source/web/vitest.config.ts": "a32b0904637efa1992078113a3cf0b2699bdb4eee35a6e5067d544c668780e90",
-    "target-verification.json": "5e108b959ece377b3fcbab2b74219e11c9979530121e6c893ef92fc2fd8fd76c",
+    "target-verification.json": "9f65d4364edb767542cb418af943b1b3d4449da08aaffea745f1543995759441",
     "virtual/contracts/generated/JettonMinter.code.tolk": "679464ba3fbf363f76737f32aaec15c403b18f2a499d213f8783a23bfd4816de",
     "virtual/contracts/generated/JettonWallet.code.tolk": "3ed2954e59a955cd3ae4c0fbf21d8c1541de54bb2e5ba7d9e12ee6a589f68298",
     "virtual/contracts/generated/op/automation.tolk": "950ba922363905158558f6a8759800e55e5beab0becd7bc0366b64f54dacdc4d",
@@ -445,62 +445,62 @@
   "captures": {
     "order-0-failed-first-leg-default.json": {
       "bytes": 34604093,
-      "sha256": "8af4df3a531c0ea8b5e06dfde0c6157a2a848b7c25803228b0d9d907d7f6a3de",
+      "sha256": "b414351726ba905249d33fc1ac7a1ad10f7d3382ae16a0fda6008ab174220cfd",
       "originalRelativePath": "captures/order-0-failed-first-leg-default.json"
     },
     "order-0-failed-first-leg-x6.json": {
       "bytes": 34607625,
-      "sha256": "41fcd93f231a3cec4bd041f17da4ed1bddddb4dc398e1c430739c084863cfec9",
+      "sha256": "4371b1d4f5d482d9a5fee7a1479af51f7d9b2a0af5e66df19cd8d2485dbe7740",
       "originalRelativePath": "captures/order-0-failed-first-leg-x6.json"
     },
     "order-0-failed-owner-refund-default.json": {
       "bytes": 25313421,
-      "sha256": "1341ac5388fdbe2044dfb9c164e276a6fd1f997b11ad9ff92dda85752578d95e",
+      "sha256": "87a5ed9913bc5780c0190df3de1f3632d8aec9cc5efc7273191a33a599005090",
       "originalRelativePath": "captures/order-0-failed-owner-refund-default.json"
     },
     "order-0-failed-owner-refund-x6.json": {
       "bytes": 25315903,
-      "sha256": "e8b67616626d5599a9917307d6b62ed50dd7a361ab4445540b1db76d0e0703aa",
+      "sha256": "b0589b25a7e459a6e4dbd12342746063700391b4f58208b83f5f5e3b6b69a32c",
       "originalRelativePath": "captures/order-0-failed-owner-refund-x6.json"
     },
     "order-0-never-funded-cancelled-default.json": {
       "bytes": 8434697,
-      "sha256": "b8edd11ab64fdc6f5d67fc5360d0dbca1ae1d8f54a9851c783364f5f18be9d4e",
+      "sha256": "3b0e89a83b03130cdcc4475113108e6552a3e222a09c6f182b7910f83945391b",
       "originalRelativePath": "captures/order-0-never-funded-cancelled-default.json"
     },
     "order-0-never-funded-cancelled-x6.json": {
       "bytes": 8435550,
-      "sha256": "9f56b3f3c2f92cc410997987d3b601de6fb4bde40b1f2066f5a3a4a4f64b9d52",
+      "sha256": "877fffdf68d087451741cc911e588087ce4132a905103d45f63b96a2fda6df13",
       "originalRelativePath": "captures/order-0-never-funded-cancelled-x6.json"
     },
     "order-0-never-funded-expired-default.json": {
       "bytes": 11356867,
-      "sha256": "40c91557f3da7802d45fc7af69725f546e9e03877c1ef897764586a5dcd7d7bc",
+      "sha256": "cbc979c1d543ebe615543478a8a82f106430154903938a3b2c367ddb050d92f3",
       "originalRelativePath": "captures/order-0-never-funded-expired-default.json"
     },
     "order-0-never-funded-expired-x6.json": {
       "bytes": 11358067,
-      "sha256": "63d2056f0be3703465ddc23e335b99f08036e8a053af41fa97f4e5d8f6cbd4a8",
+      "sha256": "9ec7cfc748462063e38260121c3e5d02fbcf2cbdfd7b8d02f6da1c46d12cda1c",
       "originalRelativePath": "captures/order-0-never-funded-expired-x6.json"
     },
     "order-1-never-funded-cancelled-default.json": {
       "bytes": 13667542,
-      "sha256": "e51278e200177672de63cee4e53ecb996283538cab75d284a972f767eb559109",
+      "sha256": "d3ac1e9e6dfc37cd8b3a4765bd425c1f7a4d23c3e3de916b227156d0405d3911",
       "originalRelativePath": "captures/order-1-never-funded-cancelled-default.json"
     },
     "order-1-never-funded-cancelled-x6.json": {
       "bytes": 13668745,
-      "sha256": "16e95802bdb2d508f9672f6d0ad8fec8899125a2f174de247e2a976ae45288ab",
+      "sha256": "ac34127b56e719bb50ac68624939b2d586694792ee487c55d60e1a22ec71515f",
       "originalRelativePath": "captures/order-1-never-funded-cancelled-x6.json"
     },
     "order-1-never-funded-expired-default.json": {
       "bytes": 16541804,
-      "sha256": "b11ae7d172399a2800d5102fa6f871d692539b8fe45d62fa1ea60599a6bb0f01",
+      "sha256": "bb649614d75d060bcfb4205f70052ced8d40e96db1b28fe4c6b268960b59df82",
       "originalRelativePath": "captures/order-1-never-funded-expired-default.json"
     },
     "order-1-never-funded-expired-x6.json": {
       "bytes": 16543370,
-      "sha256": "426db19ae06f534f845d6dfee6d39e35d5cb37bc557d28c10576e67c7594d002",
+      "sha256": "dcaf8feb985c2397ec9681885aff9bf11ccea8c4f64f2c854d6e710bea5d6d8a",
       "originalRelativePath": "captures/order-1-never-funded-expired-x6.json"
     }
   },
@@ -508,7 +508,7 @@
     "nativeRoot": "source/contracts",
     "manifestPath": "source/contracts/build/manifest.json",
     "artifactRoot": "source/contracts/build",
-    "expectedManifestSha256": "a20e6f8693e4a50a0278c365f195c11cbef65a88b40618367ecfb6470c090499"
+    "expectedManifestSha256": "a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e"
   },
   "producerLogFormat": "Vitest, with original exit receipt; not the Jest-only assertCurrentCaptureProducer format.",
   "capturePool": {

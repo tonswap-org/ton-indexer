@@ -3,19 +3,19 @@
   "producer": "remint",
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/runs/final/contracts/remint",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/runs/final2/contracts/remint",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "5e6426c1cba56ffc13ad0da716c6278934b5e18bc14dc0778358c6fa0fde6e9c",
+  "logSha256": "c5f24ad207a2123397aef683637e4a947cb88348e08cb2b9c3d9533ff934ad81",
   "build": {
     "file": "build-binding.json",
-    "sha256": "3e43351d5b52b96cd4564162f9b64619fd0cc0631b4a192080b9a05b48e0d634",
-    "manifestSha256": "a20e6f8693e4a50a0278c365f195c11cbef65a88b40618367ecfb6470c090499",
-    "buildHash": "06fdbdfe557a614283075ffc6e06ec2baeca1570169896ce5336cd304d7b3756"
+    "sha256": "01203801eb2e542dbb19e6d1996eacc7af641e143ea83f5de58531d22ebc532c",
+    "manifestSha256": "a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e",
+    "buildHash": "3c4c4c9479fc07507d27ebf140d219ea4ab4ec6f335aa9e3c7ba47eaa2f5372a"
   },
   "compiled": {
     "JettonV21Minter": {
@@ -48,7 +48,7 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "3e43351d5b52b96cd4564162f9b64619fd0cc0631b4a192080b9a05b48e0d634",
+    "build-binding.json": "01203801eb2e542dbb19e6d1996eacc7af641e143ea83f5de58531d22ebc532c",
     "case-01.json": "ab16184bc1299e65b35a68bdde8e093e90e885a448d769deb18dd272def56555",
     "case-02.json": "5ab149b587fca88f87c8717d97fac7dd193cbf440522a0efd50a0ed332e47924",
     "compiler/JettonV21Minter.boc": "e6e9ca2348b06b4414b966592fd895f4fcd7bbfc0ca3290bf9ad3c0722292234",

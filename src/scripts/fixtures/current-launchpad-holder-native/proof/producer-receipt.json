@@ -13,34 +13,34 @@
     "--hookTimeout=3600000"
   ],
   "cwd": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_web",
-  "startedAt": "2026-12-19T17:03:46.519983+00:00",
-  "completedAt": "2026-12-19T17:03:54.715508+00:00",
+  "startedAt": "2026-12-19T18:13:36.745055+00:00",
+  "completedAt": "2026-12-19T18:13:43.966527+00:00",
   "exitCode": 0,
-  "sourceLockSha256": "b76405174c9fcd175b38abfbda5a52a96320f7ea26bd6dc7e19f9d493cd238c6",
+  "sourceLockSha256": "7530b0f58512c9f3f4892a09a7c6d4cfb524ec3feb14a6dd609951fd4a10b979",
   "changedSources": [],
   "outputs": [
     {
       "path": "captures/lost-bounce-default.json",
       "bytes": 585051,
-      "sha256": "d5f764fd2c9cdcd88ec2a1befd5ae43fcc3810b23cb2953990b773974e3a3706"
+      "sha256": "4d4636a258963084b5751fbb1c754b4f5b4b89ec9760d29df4fe1faa21cd8bc5"
     },
     {
       "path": "captures/lost-bounce-x6.json",
       "bytes": 585110,
-      "sha256": "48113fe808d7b045f0cf09fd161d9818da64f9bf5e54c2c64535ba128891a323"
+      "sha256": "cc5b12a867889a51123ef5753f0a9d6a0fd8e12ef2170fbfd1ad40235ba0b768"
     },
     {
       "path": "captures/notification-default.json",
       "bytes": 585964,
-      "sha256": "3282b85d435843c3edf8538b2253506e10ac61cb051efa31aaec622140e0a6cb"
+      "sha256": "8fa27efc05bb5c4deff232ed7281d1ed2511b4d154dbec719c6d321a2dc11825"
     },
     {
       "path": "captures/notification-x6.json",
       "bytes": 585987,
-      "sha256": "911d437c3c0bc31cf289892a27ac857fe36059bd1f954ba127752ae9b489ee0b"
+      "sha256": "46c5d0f9ed65ef7c78f3260ab45531ea75a62d2d8692e5635ad1fc0a7afe9b4f"
     }
   ],
-  "logSha256": "e6877f1aa4dbc0edfe7a3603238c152244532802f0f010e8dcd6f523a7c6330a",
+  "logSha256": "456afa733ef7a1ec500e010223784852371bf1c92db1e53fd3a482bfa1d618fb",
   "patches": [],
   "timeoutScale": 4
 }

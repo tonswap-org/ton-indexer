@@ -3,19 +3,19 @@
   "producer": "gasVault",
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/runs/final/contracts/gasVault",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/runs/final2/contracts/gasVault",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "9e20ed91bd19e71e3fb24088aed2fddc7d22e1d35bf2ad4701fe8832edc80b44",
+  "logSha256": "31d7526cc46f719a953c250b9442166008316a09de42c4e585f294afd0e3a28a",
   "build": {
     "file": "build-binding.json",
-    "sha256": "9bdab3864ee88243c9da90ced7117401e0f8857043b8b127a90102208fd1f046",
-    "manifestSha256": "a20e6f8693e4a50a0278c365f195c11cbef65a88b40618367ecfb6470c090499",
-    "buildHash": "06fdbdfe557a614283075ffc6e06ec2baeca1570169896ce5336cd304d7b3756"
+    "sha256": "8eb49dae56e78c5897e2b6e08844a9758b08ae4a8c208c9cdc451b55152ce07a",
+    "manifestSha256": "a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e",
+    "buildHash": "3c4c4c9479fc07507d27ebf140d219ea4ab4ec6f335aa9e3c7ba47eaa2f5372a"
   },
   "compiled": {
     "FeeRouter": {
@@ -34,9 +34,9 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "9bdab3864ee88243c9da90ced7117401e0f8857043b8b127a90102208fd1f046",
-    "case-01.json": "0af288ebc6224b5b71bb62cce484b5fa8e639a38723000a3243cad7df296d083",
-    "case-02.json": "4ae5ab71bdf46bb29d94d02727bbe134bde998776bce3404f3af5bd920ec9cd2",
+    "build-binding.json": "8eb49dae56e78c5897e2b6e08844a9758b08ae4a8c208c9cdc451b55152ce07a",
+    "case-01.json": "a4e1ff6a03e8b95e2eb6fa9267649f51815ab36d1842cd09acc260ac46e5405a",
+    "case-02.json": "ee6aa3dace5d0551ad5e8f99763ca57465620d56c37339bbb1dc59adecadf457",
     "compiler/FeeRouter.boc": "7e98c79cb11a266d1b159d1948aee98ec45cf9d54eaf626c08b25d7a32e4c065",
     "compiler/GasVault.boc": "ef28eb9d7ce2236af73380a5dc1910fc9e9bd910a7f7da2577ad8c571a661a07",
     "current-compiled/FeeRouter.json": "61eda9ddf4a560ba5e52c31b03ba9c67852140e41098ec9feb4c561002251c90",

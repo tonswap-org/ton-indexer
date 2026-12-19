@@ -599,7 +599,7 @@
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/ton-indexer/src/scripts/fixtures/runtimeManifest.ts",
       "retained": "source/indexer/src/scripts/fixtures/runtimeManifest.ts",
-      "sha256": "69d53197e641c3cd4ac8ce63eabad86f6baabd161f452875323a280eb14e212a",
+      "sha256": "fc66a916eaf098c1b5f05fdc8fafa97d4e744e56d0c1694891579e9ac99e4a69",
       "bytes": 16846
     },
     {
@@ -833,8 +833,8 @@
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_tolk/build/PerpsEngine.boc",
       "retained": "source/contracts/build/PerpsEngine.boc",
-      "sha256": "5f35db205249feb6a6dc4851e6f70f3f6e7f290e4090204e6d10703fe404f880",
-      "bytes": 53750
+      "sha256": "fc5764540ffbf3274748b61d9e4b650fca6afe4f75fab71edb69bfe464e97633",
+      "bytes": 53828
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_tolk/build/PerpsFundingHarness.boc",
@@ -1007,7 +1007,7 @@
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_tolk/build/manifest.json",
       "retained": "source/contracts/build/manifest.json",
-      "sha256": "a20e6f8693e4a50a0278c365f195c11cbef65a88b40618367ecfb6470c090499",
+      "sha256": "a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e",
       "bytes": 132788
     },
     {
@@ -1367,8 +1367,8 @@
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_tolk/contracts/perps/engine.tolk",
       "retained": "source/contracts/contracts/perps/engine.tolk",
-      "sha256": "b0f1659bb5275d954ca78bcd69ae6cef4c6e79258404ce0dc6c45af944e943dd",
-      "bytes": 30812
+      "sha256": "31e492273d2c0652b331fc5625e313ab219a30f5c486e87c0f0ece4f3b102044",
+      "bytes": 31196
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_tolk/contracts/perps/engine_commit.tolk",
@@ -2237,8 +2237,8 @@
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_web/i18n/index.ts",
       "retained": "source/web/i18n/index.ts",
-      "sha256": "c7ca8218dc9b80be695a1a3d653ba93d0e177ade66b355cc0f79197d6d65bcbd",
-      "bytes": 17742
+      "sha256": "1fee5eca5b2b60f8b8210ee7f691e36e3fd5bc757eb810fdfced04baf06bb174",
+      "bytes": 18822
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_web/i18n/locales/en/review.ts",
@@ -2249,14 +2249,14 @@
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_web/i18n/message.ts",
       "retained": "source/web/i18n/message.ts",
-      "sha256": "7a0cf9c3ffe0f036d660ab7fb5bbb2ae9b7c90935d1cb8e202764030823dcd4f",
-      "bytes": 19573
+      "sha256": "02f68abc4e752dc8ea07365e0ee8c207b03e0b820579fee7418f904f1afd1730",
+      "bytes": 19924
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_web/i18n/meta.ts",
       "retained": "source/web/i18n/meta.ts",
-      "sha256": "55c2adcbd7ef9ce9dcd6932a5e242b5f0a5a20561ebf495307ad2e863d77f77b",
-      "bytes": 6341
+      "sha256": "687847efe4512e5336897b33d8fa3b3411869cffc4f3bff533800dfee46d9b52",
+      "bytes": 7484
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_web/i18n/pseudo.ts",
@@ -2651,13 +2651,13 @@
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_web/tests/fixtures/release-manifest.localnet.json",
       "retained": "source/web/tests/fixtures/release-manifest.localnet.json",
-      "sha256": "faa9ce7c5c5f52c938ba0c4cd9dde2266dfc64b32ef2684e2dce11f3fd9cb0cd",
+      "sha256": "330f288d770e4b322757d12abbd15eedfaf759b59fe2970f91179604cecd8357",
       "bytes": 13829
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_web/tests/fixtures/transaction-driven-wire-code.json",
       "retained": "source/web/tests/fixtures/transaction-driven-wire-code.json",
-      "sha256": "5b69179193c35c37cd7f2c5dcdd6d0d92233250925a41ea57cc11d9b2064bdd3",
+      "sha256": "c83d6e433ee1f87544ee5a0104e1406b046567ef802f0f21a10fa9e2d6a56f68",
       "bytes": 2185
     },
     {

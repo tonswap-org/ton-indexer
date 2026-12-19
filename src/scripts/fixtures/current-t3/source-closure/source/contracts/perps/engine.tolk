@@ -174,9 +174,13 @@ fun on_bounce_perps(sender: address, value: coins, body: slice) {
         // A bounced release or resync, or a reservation that a liquidation or an expiry overtook, returns to its payer.
         // A bounced release (or the owner's resync) of the key's current target may leave the vault holding more
         // than the position: it becomes a journaled settlement with no payout, which ordinary activity and RVRS
-        // deliver and which keeps the key busy until the vault confirms it.
+        // deliver and which keeps the key busy until the vault confirms it. The row is admitted like every other
+        // settlement row: a live position with no settlement gives up its own exit capacity for it, as a close does;
+        // a key with no position needs journal space, and without it the bounce only returns its value (anyone's
+        // PXRS sends the key's target again).
         val pos = b.position(key); var marketId: uint32 = 0;
-        if (notional == pos.entryNotional && reserved == pos.counterparty.load().reserved && !b.settlements.exists(key) && b.nextNonce != (1 << 64) - 1) {
+        if (notional == pos.entryNotional && reserved == pos.counterparty.load().reserved && !b.settlements.exists(key)
+            && (b.positions.exists(key) || b.has_commit_space(key)) && b.nextNonce != (1 << 64) - 1) {
             var id: uint32 = 1;
             while (id <= 4) { if (px_position_key(excessTo, id) == key) { marketId = id; } id += 1; }
         }

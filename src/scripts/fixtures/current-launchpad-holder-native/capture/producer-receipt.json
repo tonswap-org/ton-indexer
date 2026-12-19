@@ -13,16 +13,16 @@
     "--hookTimeout=3600000"
   ],
   "cwd": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_web",
-  "startedAt": "2026-12-19T16:55:19.483248+00:00",
-  "completedAt": "2026-12-19T16:55:55.206262+00:00",
+  "startedAt": "2026-12-19T18:06:58.124506+00:00",
+  "completedAt": "2026-12-19T18:07:24.518099+00:00",
   "exitCode": 0,
-  "sourceLockSha256": "a2a7302341cc81e337e5418469cb1920990d5c63ae53d7790396f15d545c1cb6",
+  "sourceLockSha256": "eaf20ee650342d0530b027bb55c7aa0c53fedc83c42183b42b460ab49199f07f",
   "changedSources": [],
   "outputs": [
     {
       "path": "captures/lost-bounce-default/0-default-complete.json",
       "bytes": 11762011,
-      "sha256": "eac92ad4a15c4e9c1327eb0793313b224907f01dae7fb589e3b2562508dc9020"
+      "sha256": "f27c3da218c9683fe73d753aa4b9b8e92643bc807974bee3d9e007de15d7f7b9"
     },
     {
       "path": "captures/lost-bounce-default/original.json",
@@ -32,7 +32,7 @@
     {
       "path": "captures/lost-bounce-x6/0-x6-complete.json",
       "bytes": 11763385,
-      "sha256": "8c00c0dd71b4674a78f7d925ce22d2b6da1bbdf1f8606330748b46492c7add6e"
+      "sha256": "7d6dd69842af5ba0989d20febd3a79dbfd4f7e7e459a8d9afd9dd71f1d3f9a7c"
     },
     {
       "path": "captures/lost-bounce-x6/original.json",
@@ -42,7 +42,7 @@
     {
       "path": "captures/notification-default/0-default-complete.json",
       "bytes": 9805818,
-      "sha256": "ed3c66e25794c5acf2ac13f629dd5ba429cc525818f9afa12815c70b86870e64"
+      "sha256": "e3b0fafe500dc900bb4766e8ca2ca589c571db777b7bb056aa6ad53e4071eb55"
     },
     {
       "path": "captures/notification-default/original.json",
@@ -52,7 +52,7 @@
     {
       "path": "captures/notification-x6/0-x6-complete.json",
       "bytes": 9806744,
-      "sha256": "6164dbf27f84d8818acd388c9de000ea13948ab66ec10caf8ce75c795c912295"
+      "sha256": "729f7583fd535339fe573310fb5d84944be800b691697ba54dcbdf3f6080acbc"
     },
     {
       "path": "captures/notification-x6/original.json",
@@ -60,7 +60,7 @@
       "sha256": "2cdac8601b2057ba695633c06767e2dd97a3ce604badbf05250b31c9bdd221c0"
     }
   ],
-  "logSha256": "304c11a55aa2177cc718941e58067f0f86f7311070dfd1fcdc28d3eed02021fa",
+  "logSha256": "5faa0a1d7265398253cdc14f3d9bb6ff57f1b167f03753c48b3ebb5ac2d31bf9",
   "patches": [],
   "timeoutScale": 4
 }

@@ -1,18 +1,18 @@
 {
   "schema": "tonswap-current-launchpad-fixtures-v1",
   "qualification": "Unmodified original native capture JSON compressed losslessly. The producer completion receipt, its source lock and the whole locked source closure are retained portably; installed npm dependency bytes are not reconstructed from lockfiles. Source/head envelopes are synthetic sandbox evidence, not public consensus/deployment authority. The capture build is the retained current-capture-build.",
-  "manifestSha256": "a20e6f8693e4a50a0278c365f195c11cbef65a88b40618367ecfb6470c090499",
+  "manifestSha256": "a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e",
   "buildFixture": "../current-capture-build",
-  "producerReceiptSha256": "d3e886866470b3d4193b15f6b19c11699eed3e2735fe1fe75d4116b51d265269",
-  "sourceInventorySha256": "244578d01c1efcb3e350bad5337ea8360f6ca30b7763cf90e2b6dd0fed47e229",
-  "sourceTreeSha256": "99259ba80de13463008231b8508a00f09236640bdae608abab720b6c5f805e44",
-  "logSha256": "c03e6d4b3602303e4e291b964695c1b9bfe5fd3df866ddabce4c2c3e2b8f12a9",
+  "producerReceiptSha256": "1aa7efccf17d7c176f3c90eaef63a3ecfa8c4d4da2034e27743343df2807d527",
+  "sourceInventorySha256": "0ff0ebcfe46f8b17a97ef20c3f8a84ab195bed5dd8d5489c1dbf1b7c8fdf7766",
+  "sourceTreeSha256": "afc86e776ca2193cc434446280533084cc02977905f264b7fb37e75f0d662f71",
+  "logSha256": "79a1467c4377827b7acb2653e9666a2dec399187609a89aae8cf7e5b1664b1c5",
   "producerRunnerSha256": "1509c5e871094ae34653d5eac2a5b18772cacc296e2a750a05f5bb3c3a97f4be",
   "producerSourceArchive": {
     "file": "producer-source.tar.gz",
-    "sha256": "8b9a86e4d0e2377d04711a25f1d6796a7eca1b659df2d037b4d682b262c3942b",
+    "sha256": "90001309bd6c69397bde8a47a0af4d96fcf1348516612659923918efaa39444b",
     "files": 409,
-    "originalBytes": 11867735
+    "originalBytes": 11870771
   },
   "buildTargets": [
     "BounceWallet",
@@ -369,66 +369,66 @@
     {
       "kind": "complete",
       "file": "complete/0-default-complete.json.gz",
-      "sha256": "05fb45781647e5d588820af0edb76d6f019631aac60cee6544acbd10f231f4b6",
+      "sha256": "f4a70373c2ee8d860af641df2393b8eb3b57e1a728b872003d49772acd4ea834",
       "originalFile": "complete/0-default-complete.json",
       "originalBytes": 13325492,
-      "originalSha256": "4722c01cafe15617c343c6e0e56fee31033d7597642062b261a2db4fe5baf375"
+      "originalSha256": "7ace2e4c8a8ef0c6e7fc9d04a1865fb847e269043541e0e99cb7f949da7abdcc"
     },
     {
       "kind": "complete",
       "file": "complete/0-x6-complete.json.gz",
-      "sha256": "d82f7eca180793283e9fba579c2ce767f1a765a8064ae26d13613ed7f5bb3ec9",
+      "sha256": "daa0fb0eeadb224e5ccfcfe128c5c096ded5b289a76df423ee1cef14cad9daf4",
       "originalFile": "complete/0-x6-complete.json",
       "originalBytes": 13326505,
-      "originalSha256": "287ecdda3de80d0e7a02979495f0ff6db60867d9b7a3a89a8fb59abb62eed5ba"
+      "originalSha256": "e99e4710d6b8839a8deea95f799a51f2b5977ee2ae0f081eb8bac98efbd8344e"
     },
     {
       "kind": "complete",
       "file": "complete/1-default-complete.json.gz",
-      "sha256": "c81ca4539126445b0cf25a77830ef4c329b3e6d38e455a67d72e3aa05cf04cf0",
+      "sha256": "5e5bad2819775991c361971beece6e16c1eb11964026a07bb12ec3fae0f30231",
       "originalFile": "complete/1-default-complete.json",
       "originalBytes": 13373304,
-      "originalSha256": "49216a8875b71cd4ae8acceeaa0688f13ea6448a33deb9919482dd35e3cc1c8f"
+      "originalSha256": "f02d87b3ea70934d5ad58e71e9dbdf13f441bedd8014d05786ded7be1860bc51"
     },
     {
       "kind": "complete",
       "file": "complete/1-x6-complete.json.gz",
-      "sha256": "55514a636190c54c6948afc88385a5dd57a61f2ca21aa0139f94fd65b2767c12",
+      "sha256": "90e2c610d2d27090b5047e2c09c8d3bc2464cb2c7ec89347769632a450dc53d7",
       "originalFile": "complete/1-x6-complete.json",
       "originalBytes": 13374325,
-      "originalSha256": "e323db4949654560dbc096f57269bac658fc92615afa0101b11d667a787d85a2"
+      "originalSha256": "61f100183c6fcb01b74cd281d6b7e7655ff708ea7413fd9872866f2464a068eb"
     },
     {
       "kind": "complete",
       "file": "complete/2-default-complete.json.gz",
-      "sha256": "f280143b126751a3abcd3f4829ca01744c75cb8856dcd020e913b8369de5d74c",
+      "sha256": "8cdf34bcb46f20f76ecf42b7d959f7f36b1fe1460b3273cd3f7faf5b9359b68e",
       "originalFile": "complete/2-default-complete.json",
       "originalBytes": 13385060,
-      "originalSha256": "bbe34e64a983ee6ca58bb2269fb63368728badece78c867d35ce4304423c41dd"
+      "originalSha256": "c91239448019a65ceeebdc4449f9307231b5be95231f795c3e6b753c969de662"
     },
     {
       "kind": "complete",
       "file": "complete/2-x6-complete.json.gz",
-      "sha256": "dee524a7818679f575db3b0841eac109547fef02fa809ba565d2f39edfa7d749",
+      "sha256": "d78bb2c3a5b7c581a992ed0803dec3ee1089318b38cbb02c5496ad8c5572c37c",
       "originalFile": "complete/2-x6-complete.json",
       "originalBytes": 13386097,
-      "originalSha256": "d75d75b5a1655ef797f311d68a07216d4f184351ddb3cabe0449fcbc0910277a"
+      "originalSha256": "3933ed3dde7f74f0c691b0aca060ad749aff67205ffc79f6c48938cf827ebc9e"
     },
     {
       "kind": "refund",
       "file": "refund/0-default-complete.json.gz",
-      "sha256": "5f4159fc9307014fc913059963cfa29c10e0e5836f5a2095fa01761acccaa3fe",
+      "sha256": "0cea06812eb72cecdf87975e0a9bb86362392b60b5193082ffbc868b4d635eca",
       "originalFile": "refund/0-default-complete.json",
       "originalBytes": 10453033,
-      "originalSha256": "9079d4767984d0c7e22c5b3ef2702a71829a98da4311a9efe6c649a63974570b"
+      "originalSha256": "265e79aa2966098af0aa05c8b4b6a594eff1b70055abe723b87f0256ac3a2ac8"
     },
     {
       "kind": "refund",
       "file": "refund/0-x6-complete.json.gz",
-      "sha256": "f9a8933a6023249a46efea513531a9dcf7455e5c37f8170eae11dcd33cb02a7e",
+      "sha256": "8ebc9f031aaef21b0f39a3fd3b5021c87f8232a73da2a64b9fa8d6357e2c0597",
       "originalFile": "refund/0-x6-complete.json",
       "originalBytes": 10453830,
-      "originalSha256": "1c98d7519bc4f1a66024edbd8b722ce071e8007ecd4af214bab3906eb422bc2e"
+      "originalSha256": "13ef7607656bc417fef25a1f924b3052498f45fd4bb6c73add3431b5429c50e7"
     }
   ]
 }

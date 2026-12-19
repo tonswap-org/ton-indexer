@@ -1,6 +1,6 @@
 {
   "schema": "launchpad-ledger-source-lock-v1",
-  "startedAt": "2026-12-19T16:52:01.947736+00:00",
+  "startedAt": "2026-12-19T18:04:48.561120+00:00",
   "scope": "Relative import closure, package locks, the contracts build directory and its exact compiler inputs, and the pinned native worker. Installed npm dependency bytes are not reconstructed from package locks. Native sandbox evidence, not deployment qualification.",
   "files": [
     {
@@ -204,8 +204,8 @@
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_tolk/build/PerpsEngine.boc",
       "snapshot": "source/contracts/build/PerpsEngine.boc",
-      "bytes": 53750,
-      "sha256": "5f35db205249feb6a6dc4851e6f70f3f6e7f290e4090204e6d10703fe404f880"
+      "bytes": 53828,
+      "sha256": "fc5764540ffbf3274748b61d9e4b650fca6afe4f75fab71edb69bfe464e97633"
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_tolk/build/PerpsFundingHarness.boc",
@@ -379,7 +379,7 @@
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_tolk/build/manifest.json",
       "snapshot": "source/contracts/build/manifest.json",
       "bytes": 132788,
-      "sha256": "a20e6f8693e4a50a0278c365f195c11cbef65a88b40618367ecfb6470c090499"
+      "sha256": "a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e"
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_tolk/config/opcodes.json",
@@ -738,8 +738,8 @@
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_tolk/contracts/perps/engine.tolk",
       "snapshot": "source/contracts/contracts/perps/engine.tolk",
-      "bytes": 30812,
-      "sha256": "b0f1659bb5275d954ca78bcd69ae6cef4c6e79258404ce0dc6c45af944e943dd"
+      "bytes": 31196,
+      "sha256": "31e492273d2c0652b331fc5625e313ab219a30f5c486e87c0f0ece4f3b102044"
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_tolk/contracts/perps/engine_commit.tolk",
@@ -1584,8 +1584,8 @@
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_web/i18n/index.ts",
       "snapshot": "source/web/i18n/index.ts",
-      "bytes": 17742,
-      "sha256": "c7ca8218dc9b80be695a1a3d653ba93d0e177ade66b355cc0f79197d6d65bcbd"
+      "bytes": 18822,
+      "sha256": "1fee5eca5b2b60f8b8210ee7f691e36e3fd5bc757eb810fdfced04baf06bb174"
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_web/i18n/locales/en/review.ts",
@@ -1596,14 +1596,14 @@
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_web/i18n/message.ts",
       "snapshot": "source/web/i18n/message.ts",
-      "bytes": 19573,
-      "sha256": "7a0cf9c3ffe0f036d660ab7fb5bbb2ae9b7c90935d1cb8e202764030823dcd4f"
+      "bytes": 19924,
+      "sha256": "02f68abc4e752dc8ea07365e0ee8c207b03e0b820579fee7418f904f1afd1730"
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_web/i18n/meta.ts",
       "snapshot": "source/web/i18n/meta.ts",
-      "bytes": 6341,
-      "sha256": "55c2adcbd7ef9ce9dcd6932a5e242b5f0a5a20561ebf495307ad2e863d77f77b"
+      "bytes": 7484,
+      "sha256": "687847efe4512e5336897b33d8fa3b3411869cffc4f3bff533800dfee46d9b52"
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_web/i18n/pseudo.ts",
@@ -2209,7 +2209,7 @@
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_web/tests/fixtures/release-manifest.localnet.json",
       "snapshot": "source/web/tests/fixtures/release-manifest.localnet.json",
       "bytes": 13829,
-      "sha256": "faa9ce7c5c5f52c938ba0c4cd9dde2266dfc64b32ef2684e2dce11f3fd9cb0cd"
+      "sha256": "330f288d770e4b322757d12abbd15eedfaf759b59fe2970f91179604cecd8357"
     },
     {
       "path": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_web/tests/helpers/captureTimeLimit.ts",
@@ -2822,7 +2822,7 @@
       "virtual": false
     },
     "contracts/perps/engine.tolk": {
-      "sha256": "b0f1659bb5275d954ca78bcd69ae6cef4c6e79258404ce0dc6c45af944e943dd",
+      "sha256": "31e492273d2c0652b331fc5625e313ab219a30f5c486e87c0f0ece4f3b102044",
       "virtual": false
     },
     "contracts/perps/native_budget.tolk": {

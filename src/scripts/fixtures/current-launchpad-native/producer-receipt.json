@@ -14,10 +14,10 @@
     "--hookTimeout=3600000"
   ],
   "cwd": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_web",
-  "startedAt": "2026-12-19T16:52:01.947736+00:00",
-  "completedAt": "2026-12-19T16:53:20.576120+00:00",
+  "startedAt": "2026-12-19T18:04:48.561120+00:00",
+  "completedAt": "2026-12-19T18:05:45.392403+00:00",
   "exitCode": 0,
-  "sourceLockSha256": "244578d01c1efcb3e350bad5337ea8360f6ca30b7763cf90e2b6dd0fed47e229",
+  "sourceLockSha256": "0ff0ebcfe46f8b17a97ef20c3f8a84ab195bed5dd8d5489c1dbf1b7c8fdf7766",
   "changedSources": [],
   "outputs": [
     {
@@ -203,45 +203,45 @@
     {
       "path": "complete/0-default-complete.json",
       "bytes": 13325492,
-      "sha256": "4722c01cafe15617c343c6e0e56fee31033d7597642062b261a2db4fe5baf375"
+      "sha256": "7ace2e4c8a8ef0c6e7fc9d04a1865fb847e269043541e0e99cb7f949da7abdcc"
     },
     {
       "path": "complete/0-x6-complete.json",
       "bytes": 13326505,
-      "sha256": "287ecdda3de80d0e7a02979495f0ff6db60867d9b7a3a89a8fb59abb62eed5ba"
+      "sha256": "e99e4710d6b8839a8deea95f799a51f2b5977ee2ae0f081eb8bac98efbd8344e"
     },
     {
       "path": "complete/1-default-complete.json",
       "bytes": 13373304,
-      "sha256": "49216a8875b71cd4ae8acceeaa0688f13ea6448a33deb9919482dd35e3cc1c8f"
+      "sha256": "f02d87b3ea70934d5ad58e71e9dbdf13f441bedd8014d05786ded7be1860bc51"
     },
     {
       "path": "complete/1-x6-complete.json",
       "bytes": 13374325,
-      "sha256": "e323db4949654560dbc096f57269bac658fc92615afa0101b11d667a787d85a2"
+      "sha256": "61f100183c6fcb01b74cd281d6b7e7655ff708ea7413fd9872866f2464a068eb"
     },
     {
       "path": "complete/2-default-complete.json",
       "bytes": 13385060,
-      "sha256": "bbe34e64a983ee6ca58bb2269fb63368728badece78c867d35ce4304423c41dd"
+      "sha256": "c91239448019a65ceeebdc4449f9307231b5be95231f795c3e6b753c969de662"
     },
     {
       "path": "complete/2-x6-complete.json",
       "bytes": 13386097,
-      "sha256": "d75d75b5a1655ef797f311d68a07216d4f184351ddb3cabe0449fcbc0910277a"
+      "sha256": "3933ed3dde7f74f0c691b0aca060ad749aff67205ffc79f6c48938cf827ebc9e"
     },
     {
       "path": "refund/0-default-complete.json",
       "bytes": 10453033,
-      "sha256": "9079d4767984d0c7e22c5b3ef2702a71829a98da4311a9efe6c649a63974570b"
+      "sha256": "265e79aa2966098af0aa05c8b4b6a594eff1b70055abe723b87f0256ac3a2ac8"
     },
     {
       "path": "refund/0-x6-complete.json",
       "bytes": 10453830,
-      "sha256": "1c98d7519bc4f1a66024edbd8b722ce071e8007ecd4af214bab3906eb422bc2e"
+      "sha256": "13ef7607656bc417fef25a1f924b3052498f45fd4bb6c73add3431b5429c50e7"
     }
   ],
-  "logSha256": "c03e6d4b3602303e4e291b964695c1b9bfe5fd3df866ddabce4c2c3e2b8f12a9",
+  "logSha256": "79a1467c4377827b7acb2653e9666a2dec399187609a89aae8cf7e5b1664b1c5",
   "patches": [],
   "timeoutScale": 4
 }

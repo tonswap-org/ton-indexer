@@ -9,14 +9,14 @@ import { assertCurrentCaptureProducer, readCurrentCaptureManifest } from '../cur
  * jetton/T3 transfer message (the producer's capture filter). The corpus is recorded by `npm run recapture`
  * (packRouteRefund), which keeps the original build closure, receipt, log and binding beside the six captures. */
 export function currentRouteRefundFixture(root = join(__dirname, '../fixtures/current-route-refund'),
-  manifestSha256 = 'a20e6f8693e4a50a0278c365f195c11cbef65a88b40618367ecfb6470c090499') {
+  manifestSha256 = 'a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e') {
   const closure = join(root, 'source-closure');
   const snapshot = readCurrentCaptureManifest({ nativeRoot: join(closure, 'source'), artifactRoot: join(closure, 'artifacts'),
     manifestPath: join(closure, 'manifest.json'), expectedManifestSha256: manifestSha256 });
   const { binding } = assertCurrentCaptureProducer(snapshot, { producer: 'routeRefund', suite: 'tests/dex/RouteRefundCapture.spec.ts', tests: 8,
     directory: join(root, 'producer'), log: readFileSync(join(root, 'producer.log')),
-    receiptSha256: 'da3e67c1702b0a7f5a8244a746ffa9f903dac52546ced32541789a947caae7b7',
-    bindingSha256: '8184bbac07e5bfc29fe68353915f715760faba2e8e859ed90e636b0317ddf685' });
+    receiptSha256: '478ae7dd98e781bbb576c25870e425b10d10f91a638c076c7e30484bda0697b1',
+    bindingSha256: '4b3663bdabcafa915a7bb20b381e55cae430cc6a61c68a8637c3ad7ea7c3de36' });
   const opcodes = JSON.parse(readFileSync(join(closure, 'source/config/opcodes.json'), 'utf8'));
   const cases = Object.keys(binding.captures).map(name => {
     const captured = JSON.parse(readFileSync(join(root, 'producer', name), 'utf8'));

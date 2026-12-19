@@ -1,8 +1,8 @@
 {
   "schema": "tonswap-current-t3-source-closure-v1",
-  "originalManifestSha256": "a20e6f8693e4a50a0278c365f195c11cbef65a88b40618367ecfb6470c090499",
-  "originalBuildHash": "06fdbdfe557a614283075ffc6e06ec2baeca1570169896ce5336cd304d7b3756",
-  "contractsCommit": "ae70450d4ac7ada01d5e0b554540ffb8738a6d52",
+  "originalManifestSha256": "a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e",
+  "originalBuildHash": "3c4c4c9479fc07507d27ebf140d219ea4ab4ec6f335aa9e3c7ba47eaa2f5372a",
+  "contractsCommit": "afbdec3e0feadd5acff529889f54f6567b641051",
   "targets": [
     "CoverVault",
     "DlmmPool",
@@ -100,8 +100,8 @@
     },
     {
       "file": "artifacts/PerpsEngine.boc",
-      "sha256": "5f35db205249feb6a6dc4851e6f70f3f6e7f290e4090204e6d10703fe404f880",
-      "bytes": 53750,
+      "sha256": "fc5764540ffbf3274748b61d9e4b650fca6afe4f75fab71edb69bfe464e97633",
+      "bytes": 53828,
       "originalPath": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_tolk/build/PerpsEngine.boc"
     },
     {
@@ -190,7 +190,7 @@
     },
     {
       "file": "manifest.json",
-      "sha256": "a20e6f8693e4a50a0278c365f195c11cbef65a88b40618367ecfb6470c090499",
+      "sha256": "a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e",
       "bytes": 132788,
       "originalPath": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_tolk/build/manifest.json"
     },
@@ -496,8 +496,8 @@
     },
     {
       "file": "source/contracts/perps/engine.tolk",
-      "sha256": "b0f1659bb5275d954ca78bcd69ae6cef4c6e79258404ce0dc6c45af944e943dd",
-      "bytes": 30812,
+      "sha256": "31e492273d2c0652b331fc5625e313ab219a30f5c486e87c0f0ece4f3b102044",
+      "bytes": 31196,
       "originalPath": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_tolk/contracts/perps/engine.tolk"
     },
     {
