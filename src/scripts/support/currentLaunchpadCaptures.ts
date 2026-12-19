@@ -10,7 +10,7 @@ export function* currentLaunchpadCaptures(): Generator<{ file: string; capture: 
   const root = join(__dirname, '../fixtures/current-launchpad-native');
   const build = join(__dirname, '../fixtures/current-capture-build');
   const bytes = readFileSync(join(root, 'index.json')), index = JSON.parse(bytes.toString());
-  assert.equal(sha(bytes), 'dffdfa6baa7f43e5f05e0c2f5cbe1627fabf5d8c892e306251c0af113b8cae15');
+  assert.equal(sha(bytes), '9e4b3851203fd16053ef13f332d804cfef710c398a5f06e9ec129ad4272b3640');
   assert.equal(index.schema, 'tonswap-current-launchpad-fixtures-v1');
   const snapshot = readCurrentCaptureManifest({ nativeRoot: join(build, 'source'), artifactRoot: join(build, 'artifacts'), manifestPath: join(build, 'manifest.json'), expectedManifestSha256: 'a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e' });
   assertCurrentCaptureTargets(snapshot, index.buildTargets);

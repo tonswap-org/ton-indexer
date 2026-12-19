@@ -3,7 +3,6 @@
   "producer": "owed",
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/runs/final2/contracts/owed",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",

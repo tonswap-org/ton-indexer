@@ -1,5 +1,5 @@
 
- RUN  v5.0.5 /Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_web
+ RUN  v5.0.5 <web>
 
  ✓ tests/wire/currentOrderLedgerRecovery.native.test.ts (2 tests) 43659ms
    ✓ current production Hub Order recovery ledger boundaries (2)

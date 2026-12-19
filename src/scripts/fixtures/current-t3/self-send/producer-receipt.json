@@ -3,7 +3,6 @@
   "producer": "t3SelfSend",
   "suite": "tests/system/T3SelfSendCapture.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/runs/final2/contracts/t3SelfSend",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",

@@ -1,5 +1,5 @@
 
- RUN  v5.0.5 /Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_web
+ RUN  v5.0.5 <web>
 
  ✓ tests/wire/parity.liquidity.test.ts (14 tests | 12 skipped) 11220ms
    ✓ current native liquidity and farming (14)

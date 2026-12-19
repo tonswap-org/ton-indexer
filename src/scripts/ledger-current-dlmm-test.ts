@@ -7,7 +7,7 @@ import { verifyCurrentT3Transaction } from '../ledger/currentDlmmPhysical';
 import { currentDlmmFixtures,currentDlmmFixtureBinding } from './support/currentDlmmFixture';
 const fixtures=currentDlmmFixtures();let checks=0;
 assert.equal(fixtures.length,26);
-assert.equal(createHash('sha256').update(readFileSync(join(__dirname,'fixtures/current-dlmm-native/pool-operations.json.gz'))).digest('hex'),'cab13368c7a36effb488598e12cc8e1509e3ac238b5d3f569aff50fdc6c1f648');
+assert.equal(createHash('sha256').update(readFileSync(join(__dirname,'fixtures/current-dlmm-native/pool-operations.json.gz'))).digest('hex'),'e2307f27e2bb5d0721526b5be7ae10ff4741d5be2da717e3b1b361c3a46ce374');
 for(const c of fixtures){
  const b=currentDlmmFixtureBinding(c),rows=c.response.transactions;
  const select=(input:typeof rows)=>decodeCurrentDlmmOperations(c.request.owner,b,input).find(o=>o.request.dispatch.hash===c.request.dispatch.hash&&o.request.bodyHash===c.request.bodyHash);

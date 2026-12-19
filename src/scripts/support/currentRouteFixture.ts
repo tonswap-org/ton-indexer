@@ -9,7 +9,7 @@ import { assertLockedFiles } from './producerLock';
 
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const root = join(__dirname, '../fixtures/current-route');
-const sourceHash = '872c87dcf9762234e7e53b11788e9f9661e6196baba81c2a107f643f1813acf8';
+const sourceHash = '7f5b631d9d0450e468b290bde7e511fd78b906ca9fc7d90c25ba1472082d6234';
 const originalsHash = 'df44a9d544c9ab5124a2a0538bf8f0bda4c4385389577adb246ed2dafa2da6de';
 
 /** The full immutable producer source, the original worker's build manifest and

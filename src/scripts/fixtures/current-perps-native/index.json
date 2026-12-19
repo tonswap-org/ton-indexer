@@ -1,9 +1,9 @@
 {
   "schema": "tonswap-current-perps-fixtures-v1",
   "manifestSha256": "a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e",
-  "producerReceiptSha256": "dc55d6ba2d7ba0aacc5efbc2adc1120b8e651f838c653774c9b21cbd68a25226",
-  "logSha256": "98720ae186ccbb6fa0cfa41651fd26faa0240027f9df2381a284f9f615041081",
-  "sourceInventorySha256": "774ad52f96be44018210a3f4da1fdca2aff272c3d59f1484cce222ba457bdb54",
+  "producerReceiptSha256": "4d0e181a78dc5f432871d5f5b1bfff6bfe508b8855aaa47ce627cbdf40ad2456",
+  "logSha256": "77a00ee7faaf2dcc8c3bf705b8083cbad3d1f57ebd9b14fc68089d2ba7553feb",
+  "sourceInventorySha256": "5fd7330c624b4e221df27d17b9596182e8a2e7e8abed7bac48c05a7f8bfb3d0f",
   "files": [
     {
       "originalFile": "addMargin-default.json",

@@ -19,13 +19,13 @@ import { assertCurrentCaptureProducer, readCurrentCaptureManifest } from '../cur
 const sha = (v: Buffer) => createHash('sha256').update(v).digest('hex');
 const producers = {
     hub: { producer: 'hub', suite: 'tests/system/ReleaseUserSmoke.spec.ts', tests: 2,
-        receiptSha256: 'faa21c15d831c5d5c40cf7b2f59cfb956797c79e6bb22ac794873e303ab9af13',
+        receiptSha256: 'f4bd7ac36e5553126024fa9094bc545e87d5eb18b481f00908398c45131637a7',
         bindingSha256: '8cdc2439cee92f18a72a19845f5c7004bbc7343a5793131bae956ef04ec3094e' },
     recovery: { producer: 't3Recovery', suite: 'tests/system/T3RecoveryCapture.spec.ts', tests: 6,
-        receiptSha256: 'c2732a5ab98b0ea2d5d138e85913044f84fef0895ee7b7cbe367015e89557068',
+        receiptSha256: '568d922bb0cb08d19bbe14d4169caf547415f14838da3ff3b7c27dbefab17920',
         bindingSha256: '0c2fe435490ff8d6311e36ccda40e9c218f7230c75a26e22e53db631e9d8c61f' },
     'self-send': { producer: 't3SelfSend', suite: 'tests/system/T3SelfSendCapture.spec.ts', tests: 2,
-        receiptSha256: '278ce54c6d8953dd8613e8edfd8347c3d8213268869f11bf08bbf94853f3f214',
+        receiptSha256: '8d6a7d453a1e6b772812e752971fcce1a9a2158e9117a58bb0120c2d3c7b3c28',
         bindingSha256: 'ebad5f61622604beb02801728b811931452b124ec21c03a7aec79fd92335f272' },
 } as const;
 /** Every row authenticates against its own original before/after ShardAccount. */
@@ -84,7 +84,7 @@ export function currentT3Fixture(name = 'case-01.json', directory: keyof typeof 
     assert(Object.hasOwn(producers, directory), 'Unknown current T3 producer');
     const root = join(__dirname, '../fixtures/current-t3', directory), bytes = (name: string) => readFileSync(join(root, name));
     const closure = join(root, '../source-closure'), inventoryBytes = readFileSync(join(closure, 'inventory.json'));
-    assert.equal(sha(inventoryBytes), '41f7c7c468768dbdc6d81a6f9085832cd0e51f96637a8be46d16cab9aba77ea9');
+    assert.equal(sha(inventoryBytes), '06a721215ea75b5903fba0330e21bcceae5840dea1bd59eb08f7fa2c6e75597c');
     const inventory = JSON.parse(inventoryBytes.toString());
     for (const entry of inventory.files) {
         const original = readFileSync(join(closure, entry.file));

@@ -5,6 +5,7 @@
 The spec names every path, so one runner serves every corpus and any checkout:
 
     {"web": "<tonswap_web checkout>", "contracts": "<tonswap_tolk checkout>", "out": "<new run directory>",
+     "run": "<re-capture run directory>",     # the <run> root; `out` and every input lie under it
      "indexer": "<ton-indexer checkout>",     # optional; default: the web checkout's sibling ton-indexer
      "repo": "web" | "contracts",            # where the suite runs
      "tests": ["tests/wire/x.test.ts", ...],  # suite files, relative to that repository
@@ -19,13 +20,19 @@ The spec names every path, so one runner serves every corpus and any checkout:
                                               # recorded in the receipt when above 1
      "lockSchema": "...", "receiptSchema": "...", "log": "native.log"}
 
+Every path the runner records (lock, receipt, log) names a file relative to a named root, never the absolute path of
+this machine: <web>, <contracts> and <indexer> (the checkouts the suite ran in; a patched variant's private copies) and
+<run> (the re-capture run directory). The suite's output is logged with the same substitution (and the home directory as
+~), and the suite gets TONSWAP_RECAPTURE_RUN=<run> so the files it records name the same roots.
+
 Steps, as in the producers that made the committed corpora:
 1. Walks the relative import closure of the suite (TypeScript/JavaScript/Vue, both repositories), adds both
-   package locks, the pinned native transaction worker, every file of the contracts build directory
+   package locks, the pinned native transaction worker (its build manifest and transport source; the executable by
+   identity only: path, size and digest, its bytes being the contracts checkout's), every file of the contracts build directory
    (<contracts>/build, which is also TONSWAP_CONTRACT_BUILD_DIR), the vendored jetton sources, the opcode
    registries and every compiler input of the build (virtual inputs rendered by the build's own knownSources).
-2. Copies each file to <out>/source/{web,contracts,indexer}/<path> and each virtual input to <out>/virtual/<input>, and
-   writes <out>/source-lock.json with the sha256 of each.
+2. Copies each file (but the worker executable) to <out>/source/{web,contracts,indexer}/<path> and each virtual input
+   to <out>/virtual/<input>, and writes <out>/source-lock.json with the sha256 of each.
 3. Runs the suite with only the spec's TONSWAP_* variables (and TONSWAP_CAPTURE_TIMEOUT_SCALE when the spec scales the
    suite's time limits), logs to <out>/<log>.
 4. Re-hashes every locked file and writes <out>/completion.json: command, times, exit code, changed sources,
@@ -52,12 +59,35 @@ def sha(path_or_bytes):
     return hashlib.sha256(data).hexdigest()
 
 
+def named_roots(run, checkouts):
+    """The roots a recorded path is named under, deepest first: a patched variant's private checkouts lie in the run."""
+    return sorted([('run', run), *checkouts.items()], key=lambda item: len(str(item[1])), reverse=True)
+
+
+def named(path, roots):
+    """`<root>/relative/path` for a path under one of `roots` (named_roots)."""
+    path = Path(path)
+    for name, root in roots:
+        if path == root or path.is_relative_to(root):
+            relative = path.relative_to(root).as_posix()
+            return f'<{name}>' if relative == '.' else f'<{name}>/{relative}'
+    raise AssertionError(f'{path} lies under no named root')
+
+
+def named_text(text, roots, home):
+    """A line of the suite's output with every root directory named and the home directory as ~."""
+    for name, root in roots:
+        text = text.replace(str(root), f'<{name}>')
+    return text.replace(str(home), '~')
+
+
 def main():
     spec = json.loads(Path(sys.argv[1]).read_text())
     web, contracts = Path(spec['web']).resolve(), Path(spec['contracts']).resolve()
     # Some web suites import the sibling indexer (../ton-indexer) to collect evidence the way the service does.
     indexer = Path(spec.get('indexer') or web.parent / 'ton-indexer').resolve()
-    out = Path(spec['out']).resolve()
+    out, run = Path(spec['out']).resolve(), Path(spec['run']).resolve()
+    assert out.is_relative_to(run), 'the producer directory lies in the run directory'
     out.mkdir(parents=True, mode=0o700)
     patches = []
     if spec.get('patches'):
@@ -79,6 +109,7 @@ def main():
     build = contracts / 'build'
     repo = web if spec.get('repo', 'web') == 'web' else contracts
     roots = {'web': web, 'contracts': contracts, 'indexer': indexer}
+    recorded = named_roots(run, roots)
 
     seen, queue = set(), [repo / t for t in spec['tests']]
     queue += [roots[s.split(':', 1)[0]] / s.split(':', 1)[1] for s in spec.get('seeds', [])]
@@ -104,8 +135,8 @@ def main():
     worker = contracts / 'tests/fixtures/native/transaction-worker-build.json'
     seen.add(worker)
     worker_manifest = json.loads(worker.read_text())
-    for kind in ['binary', 'source']:
-        seen.add(worker.parent / worker_manifest[kind]['path'])
+    worker_binary = (worker.parent / worker_manifest['binary']['path']).resolve()
+    seen.update([worker_binary, worker.parent / worker_manifest['source']['path']])
     seen.update(p for p in build.iterdir() if p.is_file())
     seen.update(p for p in (contracts / 'contracts/vendor').rglob('*') if p.is_file() and not p.name.startswith('.'))
     seen.update(p for p in [contracts / 'config/opcodes.json', contracts / 'config/opcodes.retired.json',
@@ -135,16 +166,21 @@ def main():
         target.write_text(virtual[name])
         virtual_files.append({'input': name, 'snapshot': str(target.relative_to(out)), 'sha256': sha(target)})
 
-    files = []
+    files, physical = [], {}
     for p in sorted(seen):
         if not p.is_file():
+            continue
+        physical[named(p, recorded)] = p
+        if p == worker_binary:
+            # The pinned executable is the contracts checkout's own file: the lock names it by size and digest only.
+            files.append({'path': named(p, recorded), 'bytes': p.stat().st_size, 'sha256': sha(p)})
             continue
         name = next(n for n, root in roots.items() if p.is_relative_to(root))
         relative = Path(name) / p.relative_to(roots[name])
         target = out / 'source' / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(p, target)
-        files.append({'path': str(p), 'snapshot': str(target.relative_to(out)), 'bytes': p.stat().st_size, 'sha256': sha(p)})
+        files.append({'path': named(p, recorded), 'snapshot': str(target.relative_to(out)), 'bytes': p.stat().st_size, 'sha256': sha(p)})
     # Inputs written by an earlier step (for example an indexer collector's output) are part of what the suite ran.
     for name, value in sorted(spec.get('inputs', {}).items()):
         p = Path(value).resolve()
@@ -152,7 +188,8 @@ def main():
         target = out / 'source' / 'inputs' / name / p.name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(p, target)
-        files.append({'path': str(p), 'snapshot': str(target.relative_to(out)), 'bytes': p.stat().st_size, 'sha256': sha(p)})
+        physical[named(p, recorded)] = p
+        files.append({'path': named(p, recorded), 'snapshot': str(target.relative_to(out)), 'bytes': p.stat().st_size, 'sha256': sha(p)})
     started = datetime.datetime.now(datetime.timezone.utc).isoformat()
     lock = {'schema': spec['lockSchema'], 'startedAt': started,
             'scope': 'Relative import closure, package locks, the contracts build directory and its exact compiler inputs, and the pinned '
@@ -165,6 +202,7 @@ def main():
     env['PATH'] = f'{NODE.parent}:{env["PATH"]}'
     env['TONSWAP_CONTRACT_BUILD_DIR'] = str(build)
     env['TONSWAP_REQUIRE_WIRE_CONFORMANCE'] = '1'
+    env['TONSWAP_RECAPTURE_RUN'] = str(run)
     for name, folder in spec.get('env', {}).items():
         assert name.startswith('TONSWAP_') and not Path(folder).is_absolute() and '..' not in Path(folder).parts
         env[name] = str(out / folder)
@@ -177,16 +215,22 @@ def main():
         env['TONSWAP_CAPTURE_TIMEOUT_SCALE'] = str(scale)
     command = spec.get('command') or [str(NODE), './node_modules/vitest/vitest.mjs', '--configLoader', 'runner', 'run', *spec['tests'],
                                       '--maxWorkers=1', '--no-file-parallelism', '--testTimeout=3600000', '--hookTimeout=3600000']
-    print(json.dumps({'startedAt': started, 'command': command, 'cwd': str(repo), 'sourceLockSha256': sha(out / 'source-lock.json'),
+    # The executable may live under the home directory (a version manager's node): recorded as ~.
+    recorded_command = [named_text(arg, recorded, Path.home()) for arg in command]
+    print(json.dumps({'startedAt': started, 'command': recorded_command, 'cwd': named(repo, recorded), 'sourceLockSha256': sha(out / 'source-lock.json'),
                       'files': len(files)}), flush=True)
     log_name = spec.get('log', 'native.log')
-    with (out / log_name).open('x') as log:
-        result = subprocess.run(command, cwd=repo, env=env, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
-    changed = [f['path'] for f in files if not Path(f['path']).is_file() or sha(Path(f['path'])) != f['sha256']]
+    # The suite's own output names its checkout (the vitest banner, stack traces): logged under the root names.
+    with (out / log_name).open('xb') as log:
+        suite = subprocess.Popen(command, cwd=repo, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        for line in suite.stdout:
+            log.write(named_text(line.decode('utf-8', 'surrogateescape'), recorded, Path.home()).encode('utf-8', 'surrogateescape'))
+        result = subprocess.CompletedProcess(command, suite.wait())
+    changed = [f['path'] for f in files if not physical[f['path']].is_file() or sha(physical[f['path']]) != f['sha256']]
     folders = spec.get('outputs') or sorted(set(spec.get('env', {}).values()))
     outputs = [{'path': str(p.relative_to(out)), 'bytes': p.stat().st_size, 'sha256': sha(p)}
                for folder in folders if (out / folder).is_dir() for p in sorted((out / folder).rglob('*')) if p.is_file()]
-    receipt = {'schema': spec['receiptSchema'], 'command': command, 'cwd': str(repo), 'startedAt': started,
+    receipt = {'schema': spec['receiptSchema'], 'command': recorded_command, 'cwd': named(repo, recorded), 'startedAt': started,
                'completedAt': datetime.datetime.now(datetime.timezone.utc).isoformat(), 'exitCode': result.returncode,
                'sourceLockSha256': sha(out / 'source-lock.json'), 'changedSources': changed, 'outputs': outputs,
                'logSha256': sha(out / log_name), 'patches': patches}

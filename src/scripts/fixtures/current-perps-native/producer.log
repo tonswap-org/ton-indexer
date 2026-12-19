@@ -1,5 +1,5 @@
 
- RUN  v5.0.5 /Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_web
+ RUN  v5.0.5 <web>
 
  ✓ tests/wire/perps.native.test.ts (19 tests) 96303ms
    ✓ current Perps browser funding and native physical execution (3)

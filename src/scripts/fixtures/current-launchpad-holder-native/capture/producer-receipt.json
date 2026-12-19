@@ -12,11 +12,11 @@
     "--testTimeout=3600000",
     "--hookTimeout=3600000"
   ],
-  "cwd": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_web",
+  "cwd": "<web>",
   "startedAt": "2026-12-19T18:06:58.124506+00:00",
   "completedAt": "2026-12-19T18:07:24.518099+00:00",
   "exitCode": 0,
-  "sourceLockSha256": "eaf20ee650342d0530b027bb55c7aa0c53fedc83c42183b42b460ab49199f07f",
+  "sourceLockSha256": "a6f9b0e98ef865fe9569d0e79f878f9021f9a6f84e81eb4fceec21c13377b260",
   "changedSources": [],
   "outputs": [
     {
@@ -60,7 +60,7 @@
       "sha256": "2cdac8601b2057ba695633c06767e2dd97a3ce604badbf05250b31c9bdd221c0"
     }
   ],
-  "logSha256": "5faa0a1d7265398253cdc14f3d9bb6ff57f1b167f03753c48b3ebb5ac2d31bf9",
+  "logSha256": "97ff7fe19961bbba1e8be5f9ea97149b8e8130d6511a0d8e90b02992e9216471",
   "patches": [],
   "timeoutScale": 4
 }

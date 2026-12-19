@@ -1,7 +1,7 @@
 {
   "schema": "tonswap-current-pool-factory-fixtures-v3",
-  "producerReceiptSha256": "ba50ed0f3548e3e7b59ae34805d21fdc7a39509966e0dae972dc765413631fd6",
-  "logSha256": "9e24df030e4ac35ebe77d4e4262e71352a832d9439dddd739f485a59f9ccefec",
+  "producerReceiptSha256": "40ac59007392b5ca083d9ea4741e22ae4275784ac8a7fee0e62b5cad82e5574b",
+  "logSha256": "b26b7d4fbe3e2e9b13fc2e8f871151949c0a85c798bd28a5a2a21f7c462f0049",
   "manifestSha256": "a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e",
   "files": [
     {

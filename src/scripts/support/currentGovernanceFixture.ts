@@ -12,7 +12,7 @@ export function currentGovernanceFixture() {
     manifestPath: join(closure, 'manifest.json'), expectedManifestSha256: 'a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e' });
   const { binding } = assertCurrentCaptureProducer(snapshot, { producer: 'governance', suite: 'tests/system/ReleaseGovernance.spec.ts', tests: 2,
     directory: join(root, 'producer'), log: readFileSync(join(root, 'producer.log')),
-    receiptSha256: 'a7b7cc752f3dfe1ff21e276dc953ee41c8bc3ae5e2bf6e7e9a656f3fd6ee28c6',
+    receiptSha256: 'c7f542ef41e02fa58f589f2423e773db289d62649cb413913aa269aab45bb637',
     bindingSha256: '343ca90f39e488c35ecb2607757e5fd664fefd015d83f69f16c930c38754c936' });
   const cases = Object.keys(binding.captures).map(name => {
     const captured = JSON.parse(readFileSync(join(root, 'producer', name), 'utf8'));

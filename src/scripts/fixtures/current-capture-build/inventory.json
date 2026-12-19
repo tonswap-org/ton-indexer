@@ -1,6 +1,5 @@
 {
   "schema": "tonswap-retained-capture-build-v1",
-  "originalRoot": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_tolk",
   "contractsCommit": "afbdec3e0feadd5acff529889f54f6567b641051",
   "manifestSha256": "a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e",
   "files": {

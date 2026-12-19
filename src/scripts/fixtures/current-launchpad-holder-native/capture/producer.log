@@ -1,5 +1,5 @@
 
- RUN  v5.0.5 /Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/tonswap_web
+ RUN  v5.0.5 <web>
 
  ✓ tests/wire/launchpadHolderCapture.wire.test.ts (4 tests) 25184ms
    ✓ current Launchpad holder loss evidence (4)
