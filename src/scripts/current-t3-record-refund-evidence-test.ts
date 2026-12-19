@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
 import type { LedgerT3RedemptionBinding } from '../ledger/bindings';
 import { verifyOrderTransaction, type OrderTransactionEvidence, type VerifiedOrderTransaction } from '../orders/evidence';
 import { deriveT3RedemptionBinding } from '../ledger/runtimeT3Binding';
@@ -8,6 +6,7 @@ import { canonicalPhysicalMessage } from '../runtime/physicalEvidence';
 import { collectT3OperationEvidence } from '../runtime/t3OperationEvidence';
 import { readT3OperationRequest, t3DepositRequests } from '../runtime/t3OperationRequest';
 import { t3BasketCaptureAdapter } from './current-t3-basket-evidence-test';
+import { currentT3BasketFixture } from './support/currentT3BasketFixture';
 
 function linked(parent: VerifiedOrderTransaction, child: VerifiedOrderTransaction) {
   if (!child.incoming) return false;
@@ -29,8 +28,7 @@ function balance(state: VerifiedOrderTransaction['after'], owner: string, master
   return amount;
 }
 
-async function verifyCapture(path: string) {
-  const capture = JSON.parse(readFileSync(path, 'utf8'));
+async function verifyCapture(file: string, capture: any) {
   const { manifest, request } = capture;
   const parsed = readT3OperationRequest(request, manifest);
   assert(parsed.request.kind === 'pair' || parsed.request.kind === 'swap');
@@ -92,20 +90,17 @@ async function verifyCapture(path: string) {
     assert(!missing.coverage.complete);
     assert(missing.coverage.gaps.some(g => g.code === 'original_owner_dispatch_unavailable'));
     assert(!missing.transactions.some(t => verifyOrderTransaction(t).hash === refunds[0].tx.hash));
-    const output = process.env.TONSWAP_T3_REFUND_EVIDENCE_DIR;
-    if (output) {
-      mkdirSync(output, { recursive: true });
-      writeFileSync(join(output, basename(path)), JSON.stringify(result));
-    }
-    console.log(basename(path), paid.map(String), 'physical reserve refunds verified');
+    console.log(file, paid.map(String), 'physical reserve refunds verified');
   } finally {
     Date.now = clock;
   }
 }
 
+/** The retained refund captures at default and sixfold fees: a paired cancellation's two
+ * cuts (full and partial) and a swap refused after withdrawals-only mode (currentT3BasketBatch). */
 async function main() {
-  const paths = process.argv.slice(2);
-  assert(paths.length > 0, 'expected native deposit refund captures');
-  for (const path of paths) await verifyCapture(path);
+  const cases = [...currentT3BasketFixture().cases()].filter(c => /^record-(pair|swap)-refund-.+\.json$/.test(c.file));
+  assert.equal(cases.length, 6, 'expected every retained refund capture');
+  for (const { file, capture } of cases) await verifyCapture(file, capture);
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
