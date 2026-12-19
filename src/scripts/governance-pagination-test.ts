@@ -77,6 +77,10 @@ async function main() {
   assert.deepEqual(same[0].lock, original.stake.locks.get(Address.parse(owner)));
   assert.equal(same[0].dataHash, Cell.fromBase64(sample.after.dataBoc).hash().toString('hex'));
   assert.equal(same[0].codeHash, fixture.codeHash); assert.deepEqual(same[0].asOf, head);
+  // The pause guardian is served as storage holds it; the native producer changes it by a holders' vote (GGRD).
+  assert.equal(same[0].guardian, original.guardian?.toRawString() ?? null);
+  const guardians = new Set(rows.map((row: any) => getState(row).guardian?.toRawString() ?? null));
+  assert(guardians.size >= 2 && [...guardians].every(g => g !== null), "the native producer's guardian and its replacement");
   assert.equal(same[0].page.historyComplete, false); assert(!('passed' in same[0].proposals[0]));
   const closeAt = same[0].proposals[0].closeAt;
   setRow(sample, closeAt); const closed = await read(sample.account, { owner, maxScan: 1 });
@@ -158,7 +162,8 @@ async function main() {
   const proposalsCell = originalState.refs.at(-1)!, wakeLess = capturedWake === undefined ? proposalsCell
     : new Cell({ bits: proposalsCell.bits.substring(0, proposalsCell.bits.length - 32), refs: proposalsCell.refs });
   const relayLess = new Cell({ bits: originalState.bits, refs: [
-    beginCell().storeRef(assets.loadRef()).storeRef(assets.loadRef()).storeAddress(assets.loadMaybeAddress()).endCell(),
+    // jetton, sweeps, treasury, guardian; no relay.
+    beginCell().storeRef(assets.loadRef()).storeRef(assets.loadRef()).storeAddress(assets.loadMaybeAddress()).storeAddress(assets.loadMaybeAddress()).endCell(),
     ...originalState.refs.slice(1, -1), wakeLess,
   ] });
   const withRelay = (tail: Cell) => new Cell({ bits: relayLess.bits, refs: [
@@ -194,6 +199,7 @@ async function main() {
   const response = await app.inject({ url }); assert.equal(response.statusCode, 200, response.body);
   assert.equal(response.headers['x-tonswap-release'], manifest.manifestHash);
   assert.equal(response.json().schema, 'tonswap-governance-snapshot-v1');
+  assert.equal(response.json().guardian, getState(selected).guardian?.toRawString() ?? null);
   for (const query of ['start_id=4294967296', 'start_id=0', 'max_scan=65', 'owner=invalid']) assert.equal((await app.inject({ url: `${url}?${query}` })).statusCode, 400);
   assert.equal((await app.inject({ url: url.replace(sample.account, `0:${'a'.repeat(64)}`) })).statusCode, 400);
   badGetter = 'exit'; const failed = await app.inject({ url }); assert.equal(failed.statusCode, 503); assert.equal(failed.headers['cache-control'], 'no-store'); badGetter = '';

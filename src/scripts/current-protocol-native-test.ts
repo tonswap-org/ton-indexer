@@ -131,7 +131,7 @@ async function main() {
   for (const c of governance.cases) {
     const result = await qualifyRows('Governance', governance.codeHash, c.rows);
     assert(result.positives > 0);
-    for (const name of ['governance-handoff','governance-proposal','governance-vote','governance-lock']) assert(result.names.has(name), `${c.name} missing ${name}`);
+    for (const name of ['governance-handoff','governance-proposal','governance-vote','governance-lock','guardian-pause','governance-guardian']) assert(result.names.has(name), `${c.name} missing ${name}`);
     console.log(c.name, 'Governance native lifecycle facts', result.positives, 'failed boundaries refused', result.refused);
     const originals: Array<{row:any;evidence:OrderTransactionEvidence;original:ReturnType<typeof verifyOrderTransaction>&{account:string}}> =
       c.rows.map((row: any) => ({ row, evidence: rowEvidence(row), original: { account: row.account, ...verifyOrderTransaction(rowEvidence(row)) } }));

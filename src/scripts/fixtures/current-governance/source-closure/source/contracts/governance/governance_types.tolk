@@ -10,7 +10,8 @@ const GOV_MAX_PROPOSALS = 48
 const GOV_PROPOSAL_FEE = grams("1")
 const GOV_BOOTSTRAP_WINDOW = 2592000
 
-struct GovernanceAssets { jetton: Cell<JettonLedger>; sweeps: Cell<JettonSweeps>; treasury: address?; activity:RemainingBitsAndRefs }
+// The guardian comes from StateInit; only a NORMAL vote replaces it (GGRD).
+struct GovernanceAssets { jetton: Cell<JettonLedger>; sweeps: Cell<JettonSweeps>; treasury: address?; guardian: address?; activity:RemainingBitsAndRefs }
 struct GovernanceTreasury { treasury: address; activity:RemainingBitsAndRefs }
 struct GovernanceToken { merkleClaim: address; genesisTotal: uint120; supplyBase: uint120 }
 struct GovernanceLock {
@@ -70,7 +71,8 @@ struct GovernanceProposalBook<TSlots> {
 type GovernanceProps = GovernanceProposalBook<GovernanceSlotGroups>
 
 // phase 0 is setup: the bootstrap key relays, writes the policy and binds the token. 2 is sealed: the key keeps
-// only the gated handoff. 1 is governed: the key is cleared and holders propose.
+// only the gated handoff. 1 is governed: the key is cleared and holders propose. In every phase the guardian
+// can send what a passed EMERGENCY proposal sends, and nothing else.
 struct GovernanceStorage {
     phase: uint8
     bootstrap: address?
