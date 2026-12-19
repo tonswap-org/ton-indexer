@@ -68,6 +68,14 @@ import { registerServerTiming, serverTiming } from './serverTiming';
 const BALANCE_STREAM_MAX_ADDRESSES = 8;
 const GET_METHOD_MAX_STACK_ITEMS = 16;
 const FRESH_READ_MAX_CALLS = 32;
+const digestHex = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) && !/^0+$/.test(value);
+/** `{ seqno, rootHashHex, fileHashHex }` of a masterchain block, exactly: the block id, or null for anything else. */
+const freshReadBlock = (value: unknown): TonBlockIdExt | null => {
+  const block = asRecord(value);
+  if (!block || Object.keys(block).sort().join(',') !== 'fileHashHex,rootHashHex,seqno' || !Number.isSafeInteger(block.seqno)
+    || Number(block.seqno) < 1 || Number(block.seqno) > 0xffffffff || !digestHex(block.rootHashHex) || !digestHex(block.fileHashHex)) return null;
+  return { workchain: -1, shard: '-9223372036854775808', seqno: Number(block.seqno), rootHashHex: block.rootHashHex, fileHashHex: block.fileHashHex };
+};
 
 type ToncenterStackEntry = [string, unknown];
 type ToncenterRpcCompatResponse<T> = { ok: true; result: T } | { ok: false; error: string; code?: number };
@@ -1003,10 +1011,13 @@ export const registerRoutes = (
     reply.header('cache-control', 'no-store');
     const body = asRecord(request.body);
     const rawCalls = body?.calls;
-    if (!body || Object.keys(body).some(key => key !== 'calls' && key !== 'includeFundingPrices')
+    if (!body || Object.keys(body).some(key => key !== 'calls' && key !== 'includeFundingPrices' && key !== 'at')
       || ('includeFundingPrices' in body && body.includeFundingPrices !== true) || !Array.isArray(rawCalls)
       || rawCalls.length < 1 || rawCalls.length > FRESH_READ_MAX_CALLS)
       return sendError(reply, 400, 'invalid_fresh_read', 'Use 1 to 32 current chain read calls.');
+    // A read larger than one request names the block its first request was answered at, and continues there.
+    const at = 'at' in body ? freshReadBlock(body.at) : undefined;
+    if (at === null) return sendError(reply, 400, 'invalid_fresh_read', 'Name the masterchain block of an earlier current read.');
     const calls: FreshReadCall[] = [];
     for (const raw of rawCalls) {
       const call = asRecord(raw);
@@ -1034,7 +1045,7 @@ export const registerRoutes = (
     try {
       const signal = requestDeadline(request, ROUTE_DEADLINE_MS.fresh);
       const readStarted = performance.now();
-      const response = await service.readFresh(calls, { signal });
+      const response = await service.readFresh(calls, { signal, ...(at ? { at } : {}) });
       serverTiming(reply, 'read', performance.now() - readStarted);
       const release = { releaseId: manifest.releaseId, manifestHash: manifest.manifestHash };
       if (body.includeFundingPrices === true) {
