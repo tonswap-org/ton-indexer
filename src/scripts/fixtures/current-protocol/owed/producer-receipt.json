@@ -3,19 +3,19 @@
   "producer": "owed",
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap/run-1/contracts/owed",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/run-1/contracts/owed",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "fa5aa9797616442cfda1f106bf11a531df99c6ca1c13197452c492b1555a7360",
+  "logSha256": "780ae1858e11a8db49236f17763ac0bcae30bbf30d3ab49c105ffcbcfaea0d4f",
   "build": {
     "file": "build-binding.json",
-    "sha256": "0745cdf49f7a70daa89db04ff90f596232c7f1179314e1b7ea51d76f2e7189e0",
-    "manifestSha256": "8cbf1bcb459303fe955c4021942f185b6311cc0bc1e820771dab876d40301a39",
-    "buildHash": "c898d1fe53a3c9dedf1958ce74091ad72c86e8fdd6ef74e571c63af95f9d5e6b"
+    "sha256": "65168f7bd542721ce2aa49eac74df225966eed59050e1bfcf1e27f6d3fee1f05",
+    "manifestSha256": "cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939",
+    "buildHash": "0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb"
   },
   "compiled": {
     "DlmmPool": {
@@ -34,7 +34,7 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "0745cdf49f7a70daa89db04ff90f596232c7f1179314e1b7ea51d76f2e7189e0",
+    "build-binding.json": "65168f7bd542721ce2aa49eac74df225966eed59050e1bfcf1e27f6d3fee1f05",
     "case-01.json": "1440f48620a399276a1b8d9ec346ee66aa32109705384f97a2fde1397e1ab72b",
     "case-02.json": "e9578a6f0bdb4ed762d1e46c4e1939d8f513b4085ca2c2c158cc7e30b09efc1e",
     "compiler/DlmmPool.boc": "d86d20276cf9aef7c38f7b66504592b46e4b01663d97d918609087ec3fcb3950",

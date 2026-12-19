@@ -4,8 +4,8 @@
   "suite": "tests/system/T3RecoveryCapture.spec.ts",
   "tolkVersion": "1.5.0",
   "sandboxVersion": "0.45.0",
-  "manifestSha256": "8cbf1bcb459303fe955c4021942f185b6311cc0bc1e820771dab876d40301a39",
-  "buildHash": "c898d1fe53a3c9dedf1958ce74091ad72c86e8fdd6ef74e571c63af95f9d5e6b",
+  "manifestSha256": "cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939",
+  "buildHash": "0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb",
   "targets": {
     "T3Hub": {
       "source": "contracts/t3/hub.tolk",

@@ -3,19 +3,19 @@
   "producer": "governance",
   "suite": "tests/system/ReleaseGovernance.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap/run-1/contracts/governance",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/run-1/contracts/governance",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "be2d243c226e0ecd2ef0002892dae6edb5f9b9e4faf4def898fa04d0533c3728",
+  "logSha256": "aaaa9049bec2dbbd4460665937e7edb2b4bee6610e943ccfd6bec784406fc064",
   "build": {
     "file": "build-binding.json",
-    "sha256": "b3b042d78856a8e66f6edaba2c73422a1fd2de8b766218fcc30e378341b3cbc0",
-    "manifestSha256": "8cbf1bcb459303fe955c4021942f185b6311cc0bc1e820771dab876d40301a39",
-    "buildHash": "c898d1fe53a3c9dedf1958ce74091ad72c86e8fdd6ef74e571c63af95f9d5e6b"
+    "sha256": "c0b9631d4124eb66076f8906975bb3990ba485921ea1e60c7c8ce48b9eb6a132",
+    "manifestSha256": "cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939",
+    "buildHash": "0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb"
   },
   "compiled": {
     "Governance": {
@@ -27,9 +27,9 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "b3b042d78856a8e66f6edaba2c73422a1fd2de8b766218fcc30e378341b3cbc0",
-    "case-01.json": "8f99306a777db206632c480d8b5a09bae2fce25123ef56c738b3aaad9344a0dc",
-    "case-02.json": "d3cc34a29abb75a7f0775e4272028c1c04b18e61ed59126c67af5578ff1d8ebb",
+    "build-binding.json": "c0b9631d4124eb66076f8906975bb3990ba485921ea1e60c7c8ce48b9eb6a132",
+    "case-01.json": "7f44f4cb6420493727763dbe4d62a525197fe8afe47758708c1213708da5f2d5",
+    "case-02.json": "79e99c5229d87559d7471852f06a653ab3274bd2f06b33981fa1c8ba70b29c9f",
     "compiler/Governance.boc": "73bae04faf408bf7d4a20dd4157dd9600a69d1496b51f7f904bc7e78f8fb33ff",
     "current-compiled/Governance.json": "fca4aa6177976a441945f03d514df80386f24650523f3d834068e3047202f741"
   }

@@ -1,10 +1,10 @@
 {
   "schema": "tonswap-current-options-fixtures-v1",
   "qualification": "Unmodified original native capture JSON compressed losslessly. The producer receipt and the static source inventory are retained separately. Head/release envelopes are explicit sandbox mocks, not consensus proof. Contract source closures and compiler BOCs are portable in current-capture-build.",
-  "manifestSha256": "8cbf1bcb459303fe955c4021942f185b6311cc0bc1e820771dab876d40301a39",
-  "producerReceiptSha256": "85e50b97b588bea9de359c4df48659bc607cf93856e42c144956aa7ecfb1a9a3",
-  "sourceInventorySha256": "7cfd1b5b86f9898f24979007f10fd397634d0d303244da3f8ddc3836b5ddb619",
-  "logSha256": "db5fd5ae2fdc10f09f39cb1d554253d33c204b53659d62fee19eee608b33d8d4",
+  "manifestSha256": "cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939",
+  "producerReceiptSha256": "b2b7da7da5cf415520af5606c248cbdde705157e99ac15cce74ad94d9856c8a3",
+  "sourceInventorySha256": "2b3d02efd501fcc055c943ee6f24e99efee88dc6d748056c870da1f40d85046f",
+  "logSha256": "137791e15140ee78055ad5243e786c53a43f37d24f49ca0c4ce3a985b490e021",
   "files": [
     {
       "file": "buy-default.json.br",
@@ -134,10 +134,10 @@
     },
     {
       "file": "retry-default.json.br",
-      "sha256": "9aad7974758566aede9b08301f59a64860cc5b5684fe615edfcc97f9d185442d",
+      "sha256": "e6585e296f400bb8029b8a191d3327fb1580caafe5b73aecd6979bf70e75bc14",
       "originalFile": "retry-default.json",
-      "originalSha256": "c0ca484e42e7342b02be6bba96119f1364d382129fd0a2915c5ecd332e5c513a",
-      "originalBytes": 5628304
+      "originalSha256": "65a17ffc30a9ae30427de5b7a1b520efc9e10e76d18d2a19001b130008e2a90e",
+      "originalBytes": 5636237
     },
     {
       "file": "retry-failed-record-default.json.br",
@@ -155,10 +155,10 @@
     },
     {
       "file": "retry-x6.json.br",
-      "sha256": "22e52e6422ab83387a24735b71a968b05461137614b97cb3ace7574a68997b85",
+      "sha256": "d0f6c6a3f5720cb0f3f63483c8fe7d3600a696fdc2b73182a0e77b3f010eae3d",
       "originalFile": "retry-x6.json",
-      "originalSha256": "0508c6f80a8bbbe89dc79d1291753f12832e901abf719d16fde8f85c962cdae3",
-      "originalBytes": 5629551
+      "originalSha256": "ae00ccfb9f18202ac1fafc904ec7edbff141b26362896ee97dc2611ed6eab12f",
+      "originalBytes": 5637484
     },
     {
       "file": "withdraw-default.json.br",

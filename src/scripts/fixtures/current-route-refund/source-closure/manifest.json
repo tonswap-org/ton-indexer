@@ -2,7 +2,7 @@
   "schema": "tonswap-build-v1",
   "tolkVersion": "1.5.0",
   "tolkSource": "https://codeload.github.com/ton-blockchain/tolk-js/tar.gz/50d69ab6678de0607db03a7e0e8e3e1c62e07dce",
-  "buildHash": "c898d1fe53a3c9dedf1958ce74091ad72c86e8fdd6ef74e571c63af95f9d5e6b",
+  "buildHash": "0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb",
   "targets": {
     "T3Wallet": {
       "source": "contracts/t3/wallet.tolk",
@@ -460,13 +460,13 @@
     },
     "SpotOrder": {
       "source": "contracts/dex/spot_order.tolk",
-      "codeHash": "8895038107d7b8bd004773ba98f8a268da837fe16571426baf42ea557e0759f0",
-      "bocBytes": 11391,
-      "cells": 145,
-      "bits": 87244,
+      "codeHash": "96c2345b054ecabe9c3796832c02a1d66cacc6c708505466f6edaf60baf3406b",
+      "bocBytes": 12193,
+      "cells": 156,
+      "bits": 93340,
       "inputs": {
         "contracts/dex/spot_order_messages.tolk": "8d770bb85e2cca8f9547526aea794e44f8ad50725b49d08fa19cf927415fa865",
-        "contracts/dex/spot_order.tolk": "12546cc8d6063a2b39794cebbf4f1da88ac8317c8a1e3141c1372c5faf790d88",
+        "contracts/dex/spot_order.tolk": "e2b3ea7e7dd6da74282ed3bda1438dc03727f863ec4cd47ca43913ff67fae1a6",
         "contracts/generated/op/automation.tolk": "950ba922363905158558f6a8759800e55e5beab0becd7bc0366b64f54dacdc4d",
         "contracts/generated/op/dex.tolk": "4ed97ec9523a730296b34cf11c2a6fa5b1ac8caa917b117db35829b5a8d2526b",
         "contracts/generated/op/jetton.tolk": "56ee62889e9265b30494423ea2d7e68857214620a3ee9ee75ec9f7bfca18564d",

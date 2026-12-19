@@ -1,9 +1,9 @@
 {
   "schema": "tonswap-current-perps-fixtures-v1",
-  "manifestSha256": "8cbf1bcb459303fe955c4021942f185b6311cc0bc1e820771dab876d40301a39",
-  "producerReceiptSha256": "d9d5fe2309bd723d7985f5a47be9777d2d02c0e229079065b6ccf9c65cb30c17",
-  "logSha256": "5f01e4609c520067e85875688c4443bfd60111c1bacee1acde3f44c43aaaa905",
-  "sourceInventorySha256": "5ee07d6d9d3a8011a94e405e5bfbdf1baf0da668312ec0ffcb4ca88067cc0dd6",
+  "manifestSha256": "cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939",
+  "producerReceiptSha256": "e211b153257c47d8faa2c422483b99f77a589ecfc3a10cc27b6b79bd06607c7e",
+  "logSha256": "738264378fad7bacf6b8fa270d6806a17484b0e104a0d13ee22effccb8cfd284",
+  "sourceInventorySha256": "ab38697fa283b56dfd50d05fd284a8b7cbfa00fc37e0b06bf293279f3d30be1e",
   "files": [
     {
       "originalFile": "addMargin-default.json",
@@ -207,13 +207,13 @@
     },
     {
       "originalFile": "profit-riskRetry-paid-default.json",
-      "originalBytes": 9733099,
-      "originalSha256": "0029d2e4e51fb216dfa873e39c73d2e37422484664da29593f0ea3930ff65884"
+      "originalBytes": 9916849,
+      "originalSha256": "b8f1f11b1dcefbece6d1f358f5d82acd57c8c39d9ae05c0fd35928a60c6ef793"
     },
     {
       "originalFile": "profit-riskRetry-paid-x6.json",
-      "originalBytes": 9734425,
-      "originalSha256": "292c363cb8ed7a9af340010986211e1d9c157ec2bdd0b984f888f4491faec77c"
+      "originalBytes": 9918175,
+      "originalSha256": "82b9953bbd29e2679a3ce32d857f6b1be30dfa6ff3726ef126f12a58ab5ec15c"
     },
     {
       "originalFile": "profit-settleRetry-close-default.json",
@@ -317,5 +317,5 @@
     }
   ],
   "pooledFile": "originals.json.gz",
-  "pooledSha256": "2fd8c463e96f0e25cd2397ff87d7c923b852b7154d8fef6acd111816dfba5329"
+  "pooledSha256": "cb4181996719d103c6fd8f9d7ed884291eff42ea2a35e6328af80e037d107628"
 }

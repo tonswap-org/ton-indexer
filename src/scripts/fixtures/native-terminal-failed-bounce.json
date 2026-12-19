@@ -3,13 +3,13 @@
   "description": "A creator wallet sends FactoryNewSale with native value to the SaleFactory, which rejects it and bounces the value; the wallet receives the bounce. The three original Sandbox transactions in order, with each one's state boundaries, as the launchpad create-recovery producer records them on the contracts build below.",
   "network": "localnet",
   "contracts": {
-    "commit": "2539e47a2f219d14813a1063e0e8e9baa6216525",
-    "buildHash": "c898d1fe53a3c9dedf1958ce74091ad72c86e8fdd6ef74e571c63af95f9d5e6b"
+    "commit": "55f6adf08e7459246f29194340cd571783cabbc9",
+    "buildHash": "0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb"
   },
   "source": {
     "producer": "create-recovery",
     "capture": "captures/sale-default/0-default-complete.json",
-    "sha256": "ae929155d3cd0271f019f852aed1cda3814989e798a6754196510cc4dba7ae96"
+    "sha256": "ba3d81b6362e745663a0080f0ca41f35bb186a3380d0ed15d1b542166e8d544b"
   },
   "accounts": {
     "sender": "0:43a8e6c4c9cf0a60eb8708a9b47af04da74849f5d7aba7c79221d85832321e31",

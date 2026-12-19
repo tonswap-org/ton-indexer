@@ -4,8 +4,8 @@
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tolkVersion": "1.5.0",
   "sandboxVersion": "0.45.0",
-  "manifestSha256": "8cbf1bcb459303fe955c4021942f185b6311cc0bc1e820771dab876d40301a39",
-  "buildHash": "c898d1fe53a3c9dedf1958ce74091ad72c86e8fdd6ef74e571c63af95f9d5e6b",
+  "manifestSha256": "cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939",
+  "buildHash": "0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb",
   "targets": {
     "CoverVault": {
       "source": "contracts/cover/cover_vault.tolk",
@@ -576,12 +576,12 @@
     },
     "SpotOrder": {
       "source": "contracts/dex/spot_order.tolk",
-      "codeHash": "8895038107d7b8bd004773ba98f8a268da837fe16571426baf42ea557e0759f0",
+      "codeHash": "96c2345b054ecabe9c3796832c02a1d66cacc6c708505466f6edaf60baf3406b",
       "artifact": "build/SpotOrder.boc",
-      "artifactSha256": "b00f2318f1a1334b413484cdc28eac9c3f7df527188e55a01677b1d131c5c0d9",
+      "artifactSha256": "6d99fba2c61a64cbe63106141b63fbbb5a0cd00695d64001f858e805c84c477a",
       "inputs": {
         "contracts/dex/spot_order_messages.tolk": "8d770bb85e2cca8f9547526aea794e44f8ad50725b49d08fa19cf927415fa865",
-        "contracts/dex/spot_order.tolk": "12546cc8d6063a2b39794cebbf4f1da88ac8317c8a1e3141c1372c5faf790d88",
+        "contracts/dex/spot_order.tolk": "e2b3ea7e7dd6da74282ed3bda1438dc03727f863ec4cd47ca43913ff67fae1a6",
         "contracts/generated/op/automation.tolk": "950ba922363905158558f6a8759800e55e5beab0becd7bc0366b64f54dacdc4d",
         "contracts/generated/op/dex.tolk": "4ed97ec9523a730296b34cf11c2a6fa5b1ac8caa917b117db35829b5a8d2526b",
         "contracts/generated/op/jetton.tolk": "56ee62889e9265b30494423ea2d7e68857214620a3ee9ee75ec9f7bfca18564d",
@@ -601,7 +601,7 @@
         "contracts/shared/utils/error_codes.tolk": "41e97c1b13af73d7d21259d21700617a528a3811c5ecb3b4b82558a456006aec",
         "contracts/shared/utils/rich_bounce.tolk": "9a335a6e60b06384a7b39d716472438d5846e06affcdf5f07bb74159ae07cfd8"
       },
-      "inputsSha256": "4b4fbfd96050354b4163f8aa01e72b6455be0c45b7915f1bd17232c46547d55b"
+      "inputsSha256": "6f089db5114eade9c7cb451316e0f13938dc06fea18cbae5a7bae62fde7459b2"
     },
     "SwapCoordinator": {
       "source": "contracts/dex/swap_coordinator.tolk",
