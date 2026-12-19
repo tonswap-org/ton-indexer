@@ -1,5 +1,5 @@
 {
-  "time": "2026-12-19T01:22:21.688Z",
+  "time": "2026-12-19T01:46:42.841Z",
   "verifier": "ton-indexer/src/scripts/current-capture-build.ts readCurrentCaptureManifest + assertCurrentCaptureTargets",
   "targets": 61,
   "manifestSha256": "cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939",
