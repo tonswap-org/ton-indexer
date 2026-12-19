@@ -2,11 +2,12 @@
  * The contracts commit CI validates the indexer against (TONSWAP_TOLK_REV in .github/workflows/ci.yml) must build the
  * contracts the indexer's recorded corpora were taken from. Every native corpus binds to the retained capture build
  * (fixtures/current-capture-build: the build manifest by digest, the compiled code and the source closure), recorded
- * from the contracts commit its inventory names. The pin may name a later commit, since test-only and tooling changes
- * do not matter to the corpora, but the pinned checkout must compile to the same code from the same sources: its
- * build/manifest.json is the retained manifest byte for byte, every retained source file is the checkout's own, and
- * the verifier every corpus uses accepts the checkout's build. A pin whose contracts differ fails here, naming the
- * targets whose code differs, so the corpora are re-recorded (npm run recapture) before the pin moves.
+ * from the contracts commit its inventory names. The pin may name another commit: what matters to the corpora is the
+ * code, so the pinned checkout must compile every target of the capture build to the same code with the same compiler
+ * and vendor the same cells, and its build must be its own (the verifier the corpora use accepts it against the
+ * checkout's sources). Changes that compile to the same code (tests, tooling, comments, reserved opcode values) and new
+ * targets do not matter. A pin whose code differs fails here, naming the targets, so the corpora are re-recorded
+ * (npm run recapture) before the pin moves.
  *
  * Runs in the contracts-validator job (npm run test:contracts) on the pinned checkout, built with every target
  * (`npm run build -- --all`, test harnesses included, as the capture build was): TONSWAP_TOLK_DIR, default
@@ -39,31 +40,28 @@ function main() {
   const manifestPath = join(tolk, 'build/manifest.json');
   assert(existsSync(manifestPath), `Build the pinned contracts with every target first: npm run build -- --all in ${tolk}`);
 
-  // The compiled code first, so a contract change is reported by target.
-  const built = JSON.parse(readFileSync(manifestPath, 'utf8')) as CurrentCaptureManifest;
+  // The compiled code of every target the corpora's build holds, reported by target.
+  const builtBytes = readFileSync(manifestPath);
+  const built = JSON.parse(builtBytes.toString('utf8')) as CurrentCaptureManifest;
   const retained = JSON.parse(readFileSync(join(RETAINED, 'manifest.json'), 'utf8')) as CurrentCaptureManifest;
+  assert.equal(sha(readFileSync(join(RETAINED, 'manifest.json'))), inventory.manifestSha256);
   assert.deepEqual({ tolkVersion: built.tolkVersion, tolkSource: built.tolkSource }, { tolkVersion: retained.tolkVersion, tolkSource: retained.tolkSource },
     `The pinned contracts ${pin} compile with another Tolk than ${recorded}`);
-  const roles = [...new Set([...Object.keys(built.targets), ...Object.keys(retained.targets)])].sort();
-  const differs = roles.filter(role => built.targets[role]?.codeHash !== retained.targets[role]?.codeHash)
-    .map(role => `${role}: ${retained.targets[role]?.codeHash.slice(0, 12) ?? 'absent'} -> ${built.targets[role]?.codeHash.slice(0, 12) ?? 'absent'}`);
+  const roles = Object.keys(retained.targets).sort();
+  const differs = roles.filter(role => built.targets[role]?.codeHash !== retained.targets[role].codeHash)
+    .map(role => `${role}: ${retained.targets[role].codeHash.slice(0, 12)} -> ${built.targets[role]?.codeHash.slice(0, 12) ?? 'absent'}`);
   assert.deepEqual(differs, [], `The pinned contracts ${pin} compile to other code than ${recorded}. Re-record the corpora `
     + '(npm run recapture) against the new contracts before moving the pin, or pin a commit with the recorded contracts');
   assert.deepEqual(built.vendor, retained.vendor, `The pinned contracts ${pin} vendor other cells than ${recorded}`);
-  assert.equal(sha(readFileSync(manifestPath)), inventory.manifestSha256, `The pinned build manifest differs from ${recorded}`);
 
-  // The retained source closure is the pinned checkout's own.
-  const sources = Object.keys(inventory.files).filter(file => file.startsWith('source/')).map(file => file.slice('source/'.length));
-  assert(sources.length > 100, `${recorded} retains its source closure`);
-  const changed = sources.filter(file => !existsSync(join(tolk, file)) || sha(readFileSync(join(tolk, file))) !== inventory.files[`source/${file}`]);
-  assert.deepEqual(changed, [], `The pinned contracts ${pin} differ from ${recorded} in these sources`);
-
-  // The verifier the corpora use, on the pinned checkout's own sources and build.
+  // The build is the checkout's own: the verifier the corpora use, on the pinned sources and their build.
   const snapshot = readCurrentCaptureManifest({ nativeRoot: tolk, manifestPath, artifactRoot: join(tolk, 'build'),
-    expectedManifestSha256: inventory.manifestSha256 });
-  assertCurrentCaptureTargets(snapshot, Object.keys(snapshot.manifest.targets));
-  console.log(`contracts pin ok: ${pin} builds ${recorded}: ${roles.length} targets, build ${built.buildHash.slice(0, 12)}, `
-    + `${sources.length} source files`);
+    expectedManifestSha256: sha(builtBytes) });
+  assertCurrentCaptureTargets(snapshot, roles);
+  const added = Object.keys(built.targets).filter(role => !Object.hasOwn(retained.targets, role));
+  console.log(`contracts pin ok: ${pin} compiles the ${roles.length} targets of ${recorded} to the same code`
+    + (sha(builtBytes) === inventory.manifestSha256 ? ', build manifest identical' : ', build manifest differs only in what does not change code')
+    + (added.length ? `; new targets ${added.join(', ')}` : ''));
 }
 
 main();
