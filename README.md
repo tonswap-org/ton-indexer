@@ -329,15 +329,17 @@ Node 22 を使用し、`nginx` を `PATH` 上で実行できるようにして�
 を実行します。既定のテストでは指定リビジョンの検証コードを使い、生成したプロキシ設定で
 nginx を起動します。
 
-A new test file must be named by the npm script that covers its code (or imported by a
-test one names). `npm test` starts with `src/scripts/named-tests-test.ts`, which fails on any
-`src/scripts/*-test.*` or `src/**/*.test.*` file nothing runs; the few files CI runs directly
-are listed with their workflow in its `CI_DIRECT` exemption.
+A new test file must be run by `npm test`: name it in the script `npm test` runs that covers
+its code, or run it from a test that script runs. `npm test` starts with
+`src/scripts/named-tests-test.ts`, which fails on any `src/scripts/*-test.*` or `src/**/*.test.*`
+file it does not run. Exempt are the files CI runs directly (listed with their workflow in its
+`CI_DIRECT`) and the `:capture` scripts' tests, which take a re-capture run's own captures.
 
-新しいテストファイルは、そのコードを扱う npm スクリプトに追加してください(または、
-スクリプトに含まれるテストから import してください)。`npm test` は最初に
-`src/scripts/named-tests-test.ts` を実行し、どこからも実行されないテストファイルがあれば失敗します。
-CI が直接実行する少数のファイルは、ワークフロー名とともに `CI_DIRECT` に記載しています。
+新しいテストファイルは `npm test` から実行されるようにしてください。`npm test` が実行する
+スクリプトのうち、そのコードを扱うものに追加するか、そのスクリプトのテストから実行します。
+`npm test` は最初に `src/scripts/named-tests-test.ts` を実行し、`npm test` から実行されない
+テストファイルがあれば失敗します。例外は、CI が直接実行するファイル(ワークフロー名とともに
+`CI_DIRECT` に記載)と、再キャプチャ実行のキャプチャを引数に取る `:capture` スクリプトのテストです。
 
 The regression suite covers transaction-chain continuity, reorg replacement,
 snapshot integrity, bounded liteserver retries, classifier decoding, and public API
@@ -1222,7 +1224,7 @@ This is one canonical first-release schema: `ledger_runs.discovery_revision`, `l
 
 Run `npm run test:ledger:discovery`, `npm run test:ledger` and `npm run build`. The discovery suite exercises actual PostgreSQL SQL in PGlite, including delayed settlement, fixed cursor pages, exact large revisions, wallet/network isolation and rollback. PGlite does not establish multi-process row-lock behavior or real browser push delivery.
 
-For actual connection and row-lock verification, provision an isolated **loopback-only** PostgreSQL test instance, set `INDEXER_TEST_DATABASE_URL` only in the test process, and run `npm run test:ledger:discovery:native`. It creates and removes its own random schema. The fixture observes two simultaneously blocked generation publications, allows an independent owner to publish, verifies exact commit ordering, and forces a partial insertion rollback before proving the next publication can acquire the lock and reuse the uncommitted revision. Never target an application database.
+For actual connection and row-lock verification, provision an isolated **loopback-only** PostgreSQL test instance, set `INDEXER_TEST_DATABASE_URL` only in the test process, and run `npm run test:ledger:discovery:native` (`npm test` also runs it when the variable is set). It creates and removes its own random schema. The fixture observes two simultaneously blocked generation publications, allows an independent owner to publish, verifies exact commit ordering, and forces a partial insertion rollback before proving the next publication can acquire the lock and reuse the uncommitted revision. Never target an application database.
 
 
 ### DLMM liquidity source evidence

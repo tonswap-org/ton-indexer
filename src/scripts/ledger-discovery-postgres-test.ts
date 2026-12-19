@@ -4,10 +4,12 @@ import { Pool } from 'pg';
 import { PostgresLedgerStore } from '../ledger/store';
 import type { LedgerEvent } from '../ledger/types';
 
-/** Real connection/lock behavior, restricted to an explicitly supplied local test database. */
+/** Real connection/lock behavior, restricted to an explicitly supplied local test database. PGlite has one session,
+ * so without INDEXER_TEST_DATABASE_URL there is nothing to run (test:ledger:discovery:native requires it). */
 async function main() {
   const connectionString = process.env.INDEXER_TEST_DATABASE_URL;
-  if (!connectionString || !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(connectionString).hostname))
+  if (!connectionString) { console.log('Native PostgreSQL not requested.'); return; }
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(connectionString).hostname))
     throw new Error('Set INDEXER_TEST_DATABASE_URL to an isolated loopback PostgreSQL instance.');
   const schema = 'discovery_' + randomUUID().replace(/-/g, '');
   const admin = new Pool({ connectionString, max: 1 });

@@ -1,8 +1,11 @@
 /**
- * Every test file has something that runs it, so none can rot unseen. A test file (src/scripts/*-test.* and src/**\/*.test.*)
- * passes when an npm script names it, when it is loaded by a module graph that starts at a test file an npm script names
- * (the importing test runs its checks), or when a CI workflow runs it directly and CI_DIRECT below says so. Every source
- * file an npm script names must exist, and every CI_DIRECT entry must be run by its workflow and named by no npm script.
+ * Every test file is run by npm test, so none can rot unseen. A test file (src/scripts/*-test.* and src/**\/*.test.*) passes
+ * when a script npm test runs (pretest, test and every script they start with `npm run`) names it, or when a test that npm
+ * test runs loads it and so runs its checks: the file runs on load, or the importer calls the function the file runs when
+ * started directly. Two kinds are exempt and say so below: files a CI workflow runs directly (CI_DIRECT), and files named
+ * only by `:capture` scripts, which take a re-capture run's own capture directories as arguments (the repository keeps
+ * only the packed corpora, which other tests read). Every source file an npm script names must exist, and every
+ * CI_DIRECT entry must be run by its workflow and named by no npm script.
  */
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -22,6 +25,7 @@ const CI_DIRECT: Record<string, string> = {
 
 const SOURCE = /\.(?:ts|cjs|mjs|js)$/;
 const isTest = (path: string) => /^src\/scripts\/[^/]+-test\.(?:ts|cjs|mjs|js)$/.test(path) || /^src\/.+\.test\.(?:ts|cjs|mjs|js)$/.test(path);
+const text = (path: string) => readFileSync(join(ROOT, path), 'utf8');
 
 /** Source files under src, as checkout-relative paths; retained fixture trees are data, not modules. */
 function sources(dir = join(ROOT, 'src')): string[] {
@@ -34,8 +38,8 @@ function sources(dir = join(ROOT, 'src')): string[] {
 
 /** The relative modules a source file imports, requires or dynamically imports, resolved to existing files. */
 function imports(path: string): string[] {
-  const text = readFileSync(join(ROOT, path), 'utf8'), found: string[] = [];
-  for (const match of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\(\s*)['"](\.{1,2}\/[^'"]+)['"]/g)) {
+  const found: string[] = [];
+  for (const match of text(path).matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\(\s*)['"](\.{1,2}\/[^'"]+)['"]/g)) {
     const base = join(ROOT, dirname(path), match[1]);
     const candidates = [base, base.replace(/\.js$/, '.ts'), ...['.ts', '.cjs', '.mjs', '.js', '/index.ts'].map(ext => base + ext)];
     const file = candidates.find(candidate => existsSync(candidate) && statSync(candidate).isFile());
@@ -44,32 +48,59 @@ function imports(path: string): string[] {
   return found;
 }
 
-function main() {
-  const scripts: Record<string, string> = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).scripts;
-  const named = new Set(Object.values(scripts).flatMap(command => [...command.matchAll(/(?:^|[\s'"=])(src\/[\w./-]+\.(?:ts|cjs|mjs|js))\b/g)].map(m => m[1])));
-  const missing = [...named].filter(path => !existsSync(join(ROOT, path)));
-  assert.deepEqual(missing, [], 'package.json scripts name files that do not exist');
+/** Whether loading `test` from `importer` runs its checks: it has no `require.main` guard, or the importer calls the
+ * exported function the guard runs. */
+function runsWhenImported(test: string, importer: string): boolean {
+  const source = text(test);
+  if (!/require\.main\s*===\s*module/.test(source)) return true;
+  const entry = /require\.main\s*===\s*module\s*\)\s*\{?\s*(?:void\s+)?([A-Za-z_$][\w$]*)\s*\(/.exec(source)?.[1];
+  return entry !== undefined && new RegExp(`\\bexport\\s+(?:async\\s+)?(?:function|const)\\s+${entry}\\b`).test(source)
+    && new RegExp(`\\b${entry}\\s*\\(`).test(text(importer));
+}
 
-  const tests = sources().filter(isTest);
-  const reached = new Set<string>(), queue = tests.filter(path => named.has(path));
+function main() {
+  const scripts: Record<string, string> = JSON.parse(text('package.json')).scripts;
+  const names = (command: string) => [...command.matchAll(/(?:^|[\s'"=])(src\/[\w./-]+\.(?:ts|cjs|mjs|js))\b/g)].map(m => m[1]);
+  const missing = Object.values(scripts).flatMap(names).filter(path => !existsSync(join(ROOT, path)));
+  assert.deepEqual([...new Set(missing)], [], 'package.json scripts name files that do not exist');
+
+  // The scripts npm test runs, and the source files they name.
+  const testScripts = new Set<string>();
+  for (const queue = ['pretest', 'test']; queue.length;) {
+    const name = queue.shift()!;
+    if (testScripts.has(name) || scripts[name] === undefined) continue;
+    testScripts.add(name);
+    queue.push(...[...scripts[name].matchAll(/\bnpm run ([\w:-]+)/g)].map(m => m[1]));
+  }
+  const started = new Set([...testScripts].flatMap(name => names(scripts[name])));
+
+  // Every module those files load; a test file counts only where it runs its checks.
+  const ran = new Set<string>(), queue = [...started];
   for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
-    if (reached.has(path)) continue;
-    reached.add(path);
-    queue.push(...imports(path).filter(next => !reached.has(next)));
+    if (ran.has(path)) continue;
+    ran.add(path);
+    for (const next of imports(path)) if (!ran.has(next) && (!isTest(next) || runsWhenImported(next, path))) queue.push(next);
   }
 
   for (const [path, workflow] of Object.entries(CI_DIRECT)) {
     assert(existsSync(join(ROOT, path)), `CI_DIRECT names ${path}, which does not exist`);
-    assert(readFileSync(join(ROOT, workflow), 'utf8').includes(path), `CI_DIRECT says ${workflow} runs ${path}, but it does not name it`);
-    assert(!named.has(path), `${path} is named by an npm script; remove it from CI_DIRECT`);
+    assert(text(workflow).includes(path), `CI_DIRECT says ${workflow} runs ${path}, but it does not name it`);
+    assert(!Object.values(scripts).some(command => names(command).includes(path)), `${path} is named by an npm script; remove it from CI_DIRECT`);
   }
+  const capture = new Set(Object.entries(scripts).filter(([name]) => name.endsWith(':capture')).flatMap(([, command]) => names(command)));
 
-  const orphans = tests.filter(path => !reached.has(path) && !Object.hasOwn(CI_DIRECT, path)).sort();
-  assert.deepEqual(orphans, [], 'Nothing runs these test files. Name each in the npm script that covers its code (npm test must reach it), '
-    + 'import it from a test that does, or, if a CI workflow runs it directly, list it in CI_DIRECT in src/scripts/named-tests-test.ts.');
-  console.log(`${tests.length} test files: ${tests.filter(path => named.has(path)).length} named by npm scripts, `
-    + `${[...reached].filter(path => !named.has(path) && isTest(path)).length} run by the tests that import them, ${Object.keys(CI_DIRECT).length} run directly by CI; `
-    + `${named.size} files named by npm scripts all exist.`);
+  const tests = sources().filter(isTest);
+  const orphans = tests.filter(path => !ran.has(path) && !Object.hasOwn(CI_DIRECT, path) && !capture.has(path)).sort()
+    .map(path => {
+      const by = Object.entries(scripts).filter(([, command]) => names(command).includes(path)).map(([name]) => name);
+      return by.length ? `${path} (named only by ${by.join(', ')}, which npm test does not run)` : `${path} (named by no npm script)`;
+    });
+  assert.deepEqual(orphans, [], 'npm test runs none of these test files. Name each in a script npm test runs (the one that covers its code), '
+    + 'run it from a test that does, or, if a CI workflow runs it directly, list it in CI_DIRECT in src/scripts/named-tests-test.ts.');
+  const direct = tests.filter(path => started.has(path)).length, imported = tests.filter(path => ran.has(path) && !started.has(path)).length;
+  const captureOnly = tests.filter(path => !ran.has(path) && capture.has(path)).length;
+  console.log(`${tests.length} test files: npm test names ${direct} and runs ${imported} more from the tests that load them; `
+    + `CI runs ${Object.keys(CI_DIRECT).length} directly; ${captureOnly} replay a re-capture run's captures (:capture scripts).`);
 }
 
 main();
