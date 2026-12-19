@@ -3,27 +3,27 @@
   "producer": "route",
   "suite": "tests/dex/FreshT3Route.spec.ts",
   "tests": 8,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/recapture-0a3606f3/contracts/route",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/run-1/contracts/route",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "8e81fa4372afabac5b702975b97dd36c50728d403e72d3e7c24f1d007110f425",
+  "logSha256": "ecf3b0dc7dea76f6857a1be798d5fdd695c9c86b8cfc73f41ca3788d4a4864fd",
   "build": {
     "file": "build-binding.json",
-    "sha256": "badd9e8b5a5c1c34f560490373f23bb3e4082b1363ce1bfd6b6218d555f93bfd",
-    "manifestSha256": "a663e5e4fe14cecb47a128b64c87111683744f97e9b2b7f9e0926a0153599317",
-    "buildHash": "0a3606f3a124783fa3231ea1cc7c63430e7be3c24e6d68db1871c93def31f041"
+    "sha256": "2bdf50bf4ae15078266b5d729a165b192d5f10c59ccca48deb7d081cc195a014",
+    "manifestSha256": "cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939",
+    "buildHash": "0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb"
   },
   "compiled": {
     "DlmmPool": {
       "file": "current-compiled/DlmmPool.json",
-      "sha256": "b11364c4f092ea0c7d4842b24d0d10cd317fa7f78bd33f1b73062e3351fcde6c",
-      "codeHash": "fd73d63e63517bfbca201caeaebd6c567b2055f1c9b9cf10ba6238bba983629e",
+      "sha256": "3aafdece26edb68dd9bde77ac83f4801419ab6c14a99f2040190865e27acd300",
+      "codeHash": "f964489f6532f78286273d0c9b61eae98430f494718fa8ca71c56a15bae52965",
       "boc": "compiler/DlmmPool.boc",
-      "bocSha256": "fc5d8535c681191d771d31d87e0ce443cefffbbde32b916db2f2780a67270ba8"
+      "bocSha256": "d86d20276cf9aef7c38f7b66504592b46e4b01663d97d918609087ec3fcb3950"
     },
     "SwapCoordinator": {
       "file": "current-compiled/SwapCoordinator.json",
@@ -34,18 +34,18 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "badd9e8b5a5c1c34f560490373f23bb3e4082b1363ce1bfd6b6218d555f93bfd",
-    "case-01.json": "2e98c8a351e22e6c84757f09c263ed8e6d265c7a8f1dd441da95b5fbf8219ca2",
-    "case-02.json": "bcde2ee45ff54fc0b64bb6e13f7068d72b5d1f6d7853634325d7c241b0a3861e",
-    "case-03.json": "e86b6f63ed65c39a6d747420a30860e34ac4cc0ca0381cccdab6e507bcc810df",
-    "case-04.json": "7c0fe4cd14f10b5c43c948d32b7d0c12765dd9a1280cfe9ff889f8189a38f81b",
-    "case-05.json": "fda01f63a6f97863c97bec4b98f33f9abf8fa3d676c78ef36ae4e58b18f112d6",
-    "case-06.json": "476c237abf36b8dd1d04e2d3e4f95ff2ce49019b7985844fed08640eb6e08dfd",
-    "case-07.json": "4ce84d0c0a11268925403193673545942be3f58351839f997d36871476eec890",
-    "case-08.json": "f66e4d170c9ad943316068f2cbb46ecddc8d51cdfecbf446c755e5dca8afe285",
-    "compiler/DlmmPool.boc": "fc5d8535c681191d771d31d87e0ce443cefffbbde32b916db2f2780a67270ba8",
+    "build-binding.json": "2bdf50bf4ae15078266b5d729a165b192d5f10c59ccca48deb7d081cc195a014",
+    "case-01.json": "540dd0d5beba6355033aff2d4499dcb08a038589f77bcc6dac07d76a41981943",
+    "case-02.json": "4995dd6100ab0037480eb9fdfbbb6f6d25e3b1e920a7067aee67c14b11772c19",
+    "case-03.json": "9eb22f70a05e7442f163c4f73077b3266bed9aca0a07435991fe0aac27ebd48f",
+    "case-04.json": "1a568fce1840a1dee484db7b6df79fa83cab02be389903acaa75837d4ddb120e",
+    "case-05.json": "030fcccdb32ed83c8cc06176f5970763fe5a3bcb204f4dc53a9835d5a983a045",
+    "case-06.json": "f677621c0fed5de63627ad59d3998e22ac4a9d2b5f46dd94b6913c237c1071c8",
+    "case-07.json": "6e7977f71f15bc9623243ee374d96401437e6c01ab950e24a8d2f2e7e6e928d7",
+    "case-08.json": "f05002a000dbd0c48bb576e65b567792c8ee83ad7f5f0727f949b49f99fd8ea2",
+    "compiler/DlmmPool.boc": "d86d20276cf9aef7c38f7b66504592b46e4b01663d97d918609087ec3fcb3950",
     "compiler/SwapCoordinator.boc": "b1e4c93c306068aba63805e763ec5a5796bfd432a6287186d797af25c9be020a",
-    "current-compiled/DlmmPool.json": "b11364c4f092ea0c7d4842b24d0d10cd317fa7f78bd33f1b73062e3351fcde6c",
+    "current-compiled/DlmmPool.json": "3aafdece26edb68dd9bde77ac83f4801419ab6c14a99f2040190865e27acd300",
     "current-compiled/SwapCoordinator.json": "7ffc6142c293e80b130d1ddb81d0c9673669aa6289be26bd4ed2fb57dee6ae41"
   }
 }

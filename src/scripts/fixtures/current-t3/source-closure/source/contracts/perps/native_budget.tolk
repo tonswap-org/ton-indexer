@@ -19,8 +19,12 @@ fun px_rv_target_value(): coins {
         + calculateStorageFee(BASECHAIN, 157680000, 1000, 2)
         + calculateForwardFee(BASECHAIN, 900, 1) + calculateForwardFee(BASECHAIN, 1300, 2);
 }
+// RiskVault's quote for collecting the record of an idle key.
+fun px_rv_collect_value(): coins { return calculateGasFee(BASECHAIN, 40000) + calculateForwardFee(BASECHAIN, 1300, 2); }
+// RiskVault's settlement quote plus px_rv_collect_value(): the collection that follows the acknowledgement that
+// leaves the key idle is paid from the same attachment.
 fun px_rv_settle_value(ledger: JettonLedger): coins {
     return calculateGasFee(BASECHAIN, 80000) + calculateGasFee(BASECHAIN, 100000)
         + ledger.legValue(0, 0, 32, 1, 250000) + calculateForwardFee(BASECHAIN, 900, 1)
-        + 2 * calculateForwardFee(BASECHAIN, 1300, 2) + rv_change_box_value();
+        + 3 * calculateForwardFee(BASECHAIN, 1300, 2) + rv_change_box_value() + calculateGasFee(BASECHAIN, 40000);
 }

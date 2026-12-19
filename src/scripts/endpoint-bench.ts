@@ -11,11 +11,14 @@
  * Scenarios: readFresh swap and DEX price batches, balances, account state, a getter, wallet history, candles.
  *
  *   record: tsx src/scripts/endpoint-bench.ts record --network <mainnet|testnet> --manifest <release manifest JSON> \
- *             --peers <lite pool of that network> --out <answers JSON> [--owner <address>]
+ *             --peers <lite pool of that network> --out <answers JSON> [--owner <address>] [--trust-state <directory>]
  *   replay: tsx src/scripts/endpoint-bench.ts replay --answers <answers JSON> [--rtt-ms 40] [--iterations 15]
  *
  * Recording sends a few dozen read-only lite queries at one pinned head. The target network comes only from --network,
  * which must be the manifest's network; the recording keeps it and replay uses it. Replay needs no network access.
+ * The head is proven from a trusted key block. The recording keeps the key block it started from and every proof
+ * after it; --trust-state keeps the newest proven key block between recordings, so that only the first recording
+ * on a machine holds the walk from the network's published init block (some hundred large answers).
  */
 import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
@@ -29,6 +32,7 @@ import { loadConfig } from '../config';
 import { AbortableLitePeer, type LiteQueryOptions } from '../data/boundedLiteEngine';
 import type { FreshReadCall } from '../data/freshRead';
 import { createJettonWalletReader } from '../data/jettonWallet';
+import { ChainTrust, loadChainTrust, type ChainTrustOptions } from '../data/chainTrust';
 import { createLiteChainSource } from '../data/liteClientSource';
 import { loadLiteserverPool, type LiteserverPeer } from '../data/liteserverPool';
 import { IndexerService } from '../indexerService';
@@ -38,6 +42,8 @@ import { loadOpcodes } from '../utils/opcodes';
 type Token = { symbol: string; root: string; decimals: number; masterCodeHash: string; walletCodeHash: string };
 type BenchNetwork = 'mainnet' | 'testnet';
 type Recording = { network: BenchNetwork; recordedAt: number; bin: string; owner: string; tokens: Token[]; markets: Array<{ symbol: string; pool: string }>;
+  /** The trusted key block the recorded proofs start from. */
+  anchor: { seqno: number; rootHash: string; fileHash: string };
   head: unknown; answers: Record<string, unknown> };
 const benchNetwork = (value: unknown, source: string): BenchNetwork => {
   if (value !== 'mainnet' && value !== 'testnet') throw Error(`${source} must be mainnet or testnet`);
@@ -91,8 +97,8 @@ function scenarios(recording: Pick<Recording, 'bin' | 'owner' | 'tokens' | 'mark
   } as Record<string, (s: Services) => Promise<unknown>>;
 }
 type Services = ReturnType<typeof services>;
-function services(network: BenchNetwork, engineFactory: (peer: LiteserverPeer) => LiteEngine, tokens: Token[], peers: LiteserverPeer[]) {
-  const source = createLiteChainSource({ network, logger, engineFactory, peers });
+function services(network: BenchNetwork, engineFactory: (peer: LiteserverPeer) => LiteEngine, tokens: Token[], peers: LiteserverPeer[], trust: ChainTrustOptions) {
+  const source = createLiteChainSource({ network, trust, logger, engineFactory, peers });
   const roots = tokens.map(token => ({ master: token.root, symbol: token.symbol, decimals: token.decimals,
     masterCodeHash: token.masterCodeHash, walletCodeHash: token.walletCodeHash }));
   const config = { ...loadConfig(), network };
@@ -111,6 +117,8 @@ async function record() {
   const markets: Recording['markets'] = manifest.spotMarkets.map((market: { symbol: string; pool: string }) => ({ symbol: market.symbol, pool: market.pool }));
   const answers: Record<string, unknown> = {};
   let head: unknown, recordedAt = 0;
+  const trust = loadChainTrust(network, argument('peers'), argument('trust-state', '') || undefined), start = new ChainTrust(network, trust).keyBlock();
+  const anchor = { seqno: start.seqno, rootHash: start.rootHash.toString('hex'), fileHash: start.fileHash.toString('hex') };
   // Every head query after the first returns the first answer, so every recorded read is at one block.
   const live = services(network, peer => {
     const engine = new AbortableLitePeer(`tcp://${peer.host}:${peer.port}`, peer.publicKey);
@@ -122,7 +130,7 @@ async function record() {
       return value;
     }) as typeof engine.query;
     return engine;
-  }, tokens, loadLiteserverPool(argument('peers')));
+  }, tokens, loadLiteserverPool(argument('peers')), trust);
   try {
     const usdt = markets.find(market => market.symbol === 'USDT') ?? markets[0];
     // The first read opens the peer connections; a read that finds none ready yet is refused, so retry.
@@ -133,7 +141,7 @@ async function record() {
     }
     const info = probe.results[0], active = info.kind === 'getter' ? info.stack[7] : undefined;
     if (active?.type !== 'int') throw Error('get_pool_info has no active bin');
-    const recording = { network, bin: active.value.toString(), owner: raw(argument('owner', usdt.pool)), tokens, markets };
+    const recording = { network, bin: active.value.toString(), owner: raw(argument('owner', usdt.pool)), tokens, markets, anchor };
     for (const [name, run] of Object.entries(scenarios(recording))) { await run(live); console.log('recorded', name); }
     writeFileSync(argument('out'), JSON.stringify({ recordedAt, ...recording, head, answers } satisfies Recording));
     console.log(`recorded ${Object.keys(answers).length} answers at one head into ${argument('out')}`);
@@ -173,7 +181,8 @@ async function replay() {
     let bytes = 0, digest = '';
     for (let iteration = 0; iteration < iterations + 2; iteration++) {
       offset = realNow() - recording.recordedAt; // the recorded head is current for this iteration
-      const live = services(recording.network, () => new ReplayEngine(recording, rttMs), recording.tokens, [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }]);
+      const live = services(recording.network, () => new ReplayEngine(recording, rttMs), recording.tokens, [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }],
+        { anchor: { workchain: -1, shard: '-9223372036854775808', seqno: recording.anchor.seqno, rootHash: Buffer.from(recording.anchor.rootHash, 'hex'), fileHash: Buffer.from(recording.anchor.fileHash, 'hex') } });
       try {
         for (const phase of ['cold', 'warm'] as const) {
           ReplayEngine.run = { queries: 0, done: 0, depth: 0 };

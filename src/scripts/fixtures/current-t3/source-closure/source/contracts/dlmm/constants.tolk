@@ -18,6 +18,8 @@ const SWAP_GAS_MAX = 300000;
 const SWAP_FLOOR_GAS = 70000;
 const POOL_REFUND_TAIL_GAS = 350000;
 const POOL_REFUND_SEND_TAIL_GAS = 45000;
+// Committing a refused credit as a debt whose opening carries no value: the event, the debt and the save.
+const POOL_DEFER_TAIL_GAS = 20000;
 const ADD_GAS_MAX = 300000;
 const ADD_TAIL_GAS_MAX = 85000;
 const REMOVE_GAS_MAX = 300000;

@@ -1,11 +1,11 @@
 import { PostgresLedgerStore } from '../ledger/store';
-import { readDatabaseUrl } from '../config/database';
+import { readDatabaseConnection } from '../config/database';
 import { loadConfig } from '../config';
 import { loadRuntimeManifest } from '../config/manifestSource';
 import { createReleaseLedgerPool } from '../ledger/releasePool';
 
 async function main() {
-  const connectionString = readDatabaseUrl();
+  const connectionString = readDatabaseConnection();
   if (!connectionString) throw new Error('A database URL secret is required');
   const config = loadConfig();
   if (!config.releaseManifestSource) throw Error('INDEXER_RELEASE_MANIFEST is required');

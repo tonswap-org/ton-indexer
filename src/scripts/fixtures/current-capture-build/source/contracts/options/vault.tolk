@@ -35,6 +35,11 @@ fun vault_return(to:address){
     }
     ).send(128|2);
 }
+// A refused continuation changes nothing here and gives the value it carried to the party it names.
+fun vault_refuse(value:coins,to:address){
+    vault_reserve(value,0);
+    vault_return(to);
+}
 // Ordinary option traffic reports activity: accepted funding and buys, writer withdrawals and settlements
 // the holder pays for. Due work, resends and recovery never do, and a notice can never undo its action.
 fun vault_activity(feeSink:address,refundTo:address){
@@ -155,6 +160,7 @@ fun on_credit_vault(sender:address,value:coins,body:slice){
         if(received.dirty){
             st.save();
         }
+        if(received.kind==1){ jetton_bounce_excess(received.credit!.from,received.credit!.queryId,value,0); }
         return;
     }
     val c=received.credit!;
@@ -306,9 +312,9 @@ fun onInternalMessage(in:InMessage){
         return;
     }
     if(op==OP_OV_COMMIT||op==OP_OV_REJECT||op==OP_OV_SETTLE||op==OP_VOID_REFUND||op==OP_OPTION_WITHDRAW_ACK){
-        if(peers.factory==null||in.senderAddress!=peers.factory!){
-            return;
-        }
+        // A refused continuation never keeps the value it carried: a stranger's bounces, and the factory's returns
+        // to the party its record names. Only a continuation for a record that no longer exists names nobody.
+        assert(peers.factory!=null&&in.senderAddress==peers.factory!) throw ERR_OPTIONS_CONFIG;
         if(op==OP_OV_COMMIT){
             val m=OvCommit.fromSlice(in.body);
             val found=b.intents.get(m.intentId);
@@ -317,11 +323,13 @@ fun onInternalMessage(in:InMessage){
             }
             val i=found.loadValue();
             if(i.kind!=m.kind||i.seriesId!=m.seriesId){
+                vault_refuse(in.valueCoins,i.owner);
                 return;
             }
             val w=b.writers.get(m.seriesId);
             if(m.kind==1){
                 if(w.isFound||b.writerCount>=OV_MAX_WRITERS||in.valueCoins+i.kept<vault_pay_value(l)){
+                    vault_refuse(in.valueCoins,i.owner);
                     return;
                 }
                 b.writers.set(m.seriesId,WriterReserve{
@@ -338,11 +346,13 @@ fun onInternalMessage(in:InMessage){
             else{
                 if(!w.isFound||b.escrowCount>=OV_MAX_ESCROWS||m.net+m.fee!=i.amount||m.lock==0){
                     vault_log(i.queryId,7,i.seriesId,0,m.intentId,i.amount,i.owner);
+                    vault_refuse(in.valueCoins,i.owner);
                     return;
                 }
                 var writer=w.loadValue();
                 var a=writer.amounts.load();
                 if(m.expiry!=writer.expiry||m.lock>a.available||in.valueCoins<calculateGasFee(BASECHAIN,OV_PAY_GAS)+3*calculateForwardFee(BASECHAIN,1300,2)){
+                    vault_refuse(in.valueCoins,i.owner);
                     return;
                 }
                 a.available-=m.lock;
@@ -379,6 +389,7 @@ fun onInternalMessage(in:InMessage){
             }
             val i=found.loadValue();
             if(in.valueCoins+i.kept<vault_pay_value(l)){
+                vault_refuse(in.valueCoins,i.owner);
                 return;
             }
             if(i.kind==2){
@@ -407,10 +418,12 @@ fun onInternalMessage(in:InMessage){
             }
             var w=found.loadValue();
             if(w.pending==null){
+                vault_refuse(in.valueCoins,w.owner);
                 return;
             }
             val p=w.pending!.load();
             if(m.cumulativeBacking!=w.released+p.backing||in.valueCoins+p.kept<vault_pay_value(l)){
+                vault_refuse(in.valueCoins,w.owner);
                 return;
             }
             w.released=m.cumulativeBacking;
@@ -453,6 +466,7 @@ fun onInternalMessage(in:InMessage){
         val found=b.escrows.deleteAndGetDeleted(key);
         val wf=b.writers.get(series);
         if(!found.isFound||!wf.isFound){
+            vault_refuse(in.valueCoins,caller);
             return;
         }
         val e=found.loadValue();
@@ -461,6 +475,7 @@ fun onInternalMessage(in:InMessage){
         val leg=l.legValue(0,0,0,0,OV_BOUNCE_GAS);
         val payValue=vault_pay_local()+leg;
         if(owner!=e.owner||in.valueCoins+e.kept<payValue){
+            vault_refuse(in.valueCoins,caller);
             return;
         }
         val paid:coins=op==OP_OV_SETTLE?(min(payout,e.locked) as coins):e.net+e.fee;

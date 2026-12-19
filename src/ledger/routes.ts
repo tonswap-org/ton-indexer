@@ -1,12 +1,16 @@
 import { LedgerDiscoveryCursorError } from './discovery';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { rateLimitKey } from '../api/rateLimit';
 import { canonicalLedgerAddress } from './normalize';
 import { LedgerCursorError } from './store';
 import type { LedgerService } from './service';
 
+/** `visitor` names the client a request is charged to (by default its socket address): each holds its own share of
+ * the live ledger watches. */
 export function registerLedgerRoutes(
   app: FastifyInstance,
-  service?: LedgerService
+  service?: LedgerService,
+  visitor: (request: FastifyRequest) => string = request => rateLimitKey(request.raw, undefined).key,
 ) {
   app.get(
     '/api/indexer/v1/accounts/:addr/ledger',
@@ -88,7 +92,7 @@ export function registerLedgerRoutes(
           toUtime: query.to_utime,
           limit: query.limit,
           cursor: query.cursor,
-        });
+        }, visitor(request));
       } catch (error) {
         if (error instanceof LedgerCursorError)
           return reply
@@ -118,7 +122,7 @@ export function registerLedgerRoutes(
     try { account = canonicalLedgerAddress((request.params as { addr: string }).addr); }
     catch { return reply.code(400).send({ code: 'invalid_address', error: 'Invalid TON account address.' }); }
     const query = request.query as { since: string; after_revision?: string; cursor?: string; limit?: number };
-    try { return await service.discoveries(account, { since: query.since, afterRevision: query.after_revision, cursor: query.cursor, limit: query.limit }); }
+    try { return await service.discoveries(account, { since: query.since, afterRevision: query.after_revision, cursor: query.cursor, limit: query.limit }, visitor(request)); }
     catch (error) {
       if (error instanceof LedgerDiscoveryCursorError || error instanceof LedgerCursorError)
         return reply.code(400).send({ code: 'invalid_cursor', error: error.message });

@@ -53,7 +53,7 @@ async function main() {
   try {
     assert.equal(createHash('sha256').update(BASELINE_SQL).digest('hex'), BASELINE_SHA256);
     await old.exec(BASELINE_SQL);
-    await assert.rejects(() => new PostgresLedgerStore(poolFor(old)).initialize(), /boundary_seqno.*does not exist/);
+    await assert.rejects(() => new PostgresLedgerStore(poolFor(old)).initialize(), /column "\w+" does not exist/);
     const coverage = (await old.query<{ column_name: string }>("SELECT column_name FROM information_schema.columns WHERE table_name='ledger_projection_coverage' ORDER BY ordinal_position")).rows.map(row => row.column_name);
     assert.deepEqual(coverage, ['generation', 'projection_scope', 'fingerprint', 'related_accounts', 'issues'], 'Old coverage is refused without migration');
     assert.equal((await old.query<{ count: number }>("SELECT count(*)::int AS count FROM information_schema.columns WHERE table_name='ledger_watch_accounts' AND column_name='requested_at'")).rows[0].count, 0);

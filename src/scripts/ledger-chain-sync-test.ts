@@ -133,7 +133,7 @@ async function main() {
     assert.deepEqual((await store.rawHistory(ownerResult.generation)).map(row => row.raw.lt), ['1', '2', '3']);
     assert.equal((await pool.query('SELECT count(*)::int AS count FROM ledger_projection_coverage WHERE generation=$1', [ownerResult.generation])).rows[0].count, 0);
     const alien = await seed(`0:${'4'.repeat(64)}`, 1, false);
-    assert.equal(await store.copySourceTail(alien, ownerResult.generation, '1', hash(1)), false, 'unpublished tail cannot cross physical account scope');
+    assert.equal(await store.reachesStoredHistory(alien, ownerResult.generation, '1', hash(1)), false, 'unpublished tail cannot cross physical account scope');
 
     // Different boundaries wait on the existing work, then make their own read.
     const boundaryAccount = `0:${'5'.repeat(64)}`;

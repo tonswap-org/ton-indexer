@@ -37,6 +37,8 @@ const OWED_ACCOUNT_DATA_BITS = 267 + 64 + 2 + 1 + 267 + 124 + 1
 const OWED_DEBT_BITS = 8 + 267 + 124 + 64 + 124
 // OwedOpen beside the debt: op, id and the StateInit's data cell (whose code cell graph is counted separately).
 const OWED_OPEN_BITS = 32 + 64 + 5 + OWED_ACCOUNT_DATA_BITS
+// OwedOpen without a StateInit (owedDefer) beside the debt: op and id.
+const OWED_DEFER_BITS = 32 + 64
 
 // One payout a holder could not make: for whom, how much, and the query id, forward value and forward
 // payload the payout carried (an empty cell when it had none). A claim pays exactly this from the holder's

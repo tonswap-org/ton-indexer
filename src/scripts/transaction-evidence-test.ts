@@ -1,4 +1,5 @@
 import { FakeLiteEngine, merkleProof } from './support/fakeLiteEngine';
+import { TEST_TRUST } from './support/signedChain';
 import { fixtureChainSource, type FixtureChainSource } from './support/chainFixture';
 import assert from 'node:assert/strict';
 import { Address, Cell, beginCell, loadTransaction, storeShardIdent } from '@ton/core';
@@ -133,7 +134,7 @@ export async function runTransactionEvidenceTests() {
       assert.equal(request.lt, head.lt); assert.equal(request.hash.toString('base64'), head.hash);
       return { ids: [{ workchain: wrong ? -1 : 0 }], transactions: emitted[0].raw.toBoc() };
     });
-    const source = createLiteChainSource({ network: 'testnet', logger: { info() {}, debug() {}, warn() {}, error() {} },
+    const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger: { info() {}, debug() {}, warn() {}, error() {} },
       peers: [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }], engineFactory: () => engine });
     try {
       const read = await source.getTransactions(owner.address.toRawString(), 1, head.lt, head.hash);
@@ -182,7 +183,7 @@ export async function runTransactionEvidenceTests() {
   /** `keys`: each entry's public key byte; by default every entry is its own server. */
   const pool = (kinds: Peer[], keys = kinds.map((_, index) => index + 1)) => {
     const engines = kinds.map(peer);
-    return { engines, source: createLiteChainSource({ network: 'testnet', logger: { info() {}, debug() {}, warn() {}, error() {} },
+    return { engines, source: createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger: { info() {}, debug() {}, warn() {}, error() {} },
       peers: kinds.map((_, index) => ({ host: '127.0.0.1', port: index + 1, publicKey: Buffer.alloc(32, keys[index]) })), engineFactory: entry => engines[entry.port - 1] }) };
   };
   const outcome = async (kinds: Peer[], cursor = missing, options: { definiteAbsence?: boolean } = { definiteAbsence: true }, keys?: number[]) => {
@@ -250,7 +251,7 @@ export async function runTransactionEvidenceTests() {
       if (request.kind === 'liteServer.lookupBlock') { await gate; const at = BigInt(request.lt); return blockHeader(at - 5n, at + 5n); }
       throw new LiteServerAnswerError(-400, 'cannot locate transaction in block with specified logical time');
     }));
-    const source = createLiteChainSource({ network: 'testnet', logger: { info() {}, debug() {}, warn() {}, error() {} },
+    const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger: { info() {}, debug() {}, warn() {}, error() {} },
       peers: engines.map((_, index) => ({ host: '127.0.0.1', port: index + 1, publicKey: Buffer.alloc(32, index + 1) })), engineFactory: entry => engines[entry.port - 1] });
     const lookupsOf = () => engines.reduce((sum, engine) => sum + engine.requests.filter(row => row.request.kind === 'liteServer.lookupBlock').length, 0);
     const read = () => source.getTransactions(owner.address.toRawString(), 1, missing.lt, missing.hash, { definiteAbsence: true })

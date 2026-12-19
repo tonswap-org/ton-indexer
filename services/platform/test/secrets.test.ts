@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { readDatabaseUrl, readSecretText } from '../src/secrets.js';
+import { readDatabaseConnection, readDatabaseUrl, readSecretText } from '../src/secrets.js';
 import { migrateFromEnvironment } from '../src/migrate.js';
 
 const mockPostgres = vi.hoisted(() => vi.fn());
@@ -135,6 +135,25 @@ describe('database-only migration selection', () => {
     mockPostgres.mockReturnValue({ transaction: async (run: (db: { query: typeof query }) => Promise<void>) => run({ query }), close });
     await migrateFromEnvironment({ DATABASE_URL_FILE: path, DATA_ENCRYPTION_KEY: 'not-a-key', DATA_ENCRYPTION_KEY_FILE: 'conflict', VAPID_PRIVATE_KEY: '' });
     expect(mockPostgres).toHaveBeenCalledExactlyOnceWith(value); expect(query).toHaveBeenCalledTimes(2); expect(close).toHaveBeenCalledOnce();
+  });
+  it('applies the indexer TLS rule: verify for a database on another host, clear only on this host or when the operator says so', async () => {
+    const remote = 'postgres://public-dummy@db.example.test:5432/fixture', local = 'postgres://public-dummy@127.0.0.1/fixture';
+    const verified = new URL(readDatabaseConnection({ DATABASE_URL: remote }));
+    expect(verified.searchParams.get('sslmode')).toBe('verify-full'); expect(verified.hostname).toBe('db.example.test');
+    for (const host of ['localhost', '127.0.0.1', '[::1]']) expect(readDatabaseConnection({ DATABASE_URL: `postgres://u@${host}/d` })).toBe(`postgres://u@${host}/d`);
+    expect(readDatabaseConnection({ DATABASE_URL: 'postgres:///d?host=/var/run/postgresql' })).toBe('postgres:///d?host=/var/run/postgresql');
+    expect(readDatabaseConnection({ DATABASE_URL: remote, DATABASE_TLS: 'off' })).toBe(remote);
+    expect(new URL(readDatabaseConnection({ DATABASE_URL: local, DATABASE_TLS: 'verify' })).searchParams.get('sslmode')).toBe('verify-full');
+    const ca = file('-----BEGIN CERTIFICATE-----\npublic fixture\n-----END CERTIFICATE-----\n');
+    expect(new URL(readDatabaseConnection({ DATABASE_URL: remote, DATABASE_CA_FILE: ca })).searchParams.get('sslrootcert')).toBe(ca);
+    expect(() => readDatabaseConnection({ DATABASE_URL: remote, DATABASE_TLS: 'off', DATABASE_CA_FILE: ca })).toThrow('requires DATABASE_TLS=verify');
+    expect(readDatabaseConnection({ DATABASE_URL: `${remote}?sslmode=require` })).toBe(`${remote}?sslmode=require`);
+    expect(() => readDatabaseConnection({ DATABASE_URL: `${remote}?sslmode=disable`, DATABASE_TLS: 'verify' })).toThrow('cannot be combined');
+    for (const mode of ['', 'on', 'require']) expect(() => readDatabaseConnection({ DATABASE_URL: remote, DATABASE_TLS: mode })).toThrow('DATABASE_TLS must be off or verify');
+    expect(() => readDatabaseConnection({ DATABASE_URL: 'mysql://public-dummy@db/fixture' })).toThrow(/^DATABASE_URL must be a PostgreSQL connection URL\.$/);
+    mockPostgres.mockReturnValue({ transaction: async () => {}, close: async () => {} });
+    await migrateFromEnvironment({ DATABASE_URL: remote });
+    expect(new URL(mockPostgres.mock.calls.at(-1)![0] as string).searchParams.get('sslmode')).toBe('verify-full');
   });
   it.each([{}, { DATABASE_URL: '' }, { DATABASE_URL_FILE: '' }, { DATABASE_URL_FILE: '/absent-public-fixture' },
     { DATABASE_URL: 'public-inline', DATABASE_URL_FILE: '/absent-public-fixture' }])('refuses invalid database source before creating a pool', async env => {

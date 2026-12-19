@@ -10,6 +10,7 @@ import { IndexerService } from '../indexerService';
 import { MemoryStore } from '../store/memoryStore';
 import { loadOpcodes } from '../utils/opcodes';
 import { FakeLiteEngine, masterAnswer, proofBlock, proofMasterchain } from './support/fakeLiteEngine';
+import { TEST_TRUST } from './support/signedChain';
 
 /** How a current user read (readFresh) behaves when lite peers are down, slow, hung, flapping or answer
  * large: it completes from the healthy peers inside its budget, it never blames a peer for a large answer,
@@ -29,7 +30,7 @@ const answer = (request: any) => {
   throw Error(`unexpected wire request ${request.kind}`);
 };
 const peer = (wait: (request: any) => Promise<void> = async () => {}) => new FakeLiteEngine(async request => { await wait(request); return answer(request); });
-const sourceFor = (...peers: FakeLiteEngine[]) => createLiteChainSource({ network: 'testnet', logger,
+const sourceFor = (...peers: FakeLiteEngine[]) => createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger,
   peers: peers.map((_, port) => ({ host: '127.0.0.1', port: 1000 + port, publicKey: Buffer.alloc(32) })),
   engineFactory: peer => peers[peer.port - 1000] });
 /** Requests a peer received on the fresh lane (the source opens one engine per peer per lane). */

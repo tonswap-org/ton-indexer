@@ -33,6 +33,8 @@ const BB_GRAM_SWEEP_MIN = 100000000
 const BB_INTERVAL = 600
 struct BuybackPeers { governance: address; treasury: address; gasVault: address }
 struct BuybackBinding { pool: address; remint: address }
+// The latest dispatch while its T3 has not come straight back: its transfer and the swap time it replaced.
+struct BuybackAttempt { queryId: uint64; amount: coins; before: uint32 }
 struct BuybackStorage {
     peers: Cell<BuybackPeers>
     bound: Cell<BuybackBinding>?
@@ -41,6 +43,7 @@ struct BuybackStorage {
     t3Balance: coins
     sliceMax: coins
     lastSwapAt: uint32
+    attempt: BuybackAttempt?
 }
 struct (0x42424e44) BuybackBind { queryId: uint64; pool: address; remint: address }
 struct (0x4242524e) BuybackRun { queryId: uint64 }
@@ -60,6 +63,18 @@ fun BuybackStorage.dispatch(mutate self,slot:uint8,amount:coins) {
 }
 fun bb_apply_credit(mutate st:BuybackStorage,amount:coins) {
     st.t3Balance+=amount;
+}
+// The interval spaces swaps, and a dispatch whose T3 came straight back swapped nothing: it gives the time it took
+// back, once. Only the own wallet's refusal of that transfer and the bound pool's refund of it say so.
+fun BuybackStorage.returned(mutate self,queryId:uint64,amount:coins) {
+    if(self.attempt==null){return;}
+    val a=self.attempt!;
+    if(a.queryId==queryId && a.amount==amount){self.lastSwapAt=a.before;self.attempt=null;}
+}
+fun BuybackStorage.pool_refund(mutate self,c:JettonCredit) {
+    if(self.attempt==null || c.claimReceipt || c.from!=self.bound!.load().pool){return;}
+    val result=swap_result_try_parse(c.payload);
+    if(result!=null && result.status==SWAP_REFUND && result.origin==contract.getAddress() && result.amountIn==c.amount){self.returned(result.queryId,c.amount);}
 }
 fun bb_apply_source_failure(mutate st:BuybackStorage,mutate ledger:JettonLedger,slot:uint8,command:JettonSourceFailure,value:coins):int {
     if (!command.claimReceipt) { st.t3Balance+=command.amount; jetton_bounce_excess(command.excessTo,command.queryId,value,0); return 1; }
@@ -111,7 +126,7 @@ fun on_credit_buyback(sender: address, value: coins, body: slice) {
     assert(r.kind!=0 || state==null) throw ERR_JETTON_RECOVERY;
     if(r.dirty){st.sweeps=sweeps.toCell();}
     if(r.kind==2){if(jetton_sweep_pay(mutate ledger,r,st.peers.load().treasury,value,0,null)!=0){managed.recovery.dispatch(r.slot,r.pay);}}
-    else if(r.kind==1){val c=r.credit!; if(!c.claimReceipt){managed.recovery.handled(c.slot,c.amount);} bb_apply_credit(mutate st,c.amount);}
+    else if(r.kind==1){val c=r.credit!; if(!c.claimReceipt){managed.recovery.handled(c.slot,c.amount);} bb_apply_credit(mutate st,c.amount); st.pool_refund(c);}
     managed.ledger=ledger; st.jetton=managed.toCell(); st.save();
 }
 fun on_take_buyback(sender:address,body:slice){
@@ -127,6 +142,7 @@ fun onBouncedMessage(in:InMessageBounced){
         if(bb_apply_source_failure(mutate st,mutate ledger,b.slot,jetton_bounce_failure(b),in.valueCoins)!=0){
             var managed=st.jetton.load();managed.recovery.restored(b.slot,b.amount);st.jetton=managed.toCell();
         }
+        if(!b.claimReceipt && st.bound!=null && (b.destination!)==st.bound!.load().pool){st.returned(b.queryId,b.amount);}
         st.setLedger(ledger);st.save();return;
     }
     if(r.dirty){st.save();}if(r.probe){jetton_bounce_excess(r.b.excessTo,r.b.queryId,in.valueCoins,0);return;}
@@ -165,6 +181,7 @@ fun on_oracle_buyback(sender:address,value:coins,body:slice){
     val minOut=reference>0?amount*1000000000*9900/(reference*10000):0;
     if(!oracle_request_live(echo.sentAt,nowTs) || !pass || nowTs<st.lastSwapAt+BB_INTERVAL || st.t3Balance<1000000000
         || walletValue<refused || fwd<bb_swap_forward_floor(ledger) || minOut==0 || !ledger.coreReady() || !ledger.canPay(bound.pool)) {bb_reply_return(payer);return;}
+    st.attempt={queryId:msg.queryId,amount,before:st.lastSwapAt};
     st.t3Balance-=amount;st.lastSwapAt=nowTs;st.dispatch(0,amount);st.save();
     val order=Swap{minOut,deadline:nowTs+120,recipient:bound.remint,refundTo:contract.getAddress(),notifyOrigin:false,
         fwdGram:bb_remint_forward(),refundFwdGram:calculateGasFee(BASECHAIN,BB_CREDIT_GAS),fwdPayload:null};

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createLiteChainSource } from '../data/liteClientSource';
 import { ChainReadError } from '../data/dataSource';
 import { FakeLiteEngine, masterAnswer, proofBlock } from './support/fakeLiteEngine';
+import { TEST_TRUST } from './support/signedChain';
 import { errorDiagnostic, type Logger } from '../utils/logger';
 import { BoundedLiteQueryError } from '../data/boundedLiteEngine';
 
@@ -42,7 +43,7 @@ async function main() {
     if (fails) throw error;
     return { id: request.id, shardblk: block.id, exitCode: 0, result: null };
   }));
-  const source = createLiteChainSource({ network: 'testnet', logger,
+  const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger,
     peers: peers.map((_, port) => ({ host: '127.0.0.1', port: port + 1, publicKey: Buffer.alloc(32) })),
     engineFactory: peer => peers[peer.port - 1] });
   const address = `0:${'a'.repeat(64)}`;

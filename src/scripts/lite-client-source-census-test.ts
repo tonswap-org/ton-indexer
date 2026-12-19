@@ -5,6 +5,7 @@ import { ChainReadError, TransactionNotHeldError } from '../data/dataSource';
 import { createLiteChainSource } from '../data/liteClientSource';
 import { BoundedLiteEngine, BoundedLiteQueryError, LiteServerAnswerError } from '../data/boundedLiteEngine';
 import { FakeLiteEngine } from './support/fakeLiteEngine';
+import { TEST_TRUST } from './support/signedChain';
 
 export async function exactReadAdmissionTest() {
   const chain = await Blockchain.create();
@@ -18,7 +19,7 @@ export async function exactReadAdmissionTest() {
     await gate;
     return held;
   });
-  const source = createLiteChainSource({ network: 'testnet',
+  const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST,
     peers: [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32, 1) }],
     logger: { info() {}, debug() {}, warn() {}, error() {} }, engineFactory: () => engine });
   const read = (definiteAbsence: boolean, signal?: AbortSignal) => source.getTransactions(owner.address.toRawString(),
@@ -63,7 +64,7 @@ async function disconnectedPeersAtQueueLimit(address: string, lt: string) {
     return peer;
   });
   let census: Record<string, unknown> | undefined;
-  const source = createLiteChainSource({ network: 'testnet',
+  const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST,
     peers: peers.map((_, i) => ({ host: '127.0.0.1', port: i + 1, publicKey: Buffer.alloc(32, i + 1) })),
     logger: { info(message, fields) { if (message === 'exact transaction census') census = fields; },
       warn() {}, debug() {}, error() {} }, engineFactory: peer => peers[peer.port - 1] });
@@ -92,7 +93,7 @@ async function expiredCensusVote(address: string, lt: string, original: Buffer, 
     peer.ready = index === 3;
     return peer;
   });
-  const source = createLiteChainSource({ network: 'testnet',
+  const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST,
     peers: peers.map((_, i) => ({ host: '127.0.0.1', port: i + 1, publicKey: Buffer.alloc(32, i + 1) })),
     logger: { info(message, fields) { if (message === 'exact transaction census') unsent = Number(fields?.unknown); },
       warn() {}, debug() {}, error() {} }, engineFactory: peer => peers[peer.port - 1] });

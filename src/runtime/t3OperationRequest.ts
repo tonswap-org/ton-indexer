@@ -55,9 +55,9 @@ export function readT3OperationRequest(value: unknown, manifest: RuntimeReleaseM
     }
     requireRequest(!intent.isExotic && intent.refs.length === 0); const terms = intent.beginParse();
     requireRequest(terms.loadUint(32) === ({ mint: 0x54334d4e, pair: 0x5433504d, swap: 0x54335357, redeem: 0x54335244 } as const)[x.kind as CurrentT3Request['kind']]);
-    if (x.kind === 'swap') requireRequest([0, 1, 2].includes(x.outputToken as number) && x.input !== x.outputToken && terms.loadUint(2) === x.outputToken && !terms.loadBit());
+    if (x.kind === 'swap') requireRequest([0, 1, 2].includes(x.outputToken as number) && x.input !== x.outputToken && terms.loadUint(2) === x.outputToken);
     if (x.kind === 'redeem') {
-      requireRequest(terms.loadBit() === x.single && terms.loadUint(2) === x.outputToken && !terms.loadBit());
+      requireRequest(terms.loadBit() === x.single && terms.loadUint(2) === x.outputToken);
       requireRequest(x.single || (x.outputToken === 0 && minimum === 0n));
     }
     requireRequest(terms.loadCoins() === minimum && terms.loadAddress().toRawString() === x.recipient); terms.endParse();

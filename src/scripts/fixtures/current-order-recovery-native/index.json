@@ -1,11 +1,11 @@
 {
   "schema": "tonswap-current-order-recovery-fixture-v1",
-  "inventorySha256": "d547254f9b1d3ca62479ceedf8ba5591dd2051ec69db9cc04fb0bd2e656ff8f0",
+  "inventorySha256": "9701bac1ffdf65fe7ecca439badbedbebad3e3dc9d0a25f82548f2db6bf70524",
   "sourceArchive": {
     "file": "source-bytes.json.gz",
-    "sha256": "42d8146187d2d4b6f1ed46dfe65ab02943bbea08b2a3abde5afb920f9f75b680",
-    "files": 418
+    "sha256": "5a028646b2e1dc47348e16295a804197370e93c18d89a09af22739ef04a1860a",
+    "files": 432
   },
-  "producerCommit": "916eec20e84259395ccdaf465748f72bfe0970a8",
+  "producerCommit": "0cf915f7ad9a2dea721224090af1083a78b0d70b",
   "scope": "Original production-Hub native sandbox evidence. No public consensus, deployment, or installed dependency byte qualification is claimed."
 }

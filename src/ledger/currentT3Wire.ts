@@ -63,11 +63,11 @@ export function t3Intent(c: Cell) {
         const s = slice(c), op = s.loadUint(32);
         if (![T3_MINT, T3_PAIR, T3_SWAP, T3_REDEEM].includes(op))
             return null;
-        const single = op === T3_REDEEM ? s.loadBit() : false, output = op === T3_REDEEM || op === T3_SWAP ? s.loadUint(2) : 0, strict = op === T3_REDEEM || op === T3_SWAP ? s.loadBit() : false, minOut = s.loadCoins(), recipient = s.loadAddress().toRawString();
+        const single = op === T3_REDEEM ? s.loadBit() : false, output = op === T3_REDEEM || op === T3_SWAP ? s.loadUint(2) : 0, minOut = s.loadCoins(), recipient = s.loadAddress().toRawString();
         s.endParse();
         if (output > 2)
             return null;
-        return { op, single, output, strict, minOut, recipient };
+        return { op, single, output, minOut, recipient };
     }
     catch {
         return null;

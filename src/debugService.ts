@@ -44,8 +44,11 @@ export class DebugService {
       pool_count: this.poolTracker?.getPoolCount() ?? 0,
       pool_factory_count: this.poolTracker?.getFactoryCount() ?? 0,
       watchlist_size: this.store.getAddressCount(),
+      watch_followed: this.store.interest.stats().followed,
+      watch_clients: this.store.interest.stats().clients,
       backfill_pending: backfill.pending,
       backfill_inflight: backfill.inflight,
+      backfill_dropped: backfill.dropped,
       entries,
     };
   }

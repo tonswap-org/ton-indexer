@@ -18,6 +18,8 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql://tonswap_platform:${POSTGRES_PASSWORD}@postgres:5432/tonswap_platform
+      # The template's database is on this Compose project's private network; a remote one must keep the verify default.
+      DATABASE_TLS: 'off'
     command: [node, dist/migrate.js]
     depends_on:
       postgres:
@@ -27,6 +29,8 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql://tonswap_platform:${POSTGRES_PASSWORD}@postgres:5432/tonswap_platform
+      # The template's database is on this Compose project's private network; a remote one must keep the verify default.
+      DATABASE_TLS: 'off'
       HOST: 0.0.0.0
       PORT: 8787
       PLATFORM_MODE: api
@@ -46,6 +50,8 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql://tonswap_platform:${POSTGRES_PASSWORD}@postgres:5432/tonswap_platform
+      # The template's database is on this Compose project's private network; a remote one must keep the verify default.
+      DATABASE_TLS: 'off'
       PLATFORM_MODE: worker
     depends_on:
       migrate:

@@ -4,7 +4,7 @@ import { currentOrderWalletAbsent } from './currentDlmmOrderAbsence';
 import { currentDlmmOrderCandidate } from './currentDlmmOrderDiscovery';
 import { ownerConnectedProtocolNodes, currentProtocolPins } from './currentProtocolEvents';
 import { readCurrentDlmmOrderCreations } from './currentDlmmOrderProof';
-import { discoverCurrentLaunchpad, discoverCurrentLaunchpadSupplies } from './currentLaunchpadDiscovery';
+import { discoverCurrentLaunchpad, currentLaunchpadChildren } from './currentLaunchpadDiscovery';
 import { LAUNCH_OP } from './currentLaunchpadState';
 import { readLaunchpadProjectToken } from '../runtime/launchpadEvidenceState';
 import { createJettonWalletReader } from '../data/jettonWallet';
@@ -68,6 +68,8 @@ export class LedgerGraphBuilder {
     private refresh: RefreshDependency,
     private options: LedgerGraphOptions = {},
   ) {}
+  /** Message targets already proven unable to be a Launchpad child; see currentLaunchpadChildren. */
+  private readonly neverLaunchpadChild = new Set<string>();
   async build(owner: string, generation: string, cycle: OwnerCycle) {
     const { jettonRoots = [], maxRelatedAccounts = 256 } = this.options;
     const chains = new Map<string, LedgerChain>(),
@@ -80,7 +82,7 @@ export class LedgerGraphBuilder {
       runGetMethod: (account: string, method: string, args: Parameters<ChainSource['runGetMethod']>[2] = []) =>
         this.source.runGetMethod(account, method, args, options),
     };
-    const bindings: Record<string, boolean> = {}, pendingAccounts = new Set<string>();
+    const bindings: Record<string, boolean> = {}, pendingAccounts = new Set<string>(), unsolicited = new Set<string>();
     const loading = new Map<string, Promise<void>>();
     let buildFailure: unknown;
     let active = 0;
@@ -91,12 +93,23 @@ export class LedgerGraphBuilder {
       try { return await work(); }
       finally { const next = waiters.shift(); if (next) next(); else active--; }
     };
-    const load = async (account: string, role: LedgerRelatedAccount["role"], knownGeneration?: string) => {
+    // `named` marks an account that only a message names (a counterparty of some
+    // transfer). Anyone can make an owner's history name any number of those, so
+    // they have their own allowance and can never use up the one that the
+    // release's contracts and the owner's positions are loaded under.
+    const load = async (account: string, role: LedgerRelatedAccount["role"], knownGeneration?: string, named = false) => {
       if (chains.has(account)) {
         if (role === "owned_jetton_wallet") chains.get(account)!.role = role;
+        if (!named) unsolicited.delete(account);
         await loading.get(account); return;
       }
-      if (chains.size >= maxRelatedAccounts) { issues.add("related_account_limit_reached"); pendingAccounts.add(account); return; }
+      if (named ? unsolicited.size >= maxRelatedAccounts : chains.size - unsolicited.size >= maxRelatedAccounts) {
+        issues.add("related_account_limit_reached");
+        // Reading the same history again cannot shrink what it names; only discovery work is retried.
+        if (!named) pendingAccounts.add(account);
+        return;
+      }
+      if (named) unsolicited.add(account);
       const chain: LedgerChain = { account, generation: null, historyComplete: false, atBoundary: false, role, transactions: [] };
       chains.set(account, chain);
       const work = limited(async () => {
@@ -128,6 +141,7 @@ export class LedgerGraphBuilder {
     const wallet = async (
       value: string,
       role: LedgerRelatedAccount["role"],
+      named = false,
     ) => {
       const canonical = addr(value);
       if (!canonical) return null;
@@ -137,6 +151,8 @@ export class LedgerGraphBuilder {
       await load(
         canonical,
         identity.owner === owner ? "owned_jetton_wallet" : role,
+        undefined,
+        named && identity.owner !== owner,
       );
       return identity;
     };
@@ -168,9 +184,9 @@ export class LedgerGraphBuilder {
           addr(msg.source) === owner &&
           msg.destination
         )
-          await wallet(msg.destination, "owned_jetton_wallet");
+          await wallet(msg.destination, "owned_jetton_wallet", true);
         if (op === NOTIFY && addr(msg.destination) === owner && msg.source)
-          await wallet(msg.source, "owned_jetton_wallet");
+          await wallet(msg.source, "owned_jetton_wallet", true);
       }
     }
     const inspected = new Set<string>();
@@ -195,7 +211,7 @@ export class LedgerGraphBuilder {
                 counterpart &&
                 counterpart !== wallets.get(chain.account)?.master
               )
-                await wallet(counterpart, "counterparty");
+                await wallet(counterpart, "counterparty", true);
             }
           }
         }
@@ -350,7 +366,10 @@ export class LedgerGraphBuilder {
       currentDlmmBinding={release:configured.release,pools:qualified,...(routeWallet?{routeWallet}:{})};
       if(orderFactory&&orderCandidates.size){
         try{
-          const originals:import('../orders/evidence').OrderTransactionEvidence[]=[];
+          // The factory serves every owner. Only its transactions that exchange a
+          // message with this owner or one of its orders belong to this proof, so
+          // the factory's lifetime, and whoever else writes to it, is no bound here.
+          const originals:import('../orders/evidence').OrderTransactionEvidence[]=[],orderParties=new Set([owner,...orderCandidates.keys()]);
           for(const account of [owner,orderFactory.address,...orderCandidates.keys()]){
             const chain=chains.get(account);if(!chain?.atBoundary)throw Error('Order original interval unavailable');
             if(orderCandidates.has(account)&&!chain.historyComplete)throw Error('Complete current order history unavailable');
@@ -358,7 +377,7 @@ export class LedgerGraphBuilder {
               // Only the owner's original factory dispatches authorize child discovery.
               // Unrelated owner history supplies no additional order authority.
               if(account===owner&&!raw.outMessages.some(m=>!m.bounced&&addr(m.destination)===orderFactory.address&&opcode(m)===0x4f435254))continue;
-              if(originals.length>=10000)throw Error('Order original history bound');
+              if(account===orderFactory.address&&!orderParties.has(addr(raw.inMessage?.source)??'')&&!raw.outMessages.some(m=>orderParties.has(addr(m.destination)??'')))continue;
               if(!raw.rawBoc||!raw.prevTransactionLt||!raw.prevTransactionHash)throw Error('Original order transaction unavailable');
               const before=await stateAt(account,raw.prevTransactionLt,raw.prevTransactionHash,raw),after=await stateAt(account,raw.lt,raw.hash);
               if(!before?.state.shardAccountBoc||!after?.state.shardAccountBoc)throw Error('Original order boundary unavailable');
@@ -418,20 +437,28 @@ export class LedgerGraphBuilder {
         const ids = new Set<bigint>();
         for (const [id, series] of f.series) if (series.writer.toRawString() === owner || [...series.positions.values()].some(p => p.buyer.toRawString() === owner)) ids.add(id);
         for (const intent of v.book.intents.values()) if (intent.owner.toRawString() === owner) ids.add(intent.seriesId);
-        // Original owner commands also retain closed/purged series relevance.
-        for (const chain of chains.values()) if (chain.account === owner || wallets.get(chain.account)?.owner === owner) for (const tx of chain.transactions) {
-          for (const message of [tx.inMessage, ...tx.outMessages]) {
-            try {
-              const forward = tokenWire(message)?.forward, cell = forward && forward.bits.length >= 32 ? forward : message?.body ? Cell.fromBase64(message.body) : null;
-              if (!cell || cell.bits.length < 32) continue; const s = cell.beginParse(), op = s.loadUint(32);
-              if ([0x4f564259,0x4f564644,0x4f535757,0x4f464558].includes(op)) { s.loadUintBig(64); ids.add(s.loadUintBig(64)); }
-              else if (op === 0x46455843) ids.add(s.loadUintBig(64));
-            } catch { /* Only exact current messages select discovery work. */ }
-          }
+        // The owner's own dispatches also retain closed/purged series relevance. A
+        // series is named only by a command the owner sent to the pinned factory or
+        // vault: directly, or as the payload of a transfer to the vault. Anyone can
+        // send the owner a message of the same shape; it names nothing.
+        const factoryAddress = o.factory.toRawString(), vaultAddress = o.vault.toRawString();
+        for (const tx of chains.get(owner)!.transactions) for (const message of tx.outMessages) {
+          try {
+            if (message.bounced || addr(message.source) !== owner || !message.body) continue;
+            const destination = addr(message.destination), wire = tokenWire(message), funding = wire?.op === TRANSFER && wire.owner === vaultAddress;
+            const cell = funding ? wire.forward : !wire && (destination === factoryAddress || destination === vaultAddress) ? Cell.fromBase64(message.body) : null;
+            if (!cell || cell.bits.length < 32) continue;
+            const s = cell.beginParse(), op = s.loadUint(32);
+            // OvBuy/OvFund fund the vault; WriterWithdraw goes to the vault; exercises go to the factory.
+            if (funding ? [0x4f564259,0x4f564644].includes(op) : destination === vaultAddress ? op === 0x4f535757 : op === 0x4f464558) { s.loadUintBig(64); ids.add(s.loadUintBig(64)); }
+            else if (!funding && destination === factoryAddress && op === 0x46455843) ids.add(s.loadUintBig(64));
+          } catch { /* Only exact current commands select discovery work. */ }
         }
         for (const id of ids) {
+          // A command that names no series of this factory selected nothing on chain.
           const series = f.series.get(id);
-          if (!series || ![1,2].includes(series.kind) || !optionChildAddress(o.factory,id,series.kind===1?f.shoutCode:f.outperfCode).equals(series.child)) throw Error('Current Options child identity unavailable');
+          if (!series) continue;
+          if (![1,2].includes(series.kind) || !optionChildAddress(o.factory,id,series.kind===1?f.shoutCode:f.outperfCode).equals(series.child)) throw Error('Current Options child identity unavailable');
           await load(series.child.toRawString(), 'counterparty');
         }
         currentOptionsBinding = b; bindings[key] = true;
@@ -441,22 +468,33 @@ export class LedgerGraphBuilder {
     if(this.options.currentLaunchpadBinding){
       const b=this.options.currentLaunchpadBinding,m=b.manifest,factory=m.contracts.SaleFactory!,candidates=new Set<string>(),supplies=new Set<string>();
       const launchOps=new Set<number>([...Object.values(LAUNCH_OP),0x4a52434d]);
-      for(const chain of chains.values())if(chain.account===owner||wallets.get(chain.account)?.owner===owner)for(const tx of chain.transactions)for(const message of [tx.inMessage,...tx.outMessages]){
-        if(!message||message.bounced)continue;
+      // Only a command the owner itself dispatched selects a target. A message that
+      // someone else sent to the owner or its wallets, or a rejected transfer naming
+      // a third party, chooses nothing.
+      for(const tx of chains.get(owner)!.transactions)for(const message of tx.outMessages){
+        if(message.bounced||addr(message.source)!==owner)continue;
         try{
           const transfer=tokenWire(message),direct=message.body?Cell.fromBase64(message.body):null,body=transfer?.op===TRANSFER?transfer.forward:direct;
           if(body&&body.bits.length>=32&&launchOps.has(body.beginParse().preloadUint(32))){const target=transfer?.op===TRANSFER?transfer.owner:addr(message.destination);if(target&&target!==factory.address)candidates.add(target);}
           else if(transfer?.op===TRANSFER&&transfer.owner&&transfer.forward.bits.length===0&&transfer.forward.refs.length===0)supplies.add(transfer.owner);
         }catch{/* Only decoded current commands choose dependencies. */}
       }
-      if(supplies.size)try{
-        const found=await discoverCurrentLaunchpadSupplies([...supplies],b,async account=>{const current=await source.getAccountState(account);if(!current.shardAccountBoc)throw Error('Current recipient identity unavailable');return orderShard(current.shardAccountBoc,account).shard;},maxRelatedAccounts);
-        for(const account of found)candidates.add(account);
-      }catch{issues.add('launchpad_current_discovery_unavailable');}
-      if(candidates.size){const key=`current-launchpad:${factory.address}`;bindings[key]=false;
-        try{
+      // A target is a dependency only once its current account proves it is this
+      // factory's child (pinned code and derived address). A read failure leaves
+      // discovery unavailable; a target that is no child is not Launchpad at all.
+      const probe=(account:string)=>limited(async()=>{const current=await source.getAccountState(account);return current.shardAccountBoc?orderShard(current.shardAccountBoc,account).shard:null;});
+      const children=new Set<string>(),never=this.neverLaunchpadChild;let probed=true;
+      if(never.size>100_000)never.clear();
+      if(candidates.size||supplies.size)try{
+        const commanded=await currentLaunchpadChildren([...candidates],b,probe,maxRelatedAccounts,{never});
+        const supplied=await currentLaunchpadChildren([...supplies].filter(account=>!candidates.has(account)),b,probe,maxRelatedAccounts,{roles:[0,2],never});
+        for(const account of [...commanded.children,...supplied.children])children.add(account);
+        if(commanded.limited||supplied.limited){issues.add('related_account_limit_reached');pendingAccounts.add(factory.address);}
+      }catch{probed=false;issues.add('launchpad_current_discovery_unavailable');}
+      if(children.size||(!probed&&candidates.size)){const key=`current-launchpad:${factory.address}`;bindings[key]=false;
+        if(probed)try{
           const read=async(account:string)=>{await load(account,'counterparty');const current=await source.getAccountState(account);if(!current.shardAccountBoc)throw Error('Original current Launchpad account unavailable');return orderShard(current.shardAccountBoc,account).shard;};
-          const found=await discoverCurrentLaunchpad(owner,[...candidates],b,read,maxRelatedAccounts);
+          const found=await discoverCurrentLaunchpad(owner,[...children],b,read,maxRelatedAccounts);
           for(const account of found.accounts)await load(account,'counterparty');
           const tokens=new Map<string,{root:string;masterCodeHash:string;walletCodeHash:string;decimals:number;symbol?:string}>();
           for(const root of new Set(found.walletOwners.map(w=>w.root))){const known=m.tokens.find(t=>t.root===root);tokens.set(root,known??await readLaunchpadProjectToken(m,this.source,root,cycle.boundary,cycle.signal));}
@@ -492,6 +530,15 @@ export class LedgerGraphBuilder {
     // Product discovery catches transport/qualification failures locally. A
     // failed durable history read must still abort the whole projection.
     if (buildFailure) throw buildFailure;
+    // Chains that serve every user: the release's own contracts, the token
+    // wallets those contracts own, and counterparties named only by a message.
+    const releases = [this.options.currentDlmmBinding?.release, this.options.currentLaunchpadBinding?.manifest];
+    const singletons = new Set([...releases.flatMap(release => release ? [...Object.values(release.contracts).map(pin => pin?.address), ...release.spotMarkets.map(market => market.pool)] : []),
+      this.options.t3Hub, this.options.t3Root, this.options.perpsEngine, this.options.optionFactory, this.options.optionVault,
+      ...(currentOptionsBinding ? [currentOptionsBinding.options.factory, currentOptionsBinding.options.vault, currentOptionsBinding.options.manager].map(a => a.toRawString()) : []),
+    ].map(addr).filter((value): value is string => !!value));
+    const sharedAccounts = [...chains.keys()].filter(account => account !== owner && wallets.get(account)?.owner !== owner
+      && (singletons.has(account) || singletons.has(wallets.get(account)?.owner ?? '') || unsolicited.has(account))).sort();
     const checkedTimes = [...chains.values()]
       .map((chain) => chain.checkedAt)
       .filter((value): value is string => Boolean(value))
@@ -504,6 +551,7 @@ export class LedgerGraphBuilder {
       currentDlmmBinding,
       currentLaunchpadBinding,
       currentProtocolRelease: this.options.currentDlmmBinding?.release,
+      sharedAccounts,
       optionControllers: [
         addr(this.options.optionFactory),
         addr(this.options.optionVault),

@@ -119,12 +119,12 @@ const testBackfillResumesInterruptedAddress = async () => {
     release();
     await waitForWorkerTurn();
     assert.deepEqual(store.get(address)?.txs.map(tx => tx.lt), ['3'], 'a cancelled read cannot add older rows');
-    assert.deepEqual(worker.getStats(), { pending: 1, inflight: 0 });
+    assert.deepEqual(worker.getStats(), { pending: 1, inflight: 0, dropped: 0 });
     await (worker as any).tick();
     await waitForWorkerTurn();
     assert.equal(reads, 2);
     assert.equal(store.get(address)?.stats.historyComplete, true);
-    assert.deepEqual(worker.getStats(), { pending: 0, inflight: 0 });
+    assert.deepEqual(worker.getStats(), { pending: 0, inflight: 0, dropped: 0 });
   } finally { release(); worker.stop(); }
 };
 
@@ -142,12 +142,12 @@ const testBackfillResumesShortPagesAcrossTicks = async () => {
   await (worker as any).tick();
   await waitForWorkerTurn();
   assert.deepEqual(cursors, ['5', '4', '3']);
-  assert.deepEqual(worker.getStats(), { pending: 1, inflight: 0 }, 'a productive partial scan continues on the next tick');
+  assert.deepEqual(worker.getStats(), { pending: 1, inflight: 0, dropped: 0 }, 'a productive partial scan continues on the next tick');
   await (worker as any).tick();
   await waitForWorkerTurn();
   assert.deepEqual(cursors, ['5', '4', '3', '3', '2', '1']);
   assert.equal(store.get(address)?.stats.historyComplete, true);
-  assert.deepEqual(worker.getStats(), { pending: 0, inflight: 0 });
+  assert.deepEqual(worker.getStats(), { pending: 0, inflight: 0, dropped: 0 });
 };
 
 const testBackfillRetriesFinalPageAtCapacity = async () => {

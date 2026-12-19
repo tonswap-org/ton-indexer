@@ -362,18 +362,31 @@ fun pool_refuse(mutate root: PoolStorage, mutate jet: PoolJet, c: JettonCredit, 
         refund.tailGas = POOL_REFUND_TAIL_GAS; refund.owe = true;
         plan = jet.ledger.refundPlan(c, to, value, refund);
     }
-    assert (plan.result != 0) throw ERR_POOL;
+    // A credit that funds no debt account either is still owed. Its debt is committed and its opening is sent
+    // without value or StateInit, so the account stays EMPTY until a sponsor funds its repair from the journal.
+    // Only a credit that cannot pay for that record leaves no trace.
+    var deferredTo: address? = null;
+    if (plan.result == 0) {
+        deferredTo = jet.ledger.canPay(to) ? to : c.from;
+        assert (!c.claimReceipt && jet.ledger.canPay(deferredTo!) && jet.ledger.owedCanCredit(c.slot, c.amount)
+            && value >= refund.spent + jetton_owed_log_fee() + jetton_owed_defer_forward(refund.payloadBits, refund.payloadCells)
+                + calculateGasFee(BASECHAIN, getGasConsumedAtTheMoment() + POOL_DEFER_TAIL_GAS)) throw ERR_POOL;
+    }
+    val owed = deferredTo != null || plan.result == 3;
     if (add == null && !farm) {
-        pool_swap_event(root, c, eventOrigin == null ? c.from : eventOrigin!, plan.result == 3 ? SWAP_INPUT_OWED : plan.result == 2 ? SWAP_REFUND_PLAIN : SWAP_REFUND,
+        pool_swap_event(root, c, eventOrigin == null ? c.from : eventOrigin!, owed ? SWAP_INPUT_OWED : plan.result == 2 ? SWAP_REFUND_PLAIN : SWAP_REFUND,
             reason, 0, 0, 0, 0);
     }
     if (notify) {
         if (add != null) { pool_liq_outcome(c, add, plan.result == 3 ? 2 : 1, reason, 0); }
         else { pool_swap_outcome(c, plan.result == 3 ? SWAP_INPUT_OWED : SWAP_REFUND, reason, 0); }
     }
-    jet.ledger.refundApply(c, plan, value, refund, reason);
+    if (deferredTo != null) {
+        jet.ledger.owedDefer({ slot: c.slot, owner: deferredTo!, amount: c.amount, queryId: c.queryId,
+            forward: max(forwardGram, jetton_notify_value()), payload }, reason);
+    } else { jet.ledger.refundApply(c, plan, value, refund, reason); }
     if (plan.result == 1 || plan.result == 2) { pool_dispatch(mutate root,mutate jet,c.slot,c.amount); }
-    if (plan.result == 3) { root.jet = jet.toCell(); }
+    if (owed) { root.jet = jet.toCell(); }
     contract.setData(root.toCell());
 }
 

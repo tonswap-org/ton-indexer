@@ -2,5 +2,3 @@
 # No implementation placeholders are accepted; the audit still rejects new, stale,
 # duplicate and crashing markers. Keep these entries tied to their complete source lines.
 src/scripts/current-capture-build.ts	assert.doesNotMatch(log,/^(?:FAIL\s|(?:Test Suites|Tests):.*(?:failed|skipped|pending|todo))/mi,'Current producer did not fully pass');
-src/scripts/perps-direct-fee-qualification-test.ts	'Test Suites: 1 pending, 1 total', 'Test Suites: 1 todo, 1 total', 'Tests: 1 todo, 1 total',
-src/scripts/perps-fixture-producer.ts	assert.doesNotMatch(log, /^(?:FAIL\s|(?:Test Suites|Tests):.*(?:failed|skipped|pending|todo))/mi);

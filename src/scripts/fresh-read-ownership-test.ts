@@ -13,6 +13,7 @@ import { loadOpcodes } from '../utils/opcodes';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 import { fakeChainSource } from './support/fakeChainSource';
 import { FakeLiteEngine, masterAnswer, proofBlock } from './support/fakeLiteEngine';
+import { TEST_TRUST } from './support/signedChain';
 
 function deferred<T = void>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -112,7 +113,7 @@ async function sourceCancellation() {
       await gate.promise;
       return { id: request.id, shardblk: request.id, exitCode: 17, result: null };
     });
-    const source = createLiteChainSource({ network: 'testnet', logger,
+    const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger,
       peers: Array.from({ length: peers }, (_, i) => ({ host: '127.0.0.1', port: i + 1, publicKey: Buffer.alloc(32, i) })),
       engineFactory: () => { const peer = createPeer(); connections.push(peer); return peer; } });
     const owner = new AbortController();
@@ -134,7 +135,7 @@ async function sourceCancellation() {
 
 async function siblingFailure() {
   const block = proofBlock(100, Math.floor(Date.now() / 1_000), -1);
-  const source = createLiteChainSource({ network: 'testnet', logger,
+  const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger,
     peers: [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }],
     engineFactory: () => new FakeLiteEngine(async () => masterAnswer(block)) });
   const started: string[] = [], signals: AbortSignal[] = [];

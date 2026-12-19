@@ -5,7 +5,8 @@ import { Address, Cell, Dictionary, beginCell, external, internal, loadShardAcco
 import { Executor, TreasuryContract } from '@ton/sandbox';
 import { createLiteChainSource } from '../data/liteClientSource';
 import type { AccountStateResponse } from '../data/dataSource';
-import { FakeLiteEngine, proofBlock, proofMasterchain, merkleProof, transactionAccountBlocks } from './support/fakeLiteEngine';
+import { FakeLiteEngine, masterAnswer, proofBlock, proofMasterchain, merkleProof, transactionAccountBlocks } from './support/fakeLiteEngine';
+import { TEST_TRUST } from './support/signedChain';
 import { replayHistoricalAccount } from '../data/historicalReplay';
 import { readLedgerTransactionState, type LedgerStateSnapshot } from '../ledger/archive';
 import { decodeOriginalTransaction } from '../data/transactionEvidence';
@@ -82,6 +83,7 @@ async function main() {
     const afterMaster = proofMasterchain(101, now, afterShard, config);
     let mode = '';
     const engine = new FakeLiteEngine(async request => {
+      if (request.kind === 'liteServer.getMasterchainInfoExt') return masterAnswer(afterMaster);
       if (request.kind === 'liteServer.lookupBlock') {
         const master = request.id.seqno === 100 ? beforeMaster : afterMaster;
         return { id: master.id, headerProof: master.headerProof };
@@ -101,7 +103,7 @@ async function main() {
         configProof: merkleProof(beforeMaster.state).toBoc() };
       throw Error(`unexpected source replay query ${request.kind}`);
     });
-    const source = createLiteChainSource({ network: 'testnet', logger: { info() {}, warn() {}, debug() {}, error() {} },
+    const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger: { info() {}, warn() {}, debug() {}, error() {} },
       peers: [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }], engineFactory: () => engine });
     try {
       const replay = await source.getAccountStateAtTransaction(address.toRawString(), example.input.cursor, 101);

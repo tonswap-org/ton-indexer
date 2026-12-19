@@ -13,11 +13,12 @@ import "../generated/op/t3";
 // refund its credit (HubExecute) or to send its leg's next attempt (HubDispatch), and never holds tokens.
 // Nothing the hub does for other deposits, redemptions or records reaches it.
 
-// Keeps this record's rent (at most its balance, so keeping never fails) and returns what this message's value
-// must add to the balance from before it for the whole rent (a storage debt collected from the value counts too).
+// Keeps this record's rent (at most what this compute leaves of its balance, so keeping never fails) and returns
+// what this message's value must add to the balance from before it for the whole rent (a storage debt collected
+// from the value counts too).
 fun t3_hub_record_keep(incoming: coins): coins {
     val (cells,bits) = t3_hub_record_geometry(contract.getCode()); val rent = t3_hub_record_rent(cells,bits);
-    reserveGramsOnBalance(min(rent,contract.getOriginalBalance()),RESERVE_MODE_EXACT_AMOUNT);
+    reserveGramsOnBalance(rent,RESERVE_MODE_AT_MOST);
     return max(rent + incoming - contract.getOriginalBalance(),0);
 }
 fun t3_hub_record_address(st: T3HubRecordState, slot: int, key: uint64, leg: int): address {
@@ -88,20 +89,22 @@ fun onInternalMessage(in: InMessage) {
     if (in.body.remainingBitsCount() < 32) { return; }
     var body = in.body; val op = body.loadUint(32);
     if (op == OP_TEP74_EXCESSES) { return; }
-    assert (in.valueCoins >= calculateGasFee(0,T3_HUB_RECORD_GAS)) throw 1060;
-    setGasLimit(T3_HUB_RECORD_GAS);
     var st = T3HubRecordState.fromCell(contract.getData());
     if (op == OP_T3_HUB_RECORD_OPEN) {
         // The hub opens a pending credit once: a second registration of the same deposit is refused, and its
-        // bounce undoes the hub's count of it.
+        // bounce undoes the hub's count of it. That is the only refusal. The hub has counted the deposit and
+        // funded this record by the record's own formula; were the value judged again here, at prices that may
+        // have moved since, a refusal would leave the deposit counted with no record to execute or refund it.
+        // The record keeps what it got, and each later step tops its rent up.
         val slot = body.loadUint(2); val key = body.loadUint(64); val credit = body.loadRef() as Cell<T3ReserveCredit>; body.assertEnd();
         assert (in.senderAddress == st.hub && st.leg == T3_HUB_LEG_CREDIT && slot == st.slot && key == st.key) throw 1061;
-        assert (st.phase == T3_HUB_RECORD_EMPTY) throw 1062;
-        val topup = t3_hub_record_keep(in.valueCoins);
-        assert (in.valueCoins >= topup + calculateGasFee(0,T3_HUB_RECORD_GAS)) throw 1060;
+        assert (st.phase == T3_HUB_RECORD_EMPTY) throw T3_HUB_RECORD_HELD;
+        t3_hub_record_keep(in.valueCoins);
         st.phase = T3_HUB_RECORD_OPEN; st.body = T3HubCreditBody { credit, partner: 0 }.toCell(); contract.setData(st.toCell());
         val c = credit.load(); t3_hub_record_excess(c.owner,c.queryId); return;
     }
+    assert (in.valueCoins >= calculateGasFee(0,T3_HUB_RECORD_GAS)) throw 1060;
+    setGasLimit(T3_HUB_RECORD_GAS);
     if (op == OP_T3_HUB_RECORD_FAIL) {
         val attempt = body.loadUint(64); val sentAt = body.loadUint(32); val terms = body.loadRef() as Cell<T3HubLegTerms>; body.assertEnd();
         assert (in.senderAddress == st.hub && st.leg != T3_HUB_LEG_CREDIT) throw 1061;

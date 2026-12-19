@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { Address, beginCell, serializeTuple } from '@ton/core';
 import Fastify from 'fastify';
 import { registerRoutes } from '../api/routes';
-import { PUBLIC_RPC_ZERO_STATES } from '../api/rpcNetwork';
 import { loadConfig } from '../config';
 import type { ChainSource } from '../data/dataSource';
 import { fakeChainSource } from './support/fakeChainSource';
-import { FakeLiteEngine, masterAnswer, proofBlock, proofMasterchain } from './support/fakeLiteEngine';
+import { FakeLiteEngine, headProof, isHeadProofRequest, masterAnswer, proofBlock, proofMasterchain } from './support/fakeLiteEngine';
+import { encodeBlockProof, signedChain, testValidator, TEST_CHAIN, TEST_TRUST } from './support/signedChain';
 
 import { assertFreshReadBatch, FRESH_READ_CONCURRENCY, type FreshReadBatch, type FreshReadCall } from '../data/freshRead';
 import { createLiteChainSource } from '../data/liteClientSource';
@@ -19,9 +19,6 @@ const currentTime = Math.floor(Date.now() / 1_000);
 const address = `0:${'1'.repeat(64)}`;
 const cell = beginCell().storeUint(7, 8).endCell();
 const boc = cell.toBoc().toString('base64');
-const zeroState = (network: 'testnet' | 'mainnet') => ({ workchain: -1,
-  rootHash: Buffer.from(PUBLIC_RPC_ZERO_STATES[network].root_hash, 'base64'),
-  fileHash: Buffer.from(PUBLIC_RPC_ZERO_STATES[network].file_hash, 'base64') });
 const calls: FreshReadCall[] = [{ kind: 'account', address },
   { kind: 'getter', address, method: 'get_wallet_data', args: [] }];
 const logger = { info() {}, debug() {}, error() {}, warn() {} };
@@ -51,7 +48,7 @@ async function liteCases() {
       shardblk: shard.id, exitCode: 17, result: serializeTuple([{ type: 'int', value: BigInt(request.id.seqno) }]).toBoc() };
     throw Error('unexpected wire request');
   });
-  const create = (peer: FakeLiteEngine) => createLiteChainSource({ network: 'testnet', logger,
+  const create = (peer: FakeLiteEngine) => createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger,
     peers: [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }], engineFactory: () => peer });
   const source = create(engine);
   try {
@@ -69,10 +66,22 @@ async function liteCases() {
     await assert.rejects(source.read([calls[0]]));
     await assert.rejects(source.read([calls[1]]));
   } finally { await source.close(); }
-  for (const handler of [async () => ({ ...masterAnswer(master), init: zeroState('mainnet') }),
+  // A server of another network answers everything, but its head is signed by validators the trusted key block
+  // does not name; and a server that claims a head and proves nothing. Neither is read from.
+  const elsewhere = signedChain({ validators: ['w', 'x', 'y', 'z'].map(name => testValidator(name)) });
+  for (const prove of [async () => encodeBlockProof({ complete: true, from: elsewhere.keyBlock.id, to: master.id, steps: [elsewhere.link(master)] }),
+    async () => encodeBlockProof({ complete: true, from: TEST_CHAIN.keyBlock.id, to: master.id, steps: [TEST_CHAIN.link(master, elsewhere.members)] }),
     async () => { throw Error('head unavailable'); }]) {
-    const unavailable = create(new FakeLiteEngine(handler));
-    try { await assert.rejects(unavailable.read(calls)); } finally { await unavailable.close(); }
+    wrongBlock = false;
+    const foreign = new FakeLiteEngine(async request => isHeadProofRequest(request) ? (request.targetBlock ? prove() : headProof(request)) : engine.handler(request, {}));
+    foreign.provesHeads = false;
+    const unavailable = create(foreign);
+    try {
+      await assert.rejects(unavailable.read(calls));
+      assert.equal(foreign.requests.filter(row => row.request.kind === 'liteServer.getMasterchainInfoExt').length, 1);
+      assert.equal(foreign.requests.filter(row => ['liteServer.getAccountState', 'liteServer.runSmcMethod'].includes(row.request.kind)).length, 0,
+        'Nothing is read at a head that is not proven');
+    } finally { await unavailable.close(); }
   }
 }
 
@@ -86,7 +95,7 @@ async function batchRoundTrips(peerCount: number) {
     if (request.kind === 'liteServer.getAccountState') return { id: request.id, shardblk: shard.id, state: Buffer.alloc(0), proof: shard.proof, shardProof: master.proof };
     return { id: request.id, shardblk: shard.id, exitCode: 0, result: serializeTuple([]).toBoc() };
   });
-  const source = createLiteChainSource({ network: 'testnet', logger,
+  const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger,
     peers: Array.from({ length: peerCount }, (_, i) => ({ host: '127.0.0.1', port: i + 1, publicKey: Buffer.alloc(32, i) })), engineFactory });
   try {
     for (const size of [13, FRESH_READ_CONCURRENCY + 1]) {

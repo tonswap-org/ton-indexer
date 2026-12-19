@@ -360,15 +360,25 @@ fun JettonLedger.owedCredit(mutate self, slot: uint8, owner: address, amount: co
 
 // Commit the entitlement in the same transaction that sends its opening. Its body and previous head
 // can be reconstructed from the holder's transaction history even if neither delivery nor bounce ran.
-fun JettonLedger.owedOpen(mutate self, debt: OwedDebt, reason: uint8, value: coins, mode: int) {
+fun JettonLedger.owedIssue(mutate self, debt: OwedDebt, reason: uint8): OwedOpen {
     self.owed.set(debt.slot, self.owedTotal(debt.slot) + debt.amount);
     val id = self.debts; self.debts += 1;
     val record = debt.toCell();
     self.journal = (OwedJournalEntry { id, prev: self.journal, debt: record }.toCell() as cell).hash();
     createExternalLogMessage({ dest: createAddressNone(), body: OwedCredited { id, slot: debt.slot, owner: debt.owner,
         amount: debt.amount, queryId: debt.queryId, reason } }).send(SEND_MODE_IGNORE_ERRORS);
-    createMessage({ bounce: BounceMode.Only256BitsOfBody, dest: jetton_owed_account(id), value, body: OwedOpen { id, debt: record } })
-        .send(mode);
+    return { id, debt: record };
+}
+fun JettonLedger.owedOpen(mutate self, debt: OwedDebt, reason: uint8, value: coins, mode: int) {
+    val body = self.owedIssue(debt, reason);
+    createMessage({ bounce: BounceMode.Only256BitsOfBody, dest: jetton_owed_account(body.id), value, body }).send(mode);
+}
+// A debt whose opening carries no value. Such a message can neither deploy nor run the account, so it goes without
+// the StateInit: its body alone records the debt in the holder's history, from which any sponsor repairs the account.
+fun JettonLedger.owedDefer(mutate self, debt: OwedDebt, reason: uint8) {
+    val body = self.owedIssue(debt, reason);
+    createMessage({ bounce: BounceMode.NoBounce, dest: jetton_owed_account(body.id).calculateAddress(), value: 0, body })
+        .send(SEND_MODE_PAY_FEES_SEPARATELY);
 }
 
 // Read-only barrier. FIFO orders earlier requests from this child before the snapshot. The caller

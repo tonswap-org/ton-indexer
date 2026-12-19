@@ -3,12 +3,15 @@ import { Address, beginCell,Cell } from '@ton/core';
 import { currentT3BasketFixture } from './support/currentT3BasketFixture';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 import { readT3OperationRequest, T3EvidenceError, type CurrentT3Request } from '../runtime/t3OperationRequest';
+import { t3Intent, T3_REDEEM, T3_SWAP } from '../ledger/currentT3Wire';
 
-export function operationRequestFixture(kind: 'mint' | 'pair' | 'swap' | 'redeem' = 'mint') {
+export function operationRequestFixture(kind: 'mint' | 'pair' | 'swap' | 'redeem' = 'mint', flagBit = false) {
   const manifest = runtimeManifestFixture(), owner = `0:${'7'.repeat(64)}`, wallet = `0:${'8'.repeat(64)}`, hub = manifest.contracts.T3Hub!.address;
   const intent = beginCell().storeUint(({mint:0x54334d4e,pair:0x5433504d,swap:0x54335357,redeem:0x54335244})[kind], 32);
-  if (kind === 'redeem') intent.storeBit(true).storeUint(1, 2).storeBit(false);
-  if (kind === 'swap') intent.storeUint(1, 2).storeBit(false);
+  if (kind === 'redeem') intent.storeBit(true).storeUint(1, 2);
+  if (kind === 'swap') intent.storeUint(1, 2);
+  // The hub reads no flag after the output (T3SW/T3RD are output, minimum, recipient); `flagBit` builds the removed shape.
+  if ((kind === 'redeem' || kind === 'swap') && flagBit) intent.storeBit(false);
   const terms = intent.storeCoins(5n).storeAddress(Address.parse(owner)).endCell();
   const body = kind !== 'redeem' ? beginCell().storeUint(0x0f8a7ea5, 32).storeUint(42, 64).storeCoins(10n)
     .storeAddress(Address.parse(hub)).storeAddress(Address.parse(owner)).storeMaybeRef(null).storeCoins(100n).storeBit(true).storeRef(terms).endCell()
@@ -39,6 +42,12 @@ function main() {
       assert.throws(() => readT3OperationRequest(changed, f.manifest), error => error instanceof T3EvidenceError && error.status === 400);
     const dispatched = { ...f.request, dispatch: { lt: '123', hash: 'a'.repeat(64) } };
     assert.deepEqual(readT3OperationRequest(dispatched, f.manifest).request, dispatched);
+  }
+  for (const kind of ['swap', 'redeem'] as const) {
+    const old = operationRequestFixture(kind, true);
+    assert.throws(() => readT3OperationRequest(old.request, old.manifest), T3EvidenceError, `${kind} with the removed flag bit is refused`);
+    assert.equal(t3Intent(old.intent), null); assert.deepEqual(t3Intent(operationRequestFixture(kind).intent),
+      { op: kind === 'swap' ? T3_SWAP : T3_REDEEM, single: kind === 'redeem', output: 1, minOut: 5n, recipient: old.request.owner });
   }
   const mint = operationRequestFixture();
   assert.throws(() => readT3OperationRequest({ ...mint.request, input: 2 }, mint.manifest), T3EvidenceError);

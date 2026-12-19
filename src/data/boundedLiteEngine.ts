@@ -9,9 +9,11 @@ import { TLReadBuffer, TLWriteBuffer, type TLFunction } from 'ton-tl';
 import { ChainReadError } from './dataSource';
 
 /** `peer` asks only that configured peer (an index into the pool), with no hedge and no other peer: it collects one
- * peer's own answer. */
+ * peer's own answer. `bulk` is for an answer that may be megabytes (a long chain of block proofs): `timeout` is
+ * then the caller's own budget, not capped by the engine's, and one attempt may use all of it; a hedge to a
+ * second peer still covers a peer that stopped answering. */
 export type LiteQueryOptions = { timeout?: number; awaitSeqno?: number; signal?: AbortSignal; archive?: boolean;
-  validate?: (value: unknown, peer: number) => void; peer?: number };
+  validate?: (value: unknown, peer: number) => void; peer?: number; bulk?: boolean };
 type PageRoute = { preferred?: number; winner?: number };
 const context = new AsyncLocalStorage<LiteQueryOptions & { pageRoute?: PageRoute }>();
 const cancelled = () => new ChainReadError('upstream_timeout');
@@ -177,7 +179,7 @@ export class AbortableLitePeer extends EventEmitter implements LiteEngine {
   isReady() { return this.ready && !this.closed; }
 }
 
-type PeerState = { failures: number; latencyMs: number | null; until: number; probing: boolean; archiveMissUntil: number; heavy: number; active: number };
+type PeerState = { failures: number; latencyMs: number | null; until: number; benchedUntil: number; probing: boolean; archiveMissUntil: number; heavy: number; active: number };
 // The fresh and shared lanes own independent connections. Four attempts on
 // each connection keep a 16-call batch within four peers' measured capacity.
 const MAX_ACTIVE_PER_PEER = 4;
@@ -205,7 +207,7 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
     super();
     if (!engines.length) throw new Error('No liteserver endpoints configured');
     if (Object.values(options).some(value => !Number.isSafeInteger(value) || value <= 0)) throw new Error('Liteserver retry limits must be positive integers');
-    this.peers = engines.map(() => ({ failures: 0, latencyMs: null, until: 0, probing: false, archiveMissUntil: 0, heavy: 0, active: 0 }));
+    this.peers = engines.map(() => ({ failures: 0, latencyMs: null, until: 0, benchedUntil: 0, probing: false, archiveMissUntil: 0, heavy: 0, active: 0 }));
     for (const engine of engines) {
       engine.on('connect', () => this.emit('connect'));
       engine.on('ready', () => { this.wakeWaiters(); this.emit('ready'); });
@@ -215,9 +217,16 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
   withOptions<T>(options: LiteQueryOptions, run: () => Promise<T>): Promise<T> {
     return context.run({ ...options, archive: options.archive ?? context.getStore()?.archive }, run);
   }
+  /** Leave `peer` out of every query for `ms`: the caller holds evidence against it that the engine cannot see
+   * in one answer (a block proof that does not verify, a head it claimed and did not prove). Unlike an open
+   * circuit, no answer of that peer still in flight ends it early. */
+  bench(peer: number, ms: number): void {
+    const state = this.peers[peer];
+    if (state) state.benchedUntil = Math.max(state.benchedUntil, performance.now() + ms);
+  }
   health() {
     return this.peers.map((peer, index) => ({ index, ready: !this.closed && this.engines[index].isReady() && !this.engines[index].isClosed(),
-      open: peer.until > performance.now() || peer.probing, failures: peer.failures, latencyMs: peer.latencyMs }));
+      open: Math.max(peer.until, peer.benchedUntil) > performance.now() || peer.probing, failures: peer.failures, latencyMs: peer.latencyMs }));
   }
   /** Remember only the peer that delivered a verified, nonempty page. A quick
    * current-state peer may have pruned that exact cursor. Re-reading the page
@@ -243,7 +252,7 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
   private candidates(used: Set<number>, archive: boolean, only?: number, preferred?: number): number[] {
     const now = performance.now();
     return this.peers.map((_, index) => index).filter(index => (only === undefined || index === only) && !used.has(index) && !this.engines[index].isClosed()
-      && this.engines[index].isReady() && this.peers[index].until <= now && !this.peers[index].probing)
+      && this.engines[index].isReady() && this.peers[index].until <= now && this.peers[index].benchedUntil <= now && !this.peers[index].probing)
       .sort((a, b) => Number(archive && this.peers[a].archiveMissUntil > now) - Number(archive && this.peers[b].archiveMissUntil > now)
         || this.peers[a].failures - this.peers[b].failures
         || Number(b === preferred) - Number(a === preferred)
@@ -263,7 +272,8 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
       const now = performance.now();
       let delay = pollReadiness ? 25 : Infinity;
       for (const peer of this.peers) {
-        if (peer.until > scannedAt) delay = Math.min(delay, Math.max(0, Math.ceil(peer.until - now)));
+        const until = Math.max(peer.until, peer.benchedUntil);
+        if (until > scannedAt) delay = Math.min(delay, Math.max(0, Math.ceil(until - now)));
       }
       const timer = Number.isFinite(delay) ? setTimeout(wake, delay) : undefined;
       this.waiting.add(wake);
@@ -279,7 +289,7 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
     const args = { ...context.getStore(), ...supplied };
     const requested = args.timeout ?? this.options.timeoutMs;
     if (!Number.isFinite(requested) || requested <= 0) throw new Error('Liteserver query timeout must be positive');
-    const budget = Math.min(requested, this.options.timeoutMs);
+    const budget = args.bulk ? requested : Math.min(requested, this.options.timeoutMs);
     const started = performance.now();
     const deadline = started + budget;
     const deadlineController = new AbortController();
@@ -317,7 +327,7 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
       const remaining = Math.floor(deadline - start);
       // A census asks one peer once. There is no retry to reserve time for;
       // the enclosing census signal still bounds the entire multi-query lookup.
-      const timeout = Math.max(1, targeted ? remaining : Math.min(remaining, this.options.attemptTimeoutMs, adaptive));
+      const timeout = Math.max(1, targeted || args.bulk ? remaining : Math.min(remaining, this.options.attemptTimeoutMs, adaptive));
       if (heavy) state.heavy++;
       const controller = new AbortController(); controllers.add(controller);
       const cancelAttempt = afterIo(timeout, () => controller.abort(cancelled()));

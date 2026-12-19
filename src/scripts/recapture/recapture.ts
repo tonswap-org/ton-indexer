@@ -53,7 +53,7 @@ import { gunzipSync } from 'node:zlib';
 import { packArchiveCorpus } from './packArchive';
 import { packOptions, packPerps, packWalletTransfer } from './packCaptureProducer';
 import { packCurrentT3 } from './packCurrentT3';
-import { packMarketOriginals, packOrderOriginals, packPoolHistoryOriginals, packPoolOperations, packPoolRecoveryOriginals, packSpotOriginals } from './packDlmm';
+import { packMarketOriginals, packOrderBounceOriginals, packOrderOriginals, packPoolHistoryOriginals, packPoolOperations, packPoolRecoveryOriginals, packSpotOriginals } from './packDlmm';
 import { packLaunchpadHolder, packLaunchpadLp, packLaunchpadNative, packLaunchpadRecovery } from './packLaunchpad';
 import { packOrderExpired } from './packOrderExpired';
 import { packOrderRecovery } from './packOrderRecovery';
@@ -132,7 +132,7 @@ const SPECS: Record<string, Spec> = {
   'order-expired': { tests: ['tests/wire/currentOrderExpiredRecovery.native.test.ts'], env: { TONSWAP_ORDER_EXPIRED_RECOVERY_OUTPUT: 'captures' }, lockSchema: 'order-expired-recovery-source-lock-v1', receiptSchema: 'order-expired-recovery-native-run-v1', log: 'native.log' },
   'order-recovery': { tests: ['tests/wire/currentOrderLedgerRecovery.native.test.ts'], env: { TONSWAP_ORDER_LEDGER_RECOVERY_OUTPUT: 'captures' }, lockSchema: 'order-ledger-source-lock-v1', receiptSchema: 'order-ledger-native-run-v1', log: 'native.log' },
   // The web's TWAP settlement corpora (tests/fixtures/fresh-order/{physical,permissionless,recovery-gaps,record-refund-recovery-native,
-  // record-firstleg-recovery-native,record-pool-claim-native}.json).
+  // record-firstleg-recovery-native,record-pool-claim-native,record-pool-deferred-native}.json).
   'order-physical': { tests: ['tests/wire/nativeTwapPhysical.native.test.ts'], env: { TONSWAP_ORDER_PHYSICAL_OUTPUT: 'captures' }, lockSchema: 'order-physical-source-lock-v1', receiptSchema: 'order-physical-native-run-v1', log: 'native.log' },
   launchpad: { tests: ['tests/wire/currentLaunchpad.test.ts', 'tests/wire/launchpadRecovery.wire.test.ts'],
     env: { TONSWAP_LAUNCHPAD_CAPTURE_DIR: 'captures', TONSWAP_LAUNCHPAD_COMPLETE_DIR: 'complete', TONSWAP_LAUNCHPAD_RECOVERY_COMPLETE_DIR: 'refund' },
@@ -456,6 +456,7 @@ function pack(manifestSha256: string, contractsCommit: string, producerCommit: (
   const dlmm = f('current-dlmm-native');
   packSpotOriginals(runs('spot'), join(dlmm, 'spot-originals.json.gz'));
   packOrderOriginals(runs('order'), join(dlmm, 'order-originals.json.gz'));
+  packOrderBounceOriginals(runs('order'), join(dlmm, 'order-bounce-originals.json.gz'));
   packMarketOriginals(runs('market'), runs('market'), join(dlmm, 'market-originals.json.gz'));
   packPoolRecoveryOriginals(runs('liquidity'), join(dlmm, 'pool-recovery-originals.json.gz'));
   packPoolHistoryOriginals(runs('liquidity'), join(dlmm, 'pool-history-originals.json.gz'));
@@ -666,6 +667,9 @@ async function main() {
     // The classifier candidate's flows come from four corpora just packed (spot originals, pool operations, the default
     // wallet transfer, the T3 basket) and the contracts checkout's wallet code (classifier-test.ts --refresh).
     await must('classifier candidate', tsx('classifier-test.ts', '--refresh'), INDEXER, join(root, 'logs', 'classifier.log'), { TONSWAP_TOLK_DIR: contracts });
+    // The indexer's own copy of the deferred pool debt capture (order-deferred-debt-evidence-test.ts).
+    await must('deferred pool debt', tsx('order-deferred-debt-evidence-test.ts', '--refresh', join(runs('order-physical'), 'captures', 'record-pool-deferred-native.json')),
+      INDEXER, join(root, 'logs', 'order-deferred-debt.log'));
     const webPacked = await packWeb({ web, producerCommit, runs, root, fixtures: FIXTURES, manifest: JSON.parse(readFileSync(join(FIXTURES, 'current-capture-build/manifest.json'), 'utf8')) });
     writeFileSync(join(root, 'packed-web.json'), JSON.stringify(webPacked, null, 2) + '\n');
     say('packed every corpus; loaders re-pinned');

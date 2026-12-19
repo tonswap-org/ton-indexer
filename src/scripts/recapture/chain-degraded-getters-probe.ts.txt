@@ -45,12 +45,16 @@ async function main() {
     const int = (value: bigint): TupleItem => ({ type: 'int', value });
     // The mint quote the Get T3 screen asks for: a T3 mint intent (T3MN, reserve slot 0, the owner) of RESERVE_AMOUNT.
     const intent = beginCell().storeUint(0x54334d4e, 32).storeUint(0, 4).storeAddress(OWNER).endCell();
+    const sample = beginCell().storeUint(0x54335244, 32).storeBit(false).storeUint(0, 2).storeCoins(0n).storeAddress(Address.parse(pool.address)).endCell();
     const calls: [typeof governance, string, TupleItem[], number][] = [
       [governance, 'get_min_values', [], governance.utime], [governance, 'get_params', [int(0n)], governance.utime],
       [governance, 'get_stake', [], governance.utime], [governance, 'get_proposer_threshold', [int(0n)], governance.utime],
       [governance, 'get_quorum_preview', [int(0n)], governance.utime], [governance, 'get_handoff_gate', [], governance.utime],
       [governance, 'get_min_lock', [], governance.utime],
       [hub, 'get_quote', [{ type: 'cell', cell: intent }, int(0n), int(RESERVE_AMOUNT), int(0n), int(0n)], governance.utime],
+      // The backing sample the same screen shows (web services/t3Contracts.ts readT3BackingPreview): a proportional
+      // redemption intent (T3RD, not single, output 0, no minimum) of one T3 to the USDT pool, quoted as a burn.
+      [hub, 'get_quote', [{ type: 'cell', cell: sample }, int(0n), int(1000000000n), int(0n), int(-1n)], governance.utime],
       [pool, 'get_pool_info', [], pool.utime], [pool, 'get_fill_limit', [int(0n)], pool.utime],
       [pool, 'get_quote', [int(0n), int(1000000000n)], pool.utime], [pool, 'get_bin', [int(0n)], pool.utime],
     ];

@@ -104,23 +104,23 @@ export class BlockFollower {
 
       this.store.purgeStale();
       const workflowGeneration = this.store.getWorkflowGeneration();
-      const watchlist = this.store.listWatchlist();
-      const watched = new Set(watchlist.map((entry) => entry.address));
+      // Only histories somebody is looking at are re-read, and never more than one head's budget.
+      const followed = this.store.followed();
       for (const address of this.unavailableHistory.keys()) {
-        if (!watched.has(address)) this.unavailableHistory.delete(address);
+        if (!this.store.get(address)) this.unavailableHistory.delete(address);
       }
-      if (watchlist.length === 0) return;
+      if (followed.length === 0) return;
 
       const batchSize = 10;
-      for (let i = 0; i < watchlist.length; i += batchSize) {
+      for (let i = 0; i < followed.length; i += batchSize) {
         if (signal.aborted) return;
-        const batch = watchlist.slice(i, i + batchSize);
+        const batch = followed.slice(i, i + batchSize);
         await Promise.all(
-          batch.map((entry) =>
-            this.refreshAddress(entry.address, master.seqno, workflowGeneration, signal).catch((error) => {
+          batch.map((address) =>
+            this.refreshAddress(address, master.seqno, workflowGeneration, signal).catch((error) => {
               if (signal.aborted) return;
               this.logger.warn('watchlist refresh failed', {
-                address: entry.address,
+                address,
                 error: errorDiagnostic(error),
               });
             })
@@ -157,7 +157,20 @@ export class BlockFollower {
     );
   }
 
-  private async refreshAddressLocked(address: string, seqno: number, signal: AbortSignal) {
+  /** Brings one retained history up to the account's current head for the request that asked for it.
+   * The caller holds the address lock. It reads the account and at most one batch of transactions in
+   * at most BACKFILL_PAGE_BATCH reads, about what a first read of the address costs: a history that
+   * fell further behind is replaced by its newest batch and extended again in the background. */
+  async catchUpWithinAddressLock(address: string, signal: AbortSignal) {
+    await this.service.refreshAccountStateWithinAddressLock(address, { signal });
+    signal.throwIfAborted();
+    await this.refreshAddressLocked(address, this.lastSeqno, signal,
+      { transactions: this.config.pageSize * this.config.backfillPageBatch, requests: this.config.backfillPageBatch });
+  }
+
+  private async refreshAddressLocked(address: string, seqno: number | undefined, signal: AbortSignal,
+    budget: { transactions: number; requests: number } = { transactions: Infinity, requests: Infinity }) {
+    const stamp = () => { if (seqno !== undefined) this.store.setLastUpdateSeqno(address, seqno); };
     const previousEntry = this.store.get(address);
     const previousLatest = previousEntry?.txs[0];
     const previousTransactions = [...(previousEntry?.txs ?? [])];
@@ -174,7 +187,7 @@ export class BlockFollower {
       } else {
         this.store.markHistoryIncomplete(address);
       }
-      this.store.setLastUpdateSeqno(address, seqno);
+      stamp();
       return;
     }
 
@@ -193,7 +206,7 @@ export class BlockFollower {
       } else {
         this.store.markHistoryIncomplete(address);
       }
-      this.store.setLastUpdateSeqno(address, seqno);
+      stamp();
       return;
     }
 
@@ -207,7 +220,7 @@ export class BlockFollower {
     const headIdentity = `${headLt}:${headHash}`;
     const unavailable = this.unavailableHistory.get(address);
     if (unavailable?.head === headIdentity && unavailable.retryAt > Date.now()) {
-      this.store.setLastUpdateSeqno(address, seqno);
+      stamp();
       return;
     }
     this.unavailableHistory.delete(address);
@@ -217,10 +230,10 @@ export class BlockFollower {
       this.config.backfillMaxPagesPerAddress,
       this.store.maxPagesPerAddress
     );
-    const maxFetchedTransactions = Math.max(1, this.config.pageSize * maxPages);
+    const maxFetchedTransactions = Math.max(1, Math.min(budget.transactions, this.config.pageSize * maxPages));
     // A lite-server proof can be much shorter than the requested batch. Bound
     // work by actual unique history progress rather than the requested size.
-    const maxRequests = maxFetchedTransactions;
+    const maxRequests = Math.max(1, Math.min(budget.requests, maxFetchedTransactions));
     const raw: RawTransaction[] = [];
     const seen = new Set<string>();
     const previousIndexByIdentity = new Map(
@@ -302,7 +315,7 @@ export class BlockFollower {
       this.unavailableHistory.set(address, { head: headIdentity, retryAt: Date.now() + UNAVAILABLE_HISTORY_RETRY_MS });
       if (raw.length === 0) {
         this.logger.info('watchlist history is not held by any reachable liteserver', { address, lt: headLt });
-        this.store.setLastUpdateSeqno(address, seqno);
+        stamp();
         return;
       }
     }
@@ -389,6 +402,6 @@ export class BlockFollower {
         completeHistoryProven
       });
     }
-    this.store.setLastUpdateSeqno(address, seqno);
+    stamp();
   }
 }

@@ -7,6 +7,7 @@ import { DlmmMarketService } from '../ledger/marketService';
 import { RefreshClient } from './refreshClient';
 import { createRefreshServices } from './refreshServices';
 import { registerLedgerRoutes } from '../ledger/routes';
+import { rateLimitKey } from '../api/rateLimit';
 import { registerMarketLedgerRoutes } from '../ledger/marketRoutes';
 import { registerLedgerReadinessRoute } from '../ledger/readiness';
 import { runningLedgerBuild } from '../ledger/buildIdentity';
@@ -35,14 +36,15 @@ export function createLedgerRuntime(deps: RuntimeDeps, options: {
     try {
       status = 'connecting';
       if (!bindings.currentLedgerDecodersQualified) throw new Error('Current contract ledger decoders are not qualified');
-      candidate = await (options.poolFactory ?? createReleaseLedgerPool)(config.databaseUrl!, manifest.runtime.manifestHash, { size: options.isolateRefreshes ? config.ledgerWorkers * 2 + 2 : config.ledgerWorkers * 5 + 4, metrics: deps.metrics, role: 'worker' });
+      candidate = await (options.poolFactory ?? createReleaseLedgerPool)(config.databaseUrl!, manifest.runtime.manifestHash, { size: options.isolateRefreshes ? config.ledgerWorkers * 2 + 2 : config.ledgerWorkers * 5 + 4, metrics: deps.metrics, role: 'worker', statementTimeoutMs: config.databaseStatementTimeoutMs });
       const store = new PostgresLedgerStore(candidate);
       await store.initialize();
       const catalog = options.catalog ?? runningLedgerBuild?.catalog;
       if (!catalog) throw new Error('Canonical compiled ledger catalog is unavailable');
       runningLedgerBuild?.assertCurrent();
       await assertLedgerDatabaseReady(candidate, manifest.runtime.manifestHash, catalog);
-      readCandidate = await (options.poolFactory ?? createReleaseLedgerPool)(config.databaseUrl!, manifest.runtime.manifestHash, { size: 10, metrics: deps.metrics, role: 'read' });
+      // Reads serve HTTP requests: a statement must not outlive the request that asked for it.
+      readCandidate = await (options.poolFactory ?? createReleaseLedgerPool)(config.databaseUrl!, manifest.runtime.manifestHash, { size: 10, metrics: deps.metrics, role: 'read', statementTimeoutMs: config.databaseReadStatementTimeoutMs });
       const t3RedemptionBinding = await deriveT3RedemptionBinding(manifest.runtime, source);
       if (stopped) return;
       if (options.isolateRefreshes) {
@@ -101,7 +103,8 @@ export function createLedgerRuntime(deps: RuntimeDeps, options: {
           if (!ledger) return reply.code(503).send({ code: 'ledger_unavailable', error: 'Durable ledger storage is temporarily unavailable.' });
         });
         registerLedgerRoutes(routes, { page: (...args: Parameters<LedgerService['page']>) => requireLedger().page(...args),
-          discoveries: (...args: Parameters<LedgerService['discoveries']>) => requireLedger().discoveries(...args) } as LedgerService);
+          discoveries: (...args: Parameters<LedgerService['discoveries']>) => requireLedger().discoveries(...args) } as LedgerService,
+          request => rateLimitKey(request.raw, config.edgeKey).key);
       });
       void app.register(async routes => {
         routes.addHook('onRequest', async (_request, reply) => {

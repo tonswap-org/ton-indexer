@@ -19,8 +19,8 @@ export function isProvenAbsentWallet(state: AccountStateResponse, head: ChainHea
 export const PRODUCT_EVIDENCE_LIMITS = Object.freeze({ accounts: 16, history: 256, transactions: 256, newTransactions: 64,
   edges: 1024, gaps: 256, bytes: EVIDENCE_ANSWER_BYTES });
 export class ProductEvidenceError extends Error {
-  constructor(readonly status: 400 | 409 | 422 | 503, readonly code: 'bad_request' | 'release_mismatch' | 'evidence_too_large' | 'upstream_unavailable') {
-    super(status === 400 ? 'The original operation request is invalid.' : status === 409
+  constructor(readonly status: 400 | 409 | 422 | 503, readonly code: 'bad_request' | 'release_mismatch' | 'evidence_too_large' | 'upstream_unavailable' | 'journal_head_not_found') {
+    super(code === 'journal_head_not_found' ? 'The journal head is not on the holder\'s journal above this debt.' : status === 400 ? 'The original operation request is invalid.' : status === 409
       ? 'The operation belongs to another release.' : status === 422 ? EVIDENCE_TOO_LARGE_MESSAGE : 'Current original operation evidence is unavailable.');
   }
 }
@@ -105,7 +105,10 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
     answerBytes?: number;
     /** Canonical wallets derived from release-pinned v2.1 minter and wallet code, with split depth 8. */
     v21Wallets?: ReadonlySet<string>;
-    onCausal?: (row: PhysicalBoundary) => void; allowFrozenPins?: ReadonlySet<string> }, signal?: AbortSignal): Promise<ProductPhysicalGraph> {
+    onCausal?: (row: PhysicalBoundary) => void; allowFrozenPins?: ReadonlySet<string>;
+    /** Transactions outside the owner's message graph that settled this operation (a keeper's transaction that consumed
+     * its pending admission), found from the rows collected so far. Each is returned and walked like a causal row. */
+    settledBy?: (rows: readonly PhysicalBoundary[], reader: ReturnType<typeof createPhysicalEvidenceReader>) => Promise<readonly PhysicalBoundary[]> }, signal?: AbortSignal): Promise<ProductPhysicalGraph> {
   const limits = PRODUCT_EVIDENCE_LIMITS, reader = input.reader ?? createPhysicalEvidenceReader(source, store, head, { signal, newTransactions: limits.newTransactions });
   const gaps: PhysicalGap[] = [], histories = new Map<string, PhysicalBoundary[]>(), selected = new Map<string, PhysicalBoundary>();
   const historyLimit=input.historyLimit??limits.history;
@@ -291,6 +294,14 @@ export async function collectProductPhysicalGraph(source: ChainSource, store: Ph
       if (signal?.aborted || error instanceof ProductEvidenceError) throw error;
       gaps.push(error instanceof PhysicalLookupGap ? { code: error.code, account, ...(error.lt ? { lt: error.lt } : {}) } : { code: 'current_or_historical_account_unavailable', account });
     }
+  }
+  if (input.settledBy) {
+    try { for (const row of await input.settledBy([...selected.values()], reader)) queue.push(pinned(row)); }
+    catch (error) {
+      if (signal?.aborted || error instanceof ProductEvidenceError) throw error;
+      gaps.push(error instanceof PhysicalLookupGap ? { code: error.code, account: error.account, ...(error.lt ? { lt: error.lt } : {}) } : { code: 'settling_transaction_unavailable', account: input.target });
+    }
+    if (queue.length) { await walk(); await followRetries(causal); }
   }
   // A bounce this operation sent to a continuity account and every later transaction of that account up to
   // its latest returned row: the web accepts an owed-liability claim only over that gap-free interval.

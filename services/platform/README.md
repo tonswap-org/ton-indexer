@@ -67,6 +67,7 @@ for this boundary, followed by the ordinary `npm run verify` release gate.
 | Setting | Purpose |
 | --- | --- |
 | `DATABASE_URL` | Dedicated PostgreSQL connection string |
+| `DATABASE_TLS`, `DATABASE_CA_FILE` | `verify` or `off`, as the indexer's `INDEXER_DATABASE_TLS`: `verify` encrypts and verifies the server certificate and host name (against the absolute PEM path `DATABASE_CA_FILE` when set, else the system authorities). Unset, it is `verify` for a database on another host and `off` on this host (loopback or a Unix socket). A URL with its own TLS parameters keeps them and cannot be combined with these. The Compose template sets `off` for its private-network database. |
 | `DATA_ENCRYPTION_KEY` | Base64 32-byte AES-GCM key; generate with `node -e "process.stdout.write(require('crypto').randomBytes(32).toString('base64'))"` |
 | `APP_ORIGIN` | Comma-separated exact allowed frontend origins |
 | `PLATFORM_URL` | Public service URL, including proxy prefix when used |
@@ -82,7 +83,7 @@ for this boundary, followed by the ordinary `npm run verify` release gate.
 | `ASSET_VALUATION_PATHS_JSON` | Optional listed-asset bindings for the explicit historical-anchor endpoint; ignored for current prices |
 | `SESSION_HOURS` | 168 default, maximum 720 |
 | `POLL_SECONDS`, `PRICE_SECONDS` | Wallet polling 30s default; current DEX price scan 15s default/minimum. Longer explicit intervals let the 30s observation expire between scans. |
-| `WORKER_CONCURRENCY` | 4 leased jobs by default |
+| `WORKER_CONCURRENCY` | Jobs a worker runs at once: 4 by default, 1 to 16. A job is leased as soon as a place is free, so one worker carries about `WORKER_CONCURRENCY × POLL_SECONDS ÷ seconds per wallet poll` wallets (about 1,200 at 0.1 s per poll with the defaults). Beyond that, polls run late in due order and none is skipped; `workerLagSeconds` in health shows how late. The PostgreSQL pool holds `8 + WORKER_CONCURRENCY` connections. |
 | `RETENTION_DAYS` | Inbox retention 90 days by default |
 
 ## Public API
@@ -104,7 +105,7 @@ All amounts/rates are decimal strings; missing observations are null. `status: a
 
 | Endpoint | Response |
 | --- | --- |
-| `GET /v1/health` | DB readiness, worker heartbeat, failed delivery count and configured provider capabilities |
+| `GET /v1/health` | DB readiness, worker heartbeat, `workerLagSeconds` (how long the oldest due job has waited), failed delivery count and configured provider capabilities |
 | `GET /v1/capabilities` | Enabled networks, categories, rule defaults, indexer/governance availability, `taxDataAccepted:false` |
 | `GET /v1/currencies` | `{currencies:[{code,name}],source,stale}` |
 | `GET /v1/assets/search?network=testnet&q=USDT` | Release-bound DEX asset catalogue and explicit quote denomination; no external listings |

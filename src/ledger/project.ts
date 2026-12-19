@@ -50,6 +50,34 @@ export function chainCoversTransaction(chain: LedgerChain | undefined, tx: RawTr
   return Boolean(chain && (chain.historyComplete || (chain.verifiedRange &&
     tx.utime >= chain.verifiedRange.fromUtime && tx.utime < chain.verifiedRange.toUtime)));
 }
+/** The owner's ledger reads the owner's own traces of a shared account, never
+ * that account's whole history. A trace is the set of transactions joined by
+ * the messages they exchange; a node is kept when its trace includes a
+ * transaction of a scoped account (the owner's own accounts and the accounts
+ * discovered for its positions). The rest of a shared contract's or an
+ * unsolicited counterparty's chain is not this owner's evidence, however long
+ * it is and whoever wrote to it, so it costs nothing against any proof bound. */
+export function ownerTraceNodes<N extends { account: string; raw: RawTransaction }>(nodes: readonly N[], scoped: (account: string) => boolean): N[] {
+  const addresses = new Map<string, string | null>();
+  const address = (value?: string) => {
+    if (!value) return null;
+    let known = addresses.get(value);
+    if (known === undefined) { try { known = canonicalLedgerAddress(value); } catch { known = null; } addresses.set(value, known); }
+    return known;
+  };
+  const link = (message: RawMessage | undefined, end: 'source' | 'destination', account: string) => {
+    const source = address(message?.source), destination = address(message?.destination);
+    return source && destination && (end === 'source' ? source : destination) === account && message?.createdLt && /^[1-9][0-9]*$/.test(message.createdLt)
+      ? `${source}:${destination}:${message.createdLt}` : null;
+  };
+  const sender = new Map<string, number>(), parent = nodes.map((_, index) => index);
+  const find = (index: number) => { while (parent[index] !== index) index = parent[index] = parent[parent[index]]; return index; };
+  nodes.forEach((node, index) => { for (const message of node.raw.outMessages) { const key = link(message, 'source', node.account); if (key) sender.set(key, index); } });
+  nodes.forEach((node, index) => { const key = link(node.raw.inMessage, 'destination', node.account), sent = key ? sender.get(key) : undefined; if (sent !== undefined) parent[find(index)] = find(sent); });
+  const kept = new Set<number>();
+  nodes.forEach((node, index) => { if (scoped(node.account)) kept.add(find(index)); });
+  return nodes.filter((_, index) => kept.has(find(index)));
+}
 /** Complete history supports absence only when it also reaches this cycle's boundary. */
 export function chainAtBoundary(chain: LedgerChain | undefined): boolean {
   return Boolean(chain && chain.historyComplete && chain.atBoundary !== false && !chain.verifiedRange);
@@ -71,6 +99,10 @@ export type ProjectionInput = {
   opcodes: OpcodeSets;
   /** Configured controllers remain known protocol scope even when qualification fails. */
   optionControllers?: string[];
+  /** Accounts that serve every user (release contracts, their token wallets,
+   * unsolicited counterparties). Only their transactions in the owner's traces
+   * are evidence; see ownerTraceNodes. Every other chain is read whole. */
+  sharedAccounts?: string[];
   stateAt: (
     account: string,
     lt: string,
@@ -220,17 +252,20 @@ export async function projectOwnerLedger(
   const mark = (n: Node, issue: string) => {
     if (n.event && !n.event.issues.includes(issue)) n.event.issues.push(issue);
   };
-  for (const chain of chains.values())
-    for (const raw of chain.transactions) {
+  // A shared chain contributes only the owner's traces; see ownerTraceNodes.
+  const shared = new Set((input.sharedAccounts ?? []).filter(account => !owned.has(account)));
+  const physical = ownerTraceNodes([...chains.values()].flatMap(chain => chain.transactions.map(raw => ({ account: chain.account, raw }))),
+    account => !shared.has(account));
+  for (const { account, raw } of physical) {
       const node: Node = {
-        account: chain.account,
+        account,
         raw,
-        id: nodeId(chain.account, raw),
+        id: nodeId(account, raw),
       };
-      if (owned.has(chain.account)) {
+      if (owned.has(account)) {
         node.event = await normalizeLedgerEvent(
           network,
-          chain.account,
+          account,
           raw,
           opcodes,
           async (wallet) => wallets.get(wallet) ?? null,

@@ -69,6 +69,8 @@ fun of_due_reset(mutate s: FactorySeries) {
 // One bounded step per call: settle the earliest eligible unsettled series, else pay up to three positions of
 // the earliest eligible settled one. The stepped series moves behind every other due series and backs off
 // while it makes no progress. Every message carries its exact quote and the caller receives the remainder.
+// A payout step that only passed released positions, with positions left to scan, is progress through the list:
+// it does not count as a try, so a holder behind many early exercises is reached without any backoff.
 fun of_due(mutate st: FactoryStorage,payer: address,value: coins,tick: uint64) {
     var policy=st.policy.load();val local=of_due_local();
     assert(value>=local+min(of_due_settle(),of_due_pay())) throw ERR_OPTIONS_CONFIG;
@@ -77,28 +79,29 @@ fun of_due(mutate st: FactoryStorage,payer: address,value: coins,tick: uint64) {
     if(!settle){entry=policy.due.findKeyGreaterOrEqual(OF_DUE_SETTLED);}
     if(!entry.isFound || ((entry.getKey()>>64) & 0xffffffff)>now){of_change(payer);return;}
     val id=(entry.getKey() & 0xffffffffffffffff) as uint64;var s=st.series.mustGet(id);val t=s.terms.load();
-    s.dueTries=min(s.dueTries+1,255);s.dueAt=now+of_due_backoff(s.dueTries);
-    of_reindex(mutate policy.due,entry.getKey(),of_due_key(id,s));
+    var counted=true;
     if(settle){
         assert(value>=local+of_due_settle()) throw ERR_OPTIONS_CONFIG;
-        of_store(mutate st,policy,id,s);
         createMessage({bounce:BounceMode.Only256BitsOfBody,dest:t.child,value:child_min_value(t.kind,OP_OX_DUE_SETTLE),
             body:OxDueSettle{queryId:tick,payer}}).send(SEND_MODE_PAY_FEES_SEPARATELY);
-        of_change(payer);return;
-    }
-    val limit=min(OPTION_DUE_POSITIONS,(value-local)/of_due_pay());assert(limit>0) throw ERR_OPTIONS_CONFIG;
-    var cursor=s.dueCursor;var sent=0;var scanned=0;
-    while(sent<limit && scanned<OPTION_DUE_SCAN){
-        val next=s.positions.findKeyGreater(cursor);
-        if(!next.isFound){cursor=0;break;}
-        cursor=next.getKey();scanned+=1;
-        if(!next.loadValue().released){
-            createMessage({bounce:BounceMode.Only256BitsOfBody,dest:t.child,value:child_min_value(t.kind,OP_OX_SETTLE_Q),
-                body:OxSettleQ{tokenId:cursor,caller:payer,minPayout:0}}).send(SEND_MODE_PAY_FEES_SEPARATELY);
-            sent+=1;
+    }else{
+        val limit=min(OPTION_DUE_POSITIONS,(value-local)/of_due_pay());assert(limit>0) throw ERR_OPTIONS_CONFIG;
+        var cursor=s.dueCursor;var sent=0;var scanned=0;
+        while(sent<limit && scanned<OPTION_DUE_SCAN){
+            val next=s.positions.findKeyGreater(cursor);
+            if(!next.isFound){cursor=0;break;}
+            cursor=next.getKey();scanned+=1;
+            if(!next.loadValue().released){
+                createMessage({bounce:BounceMode.Only256BitsOfBody,dest:t.child,value:child_min_value(t.kind,OP_OX_SETTLE_Q),
+                    body:OxSettleQ{tokenId:cursor,caller:payer,minPayout:0}}).send(SEND_MODE_PAY_FEES_SEPARATELY);
+                sent+=1;
+            }
         }
+        s.dueCursor=cursor;counted=sent>0 || cursor==0;
     }
-    s.dueCursor=cursor;of_store(mutate st,policy,id,s);of_change(payer);
+    if(counted){s.dueTries=min(s.dueTries+1,255);s.dueAt=now+of_due_backoff(s.dueTries);}else{s.dueAt=now;}
+    of_reindex(mutate policy.due,entry.getKey(),of_due_key(id,s));
+    of_store(mutate st,policy,id,s);of_change(payer);
 }
 fun of_terminal(mutate st: FactoryStorage,sender: address,msg: OxTerminal) {
     val found=st.series.get(msg.seriesId);if(!found.isFound){return;}var s=found.loadValue();

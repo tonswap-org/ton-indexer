@@ -107,8 +107,14 @@ The service reconstructs complete hub receipt history at each current boundary
 using retained original transaction facts, never cached current roots. Missing
 history produces explicit `coverage.gaps` and `complete: false`.
 
-T3 and Spot evidence share a maximum of two concurrent requests and a 20-second
-collection deadline. T3 permits
+Every evidence endpoint shares one gate (`src/runtime/operationEvidenceGate.ts`): two
+collections run at once (one orders worker connection each) with a 20-second
+collection deadline. A request that finds both taken waits up to 4 seconds; a
+freed slot goes to the client with the fewest running collections, then to the
+one served longest ago. One client holds at most 4 running plus waiting places
+(HTTP 429 beyond that); at most 32 requests wait, and fewer when the measured
+collection time says they could not start within the wait (HTTP 503). Both
+refusals carry a `Retry-After` computed from the measured collection time. T3 permits
 64 new historical boundaries per request, 10,000 internal hub-history rows,
 256 scanned related transactions, 16 related accounts, 32 selected receipt
 candidates, 256 returned physical boundaries and an 8 MiB response limit. Hitting
@@ -159,7 +165,12 @@ graph only through successful pinned order transitions. `absentAccounts` derives
 only from authenticated dictionary absence, never missing or uninitialized state.
 A never-funded closed order with zero executed slices may account for its failed
 withdrawal through that proven wallet absence and the original order bounce; no
-wallet transaction or token credit is fabricated. Clients independently verify
+wallet transaction or token credit is fabricated. A slice the pool refused and could
+only record as a deferred debt to the order (an OwedOpen with neither value nor
+StateInit) joins the graph by the pool's own OwedCredited log and journal step in
+that transaction; its delivery moves nothing and is not walked, and its account is
+either a current account with its claim or, never repaired, in `absentAccounts`.
+Clients independently verify
 input conservation and every output/refund, and resolve every saved wallet action
 before treating an order as terminal. A null funding request does not clear an
 unresolved local wallet action.
@@ -436,9 +447,9 @@ an inferred scope.
 
 Run `npm run build` before starting the indexer. A database-backed manifest worker runs owner cycles and market reconstruction on a separate Node worker thread. The API thread owns scheduling, read requests and readiness. Each thread authenticates the same compiled build, canonical manifest and SQL namespace. The execution thread has its own lite client. It accepts at most the existing scheduler capacity plus one serialized market job. Only job identifiers, summaries and metrics cross the thread boundary. When it exits, outstanding jobs fail into their normal retry paths and readiness stays unavailable until a replacement passes admission. No extra HTTP service or runtime flag is required. Run `npx tsx src/scripts/current-ledger-bootstrap-test.ts` for isolation, restart, and bootstrap coverage.
 
-`INDEXER_LEDGER_WORKERS` defaults to three and accepts 2–8. Foreground ledger requests precede background work, which may occupy at most workers−1 slots. Running requests coalesce into one follow-up; failures retry after 2, 4, 8, 16, 32 and then 60 seconds. A thirty-second sweep revisits watches requested within fifteen minutes or marked unresolved. Startup prewarms physical history for the manifest T3 hub/root, Perps engine, Options factory/vault and spot pools without consuming wallet-watch capacity.
+`INDEXER_LEDGER_WORKERS` defaults to three and accepts 2–8. Foreground ledger requests precede background work, which may occupy at most workers−1 slots. Running requests coalesce into one follow-up; failures retry after 2, 4, 8, 16, 32 and then 60 seconds. Every transaction of an account chain is stored once, whichever runs read it; a run records only its head and cursor and reads its chain as that range of the stored rows, so refreshing a chain costs its new transactions and not its whole history. A run that its account no longer uses (it is not the published ledger, the latest run or the newest whole chain) is marked superseded; it stays readable for one hour, for readers that pinned it, and is then deleted with its projected events and coverage. A thirty-second sweep removes lapsed watches, deletes a bounded batch of such runs and revisits the live watches; unfinished work for an owner is retried only while its watch is live and resumes from its stored cursors on the next request. Startup prewarms physical history for the manifest T3 hub/root, Perps engine, Options factory/vault and spot pools without consuming wallet-watch capacity.
 
-`INDEXER_MAX_WATCHED_ACCOUNTS` defaults to 1,000 (maximum 100,000); overflow reports `watch_capacity_reached` and creates no watch/account row. `INDEXER_MAX_PAGES_PER_SYNC` defaults to 20 (maximum 100) **per physical account** per cycle, each page at most 100 transactions. Resumable backfills retain their exact cursor, and an old completed head never certifies a newer boundary. `INDEXER_MAX_RELATED_ACCOUNTS` defaults to 256 (maximum 1,024). Related refresh uses four concurrent account operations and one account-scoped lock shared across processes.
+`INDEXER_MAX_WATCHED_ACCOUNTS` defaults to 1,000 (maximum 100,000) and bounds the watches that are live at one time, not the accounts ever requested: a watch lapses fifteen minutes after the latest request for its owner, is then deleted and frees its slot, and the owner's stored history and published pages stay for its next request. Overflow reports `watch_capacity_reached` and creates no watch/account row. Each client (the edge-authenticated visitor address, else the socket address) holds at most `WATCH_MAX_PER_CLIENT` (default 32) of those live watches; beyond it the client gives up the watch it asked for longest ago (which goes unless another client still asks for it), so one client cannot take every slot. `INDEXER_MAX_PAGES_PER_SYNC` defaults to 20 (maximum 100) **per physical account** per cycle, each page at most 100 transactions. Resumable backfills retain their exact cursor, and an old completed head never certifies a newer boundary. `INDEXER_MAX_RELATED_ACCOUNTS` defaults to 256 (maximum 1,024). It bounds the chains one owner's ledger loads for the release's own contracts and the owner's positions; accounts that only a message names (a counterparty of a transfer, say) have a separate allowance of the same size, so messages anyone can send do not use up the first. Of a chain that serves every user (a pool, a factory, a vault and their token wallets) an owner's ledger takes only the transactions joined by messages to the owner's own accounts and positions. Related refresh uses four concurrent account operations and one account-scoped lock shared across processes.
 
 The worker PostgreSQL budget is workers×5+4 connections (19 by default). The runtime reserves workers×3+2 for the refresh thread and workers×2+2 for the remaining worker tasks. API pages, admission and readiness have a separate ten-connection read pool. Use a dedicated database role for each release or project and budget both pools for that role. The host connection budget must also cover any side-by-side release workers with their separate roles. Keep these capacities distinct from the bounded perps-range collectors.
 
@@ -532,14 +543,25 @@ those pins is refused. Code hashes come only from the reviewed deployment
 manifest; an address that appears in discovery never enrolls a live code hash.
 Use `INDEXER_DATABASE_URL` and the existing ledger database initialization. The
 canonical `sql/ledger.sql` also creates independent `market_heads`,
-`market_generations`, `market_observations`, `market_candidates`, and
-`market_root_archive_states` tables.
+`market_generations`, `market_candidates`, and `market_root_archive_states`
+tables.
 
 Configured pools refresh through the durable account backfill every 30 seconds;
 work is serialized locally, coordinated by a PostgreSQL advisory lock, and
-published with an expected-generation fence. `INDEXER_MAX_RELATED_ACCOUNTS` and
-`INDEXER_MAX_PAGES_PER_SYNC` bound each pass. Missing archives, incomplete backfill,
-or an account cap remain explicit coverage issues. Auxiliary reads never submit
+published with an expected-generation fence. A pool's market is built
+incrementally: each pass resumes at a stored pool cursor, reads a bounded number
+of new pool transactions, proves the trades among them from only the
+transactions their messages join, and retries a few candidates that are not yet
+proved. The length of a pool's history, of a trader's history and the number of
+past traders are therefore not bounds; `INDEXER_MAX_RELATED_ACCOUNTS` and
+`INDEXER_MAX_PAGES_PER_SYNC` bound one pass, and a pass that did not reach the
+pool head is followed at once by the next. Only a transfer notification from one
+of the pool's own two token wallets is a trade candidate; any other message to
+the pool costs nothing. A candidate is stored once and versioned, generations
+share those rows, a pass that finds nothing new makes no generation, and
+superseded generations stay readable for one hour and are then deleted. Missing
+archives, incomplete backfill, or trades waiting for a later pass remain explicit
+coverage issues. Auxiliary reads never submit
 wallet transactions. Worker shutdown completes market work before closing the
 shared account ledger.
 
@@ -828,6 +850,10 @@ have defaults or are required only for their documented feature:
 - `LITESERVER_POOL_MAINNET` / `LITESERVER_POOL_TESTNET` / `LITESERVER_POOL_LOCALNET` (lite client pool; see below)
 - `INDEXER_RELEASE_MANIFEST` (reviewed `tonswap-release-v2` file path or HTTPS URL; HTTP is allowed only on loopback; polled every five seconds)
 - `INDEXER_DATABASE_URL` or `INDEXER_DATABASE_URL_FILE` (exactly one PostgreSQL secret source; each manifest hash receives a separate release schema)
+- `INDEXER_DATABASE_TLS` is `verify` or `off`. `verify` encrypts the PostgreSQL connection and verifies the server certificate and its host name, against `INDEXER_DATABASE_CA_FILE` (a PEM file) when set and the system authorities otherwise. Unset, it is `verify` for a database on another host and `off` for one on this host (loopback or a Unix socket), so a remote database is never used in clear by omission. A database URL that carries its own TLS parameters (`sslmode`, `sslrootcert`, ...) keeps them and cannot be combined with these settings.
+- `INDEXER_DATABASE_STATEMENT_TIMEOUT_MS` (default: `120000`, range `1000..3600000`) is the PostgreSQL `statement_timeout` of the ledger worker pools: a background statement, or its wait for a lock, that takes longer is cancelled and retried by its cycle.
+- `INDEXER_DATABASE_READ_STATEMENT_TIMEOUT_MS` (default: `15000`, range `1000..300000`, at most `INDEXER_REQUEST_DEADLINE_MS`) is the `statement_timeout` of the pool that serves HTTP ledger reads. The order runtime keeps its own 5 s.
+- `INDEXER_REQUEST_DEADLINE_MS` (default: `30000`, range `20000..300000`) is the longest any HTTP request may take. A request still unanswered receives `504 upstream_timeout` with `Retry-After`; a response that has started (a balance stream) is not cut. Routes keep their own shorter deadlines (5 to 18 s).
 - `INDEXER_EDGE_KEY` or `INDEXER_EDGE_KEY_FILE` (optional authenticated-edge secret, at least 32 characters)
 - `INDEXER_LEDGER_WORKERS` (default `3`, range `2..8`)
 - `INDEXER_DISK_GUARD_PATH` (filesystem to monitor; defaults to the snapshot parent)
@@ -847,15 +873,17 @@ have defaults or are required only for their documented feature:
 - `CORS_EXPOSE_HEADERS` (rate-limit headers plus mandatory `retry-after`)
 - `CORS_MAX_AGE` (default: `600`)
 - `SNAPSHOT_PATH` (snapshot path prefix; the actual file includes the manifest hash and is loaded only for that release)
+  The file is lines of JSON: a header `{"version":2,"createdAt":<ms>,"entries":<count>}` and then one line for each retained address. It is written about a megabyte at a time, so an autosave does not hold the HTTP thread while it encodes the store and its size is not limited by the longest string the runtime can build; a file with fewer or more lines than its header counts is refused on load.
 - `SNAPSHOT_ON_EXIT` (`true` to write snapshot on shutdown; default `false`)
 - `SNAPSHOT_AUTOSAVE_ENABLED` (`true` to periodically persist snapshots; default `true` in production when `SNAPSHOT_PATH` is set)
 - `SNAPSHOT_AUTOSAVE_INTERVAL_MS` (default: `30000`)
 - `RATE_LIMIT_ENABLED` defaults to `true` and is required in production.
 - `RATE_LIMIT_WINDOW_MS` (default: `60000`)
 - `RATE_LIMIT_MAX` defaults to 2,000 in production and 10,000 in development.
-- `RATE_LIMIT_MAX_KEYS` bounds live client/route counters. It defaults to 20,000 in production and 50,000 in development.
+- `RATE_LIMIT_MAX_KEYS` bounds live client/route counters. It defaults to 20,000 in production and 50,000 in development. A full table gives up its oldest window; it never refuses a client for lack of room.
 - `RATE_LIMIT_GLOBAL_WINDOW_MS` defaults to `RATE_LIMIT_WINDOW_MS`.
-- `RATE_LIMIT_GLOBAL_MAX` bounds requests admitted per process per global window. It defaults to 50,000 in production and 250,000 in development.
+- `RATE_LIMIT_GLOBAL_MAX` bounds requests admitted per process per global window. It defaults to 50,000 in production and 250,000 in development. It is the last line of defence against many clients at once: a client's own route-class budget is checked first, and startup refuses a value that one client's budgets could add up to (12,520 with the production defaults, 63,500 in development).
+- A client is the edge-authenticated visitor address, or the socket address without a valid edge key. An IPv4-mapped IPv6 address is its IPv4 address; an IPv6 client is its /64, so rotating the low 64 bits does not make a new client. Rate limits, stream admission, the evidence gate and history enrolment all use this identity.
 - `RATE_LIMIT_BUCKETS_JSON` (optional endpoint-class limits override JSON)
 - `RESPONSE_CACHE_ENABLED` (`true` to enable response caching; default `true`)
 - `INITIAL_HISTORY_TIMEOUT_MS` (default: `10000`, range: `1..120000`; caps the first account-history source read and returns `504` if it expires)
@@ -865,11 +893,17 @@ have defaults or are required only for their documented feature:
 - `PAGE_SIZE` (default: `10`)
 - `MAX_PAGES_PER_ADDRESS` (default: `150`)
 - `GLOBAL_MAX_PAGES` (default: `200000`)
-- `IDLE_TTL_MS` (default: `7200000`)
+- `MAX_ADDRESSES` (default: `5000`) bounds the account histories retained in memory. Over the limit, histories nobody is looking at are given up first, least recently requested first.
+- `IDLE_TTL_MS` (default: `7200000`) is how long a history is retained after its last request.
 - `BACKFILL_PAGE_BATCH` (default: `5`)
 - `BACKFILL_MAX_PAGES_PER_ADDRESS` (default: `150`)
-- `BACKFILL_CONCURRENCY` (default: `2`)
+- `BACKFILL_CONCURRENCY` (default: `2`) is how many addresses have older history read at once; one client has at most one of them.
+- `BACKFILL_QUEUE_MAX` (default: `128`) and `BACKFILL_QUEUE_PER_CLIENT` (default: `8`) bound the queue of addresses waiting for older history. Clients are served in turn. The newest request is never refused: a client over its share gives up its oldest queued address, and a full queue gives up the oldest address of the client holding the most. The next request for a dropped address queues it again.
 - `WATCHLIST_REFRESH_MS` (default: `5000`)
+- `WATCH_ACTIVE_MS` (default: `300000`, at most `IDLE_TTL_MS`) is how long an address is re-read at new heads after a client last asked for its history. After that the history is only retained, and the next request for it brings it up to the account head itself.
+- `WATCH_MAX_PER_CLIENT` (default: `32`) is how many addresses one client can have followed, in the memory store and as durable ledger watches. Beyond it the client gives up the address it asked for longest ago.
+- `WATCH_REFRESH_PER_HEAD` (default: `200`) is how many followed addresses one head re-reads. When more are followed, release-manifest markets go first and clients then take turns.
+- `WATCH_ENROL_PER_CLIENT` (default: `120`) and `WATCH_ENROL_GLOBAL` (default: `1200`, at least twice the per-client value) are how many history requests may read the chain per `WATCH_ENROL_WINDOW_MS` (default: `60000`): requests for an address that is not retained, has no transactions, or is no longer current. Over its own budget a client receives `429 rate_limited`; over the global one, `503 upstream_unavailable`; both carry `Retry-After`. Requests for followed, current histories are not counted.
 - `BLOCK_POLL_MS` (default: `5000`)
 - `LOG_LEVEL` (default: `info`)
 - `INDEXER_ADMIN_TOKEN` or `INDEXER_ADMIN_TOKEN_FILE` supplies a 32–256 character token for metrics, snapshot save/load and debug endpoints. Pass it as `Authorization: Bearer ...` or `X-Indexer-Admin-Token`.
@@ -1035,6 +1069,16 @@ independent payments, amount validation, reserved bits and both history paginati
 
 Set the selected network's `LITESERVER_POOL_MAINNET`, `LITESERVER_POOL_TESTNET` or `LITESERVER_POOL_LOCALNET` to an absolute path containing a reviewed TON global-config JSON, or an inline comma-separated `host:port:base64-public-key` list. IPv4 and bracketed IPv6 endpoints are accepted. Pool files and endpoints are operator-supplied; URLs, relative paths, implicit public defaults and remote peer discovery are rejected. Missing or malformed pools fail configuration before listen.
 
+### Chain trust anchor
+
+No lite server is trusted for the masterchain head. A peer's last block is a claim; the peer must prove it from a trusted masterchain key block with `liteServer.getBlockProof`, and every link is checked against the validator signatures of the key block before it (`src/data/chainProof.ts`). An unproven claim moves nothing and benches its peer. No link may lead forward from a key block older than the newest trusted one, so trust never rests on validators who have since retired.
+
+An older masterchain block is no different. The block a peer names for a sequence number (`liteServer.lookupBlock`) is a claim; nothing is read at it until the same peer has proven it an ancestor of the proven head, by one link backwards through that head's state. This covers historical heads, account states and replays, the `seqno` parameter of the toncenter-compatible routes, configuration reads and recovery anchors. Proven blocks are kept in memory, so a block is proven once.
+
+The anchor is `validator.init_block` of the global-config file used as the pool; the file's zero state must be the network's. With an inline peer list, or when the file's block is older, the network's published init block compiled into `src/data/chainTrust.ts` is used. A local network has no published anchor and needs the file. The newest proven key block is saved as `chain-trust.<network>.json` in the directory of `SNAPSHOT_PATH`. Without `SNAPSHOT_PATH`, or on a first start, the chain of key blocks is proven from the anchor before the first head is served: a few hundred answers and several minutes from the published init blocks. A newer reviewed `init_block` shortens that walk and the period in which old validator keys are trusted.
+
+That walk ends on something proven, not on a server's word that its answer is complete: a block, proven from the newest key block, whose own time is at most ten minutes old. A peer whose answer reaches neither a later key block nor a recent block (it stopped at an old block, or it lies) is passed over for the next, and when all that answered stand there, every other configured peer is asked alone. Only if every configured peer stands there is the chain taken to stand still, for ten seconds, and its old last block may be claimed and proven as the head; current reads still refuse an old block. A configured peer that was not heard (not connected, benched, silent) has agreed to nothing: with one such the head read fails as unavailable, so the peers that connect first, or that an attacker leaves reachable, cannot have an old block of theirs served as the head. Two agreeing servers would not be enough either: the public lists' servers belong to few operators and fall behind together. A pool entry that never connects therefore serves no head while the chain really stands still; keep the reviewed pool free of dead entries. A claimed head is asked for only after the walk, so its proof is one or two links and has two seconds; an answer of the walk may be sixteen links (0.7 MB on mainnet) and has thirty.
+
 ### Exact perps ledger evidence
 
 The release manifest supplies the current-network `PerpsEngine` identity and
@@ -1095,6 +1139,25 @@ accrual inputs, not cash movements. Production archive availability must be qual
 independently. `npm run test:ledger` includes exact numerical/provenance perps fixtures
 and PGlite ingestion, dependency coverage, and immutable snapshot reuse tests; it does
 not replace live release qualification.
+
+### Work kept off the HTTP thread
+
+Historical account replay runs each TVM transaction (tens of milliseconds of synchronous
+WebAssembly, up to 32 for one replay) on a worker thread that starts with the first replay,
+stops after 60 s without one, and is replaced if it fails or a transaction does not return
+within 10 s. The HTTP thread only hands the transaction over and verifies the answer
+against the chain commitments as before. Snapshot saves are encoded and written about a
+megabyte at a time. Run `npx tsx src/scripts/replay-thread-test.ts` and
+`npx tsx src/scripts/snapshot-test.ts`; both print the longest event-loop hold they measured.
+
+### Process faults
+
+A promise rejection nothing handled is logged as `unhandled promise rejection` and the
+process keeps serving. An exception nothing caught is logged as `uncaught exception`; the
+process then drains as on `SIGTERM` and exits with status 1, so the manifest supervisor (or
+systemd, for the supervisor itself) starts a clean one. A second uncaught exception while
+draining exits at once. Run `npx tsx src/scripts/process-hardening-test.ts` after changing
+this, the request deadline or the database connection settings.
 
 ### Graceful shutdown
 
@@ -1328,6 +1391,8 @@ source failure returns HTTP 503 with `balance_unavailable`, and the next request
 page size is configured by the service. Trimming or replacing an account's retained
 history invalidates cached responses for both page and cursor requests. Run
 `npx tsx src/scripts/response-cache-test.ts` for eviction and snapshot restoration. Run
+`npx tsx src/scripts/watchlist-budget-test.ts` for what one client's history requests may
+cost (chain reads, followed addresses per head, queued backfills) and
 `npx tsx src/scripts/history-integrity-test.ts` to check backfill and watchlist updates
 with one-transaction source pages and empty accounts. An uninitialized account with a
 zero logical time and zero transaction hash has complete, empty history. Cursors
@@ -1863,6 +1928,22 @@ showing delivery. Consumed archives and wallet approval are not financial
 completion. Both routes use the shared current-evidence gate, release header,
 no-store semantics and 192 KiB/8 MiB request/response bounds. Missing originals,
 unsupported current identity or exceeded bounds remain unavailable.
+
+A debt whose account was never opened (EMPTY: absent, uninitialized, or phase 0
+awaiting repair) is listed by `/owed/evidence` as `status: 'empty'` with the
+debt cell its issuance journalled, but only when the holder's own proven history
+names this owner and slot: each holder transaction's OwedOpen and OwedPaid
+messages, in action order, must rebuild the journal head and next id it
+committed. Other owners' EMPTY accounts are omitted; an issuance beyond the
+256-transaction read stays `unavailable`.
+`POST /api/indexer/v1/owed/journal` returns the repair batch for one debt: from
+a given head (the account's saved repair head, or the holder's current journal)
+back to the debt's first entry, at most 8 `{id, prev, debtBoc|null, hash, at}`
+entries per answer with `complete` or a `next {head, at}` to resume from. The
+client re-hashes and links every entry before sending a repair step, so a wrong
+answer can only make that step fail on chain. Regression:
+`src/scripts/owed-repair-journal-test.ts` repairs and claims two EMPTY DLMM
+debts on a native sandbox with exactly the entries the indexer served.
 
 Frozen wallet provenance uses complete original initialization-to-head history,
 with an aggregate 10,000-row ceiling, while returning only causally required

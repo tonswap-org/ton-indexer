@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { postgres, type Database } from './db.js';
-import { readDatabaseUrl } from './secrets.js';
+import { readDatabaseConnection } from './secrets.js';
 export async function migrate(db: Database): Promise<void> {
   const schema = await readFile(new URL('../migrations/001_init.sql', import.meta.url), 'utf8');
   await db.transaction(async sql => {
@@ -12,7 +12,7 @@ export async function migrate(db: Database): Promise<void> {
   });
 }
 export async function migrateFromEnvironment(env: NodeJS.ProcessEnv = process.env): Promise<void> {
-  const databaseUrl = readDatabaseUrl(env);
+  const databaseUrl = readDatabaseConnection(env);
   const db = postgres(databaseUrl);
   try { await migrate(db); } finally { await db.close(); }
 }

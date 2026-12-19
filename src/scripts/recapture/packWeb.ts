@@ -48,13 +48,14 @@ export function capturedHub(cases: string[], hubCodeHash: string, reserveWalletC
 
 /** The TWAP families the web producer order-physical writes, and the indexer collector exports over them the web reads.
  * A failed order transfer is kept in its own T3WalletRecord account (record-refund-recovery, record-firstleg-recovery);
- * record-pool-claim: slice payouts parked as the pool's individual debts, each claimed by the owner. */
+ * record-pool-claim: slice payouts parked as the pool's individual debts, each claimed by the owner; record-pool-deferred: a
+ * refused slice the pool could only record as a deferred debt, before and after its repair and claim. */
 export function twapFamilies() {
   return {
     settlement: { physical: 'collector', permissionless: 'permissionless-collector', 'recovery-gaps': 'controls-collector',
       'record-refund-recovery-native': 'record-refund-recovery-operation-collector',
       'record-firstleg-recovery-native': 'record-firstleg-recovery-operation-collector',
-      'record-pool-claim-native': 'record-pool-claim-collector' },
+      'record-pool-claim-native': 'record-pool-claim-collector', 'record-pool-deferred-native': 'record-pool-deferred-collector' },
     claims: { 'record-refund-recovery-native': 'record-refund-recovery-claims-collector',
       'record-firstleg-recovery-native': 'record-firstleg-recovery-claims-collector' },
   };

@@ -179,6 +179,11 @@ async function main() {
   assert.throws(() => readGovernanceStorage(withRelay(beginCell().storeAddress(relay).storeBit(false).endCell())));
   assert.throws(() => readGovernanceStorage(withRelay(beginCell().storeAddress(new Address(-1, relay.hash)).endCell())));
   assert.throws(() => readGovernanceStorage(retired));
+  // Phase 2 is a sealed Governance (GOV_SEAL); no phase above it exists.
+  const withPhase = (state: Cell, phase: number) => new Cell({ bits: beginCell().storeUint(phase, 8).storeBits(state.bits.substring(8, state.bits.length - 8)).endCell().bits, refs: state.refs });
+  assert.equal(readGovernanceStorage(withPhase(originalState, 2)).phase, 2);
+  assert.equal(readGovernanceStorage(withPhase(originalState, readGovernanceStorage(originalState).phase)).phase, readGovernanceStorage(originalState).phase);
+  assert.throws(() => readGovernanceStorage(withPhase(originalState, 3)));
   assert.throws(() => readGovernanceStorage(beginCell().storeSlice(Cell.fromBase64(last.after.dataBoc).beginParse()).storeBit(false).endCell()));
   hang = true; await assert.rejects(read(last.account, {}, AbortSignal.timeout(10)), error => error instanceof ChainReadError && error.code === 'upstream_timeout'); hang = false;
   setRow(last); assert.equal((await read(last.account)).nextProposalId, String(nextId), 'Cancelled work releases the in-flight entry');

@@ -9,6 +9,7 @@ import { IndexerService } from '../indexerService';
 import { MemoryStore } from '../store/memoryStore';
 import { loadOpcodes } from '../utils/opcodes';
 import { FakeLiteEngine, masterAnswer, proofBlock, proofMasterchain } from './support/fakeLiteEngine';
+import { TEST_TRUST } from './support/signedChain';
 
 const address = '0:' + 'a'.repeat(64);
 const methods = ['getAddressInformation', 'getAddressBalance', 'runGetMethod'];
@@ -47,7 +48,7 @@ function fixture(url: string) {
       state: Buffer.alloc(0), proof: b.shard.proof, shardProof: b.master.proof };
     throw Error('unexpected query ' + req.kind);
   });
-  const source = createLiteChainSource({ network: 'testnet', peers: [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }],
+  const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, peers: [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }],
     logger: { info() {}, debug() {}, error() {}, warn() {} }, engineFactory: () => peer });
   const app = Fastify(), config = loadConfig();
   registerRoutes(app, config, new IndexerService(config, new MemoryStore(config), source, loadOpcodes(), []),
@@ -119,13 +120,19 @@ for (const url of ['/jsonRPC', '/api/v2/jsonRPC']) {
       assert.equal(answer.statusCode, 503, answer.body); assert.equal(answer.json().result, undefined);
     }
   }));
-  for (const fault of ['identity', 'proof'] as const) test(url + ' refuses a substituted historical header ' + fault, () => atMount(url, async f => {
-    f.advance(); f.corruptHeader(fault);
+  test(url + ' refuses a substituted historical header identity', () => atMount(url, async f => {
+    f.advance(); f.corruptHeader('identity');
     for (const method of methods) {
       const answer = await f.call(method, 100);
       assert.equal(answer.statusCode, 503, answer.body); assert.equal(answer.json().result, undefined);
     }
     assert.deepEqual(f.reads, []);
+  }));
+  // The block and its time come from the proof that it is an ancestor of the head, never from the header a
+  // lookup answers with: another block's header there changes nothing.
+  test(url + ' takes nothing from a substituted historical header proof', () => atMount(url, async f => {
+    f.advance(); f.corruptHeader('proof');
+    for (const method of methods) f.check(await f.call(method, 100), 0, method);
   }));
   test(url + ' an expired block cannot be served out of the one-second head cache', () => atMount(url, async f => {
     f.clock.now = Math.floor(f.clock.now / 1000) * 1000 + 30_900;

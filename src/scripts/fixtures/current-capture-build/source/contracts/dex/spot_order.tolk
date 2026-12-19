@@ -21,6 +21,26 @@ fun order_pass(to: address,funds: coins,body: cell){
     reserveGramsOnBalance(max(contract.getOriginalBalance()-funds,0),RESERVE_MODE_EXACT_AMOUNT);
     createMessage({bounce:BounceMode.NoBounce,dest:to,value:0,body}).send(SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_IGNORE_ERRORS);
 }
+// A closed order keeps the balance it held before, which close left at its reserve and any late refund's budget.
+// Other value that reaches it goes on to the owner. The owner's own value stays, so nothing can ping-pong.
+fun order_closed_pass(st: OrderStorage,sender: address,value: coins,body: cell){
+    if(sender!=st.owner){order_pass(st.owner,value,body);}
+}
+fun order_late_need(n: OrderNums): coins {
+    return ORDER_CLOSED_RESERVE+jetton_leg_value(n.walletGas,n.walletGram,n.walletBudget.load(),0,0,0,ORDER_CLOSED_BOUNCE_GAS)
+        +order_refund_forward()+calculateForwardFee(BASECHAIN,1000,1);
+}
+fun order_send_late(st: OrderStorage,wallet: address,amount: coins){
+    reserveGramsOnBalance(ORDER_CLOSED_RESERVE,RESERVE_MODE_EXACT_AMOUNT);
+    createMessage({bounce:BounceMode.Only256BitsOfBody,dest:wallet,value:0,
+        body:tep74_transfer_body_from(0,amount,st.owner,st.owner,0,null)})
+        .send(SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
+}
+// No refund can follow for the attempt away at close, so its late-refund budget goes to the owner.
+fun order_release(st: OrderStorage){
+    reserveGramsOnBalance(ORDER_CLOSED_RESERVE,RESERVE_MODE_AT_MOST);
+    createMessage({bounce:BounceMode.NoBounce,dest:st.owner,value:0,body:createEmptyCell()}).send(SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_IGNORE_ERRORS);
+}
 @inline_ref
 fun order_close(mutate st: OrderStorage,mutate b: OrderBody,nums: Cell<OrderNums>,peers: OrderPeers,reason: int,payer: address,reward: coins,payerBody: cell){
     val n=lazy OrderNums.fromCell(nums);
@@ -151,8 +171,18 @@ fun order_refund_of(c: JettonCredit,pool: address,execId: int,amount: coins): bo
 }
 fun order_credit(sender: address,value: coins,body: slice){
     var st=OrderStorage.load(); if(st.body==null){return;} var b=st.body!.load(); val peers=b.peers.load();
-    if(peers.inputWallet==null || sender!=peers.inputWallet!){return;}
-    val c=jetton_parse_notification(0,body); val t=lazy OrderTerms.fromCell(b.terms); val n=lazy OrderNums.fromCell(t.nums);
+    val ours=peers.inputWallet!=null && sender==peers.inputWallet!;
+    val c=ours?jetton_parse_notification(0,body):null; val t=lazy OrderTerms.fromCell(b.terms); val n=lazy OrderNums.fromCell(t.nums);
+    if(b.state==ORDER_CLOSED){
+        // A genuine late credit can use the retained leg and its own attachment; other value goes on to the owner.
+        if(c==null || !c.payloadOk || b.refundSeen || !order_refund_of(c,t.pool,b.execId,order_slice(n.amountIn,n.slices,b.executedSlices))
+            || contract.getOriginalBalance()<order_late_need(n)){
+            order_closed_pass(st,sender,value,createEmptyCell());return;
+        }
+        b.refundSeen=true; b.refundKind=(c.claimReceipt ? 2 : 1) as uint2; st.save(b);
+        order_send_late(st,peers.inputWallet!,c.amount);
+        return;
+    }
     if(c==null || !c.payloadOk){return;}
     if(c.from==st.owner && c.amount==n.amountIn && c.payload.isEmpty() && b.state==ORDER_ACTIVE
         && !b.cancelRequested && b.executedSlices==0 && order_auto(n,st.factory) && value>=order_funding_notice_value()){
@@ -161,26 +191,22 @@ fun order_credit(sender: address,value: coins,body: slice){
             .send(SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
         return;
     }
-    val due=order_slice(n.amountIn,n.slices,b.executedSlices);
-    if(b.state==ORDER_CLOSED){
-        // A genuine late credit can use the retained leg and its own attachment.
-        if(b.refundSeen || !order_refund_of(c,t.pool,b.execId,due)){return;}
-        val leg=jetton_leg_value(n.walletGas,n.walletGram,n.walletBudget.load(),0,0,0,ORDER_CLOSED_BOUNCE_GAS);
-        if(contract.getOriginalBalance()<ORDER_CLOSED_RESERVE+leg+order_refund_forward()+calculateForwardFee(BASECHAIN,1000,1)){return;}
-        b.refundSeen=true; b.refundKind=(c.claimReceipt ? 2 : 1) as uint2; st.save(b);
-        reserveGramsOnBalance(ORDER_CLOSED_RESERVE,RESERVE_MODE_EXACT_AMOUNT);
-        createMessage({bounce:BounceMode.Only256BitsOfBody,dest:peers.inputWallet!,value:0,
-            body:tep74_transfer_body_from(0,c.amount,st.owner,st.owner,0,null)})
-            .send(SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
-        return;
-    }
-    if(b.state!=ORDER_EXECUTING || b.refundSeen || !order_refund_of(c,t.pool,b.execId,due)){return;}
+    if(b.state!=ORDER_EXECUTING || b.refundSeen || !order_refund_of(c,t.pool,b.execId,order_slice(n.amountIn,n.slices,b.executedSlices))){return;}
     b.refundSeen=true; b.refundKind=(c.claimReceipt ? 2 : 1) as uint2; order_finish_refund(mutate st,mutate b,value);
 }
 fun order_outcome(sender: address,value: coins,body: slice){
     var st=OrderStorage.load(); if(st.body==null){return;} var b=st.body!.load(); val t=lazy OrderTerms.fromCell(b.terms);
     assert(sender==t.pool) throw ERR_ORDER_AUTH;
     val msg=swap_outcome_try_parse(body); val n=lazy OrderNums.fromCell(t.nums);
+    if(b.state==ORDER_CLOSED){
+        // The pool answers each dispatch once, so only the attempt away at close can still be answered here, and
+        // its execution means no refund follows. The answer is unique, so nothing needs recording.
+        if(msg!=null && msg.status==SWAP_EXECUTED && !b.refundSeen && b.refusal==0 && msg.queryId==(ORDER_EXEC_DOMAIN | b.execId)
+            && msg.inSide==t.sellIndex && msg.amountIn==order_slice(n.amountIn,n.slices,b.executedSlices)){
+            order_release(st);
+        }else{order_closed_pass(st,sender,value,createEmptyCell());}
+        return;
+    }
     if(msg==null || b.state!=ORDER_EXECUTING || msg.queryId!=(ORDER_EXEC_DOMAIN | b.execId)
         || msg.inSide!=t.sellIndex || msg.amountIn!=order_slice(n.amountIn,n.slices,b.executedSlices) || b.refusal!=0){return;}
     if(msg.status!=SWAP_EXECUTED){b.refusal=msg.status as uint2;order_finish_refund(mutate st,mutate b,value);return;}
@@ -190,21 +216,39 @@ fun order_outcome(sender: address,value: coins,body: slice){
     else{st.save(b);order_pass(keeper,value+n.tipPerSlice,reply);}
 }
 fun onBouncedMessage(in: InMessageBounced){
-    var body=in.bouncedBody;
-    if(body.remainingBitsCount()<128 || body.loadUint(32)!=0xffffffff){return;}
-    if(body.loadUint(32)!=OP_TEP74_TRANSFER){return;}
     var st=OrderStorage.load();if(st.body==null){return;}var b=st.body!.load();val peers=b.peers.load();
-    if(b.state!=ORDER_EXECUTING || peers.inputWallet==null || in.senderAddress!=peers.inputWallet!){return;}
-    val queryId=body.loadUint(64);val amount=body.tryLoadCoins();
     val t=lazy OrderTerms.fromCell(b.terms);val n=lazy OrderNums.fromCell(t.nums);
-    if(amount==null || queryId!=(ORDER_EXEC_DOMAIN | b.execId) || amount!=order_slice(n.amountIn,n.slices,b.executedSlices)){return;}
+    // Only the current attempt's own transfer, refused by the order's own wallet, proves that slice never left.
+    var own=false;var body=in.bouncedBody;
+    if(peers.inputWallet!=null && in.senderAddress==peers.inputWallet! && body.remainingBitsCount()>=128
+        && body.loadUint(32)==0xffffffff && body.loadUint(32)==OP_TEP74_TRANSFER){
+        val queryId=body.loadUint(64);val amount=body.tryLoadCoins();
+        own=amount!=null && queryId==(ORDER_EXEC_DOMAIN | b.execId) && amount==order_slice(n.amountIn,n.slices,b.executedSlices);
+    }
+    if(b.state==ORDER_CLOSED){
+        if(own && !b.refundSeen && b.refusal==0){
+            // The away slice came back to the order's wallet directly: it is returned once, like a direct late refund.
+            b.refundSeen=true; b.refundKind=1; st.save(b);
+            if(contract.getOriginalBalance()>=order_late_need(n)){order_send_late(st,peers.inputWallet!,order_slice(n.amountIn,n.slices,b.executedSlices));}
+            else{order_release(st);}
+        }else{order_closed_pass(st,in.senderAddress,in.valueCoins,createEmptyCell());}
+        return;
+    }
+    if(!own || b.state!=ORDER_EXECUTING){return;}
     b.state=ORDER_ACTIVE;b.attemptAt=blockchain.now();order_miss(mutate b,peers);
     val reply=KeeperPaid{execId:b.execId,status:7,tip:0}.toCell();
     if(b.cancelRequested){order_close(mutate st,mutate b,t.nums,peers,ORDER_CANCELLED,peers.keeper!,0,reply);}
     else{st.save(b);order_pass(peers.keeper!,in.valueCoins,reply);}
 }
 fun onInternalMessage(in: InMessage){
-    if(in.body.isEmpty()){return;} assert(in.body.remainingBitsCount()>=32) throw ERR_ORDER_STATE;
+    if(in.body.isEmpty()){
+        val st=OrderStorage.load();
+        if(st.body==null){return;}
+        val b=lazy OrderBody.fromCell(st.body!);
+        if(b.state==ORDER_CLOSED){order_closed_pass(st,in.senderAddress,in.valueCoins,createEmptyCell());}
+        return;
+    }
+    assert(in.body.remainingBitsCount()>=32) throw ERR_ORDER_STATE;
     val op=in.body.preloadUint(32);
     if(op==OP_TEP74_TRANSFER_NOTIFICATION){order_credit(in.senderAddress,in.valueCoins,in.body);return;}
     if(op==OP_SWAP_OUTCOME){order_outcome(in.senderAddress,in.valueCoins,in.body);return;}
@@ -237,6 +281,7 @@ fun onInternalMessage(in: InMessage){
     assert(st.body!=null) throw ERR_ORDER_STATE;
     var b=st.body!.load();val t=lazy OrderTerms.fromCell(b.terms);val n=lazy OrderNums.fromCell(t.nums);var peers=b.peers.load();
     if(op==OP_TEP89_TAKE_WALLET_ADDRESS){
+        if(b.state==ORDER_CLOSED){order_closed_pass(st,in.senderAddress,in.valueCoins,createEmptyCell());return;}
         val msg=tep89_try_parse_take(in.body);
         if(msg==null || in.senderAddress!=t.inputMaster || peers.inputWallet!=null || msg.queryId!=0 || msg.owner!=contract.getAddress()
             || msg.wallet==contract.getAddress() || msg.wallet==t.inputMaster || msg.wallet==t.pool || msg.wallet==st.owner || msg.wallet==t.recipient || msg.wallet==st.factory){return;}
@@ -253,9 +298,9 @@ fun onInternalMessage(in: InMessage){
         var s=in.body;s.loadUint(32);val q=s.loadUint(64);s.assertEnd();var target:address?=null;
         if(b.execId>=1 && q==(ORDER_EXEC_DOMAIN | b.execId)){target=peers.keeper;}
         else if(b.execId>=2 && q==(ORDER_EXEC_DOMAIN | (b.execId-1))){target=peers.prevKeeper;}
-        // A closed order keeps only its reserve: other returned value, such as a record's unused storage allowance
-        // after the owner's T3 recovery, goes on to the owner. The owner's own excess stays, so nothing can ping-pong.
-        else if(b.state==ORDER_CLOSED && in.senderAddress!=st.owner){target=st.owner;}
+        // An attempt the order made as its own keeper returned the owner's budget, as does a record's unused storage
+        // allowance after the owner's T3 recovery.
+        if(b.state==ORDER_CLOSED && (target==null || target! == contract.getAddress())){order_closed_pass(st,in.senderAddress,in.valueCoins,in.body.toCell());return;}
         if(target!=null){order_pass(target!,in.valueCoins,in.body.toCell());}return;
     }
     if(op==OP_ORDER_POKE){order_poke(mutate st,mutate b,in.senderAddress,in.valueCoins,in.body);return;}

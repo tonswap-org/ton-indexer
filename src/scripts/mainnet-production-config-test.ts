@@ -28,7 +28,7 @@ const mainnetEnv: Record<string, string> = {
   INDEXER_EDGE_KEY: 'synthetic-edge-key-for-the-config-test-only-000',
 };
 const touched = ['TON_NETWORK', 'INDEXER_MODE', 'LITESERVER_POOL_MAINNET', 'LITESERVER_POOL_TESTNET', 'LITESERVER_POOL_LOCALNET',
-  'CORS_ENABLED', 'CORS_ALLOW_ORIGIN', 'CORS_ALLOW_ORIGINS', 'INDEXER_DATABASE_URL', 'INDEXER_DATABASE_URL_FILE', 'RATE_LIMIT_ENABLED', 'PORT',
+  'CORS_ENABLED', 'CORS_ALLOW_ORIGIN', 'CORS_ALLOW_ORIGINS', 'INDEXER_DATABASE_URL', 'INDEXER_DATABASE_URL_FILE', 'INDEXER_DATABASE_TLS', 'INDEXER_DATABASE_CA_FILE', 'RATE_LIMIT_ENABLED', 'PORT',
   'HOST', 'INDEXER_EDGE_KEY', 'INDEXER_EDGE_KEY_FILE'];
 const saved = Object.fromEntries(touched.map(name => [name, process.env[name]]));
 const withEnv = <T>(env: Record<string, string | undefined>, run: () => T): T => {
@@ -52,7 +52,9 @@ function configRefusals() {
   assert.equal(loaded.liteserverPool, mainnetEnv.LITESERVER_POOL_MAINNET);
   assert.deepEqual(loaded.corsAllowOrigins, ['https://app.mainnet.example']);
   assert.equal(loaded.corsAllowOrigin, '', 'mainnet never falls back to a wildcard or single configured origin');
-  assert.equal(loaded.databaseUrl, mainnetEnv.INDEXER_DATABASE_URL);
+  // The mainnet database is on another host: the connection is encrypted and verified unless the operator says otherwise.
+  assert.equal(loaded.databaseUrl, `${mainnetEnv.INDEXER_DATABASE_URL}?sslmode=verify-full`);
+  assert.equal(withEnv({ ...mainnetEnv, INDEXER_DATABASE_TLS: 'off' }, loadConfig).databaseUrl, mainnetEnv.INDEXER_DATABASE_URL);
 
   const mode = /^Error: INDEXER_MODE must be set to production when TON_NETWORK=mainnet\.$/;
   refuses({ ...mainnetEnv, INDEXER_MODE: undefined }, mode, 'mode unset');

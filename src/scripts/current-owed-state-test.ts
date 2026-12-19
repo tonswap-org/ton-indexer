@@ -21,7 +21,7 @@ const ledger = (manifest: typeof v2, managed: boolean) => {
   return b.endCell();
 };
 const tail = (b: ReturnType<typeof beginCell>, relay: string | null, extra: boolean) => { if (relay) b.storeAddress(a(relay)); if (extra) b.storeBit(false); return b; };
-const governance = (manifest: typeof v2, relay: string | null, extra = false) => beginCell().storeUint(1, 8).storeAddress(null).storeUint(0, 32).storeUint(0, 64).storeUint(0, 32)
+const governance = (manifest: typeof v2, relay: string | null, extra = false, phase = 1) => beginCell().storeUint(phase, 8).storeAddress(null).storeUint(0, 32).storeUint(0, 64).storeUint(0, 32)
   .storeRef(tail(beginCell().storeRef(ledger(manifest, false)).storeRef(beginCell().endCell()).storeAddress(a(manifest.contracts.Treasury!.address)), relay, extra).endCell())
   .storeBit(false).storeMaybeRef(null).storeUint(0, 16).storeRef(beginCell().endCell()).storeRef(beginCell().endCell()).endCell();
 const risk = (manifest: typeof v2, relay: string | null, extra = false) => tail(beginCell().storeAddress(a(manifest.contracts.Governance!.address)).storeBit(false)
@@ -35,4 +35,16 @@ for (const [role, data] of [['Governance', governance], ['RiskVault', risk]] as 
   assert.equal(read(v2, data(v2, feeRouter(v2))).slots.get(0)?.master, v2.tokens[0].root, `${role}: release-bound activity relay`); checks++;
   for (const cell of [data(v2, null), data(v2, runtimeAddress(4242)), data(v2, feeRouter(v2), true)]) { assert.throws(() => read(v2, cell), `${role}: unbound, foreign or trailing activity tail`); checks++; }
 }
-console.log(`Current owed holder layouts: ${checks} Governance/RiskVault activity-relay checks passed.`);
+// Governance phases: 0 setup, 1 governed, 2 sealed (GOV_SEAL); there is no other.
+for (const phase of [0, 1, 2]) { assert.equal(readHolderLedger(governance(v2, v2.contracts.FeeRouter!.address, false, phase), 'Governance', v2, v2.contracts.Governance!.address).slots.size, 1); checks++; }
+assert.throws(() => readHolderLedger(governance(v2, v2.contracts.FeeRouter!.address, false, 3), 'Governance', v2, v2.contracts.Governance!.address)); checks++;
+// BuybackStorage ends with lastSwapAt and the optional latest dispatch (query id, amount, the swap time it replaced).
+const buyback = (attempt: 'none' | 'some' | 'absent') => {
+  const b = beginCell().storeRef(beginCell().storeAddress(a(v2.contracts.Governance!.address)).storeAddress(a(v2.contracts.Treasury!.address)).storeAddress(a(v2.contracts.GasVault!.address)).endCell())
+    .storeMaybeRef(null).storeRef(ledger(v2, true)).storeRef(beginCell().endCell()).storeCoins(5).storeCoins(7).storeUint(600, 32);
+  if (attempt === 'none') b.storeBit(false); else if (attempt === 'some') b.storeBit(true).storeUint(9, 64).storeCoins(5).storeUint(0, 32);
+  return b.endCell();
+};
+for (const attempt of ['none', 'some'] as const) { assert.equal(readHolderLedger(buyback(attempt), 'BuybackExecutor', v2, v2.contracts.BuybackExecutor!.address).slots.size, 1); checks++; }
+assert.throws(() => readHolderLedger(buyback('absent'), 'BuybackExecutor', v2, v2.contracts.BuybackExecutor!.address), 'storage without the dispatch field'); checks++;
+console.log(`Current owed holder layouts: ${checks} Governance/RiskVault activity-relay, Governance phase and BuybackExecutor dispatch checks passed.`);

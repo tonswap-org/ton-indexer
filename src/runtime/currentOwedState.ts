@@ -53,7 +53,7 @@ export function readHolderLedger(data:Cell,role:OwedRole,manifest:OwedManifest,h
   const q=s(data),expected=(name:string)=>{const value=manifest.contracts[name]?.address;owedCheck(value);return value;},peer=(r:Slice,name:string)=>owedCheck(addr(r)===expected(name));
   let ledger:Cell,kind:'plain'|'managed'|'coordinator'|'pool'='managed';
   if(role==='Governance'){
-    owedCheck(q.loadUint(8)<=1);q.loadMaybeAddress();q.loadUint(32);q.loadUintBig(64);q.loadUint(32);const a=s(q.loadRef());ledger=a.loadRef();a.loadRef();const treasury=a.loadMaybeAddress();owedCheck(!treasury||treasury.toRawString()===expected('Treasury'));activityRelay(a,manifest);a.endParse();
+    owedCheck(q.loadUint(8)<=2);q.loadMaybeAddress();q.loadUint(32);q.loadUintBig(64);q.loadUint(32);const a=s(q.loadRef());ledger=a.loadRef();a.loadRef();const treasury=a.loadMaybeAddress();owedCheck(!treasury||treasury.toRawString()===expected('Treasury'));activityRelay(a,manifest);a.endParse();
     if(q.loadBit()){peer(q,'MerkleClaim');q.loadUintBig(120);q.loadUintBig(120);}q.loadMaybeRef();q.loadUint(16);q.loadRef();q.loadRef();kind='plain';
   }else if(role==='MerkleClaim'){
     q.loadRef();peer(q,'Governance');const a=s(q.loadRef());ledger=a.loadRef();a.loadRef();peer(a,'Treasury');a.endParse();q.loadMaybeRef();q.loadMaybeRef();q.loadUintBig(120);q.loadUintBig(120);kind='plain';
@@ -75,6 +75,8 @@ export function readHolderLedger(data:Cell,role:OwedRole,manifest:OwedManifest,h
     peer(q,'Governance');q.loadRef();ledger=q.loadRef();q.loadRef();q.loadCoins();q.loadUint(16);q.loadCoins();
   }else if(role==='BuybackExecutor'){
     const peers=s(q.loadRef());peer(peers,'Governance');peer(peers,'Treasury');peer(peers,'GasVault');peers.endParse();q.loadMaybeRef();ledger=q.loadRef();q.loadRef();q.loadCoins();q.loadCoins();q.loadUint(32);
+    // The latest dispatch whose T3 has not come straight back (query id, amount, the swap time it replaced).
+    if(q.loadBit()){q.loadUintBig(64);q.loadCoins();q.loadUint(32);}
   }else{
     owedCheck(role==='EmissionsSplitter');const peers=s(q.loadRef());peer(peers,'Governance');peer(peers,'Treasury');peer(peers,'GasVault');peers.endParse();ledger=q.loadRef();q.loadRef();q.loadRef();const claim=q.loadMaybeAddress();owedCheck(!claim||claim.toRawString()===expected('MerkleClaim'));q.loadCoins();q.loadCoins();q.loadUint(32);q.loadUint(32);q.loadCoins();q.loadCoins();kind='plain';
   }

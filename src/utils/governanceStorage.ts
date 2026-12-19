@@ -62,7 +62,9 @@ export function readGovernanceStorage(cell: Cell) {
   const nextWakeAt = pr.remainingBits ? pr.loadUint(32) : undefined;
   pr.endParse();
   if (nextWakeAt !== undefined && !activityRelay) throw Error('Unbound governance wakeup.');
-  if (phase > 1 || nextId < 1 || live > 48 || live !== book.size || lockCount > 16_384 || lockCount !== ownerLocks.size
+  // phase 0 setup (the bootstrap key relays and writes policy), 1 governed (holders propose), 2 sealed (GOV_SEAL: the key
+  // keeps only the gated handoff).
+  if (phase > 2 || nextId < 1 || live > 48 || live !== book.size || lockCount > 16_384 || lockCount !== ownerLocks.size
     || buckets.size > 33 || expiring.size > 367 || (ts && ts.supplyBase > ts.genesisTotal)) throw Error('Invalid Governance storage bounds.');
   for (const [id] of book) if (id < 1 || id >= nextId) throw Error('Invalid Governance proposal ID.');
   // Queued proposals release their voting slots but remain in the proposal map.

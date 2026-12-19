@@ -69,6 +69,8 @@ struct GovernanceProposalBook<TSlots> {
 }
 type GovernanceProps = GovernanceProposalBook<GovernanceSlotGroups>
 
+// phase 0 is setup: the bootstrap key relays, writes the policy and binds the token. 2 is sealed: the key keeps
+// only the gated handoff. 1 is governed: the key is cleared and holders propose.
 struct GovernanceStorage {
     phase: uint8
     bootstrap: address?

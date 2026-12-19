@@ -3,19 +3,19 @@
   "producer": "gasVault",
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/prod-20261206/takeover-20261210/web-qual/final/recapture-0a3606f3/contracts/gasVault",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/run-1/contracts/gasVault",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "36cb6ac1ee4af1610e6d074ea4c335d81b3f9416c00ffdd353d5530d1052a8cb",
+  "logSha256": "733f96e697229a039fb3f9b1970369a785abc593b7b0e6fe6432b93e265ecabb",
   "build": {
     "file": "build-binding.json",
-    "sha256": "d168432cc75a6bf35773a4e94627bc5d7f8351d95ceaaf0b2b84e95f3f26e4d3",
-    "manifestSha256": "a663e5e4fe14cecb47a128b64c87111683744f97e9b2b7f9e0926a0153599317",
-    "buildHash": "0a3606f3a124783fa3231ea1cc7c63430e7be3c24e6d68db1871c93def31f041"
+    "sha256": "a0b530c7bd144f2d9dd7181c3ee0212178c5f642998c56a8532d3937bc407f77",
+    "manifestSha256": "cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939",
+    "buildHash": "0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb"
   },
   "compiled": {
     "FeeRouter": {
@@ -34,9 +34,9 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "d168432cc75a6bf35773a4e94627bc5d7f8351d95ceaaf0b2b84e95f3f26e4d3",
-    "case-01.json": "94353f15a4d3aafd6bc3f62ae68bf6be8c66980f3993d087033a942f9eb1e257",
-    "case-02.json": "d6281ac39f065d8bb080f0b0a813d4d4fbd7e46041c51baaf0a890fe52b47c40",
+    "build-binding.json": "a0b530c7bd144f2d9dd7181c3ee0212178c5f642998c56a8532d3937bc407f77",
+    "case-01.json": "411cb25ed6cb5ccdfc8b6eec4da80bae80b342ef123073523784cc5d0fc4b7f0",
+    "case-02.json": "10b747c426e3af7833c67ac9324ffb46c846a16d72ddb8397ab8ea18ff74982e",
     "compiler/FeeRouter.boc": "7e98c79cb11a266d1b159d1948aee98ec45cf9d54eaf626c08b25d7a32e4c065",
     "compiler/GasVault.boc": "ef28eb9d7ce2236af73380a5dc1910fc9e9bd910a7f7da2577ad8c571a661a07",
     "current-compiled/FeeRouter.json": "61eda9ddf4a560ba5e52c31b03ba9c67852140e41098ec9feb4c561002251c90",

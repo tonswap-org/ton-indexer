@@ -21,14 +21,13 @@ import "@gen/op/risk"
 import "@gen/op/jetton"
 
 const MAX_LIABILITY_RECORDS = 16384
-const LIABILITY_TOMBSTONE_SECS = 86400
 const RV_BOUNCE_GAS = 250000
 const RV_DEPOSIT_GAS = 40000
 const RV_TARGET_GAS = 60000
 const RV_SETTLE_GAS = 80000
 const RV_ADMIN_GAS = 40000
-// Perps retires a bounded deep settlement entry and may emit three outcome logs.
-// Its measured maximum is 72,332 gas; the callback carries more than 20% margin.
+// Perps retires a bounded deep settlement entry, emits up to two outcome logs and may send the record's
+// collection. Its measured maximum is 70,167 gas; the callback carries more than 20% margin.
 const RV_REPLY_GAS = 100000
 
 struct BucketTotals { locked: coins; isolatedReserved: coins; outstandingNotional: coins }
@@ -248,9 +247,9 @@ fun handle_risk_target(mutate st: RiskVaultStorage, sender: address, value: coin
     var record = found.isFound ? found.loadValue() : empty_liability();
     var totals = bucket.totals.load();
     var reason: uint16 = 0;
-    var deposit: coins = 0;
+    var deposit: int = 0;
     if (!found.isFound && msg.notional == 0 && msg.reserved == 0) {
-        // Unknown zero targets cannot allocate tombstones.
+        // Unknown zero targets allocate nothing.
     } else if (found.isFound && msg.actionId <= record.lastActionId) {
         reason = RV_REASON_STALE;
     } else {
@@ -269,11 +268,16 @@ fun handle_risk_target(mutate st: RiskVaultStorage, sender: address, value: coin
             if (record.notional != msg.notional || record.reserved != msg.reserved) { record.lastAt = blockchain.now(); }
             record.notional = msg.notional;
             record.reserved = msg.reserved;
-            if (!found.isFound) { deposit = liability_deposit(); record.deposit = deposit; st.liabilityCount += 1; }
+            if (!found.isFound) { record.deposit = liability_deposit(); deposit = record.deposit; st.liabilityCount += 1; }
             bucket.totals = totals.toCell();
             st.buckets.set(msg.bucketId, bucket);
         }
-        if (reason == 0 || found.isFound) {
+        if (found.isFound && reason == 0 && msg.notional == 0 && msg.reserved == 0) {
+            // A record exists only while its key carries exposure or a settlement receipt. The controller sends a
+            // target only when no settlement of the key awaits a retry, so a zero target retires the record here and
+            // the answer returns its deposit. Idle keys therefore cannot fill the table.
+            st.liabilities.delete(key); st.liabilityCount -= 1; deposit = -record.deposit;
+        } else if (reason == 0 || found.isFound) {
             record.lastActionId = msg.actionId;
             record.lastOutcome = reason == 0 ? 1 : 2;
             record.lastReason = reason;
@@ -424,13 +428,14 @@ fun handle_risk_plain(sender: address, value: coins, body: slice) {
     }
     if (op == OP_RV_COLLECT) {
         // The record holds the last settled outcome, the only receipt that answers a settlement retry. Only the
-        // bucket's product knows when no retry of this key can follow, so only it collects the record.
+        // bucket's product knows when no retry of this key can follow, so only it collects the record, and it does
+        // so as soon as the key is idle: its earlier messages arrive here first.
         val collect = RvCollect.fromSlice(body);
         val scope = st.buckets.mustGet(collect.bucketId, ERR_RISK_BUCKET);
         assert (sender == scope.controller || sender == scope.payoutHook) throw ERR_RISK_VAULT;
         val key = liability_key(collect.bucketId, collect.positionId);
         val record = st.liabilities.mustGet(key, ERR_RISK_BUCKET);
-        assert (record.notional == 0 && record.reserved == 0 && blockchain.now() >= record.lastAt + LIABILITY_TOMBSTONE_SECS) throw ERR_RISK_LIMITS;
+        assert (record.notional == 0 && record.reserved == 0) throw ERR_RISK_LIMITS;
         st.liabilities.delete(key); st.liabilityCount -= 1; st.save();
         rv_reserve(value, -record.deposit);
         createMessage({ bounce: BounceMode.NoBounce, dest: collect.excessTo, value: 0, body: beginCell().endCell() })

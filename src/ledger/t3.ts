@@ -64,7 +64,6 @@ function depositIntent(payload: Cell): Cell {
         if (op === w.T3_SWAP) {
             if (s.loadUint(2) > 2)
                 return Cell.EMPTY;
-            s.loadBit();
         }
         else if (op !== w.T3_MINT && op !== w.T3_PAIR)
             return Cell.EMPTY;
