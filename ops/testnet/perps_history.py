@@ -160,11 +160,19 @@ def run(*args):
 
 def replace(path, before, after):
     require(path.read_text() == before, 'concurrent config change')
-    with tempfile.NamedTemporaryFile('w', dir=path.parent, delete=False) as tmp:
-        tmp.write(after)
-        tmp.flush()
-        os.fsync(tmp.fileno())
-    os.replace(tmp.name, path)
+    with tempfile.NamedTemporaryFile('w', dir=path.parent, prefix='.' + path.name + '.', delete=False) as tmp:
+        try:
+            tmp.write(after)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        except BaseException:
+            os.unlink(tmp.name)
+            raise
+    try:
+        os.replace(tmp.name, path)
+    except BaseException:
+        os.unlink(tmp.name)
+        raise
     directory = os.open(path.parent, os.O_DIRECTORY | os.O_RDONLY)
     try:
         os.fsync(directory)
