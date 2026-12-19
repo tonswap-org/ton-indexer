@@ -4,9 +4,10 @@ import type { AccountStateResponse, ChainSource } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
 import { createJettonWalletReader } from '../data/jettonWallet';
 import { activeOrderAccount, orderCell, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
-import { canonicalPhysicalMessage, createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
+import { canonicalPhysicalMessage, createPhysicalEvidenceReader, PhysicalLookupGap, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
 import { assertPoolIdentity, isPlatformActivityNotice, SPOT_EVIDENCE_LIMITS } from './spotEvidenceIdentity';
 import { SpotEvidenceError, type ParsedRouteSpotOperationRequest } from './spotOperationRequest';
+import { evidenceAnswerBytes } from './evidenceSize';
 
 type PinnedAccount = { address: string; codeBoc: string; dataBoc: string };
 export type CurrentSpotRouteEvidence = {
@@ -53,7 +54,8 @@ function coordinatorIdentity(data: Cell, manifest: RuntimeReleaseManifest, walle
   if (s.loadAddress().toRawString() !== manifest.contracts.Governance?.address
     || s.loadAddress().toRawString() !== manifest.contracts.Treasury?.address) throw unavailable();
   const fixed = s.loadRef().beginParse(); s.loadRef(); s.endParse();
-  const slots = fixed.loadDict(Dictionary.Keys.Uint(8), slotCodec); fixed.loadMaybeRef(); fixed.loadMaybeRef(); fixed.endParse();
+  // CoordinatorLedger: the JettonLedger (slots, owed totals, next debt id, journal), then the recovery map.
+  const slots = fixed.loadDict(Dictionary.Keys.Uint(8), slotCodec); fixed.loadMaybeRef(); fixed.loadUintBig(64); fixed.loadUintBig(256); fixed.loadMaybeRef(); fixed.endParse();
   const slot = slots.get(0);
   if (slots.size !== 1 || !slot || slot.master !== manifest.contracts.T3Hub?.address || slot.wallet !== wallet || slot.optional) throw unavailable();
 }
@@ -68,10 +70,9 @@ export async function collectSpotRouteEvidence(manifest: RuntimeReleaseManifest,
   if (`ton:${source.network}` !== manifest.network) throw unavailable();
   signal?.throwIfAborted();
   const head = await source.head({ signal }); assertFreshHeadTime(head.utime);
-  const reader = createPhysicalEvidenceReader(source, store, head, { signal, newTransactions: limits.newTransactions });
+  const reader = createPhysicalEvidenceReader(source, store, head, { signal, newTransactions: limits.newTransactions, lookups: limits.lookups, window: limits.lookupWindow });
   const request = parsed.request, states = new Map<string, AccountStateResponse>(), gaps: PhysicalGap[] = [];
-  const histories = new Map<string, PhysicalBoundary[]>(), verified = new Map<PhysicalBoundary, ReturnType<typeof verifyOrderTransaction>>();
-  let remaining = limits.historyTransactions;
+  const verified = new Map<PhysicalBoundary, ReturnType<typeof verifyOrderTransaction>>();
   const checked = (row: PhysicalBoundary) => {
     let tx = verified.get(row); if (!tx) { tx = verifyOrderTransaction(row.evidence); verified.set(row, tx); } return tx;
   };
@@ -80,7 +81,6 @@ export async function collectSpotRouteEvidence(manifest: RuntimeReleaseManifest,
   const messageHash = (cell: Cell) => {
     let hash = hashes.get(cell); if (!hash) { hash = canonicalPhysicalMessage(cell).hash().toString('hex'); hashes.set(cell, hash); } return hash;
   };
-  const sameMessage = (a: Cell, b: Cell) => messageHash(a) === messageHash(b);
   const current = async (address: string) => {
     const cached = states.get(address); if (cached) return cached;
     if (states.size >= limits.accounts) throw unavailable();
@@ -90,15 +90,13 @@ export async function collectSpotRouteEvidence(manifest: RuntimeReleaseManifest,
     const state = await current(address), active = activeOrderAccount(orderShard(state.shardAccountBoc!, address).shard, codeHash);
     return { address, codeBoc: active.code.toBoc().toString('base64'), dataBoc: active.data.toBoc().toString('base64') };
   };
-  const history = async (address: string, stop: (row: PhysicalBoundary) => boolean) => {
-    const cached = histories.get(address); if (cached) return cached;
-    if (remaining <= 0) { gaps.push({ code: 'history_transaction_limit', account: address }); return []; }
-    try {
-      const result = await reader.history(address, await current(address), remaining, stop);
-      remaining -= result.rows.length; histories.set(address, result.rows); gaps.push(...result.gaps);
-      if (!result.complete) gaps.push({ code: 'anchored_history_incomplete', account: address });
-      return result.rows;
-    } catch (error) { if (signal?.aborted) throw error; gaps.push({ code: 'current_account_unavailable', account: address }); return []; }
+  /** A block-anchored lookup; a lookup that cannot finish becomes a coverage gap. */
+  const lookup = async (run: () => Promise<PhysicalBoundary>, code: string, account: string, lt?: string): Promise<PhysicalBoundary | null> => {
+    try { return await run(); } catch (error) {
+      if (signal?.aborted) throw error;
+      gaps.push(error instanceof PhysicalLookupGap ? { code: error.code, account: error.account, ...(error.lt ? { lt: error.lt } : {}) } : { code, account, ...(lt ? { lt } : {}) });
+      return null;
+    }
   };
   const coordinatorPin = manifest.contracts.SwapCoordinator;
   if (!coordinatorPin || coordinatorPin.address !== request.coordinator) throw unavailable();
@@ -149,17 +147,12 @@ export async function collectSpotRouteEvidence(manifest: RuntimeReleaseManifest,
     response.coverage.gaps = unique.length <= limits.gaps ? unique : [...unique.slice(0, limits.gaps - 1), { code: 'coverage_gap_limit', account: request.pool }];
     response.coverage.complete = response.coverage.gaps.length === 0;
     response.accounts = [...states].map(([address, state]) => ({ address, shardAccountBoc: state.shardAccountBoc! }));
-    if (Buffer.byteLength(JSON.stringify(response)) > limits.responseBytes) {
-      response.coverage.complete = false;
-      response.coverage.gaps = [...response.coverage.gaps.slice(0, limits.gaps - 1), { code: 'response_size_limit', account: request.pool }];
-      while (response.transactions.length && Buffer.byteLength(JSON.stringify(response)) > limits.responseBytes) response.transactions.pop();
-      if (Buffer.byteLength(JSON.stringify(response)) > limits.responseBytes) throw unavailable();
-    }
+    // Returned whole or refused with evidence_too_large (see evidenceSize.ts), never truncated.
+    if (evidenceAnswerBytes(response) > limits.responseBytes) throw new SpotEvidenceError(422, 'evidence_too_large');
     return response;
   };
-  const exact = (row: PhysicalBoundary) => checked(row).tx.lt.toString() === request.dispatch.lt && checked(row).hash === request.dispatch.hash;
-  const sourceHistory = await history(pay, exact), origin = sourceHistory.find(exact);
-  if (!origin) { gaps.push({ code: 'original_request_unobserved', account: pay, lt: request.dispatch.lt }); return finish(); }
+  const origin = await lookup(() => reader.exact(pay, request.dispatch.lt, request.dispatch.hash), 'original_request_unobserved', pay, request.dispatch.lt);
+  if (!origin) return finish();
   const original = checked(origin), incoming = original.tx.inMessage;
   if (incoming?.info.type !== 'internal' || incoming.info.bounced || incoming.info.src.toRawString() !== request.owner
     || incoming.info.value.coins.toString() !== request.valueNano || !incoming.body.equals(parsed.body)) {
@@ -167,10 +160,11 @@ export async function collectSpotRouteEvidence(manifest: RuntimeReleaseManifest,
   }
   // An exact first-hop cursor alone does not identify an owner dispatch. Retain
   // the original owner transaction with the identical full outgoing message.
-  const emits = (row: PhysicalBoundary) => checked(row).succeeded && checked(row).tx.lt < original.tx.lt
-    && [...checked(row).outgoing.values()].filter(cell => sameMessage(cell, original.incoming!)).length === 1;
-  const ownerHistory = await history(request.owner, emits), ownerDispatch = ownerHistory.find(emits);
-  if (!ownerDispatch) { gaps.push({ code: 'original_owner_dispatch_unobserved', account: request.owner }); return finish(); }
+  const ownerDispatch = await lookup(() => reader.sender(request.owner, origin), 'original_owner_dispatch_unobserved', request.owner);
+  if (!ownerDispatch) return finish();
+  if (!checked(ownerDispatch).succeeded || [...checked(ownerDispatch).outgoing.values()].filter(cell => messageHash(cell) === messageHash(original.incoming!)).length !== 1) {
+    gaps.push({ code: 'original_owner_dispatch_unobserved', account: request.owner }); return finish();
+  }
   const chosen = new Map<string, PhysicalBoundary>([[id(ownerDispatch), ownerDispatch]]), queue = [origin];
   let edges = 0;
   while (queue.length) {
@@ -184,10 +178,8 @@ export async function collectSpotRouteEvidence(manifest: RuntimeReleaseManifest,
       const address = message.info.dest.toRawString();
       if (isPlatformActivityNotice(manifest, message, row.evidence.account, [request.pool, request.pool2])) continue;
       if (!allowed.has(address)) { gaps.push({ code: 'related_account_outside_operation', account: address }); continue; }
-      const candidates = await history(address, candidate => checked(candidate).tx.prevTransactionLt < original.tx.lt);
-      const matches = candidates.filter(candidate => { const tx = checked(candidate); return tx.tx.lt > checked(row).tx.lt && tx.incoming && sameMessage(cell, tx.incoming); });
-      if (matches.length === 1) queue.push(matches[0]);
-      else gaps.push({ code: matches.length ? 'ambiguous_related_transaction' : 'related_transaction_unobserved', account: address, lt: message.info.createdLt.toString() });
+      const next = await lookup(() => reader.consumer(address, cell, row), 'related_transaction_unobserved', address, message.info.createdLt.toString());
+      if (next && checked(next).tx.lt > checked(row).tx.lt) queue.push(next);
     }
   }
   response.transactions = [...chosen.values()].map(row => row.evidence);

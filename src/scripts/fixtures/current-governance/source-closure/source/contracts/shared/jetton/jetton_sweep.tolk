@@ -16,7 +16,8 @@ const ERR_JETTON_SWEEP = 1224
 const JETTON_PROBE_GAS = 80000
 const JETTON_PROOF_GAS = 80000
 const JETTON_SWEEP_PAYLOAD_BITS = 1023
-const JETTON_SWEEP_PAYLOAD_CELLS = 1
+// The claim receipt's empty reference when the holder names no payload.
+const JETTON_SWEEP_PAYLOAD_CELLS = 2
 
 struct (0x4a535741) SweepAllow { queryId: uint64; slot: uint8; amount: coins }
 struct (0x4a535750) SweepProbe { queryId: uint64; slot: uint8 }
@@ -119,7 +120,11 @@ fun JettonSweeps.onNotification(mutate self, ledger: JettonLedger, sender: addre
         }
         val pay: coins = max(s.pAllow - s.pCredits - excluded,0);
         val nonce = s.seq;
+        // Credits that arrived during the probe are not proven surplus, but they do not use up the
+        // allowance either: what was not paid stays allowed for the next probe.
+        val rest = s.pAllow - pay;
         s.clearProbe();
+        s.allowance = rest;
         self.slots.set(slot, s);
         self.busy &= ~(1 << slot);
         return { kind: 2, dirty: true, credit: null, slot, pay, nonce };
@@ -153,11 +158,14 @@ fun jetton_sweep_probe_bounce(ledger: JettonLedger, sender: address, bouncedBody
         return jetton_bounce_none();
     }
     return { kind: 1, slot: slot as uint8, queryId, amount: amount!, destination, excessTo,
-        claimReceipt: false, payloadTag: 0, payload: null, exitCode: rich.exitCode, bouncedByPhase: rich.bouncedByPhase, originalLt: rich_bounce_original_lt(rich.originalInfo) };
+        claimReceipt: false, payloadTag: 0, forwardGram: forward!, payload: null, exitCode: rich.exitCode, bouncedByPhase: rich.bouncedByPhase, originalLt: rich_bounce_original_lt(rich.originalInfo) };
 }
 
-fun JettonSweeps.onBounce(mutate self, ledger: JettonLedger, sender: address, bouncedBody: slice): SweepBounce {
+fun JettonSweeps.onBounce(mutate self, ledger: JettonLedger, sender: address, bouncedBody: slice, skipIdleSlot: bool = false): SweepBounce {
     var b = ledger.onBounce(sender, bouncedBody);
+    // A ledger-accepted transfer has an external destination. Only the
+    // fallback decoder can recognize a self-probe, including a cancelled one.
+    if (skipIdleSlot && b.kind != 0 && self.busy == 0) { return { probe: false, dirty: false, b }; }
     if (b.kind == 0) { b = jetton_sweep_probe_bounce(ledger, sender, bouncedBody); }
     if (b.kind == 0) { return { probe: false, dirty: false, b }; }
     var s = self.get(b.slot);

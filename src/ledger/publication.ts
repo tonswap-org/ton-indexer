@@ -1,4 +1,6 @@
+import type { TransactionCursor } from '../data/dataSource';
 import { canonicalLedgerAddress, canonicalLedgerHash } from './normalize';
+import type { ProjectionInput } from './project';
 import type { LedgerEvent } from './types';
 
 export type PublicationInputs = {
@@ -61,16 +63,38 @@ export function decodeBindings(value: Record<string, boolean> | undefined): {
 
 /** Exact immutable historical proof identity; unrelated observations cannot
  * satisfy a previously resolved archive binding. */
-export function archiveBindingKey(account: string, lt: string, hash: string): string {
+export function archiveBindingKey(account: string, lt: string, hash: string, successor?: TransactionCursor): string {
   if (!/^(0|[1-9][0-9]*)$/.test(lt) || BigInt(lt) > 0xffffffffffffffffn) throw new Error('Invalid archive LT');
-  return `archive:${JSON.stringify([canonicalLedgerAddress(account), lt, canonicalLedgerHash(hash)])}`;
+  const fields = [canonicalLedgerAddress(account), lt, canonicalLedgerHash(hash)];
+  if (successor) {
+    if (lt !== '0' || !/^[1-9][0-9]*$/.test(successor.lt) || BigInt(successor.lt) > 0xffffffffffffffffn)
+      throw new Error('Invalid archive successor');
+    fields.push(successor.lt, canonicalLedgerHash(successor.hash));
+  }
+  return `archive:${JSON.stringify(fields)}`;
 }
-export function parseArchiveBindingKey(key: string): { account: string; lt: string; hash: string } | null {
+export function parseArchiveBindingKey(key: string): { account: string; lt: string; hash: string; successor?: TransactionCursor } | null {
   if (!key.startsWith('archive:')) return null;
   try {
     const value = JSON.parse(key.slice(8));
-    if (!Array.isArray(value) || value.length !== 3 || value.some(item => typeof item !== 'string') ||
-      archiveBindingKey(value[0], value[1], value[2]) !== key) return null;
-    return { account: value[0], lt: value[1], hash: value[2] };
+    if (!Array.isArray(value) || (value.length !== 3 && value.length !== 5) || value.some(item => typeof item !== 'string')) return null;
+    const [account, lt, hash] = value;
+    const successor = value.length === 5 ? { lt: value[3], hash: value[4] } : undefined;
+    if (archiveBindingKey(account, lt, hash, successor) !== key) return null;
+    return { account, lt, hash, ...(successor && { successor }) };
   } catch { return null; }
+}
+
+export async function recheckPublishedArchiveBindings(previous: Record<string, boolean>,
+  graph: Pick<ProjectionInput, 'chains' | 'stateAt'> & { bindings: Record<string, boolean> }): Promise<void> {
+  for (const [key, resolved] of Object.entries(previous)) {
+    if (!resolved || Object.hasOwn(graph.bindings, key)) continue;
+    const archive = parseArchiveBindingKey(key);
+    if (!archive) continue;
+    const cursor = archive.successor;
+    const successor = cursor && graph.chains.get(archive.account)?.transactions.find(tx =>
+      tx.lt === cursor.lt && canonicalLedgerHash(tx.hash) === cursor.hash);
+    if (cursor && !successor) { graph.bindings[key] = false; continue; }
+    await graph.stateAt(archive.account, archive.lt, archive.hash, successor).catch(() => null);
+  }
 }

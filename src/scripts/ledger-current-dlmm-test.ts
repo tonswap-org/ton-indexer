@@ -6,8 +6,8 @@ import { decodeCurrentDlmmOperations } from '../ledger/currentDlmmEconomics';
 import { verifyCurrentT3Transaction } from '../ledger/currentDlmmPhysical';
 import { currentDlmmFixtures,currentDlmmFixtureBinding } from './support/currentDlmmFixture';
 const fixtures=currentDlmmFixtures();let checks=0;
-assert.equal(fixtures.length,28);
-assert.equal(createHash('sha256').update(readFileSync(join(__dirname,'fixtures/current-dlmm-native/pool-operations.json.gz'))).digest('hex'),'e4591bb5d2fbd98087a2568a652a48144b59d4164b88f88ca841e3c3b8d79c40');
+assert.equal(fixtures.length,26);
+assert.equal(createHash('sha256').update(readFileSync(join(__dirname,'fixtures/current-dlmm-native/pool-operations.json.gz'))).digest('hex'),'8f4447c79c843eed204dd880241f435bb099f47607b912f16634035c02f8db86');
 for(const c of fixtures){
  const b=currentDlmmFixtureBinding(c),rows=c.response.transactions;
  const select=(input:typeof rows)=>decodeCurrentDlmmOperations(c.request.owner,b,input).find(o=>o.request.dispatch.hash===c.request.dispatch.hash&&o.request.bodyHash===c.request.bodyHash);
@@ -22,7 +22,7 @@ for(const c of fixtures){
  else if(c.request.kind==='farm-action'){assert.equal(e.paidInRaw,'0');assert.equal(e.paidOutT3Raw,c.request.action===3?'4999999999':'5000000001');}
  else{
   assert.equal(e.paidInRaw,'0');assert(e.shares.every(s=>BigInt(s.deltaRaw)<0n));assert(BigInt(e.paidOutXRaw)>0n);
-  if(/before-mark|marked/.test(c.file)){assert.equal(e.paidOutT3Raw,'0');assert(BigInt(e.pendingOutT3Raw)>0n);assert.equal(e.outcome,'unresolved');}
+  if(/record-failed/.test(c.file)){assert.equal(e.paidOutT3Raw,'0');assert(BigInt(e.pendingOutT3Raw)>0n);assert.equal(e.outcome,'unresolved');}
   else{assert.equal(e.outcome,'delivered');assert(BigInt(e.paidOutT3Raw)>0n);assert.equal(e.pendingOutT3Raw,'0');}
  }
  // Removing the final recipient credit never upgrades a bookkeeping receipt to cash.

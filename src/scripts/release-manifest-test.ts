@@ -3,9 +3,10 @@ import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildRuntimeManifestBundle, hashRegistry, hashReleaseManifest, parseCanonicalReleaseManifest, readCanonicalReleaseManifest } from '../config/releaseManifest';
+import { bindOrderRelease } from '../orders/discovery';
 import { validateReleaseManifest } from '../config/runtimeManifest';
 import { deriveRuntimeManifestBindings } from '../config/runtimeManifestBindings';
-import { nativeLocalnetManifestText, retainedNativeLocalnetManifestText, runtimeAddress, runtimeManifestFixture } from './fixtures/runtimeManifest';
+import { nativeLocalnetManifestText, runtimeAddress, runtimeManifestFixture } from './fixtures/runtimeManifest';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'ton-indexer-release-manifest-')));
 const writeManifest = (name: string, overrides: Record<string, unknown> = {}) => {
@@ -32,28 +33,31 @@ try {
   assert.deepEqual(buildRuntimeManifestBundle(parsed.runtime).metadata.runtime, fixture);
   assert.equal(buildRuntimeManifestBundle(parsed.runtime).metadata.manifestHash, fixture.manifestHash);
   assert.equal(validateReleaseManifest(fixture).ok, true);
-  const activity = { ...fixture, schema: 'tonswap-release-v2' as const, execution: 'transaction-driven' as const };
-  delete activity.orderKeeper;
-  activity.manifestHash = hashReleaseManifest(activity);
-  assert.equal(parseCanonicalReleaseManifest(activity, 'testnet').runtime.execution, 'transaction-driven');
-  assert.equal(validateReleaseManifest({ ...activity, orderKeeper: fixture.orderKeeper }).ok, false);
-  assert.equal(validateReleaseManifest({ ...activity, execution: 'manual' }).ok, false);
+  assert.equal(parsed.runtime.execution, 'transaction-driven');
+  const { execution, ...withoutExecution } = fixture;
+  for (const version of [1, 3]) {
+    const retired = { ...withoutExecution, schema: `tonswap-release-v${version}`, orderKeeper: { address: runtimeAddress(901) } };
+    retired.manifestHash = hashReleaseManifest(retired);
+    assert.throws(() => parseCanonicalReleaseManifest(retired, 'testnet'), /schema must be tonswap-release-v2/);
+    assert.throws(() => bindOrderRelease(retired), /release hash mismatch/);
+  }
 
   const native = parseCanonicalReleaseManifest(nativeLocalnetManifestText, 'localnet');
   const nativeBindings = deriveRuntimeManifestBindings(native.runtime);
-  assert.equal(native.runtime.schema, 'tonswap-release-v1');
+  assert.equal(native.runtime.schema, 'tonswap-release-v2');
   assert.equal(nativeBindings.network, 'localnet');
   assert.equal(nativeBindings.currentSpotMarkets.length, native.runtime.spotMarkets.length);
   assert.equal(nativeBindings.t3Hub, native.runtime.contracts.T3Hub!.address);
-  assert.equal(native.manifestHash, '50ab97938efad54a000298046e308d0f8f3911e15a6ddbd335797a1a6527ba64');
-  assert.equal(JSON.parse(retainedNativeLocalnetManifestText).manifestHash, 'd83b6ab905f17bb363ca88504358a3a3840e1fae9c301ecb4c7eeceb32f59b56');
-  assert.throws(() => parseCanonicalReleaseManifest(retainedNativeLocalnetManifestText, 'localnet'), /templates/);
-  assert.equal(native.runtime.source.contracts, '0'.repeat(40), 'native fixture remains sandbox evidence');
-  assert.deepEqual(native.runtime.orderKeeper, { address: '0:6e99eb37460359d88a06cc351a874e619c6f78c6773671cd1490173e64d1bba5' });
+  assert.equal(native.manifestHash, '3395bd0b4f8b057ac402436c04d7965fd3b4d606174e1b303a92ecdcebee8796');
+  // A release without code templates is refused.
+  const { templates: _templates, manifestHash: _nativeHash, ...untemplated } = JSON.parse(nativeLocalnetManifestText);
+  assert.throws(() => parseCanonicalReleaseManifest({ ...untemplated, manifestHash: hashReleaseManifest(untemplated) }, 'localnet'), /templates/);
+  assert.equal(native.runtime.source.contracts, 'a'.repeat(40), 'native fixture remains sandbox evidence');
+  assert.equal(native.runtime.execution, 'transaction-driven');
   assert.equal(nativeBindings.jettonRoots[0].walletCodeHash, native.runtime.templates.T3Wallet);
   assert.equal(nativeBindings.perpsEngine, native.runtime.contracts.PerpsEngine!.address);
   assert.equal(nativeBindings.currentLedgerDecodersQualified, true);
-  assert.equal(nativeBindings.optionCodeHashes, undefined);
+  assert.equal('optionCodeHashes' in nativeBindings, false);
   assert.equal(nativeBindings.currentOptionsBinding.options.factory.toRawString(), native.runtime.contracts.OptionFactory!.address);
   assert.equal(nativeBindings.currentOptionsBinding.options.vaultHash, native.runtime.contracts.OptionVault!.codeHash);
   assert.equal(nativeBindings.currentOptionsBinding.proofCodeHash, native.runtime.templates.T3RecoveryProof);
@@ -68,15 +72,22 @@ try {
   const withSeries = readCanonicalReleaseManifest(writeManifest('two-series.json', { options: [fixture.options[0],
     { ...fixture.options[0], seriesId: '2', option: runtimeAddress(301) }, fixture.options[1]] }), 'testnet');
   assert.equal(withSeries.runtime.options.length, 3);
+  // A mainnet release names public https services (`.example` names here; reserved names are refused) and no testnet faucet.
+  const { TestnetFaucet: _faucet, ...mainnetContracts } = fixture.contracts;
+  const mainnetShape = { services: { indexer: 'https://indexer.mainnet.example/api/indexer', tonRpc: 'https://rpc.mainnet.example/jsonRPC',
+    platform: 'https://indexer.mainnet.example/api/platform' }, contracts: mainnetContracts };
   for (const network of ['mainnet', 'localnet'] as const) {
     const current = writeManifest(network + '.json', { network: `ton:${network}`, globalId: network === 'mainnet' ? -239 : -3,
-      releaseId: `${network}-unit-${fixture.source.build.slice(0, 12)}` });
+      releaseId: `${network}-unit-${fixture.source.build.slice(0, 12)}`, ...(network === 'mainnet' ? mainnetShape : {}) });
     assert.equal(readCanonicalReleaseManifest(current, network).runtime.globalId, network === 'mainnet' ? -239 : -3);
   }
+  const testnetShapedMainnet = writeManifest('mainnet-testnet-shape.json', { network: 'ton:mainnet', globalId: -239,
+    releaseId: `mainnet-unit-${fixture.source.build.slice(0, 12)}` });
+  assert.throws(() => readCanonicalReleaseManifest(testnetShapedMainnet, 'mainnet'), /services\.indexer must be an https URL on a public host for ton:mainnet/);
   assert.throws(() => readCanonicalReleaseManifest(path, 'mainnet'), /network mismatch/);
   const fail = (label: string, change: Record<string, unknown>, error = /Release manifest/) =>
     assert.throws(() => readCanonicalReleaseManifest(writeManifest(label + '.json', change), 'testnet'), error, label);
-  fail('old-schema', { schema: 'tonswap-first-release-manifest-v1' }, /schema must be tonswap-release-v1/);
+  fail('old-schema', { schema: 'tonswap-first-release-manifest-v1' }, /schema must be tonswap-release-v2/);
   fail('old-fields', { candidateDigest: 'a'.repeat(64) }, /top-level keys/);
   fail('wrong-network-domain', { globalId: -239 }, /network\/globalId/);
   fail('wrong-source', { source: { ...fixture.source, contracts: 'not-a-git-sha' } });
@@ -140,8 +151,7 @@ try {
   assert.equal(parsed.spotMarkets.find(spot => spot.assetSymbol === 'USDT')!.tokenWalletCodeHash, bound.currentSpotMarkets[0].tokenX.walletCodeHash);
   assert.equal(parsed.spotMarkets[0].quoteWalletCodeHash, fixture.templates.T3Wallet);
   assert.equal(bound.currentLedgerDecodersQualified, true, 'the qualified current product set does not enroll previous business-state decoders');
-  assert.deepEqual(bound.marketBindings, []);
-  for (const key of ['optionCodeHashes', 'launchpadCodeHashes', 't3CodeHashes', 't3RedemptionBinding'])
+  for (const key of ['optionCodeHashes', 'launchpadCodeHashes', 't3CodeHashes', 't3RedemptionBinding', 'marketBindings', 'dlmmRegistry'])
     assert.equal((bound as any)[key], undefined);
   assert.equal(bound.walletTemplateCodeHash, null, 'there is no global JTW1 wallet code');
   assert.deepEqual(JSON.parse(JSON.stringify(deriveRuntimeManifestBindings(parsed.runtime))), JSON.parse(JSON.stringify(bound)),
@@ -162,14 +172,37 @@ try {
   fail('public-http', { services: { ...fixture.services, indexer: 'http://test.tonswap.org/api/indexer' } });
   fail('campaign-root', { campaign: { ...fixture.campaign, root: 'invalid' } });
   fail('asset-path-traversal', { campaign: { ...fixture.campaign, leaves: { ...fixture.campaign.leaves, path: '../leaves.json' } } });
-  shapeFail('null-keeper', { orderKeeper: null }, 'orderKeeper');
-  shapeFail('missing-keeper', { orderKeeper: undefined }, 'orderKeeper');
-  shapeFail('old-keeper-shape', { orderKeeper: { address: runtimeAddress(901), previous: null, fillGas: 1, fillMsgs: 1, tipMargin: '0' } }, 'orderKeeper');
-  shapeFail('invalid-keeper-address', { orderKeeper: { address: '0:' + '0'.repeat(64) } }, 'orderKeeper');
-  shapeFail('keeper-contract-collision', { orderKeeper: { address: contracts.Governance } }, 'orderKeeper duplicates an address');
-  fail('keeper-pool-collision', { orderKeeper: { address: fixture.spotMarkets[0].pool } });
-  fail('keeper-option-collision', { orderKeeper: { address: fixture.options[0].option } });
-  assert.equal(parseCanonicalReleaseManifest(runtimeManifestFixture({ orderKeeper: { address: runtimeAddress(901) } }), 'testnet').runtime.orderKeeper!.address, runtimeAddress(901));
+  shapeFail('keeper-field', { orderKeeper: { address: runtimeAddress(901) } }, 'top-level keys');
+  shapeFail('missing-execution', { execution: undefined }, 'execution');
+  shapeFail('wrong-execution', { execution: 'manual' }, 'execution');
+
+  const sccp = { network: 'ton_testnet', networkTag: 0x45, domain: 6, routeId: 'taira_ton_testnet_xor',
+    toriiUrl: '/api/taira', connectToriiUrl: 'https://taira.sora.org',
+    tairaNetworkId: `hash:${'4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D9'}1#ABCD`,
+    consensusInstance: 'b2e4'.padStart(64, '0'), minter: runtimeAddress(940),
+    feeLimit: { assetDefinitionId: '5ZQwxKZd6jDcAFWr2sNRkBGqV7Kzp', maxAmount: '0.5' } };
+  const sccpBound = parseCanonicalReleaseManifest(runtimeManifestFixture({ sccp }), 'testnet');
+  assert.deepEqual(sccpBound.runtime.sccp, sccp);
+  assert.equal(sccpBound.manifestHash, hashReleaseManifest({ ...runtimeManifestFixture(), sccp }), 'the binding is part of the hashed manifest');
+  const tamperedSccp = { ...runtimeManifestFixture({ sccp }), sccp: { ...sccp, minter: runtimeAddress(941) } };
+  assert.deepEqual(validateReleaseManifest(tamperedSccp), { ok: false, errors: ['manifestHash'] });
+  for (const [label, change] of [
+    ['mainnet-profile', { network: 'ton_mainnet', networkTag: 0x44, domain: 4, routeId: 'taira_ton_xor' }],
+    ['other-domain', { domain: 4 }],
+    ['taira-tag', { networkTag: 0x40 }],
+    ['plain-http-torii', { toriiUrl: 'http://taira.sora.org' }],
+    ['dot-segment-torii', { toriiUrl: '/api/../taira' }],
+    ['connect-torii-path', { connectToriiUrl: 'https://taira.sora.org/v1' }],
+    ['short-network-id', { tairaNetworkId: 'hash:4978D0BD#ABCD' }],
+    ['zero-consensus-instance', { consensusInstance: '0'.repeat(64) }],
+    ['zero-minter', { minter: `0:${'0'.repeat(64)}` }],
+    ['zero-fee-limit', { feeLimit: { ...sccp.feeLimit, maxAmount: '0' } }],
+    ['fee-limit-without-asset', { feeLimit: { maxAmount: '1' } }],
+    ['extra-member', { extra: true }],
+  ] as const) shapeFail(`sccp-${label}`, { sccp: { ...sccp, ...change } }, 'sccp');
+  shapeFail('sccp-not-an-object', { sccp: null }, 'sccp');
+  shapeFail('sccp-minter-contract-collision', { sccp: { ...sccp, minter: contracts.Governance } }, 'sccp.minter duplicates an address');
+  shapeFail('sccp-minter-pool-collision', { sccp: { ...sccp, minter: fixture.spotMarkets[0].pool } }, 'spotMarkets[0] duplicates an address');
 
   assert.throws(() => readCanonicalReleaseManifest('good.json', 'testnet'), /canonical absolute path/);
   const symlinkPath = join(root, 'symlink.json'); symlinkSync(path, symlinkPath);
@@ -179,7 +212,8 @@ try {
   const unsafe = writeManifest('unsafe.json'); chmodSync(unsafe, 0o664);
   assert.throws(() => readCanonicalReleaseManifest(unsafe, 'testnet'), /not group\/other-writable/);
   const duplicate = join(root, 'duplicate.json');
-  writeFileSync(duplicate, readFileSync(path, 'utf8').replace('"schema": "tonswap-release-v1",', '"schema": "tonswap-release-v1", "schema": "tonswap-release-v1",'));
+  const good = readFileSync(path, 'utf8'), schemaKey = `"schema": "${fixture.schema}",`; assert(good.includes(schemaKey));
+  writeFileSync(duplicate, good.replace(schemaKey, `${schemaKey} ${schemaKey}`));
   assert.throws(() => readCanonicalReleaseManifest(duplicate, 'testnet'), /duplicate object key/);
   const race = writeManifest('race.json'), replacement = writeManifest('replacement.json');
   assert.throws(() => readCanonicalReleaseManifest(race, 'testnet', { afterOpen: () => renameSync(replacement, race) }), /single-link|changed during/);

@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { Address, beginCell, serializeTuple } from '@ton/core';
 import Fastify from 'fastify';
 import { registerRoutes } from '../api/routes';
-import { PUBLIC_RPC_ZERO_STATES } from '../api/rpcNetwork';
 import { loadConfig } from '../config';
 import type { ChainSource } from '../data/dataSource';
 import { fakeChainSource } from './support/fakeChainSource';
-import { FakeLiteEngine, masterAnswer, proofBlock, proofMasterchain } from './support/fakeLiteEngine';
+import { FakeLiteEngine, headProof, isHeadProofRequest, masterAnswer, proofBlock, proofMasterchain } from './support/fakeLiteEngine';
+import { encodeBlockProof, signedChain, testValidator, TEST_CHAIN, TEST_TRUST } from './support/signedChain';
 
-import { assertFreshReadBatch, type FreshReadBatch, type FreshReadCall } from '../data/freshRead';
+import { assertFreshReadBatch, FRESH_READ_CONCURRENCY, type FreshReadBatch, type FreshReadCall } from '../data/freshRead';
 import { createLiteChainSource } from '../data/liteClientSource';
 import { IndexerService } from '../indexerService';
 import { MemoryStore } from '../store/memoryStore';
@@ -19,9 +19,6 @@ const currentTime = Math.floor(Date.now() / 1_000);
 const address = `0:${'1'.repeat(64)}`;
 const cell = beginCell().storeUint(7, 8).endCell();
 const boc = cell.toBoc().toString('base64');
-const zeroState = (network: 'testnet' | 'mainnet') => ({ workchain: -1,
-  rootHash: Buffer.from(PUBLIC_RPC_ZERO_STATES[network].root_hash, 'base64'),
-  fileHash: Buffer.from(PUBLIC_RPC_ZERO_STATES[network].file_hash, 'base64') });
 const calls: FreshReadCall[] = [{ kind: 'account', address },
   { kind: 'getter', address, method: 'get_wallet_data', args: [] }];
 const logger = { info() {}, debug() {}, error() {}, warn() {} };
@@ -51,7 +48,7 @@ async function liteCases() {
       shardblk: shard.id, exitCode: 17, result: serializeTuple([{ type: 'int', value: BigInt(request.id.seqno) }]).toBoc() };
     throw Error('unexpected wire request');
   });
-  const create = (peer: FakeLiteEngine) => createLiteChainSource({ network: 'testnet', logger,
+  const create = (peer: FakeLiteEngine) => createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger,
     peers: [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }], engineFactory: () => peer });
   const source = create(engine);
   try {
@@ -69,11 +66,57 @@ async function liteCases() {
     await assert.rejects(source.read([calls[0]]));
     await assert.rejects(source.read([calls[1]]));
   } finally { await source.close(); }
-  for (const handler of [async () => ({ ...masterAnswer(master), init: zeroState('mainnet') }),
+  // A server of another network answers everything, but its head is signed by validators the trusted key block
+  // does not name; and a server that claims a head and proves nothing. Neither is read from.
+  const elsewhere = signedChain({ validators: ['w', 'x', 'y', 'z'].map(name => testValidator(name)) });
+  for (const prove of [async () => encodeBlockProof({ complete: true, from: elsewhere.keyBlock.id, to: master.id, steps: [elsewhere.link(master)] }),
+    async () => encodeBlockProof({ complete: true, from: TEST_CHAIN.keyBlock.id, to: master.id, steps: [TEST_CHAIN.link(master, elsewhere.members)] }),
     async () => { throw Error('head unavailable'); }]) {
-    const unavailable = create(new FakeLiteEngine(handler));
-    try { await assert.rejects(unavailable.read(calls)); } finally { await unavailable.close(); }
+    wrongBlock = false;
+    const foreign = new FakeLiteEngine(async request => isHeadProofRequest(request) ? (request.targetBlock ? prove() : headProof(request)) : engine.handler(request, {}));
+    foreign.provesHeads = false;
+    const unavailable = create(foreign);
+    try {
+      await assert.rejects(unavailable.read(calls));
+      assert.equal(foreign.requests.filter(row => row.request.kind === 'liteServer.getMasterchainInfoExt').length, 1);
+      assert.equal(foreign.requests.filter(row => ['liteServer.getAccountState', 'liteServer.runSmcMethod'].includes(row.request.kind)).length, 0,
+        'Nothing is read at a head that is not proven');
+    } finally { await unavailable.close(); }
   }
+}
+
+/** At a pinned head the application can run 16 calls, subject to capacity on the available peer connections. */
+async function batchRoundTrips(peerCount: number) {
+  const shard = proofBlock(80, currentTime), master = proofMasterchain(101, currentTime, shard);
+  const outstanding: Array<() => void> = [];
+  const engineFactory = () => new FakeLiteEngine(async request => {
+    await new Promise<void>(release => outstanding.push(release));
+    if (request.kind === 'liteServer.getMasterchainInfoExt') return masterAnswer(master);
+    if (request.kind === 'liteServer.getAccountState') return { id: request.id, shardblk: shard.id, state: Buffer.alloc(0), proof: shard.proof, shardProof: master.proof };
+    return { id: request.id, shardblk: shard.id, exitCode: 0, result: serializeTuple([]).toBoc() };
+  });
+  const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger,
+    peers: Array.from({ length: peerCount }, (_, i) => ({ host: '127.0.0.1', port: i + 1, publicKey: Buffer.alloc(32, i) })), engineFactory });
+  try {
+    for (const size of [13, FRESH_READ_CONCURRENCY + 1]) {
+      const batch: FreshReadCall[] = Array.from({ length: size }, (_, index) => index % 4 === 0 ? { kind: 'account', address: `0:${(index + 1).toString(16).padStart(64, '0')}` }
+        : { kind: 'getter', address, method: `read_${index}`, args: [] });
+      let settled = false;
+      const reading = source.read(batch, { lane: 'fresh' });
+      void reading.finally(() => { settled = true; });
+      const rounds: number[] = [];
+      while (!settled) {
+        await new Promise(resolve => setImmediate(resolve));
+        const round = outstanding.splice(0);
+        if (round.length) { rounds.push(round.length); round.forEach(release => release()); }
+      }
+      assert.equal((await reading).results.length, size);
+      const width = Math.min(FRESH_READ_CONCURRENCY, 4 * peerCount);
+      const waves = Array.from({ length: Math.ceil(size / width) }, (_, i) => Math.min(width, size - i * width));
+      if (size === 13) assert.deepEqual(rounds, [1, ...waves], 'the first wave authenticates the head');
+      else assert.deepEqual(rounds, rounds[0] === 1 ? [1, ...waves] : waves, 'the head can be reused within its freshness window');
+    }
+  } finally { await source.close(); }
 }
 
 async function serviceCases() {
@@ -109,6 +152,7 @@ async function routeCases() {
     const response = await app.inject({ method: 'POST', url: '/api/indexer/v1/readFresh', payload: body });
     assert.equal(response.statusCode, 200, response.body);
     assert.equal(response.headers['cache-control'], 'no-store');
+    assert.match(String(response.headers['server-timing']), /^read;dur=\d+\.\d, app;dur=\d+\.\d$/, 'the read phase and the whole in-process time are reported');
     assert.deepEqual(response.json().release, { releaseId: runtime.releaseId, manifestHash: runtime.manifestHash });
     assert.equal(response.json().results[0].address, address);
     assert.equal(response.json().results[0].balance_raw, '101');
@@ -116,7 +160,8 @@ async function routeCases() {
     for (const payload of [{ calls: [] }, { calls: Array(33).fill(body.calls[0]) }, { ...body, fresh: false },
       { calls: [{ kind: 'getter', address, method: 'open_order_preflight', stack: [] }] },
       { calls: [{ kind: 'getter', address, method: 'valid', stack: [['unsupported', null]] }] }]) {
-      assert.equal((await app.inject({ method: 'POST', url: '/api/indexer/v1/readFresh', payload })).statusCode, 400);
+      const refused = await app.inject({ method: 'POST', url: '/api/indexer/v1/readFresh', payload });
+      assert.equal(refused.statusCode, 400); assert.match(String(refused.headers['server-timing']), /^app;dur=\d+\.\d$/);
     }
   } finally { await app.close(); }
   const wrong = Fastify({ logger: false });
@@ -130,7 +175,7 @@ async function routeCases() {
 }
 
 async function main() {
-  await liteCases(); await serviceCases(); await routeCases();
+  await liteCases(); await batchRoundTrips(1); await batchRoundTrips(4); await serviceCases(); await routeCases();
   console.log('fresh same-head account/getter reads ok');
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });

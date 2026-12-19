@@ -2,8 +2,14 @@
 
 export const DEPLOY_TARGETS = {
     T3Wallet: 'contracts/t3/wallet.tolk',
+    // One per failed T3 wallet transfer; its code is embedded in T3Wallet's (contracts/generated/t3_wallet_record.tolk).
+    T3WalletRecord: 'contracts/t3/wallet_record.tolk',
     T3Hub: 'contracts/t3/hub.tolk',
+    // One per pending credit or failed leg of a T3 hub deposit or redemption; its code is in T3Hub's config.
+    T3HubRecord: 'contracts/t3/hub_record.tolk',
     T3RecoveryProof: 'contracts/t3/recovery_proof.tolk',
+    // One per debt of a jetton holder; its code is embedded in every holder's (contracts/generated/owed_account_code.tolk).
+    JettonOwedAccount: 'contracts/shared/jetton/owed_account.tolk',
     // Vendored upstream sources, pinned by contracts/vendor/jetton-v2.1/PROVENANCE.json.
     JettonV21Wallet: 'contracts/vendor/jetton-v2.1/JettonWallet.tolk',
     JettonV21Minter: 'contracts/vendor/jetton-v2.1/JettonMinter.tolk',
@@ -58,7 +64,6 @@ export const TEST_TARGETS = {
     ModuleGateHarness: 'contracts/testing/module_gate_harness.tolk',
     ObsRingHarness: 'contracts/testing/obs_ring_harness.tolk',
     OraclePoolStub: 'contracts/testing/oracle_pool_stub.tolk',
-    PerpsFundingHarness: 'contracts/testing/perps_funding_harness.tolk',
     PolicyTypesHarness: 'contracts/testing/policy_types_harness.tolk',
     SerializationHarness: 'contracts/testing/serialization_harness.tolk',
     SwapPayloadHarness: 'contracts/testing/swap_payload_harness.tolk',

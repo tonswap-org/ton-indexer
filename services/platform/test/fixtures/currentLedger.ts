@@ -18,7 +18,7 @@ export function currentSwap(owner: string, requested: number, settled: number | 
       evidence: { kind: 'jetton_internal_transfer', requestBodyHash: body, transactions: refs.slice(index === 0 ? 1 : 3, index === 0 ? 3 : 5) } })),
     settlement: { status: settled === null ? 'incomplete' : 'confirmed', protocol: 'dlmm', operation: 'swap', pool, queryId: '1', evidence: refs,
       currentDlmm: { owner, queryId: '1', requestBodyHash: body, dispatch: { lt: refs[0]!.lt, hash: digest(0).toString('hex') },
-        evidenceHashes: refs.map(r => Buffer.from(r.hash, 'base64').toString('hex')), aggregateOwed: false, kind: 'swap', outcome: settled === null ? 'unresolved' : 'delivered', pool, side: 0,
+        evidenceHashes: refs.map(r => Buffer.from(r.hash, 'base64').toString('hex')), aggregateOwed: false, kind: 'swap', outcome: settled === null ? 'unresolved' : 'delivered', pool, t3Root: t3, side: 0,
         paidInRaw: cash[0]!.amountRaw, paidOutT3Raw: '0', paidOutXRaw: cash[1]!.amountRaw, pendingOutT3Raw: '0', pendingOutXRaw: '0',
         grossFeeT3Raw: '0', protocolFeeT3Raw: '0', lpFeeT3Raw: '0', farmId: null, shares: [], cash } } };
 }

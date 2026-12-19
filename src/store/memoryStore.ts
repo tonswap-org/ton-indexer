@@ -1,11 +1,17 @@
 import { LRUCache } from 'lru-cache';
 import { Buffer } from 'node:buffer';
 import { Address } from '@ton/core';
-import { AccountState, AccountStats, IndexedTx, PageCursor } from '../models';
+import { hasEmptyAccountHistory } from '../data/accountState';
+import { transactionPageReachesHistoryStart } from '../data/dataSource';
+import { loadOpcodes } from '../utils/opcodes';
+import { refreshStoredTransfer } from '../utils/txClassifier';
+import { AccountState, AccountStats, historyActionAmounts, historyDetailAmounts, IndexedTx, PageCursor } from '../models';
 import { Config } from '../config';
+import { SHARED_CLIENT, WatchInterest } from './watchInterest';
 
 export type AddressEntry = {
   address: string;
+  historyRevision: number;
   txs: IndexedTx[];
   txIndex: Set<string>;
   pageIndex: PageCursor[];
@@ -41,6 +47,22 @@ const MAX_UINT64 = 0xffff_ffff_ffff_ffffn;
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value && typeof value === 'object' && !Array.isArray(value));
 
+const isCoinAmount = (value: unknown): value is string =>
+  typeof value === 'string' && /^(0|[1-9][0-9]*)$/.test(value);
+
+const optionalCoin = (value: unknown) => value === undefined || isCoinAmount(value);
+
+// The public *Raw spellings are derived at serialization. A retained row must not override them.
+const storedAmounts = (row: Record<string, unknown>, fields: readonly string[]) =>
+  fields.every(key => optionalCoin(row[key]) && !(key + 'Raw' in row));
+
+const validMessage = (msg: unknown) => isRecord(msg) &&
+  storedAmounts(msg, ['value']) && optionalCoin(msg.forwardFeeRaw);
+
+const validAction = (action: unknown) => isRecord(action) && typeof action.kind === 'string' &&
+  storedAmounts(action, historyActionAmounts) && (action.kind !== 'transfer' ||
+    (isRecord(action.asset) && (action.asset.kind === 'ton' || action.asset.kind === 'jetton')));
+
 const normalizeAddress = (value: string) => {
   try {
     return Address.parse(value).toRawString();
@@ -59,7 +81,7 @@ const isCanonicalLt = (value: unknown): value is string => {
   }
 };
 
-const compareTxDesc = (a: IndexedTx, b: IndexedTx) => {
+const compareTxDesc = (a: PageCursor, b: PageCursor) => {
   const ltA = BigInt(a.lt);
   const ltB = BigInt(b.lt);
   if (ltA === ltB) {
@@ -83,15 +105,7 @@ const parseHash32 = (value: unknown): Buffer | null => {
   return decoded;
 };
 
-const sameHash32 = (left: unknown, right: unknown) => {
-  const parsedLeft = parseHash32(left);
-  const parsedRight = parseHash32(right);
-  return Boolean(parsedLeft && parsedRight && parsedLeft.equals(parsedRight));
-};
-
 const canonicalHash32 = (value: unknown) => parseHash32(value)?.toString('base64') ?? null;
-
-const ZERO_HASH = Buffer.alloc(32);
 
 const rebuildPageIndex = (txs: IndexedTx[], pageSize: number): PageCursor[] => {
   const result: PageCursor[] = [];
@@ -111,9 +125,17 @@ export class MemoryStore {
   private totalTxs = 0;
   private addressLocks = new Map<string, Promise<void>>();
   private workflowGeneration = 0;
+  // Unique across entry eviction, recreation, and snapshot restoration.
+  private nextHistoryRevision = 0;
+  /** Who is looking at which retained history. Retaining a history does not by itself follow it. */
+  readonly interest: WatchInterest;
 
   constructor(config: Config) {
     this.config = config;
+    this.interest = new WatchInterest({
+      activeMs: config.watchActiveMs, perClient: config.watchMaxPerClient, refreshPerHead: config.watchRefreshPerHead,
+      enrolWindowMs: config.watchEnrolWindowMs, enrolPerClient: config.watchEnrolPerClient, enrolGlobal: config.watchEnrolGlobal,
+    });
     this.cacheAccounting = { active: true };
     this.cache = this.createCache(this.cacheAccounting);
   }
@@ -125,13 +147,18 @@ export class MemoryStore {
       maxSize: Number.MAX_SAFE_INTEGER,
       sizeCalculation: () => 1,
       noDisposeOnSet: true,
-      dispose: (entry) => {
+      dispose: (entry, address) => {
         if (!accounting.active) return;
+        this.interest.forget(address);
         const count = entry?.txs?.length ?? 0;
         if (!count) return;
         this.totalTxs = Math.max(0, this.totalTxs - count);
       },
     });
+  }
+
+  get maxPagesPerAddress() {
+    return Math.min(this.config.maxPagesPerAddress, this.config.globalMaxPages);
   }
 
   getTotalTxs() {
@@ -151,14 +178,16 @@ export class MemoryStore {
   }
 
   get(address: string) {
-    return this.cache.get(address);
+    return this.cache.peek(address);
   }
 
   getOrCreate(address: string): AddressEntry {
-    const existing = this.cache.get(address);
+    // Background refreshes use these accessors. Only a foreground request promotes an existing account.
+    const existing = this.cache.peek(address);
     if (existing) return existing;
     const entry: AddressEntry = {
       address,
+      historyRevision: ++this.nextHistoryRevision,
       txs: [],
       txIndex: new Set(),
       pageIndex: [],
@@ -207,10 +236,19 @@ export class MemoryStore {
     }
   }
 
-  touch(address: string) {
+  /** A request for this history: it is retained, and followed while the client keeps asking for it.
+   * Without a client the request is the service's own. */
+  touch(address: string, client: string = SHARED_CLIENT) {
+    const now = Date.now();
+    this.interest.request(address, client, now);
     const entry = this.getOrCreate(address);
-    entry.stats.lastRequestAt = Date.now();
+    entry.stats.lastRequestAt = now;
     this.cache.set(address, entry);
+  }
+
+  /** The retained addresses to re-read at this head, within the per-client and per-head budgets. */
+  followed(now = Date.now()): string[] {
+    return this.interest.select(now).filter(address => this.cache.has(address));
   }
 
   setBalance(address: string, balance: AccountState) {
@@ -252,9 +290,10 @@ export class MemoryStore {
     }
     if (added === 0) return;
 
+    entry.historyRevision = ++this.nextHistoryRevision;
     entry.txs.sort(compareTxDesc);
 
-    const maxTxs = this.config.pageSize * this.config.maxPagesPerAddress;
+    const maxTxs = this.config.pageSize * this.maxPagesPerAddress;
     if (entry.txs.length > maxTxs) {
       const overflow = entry.txs.splice(maxTxs);
       for (const tx of overflow) {
@@ -279,11 +318,12 @@ export class MemoryStore {
       if (!uniqueTransactions.has(key)) uniqueTransactions.set(key, tx);
     }
     const replacement = [...uniqueTransactions.values()].sort(compareTxDesc);
-    const maxTxs = this.config.pageSize * this.config.maxPagesPerAddress;
+    const maxTxs = this.config.pageSize * this.maxPagesPerAddress;
     if (replacement.length > maxTxs) replacement.splice(maxTxs);
 
     const entry = this.getOrCreate(address);
     const previousCount = entry.txs.length;
+    entry.historyRevision = ++this.nextHistoryRevision;
     entry.txs = replacement;
     entry.txIndex = new Set(replacement.map(txKey));
     entry.pageIndex = rebuildPageIndex(replacement, this.config.pageSize);
@@ -328,8 +368,7 @@ export class MemoryStore {
     const entry = this.cache.get(address);
     if (!entry) return undefined;
     const pageSize = this.config.pageSize;
-    const start = this.findIndexByCursor(entry.txs, cursor);
-    if (start === null) return undefined;
+    const start = this.findIndexByCursor(entry.txs, cursor) ?? entry.txs.length;
     const txs = entry.txs.slice(start, start + pageSize);
     return {
       page: 1,
@@ -349,6 +388,7 @@ export class MemoryStore {
   purgeStale() {
     const idleTtlMs = Math.max(0, this.config.idleTtlMs);
     const now = Date.now();
+    this.interest.expire(now);
     for (const [address, entry] of this.cache.rentries() as Iterable<
       [string, AddressEntry]
     >) {
@@ -403,6 +443,8 @@ export class MemoryStore {
     nextAccounting.active = true;
     this.cache = nextCache;
     this.cacheAccounting = nextAccounting;
+    // A restored history is retained, not followed: its first request brings it up to date.
+    this.interest.clear();
     this.totalTxs = nextTotalTxs;
     this.workflowGeneration += 1;
   }
@@ -419,7 +461,8 @@ export class MemoryStore {
     }
 
     const addresses = new Set<string>();
-    const maxTxs = this.config.pageSize * this.config.maxPagesPerAddress;
+    const opcodes = loadOpcodes();
+    const maxTxs = this.config.pageSize * this.maxPagesPerAddress;
     return snapshot.entries.map((rawItem, entryIndex) => {
       if (!isRecord(rawItem)) {
         throw new Error(`Invalid store snapshot entry at index ${entryIndex}.`);
@@ -472,10 +515,15 @@ export class MemoryStore {
           typeof rawTx.utime !== 'number' ||
           !Number.isFinite(rawTx.utime) ||
           typeof rawTx.success !== 'boolean' ||
-          !Array.isArray(rawTx.outMessages) ||
+          !optionalCoin(rawTx.totalFeesRaw) ||
+          (rawTx.inMessage !== undefined && !validMessage(rawTx.inMessage)) ||
+          !Array.isArray(rawTx.outMessages) || !rawTx.outMessages.every(validMessage) ||
           typeof rawTx.kind !== 'string' ||
-          !Array.isArray(rawTx.actions) ||
-          !isRecord(rawTx.ui)
+          !Array.isArray(rawTx.actions) || !rawTx.actions.every(validAction) ||
+          !isRecord(rawTx.ui) || !storedAmounts(rawTx.ui, ['inValue']) ||
+          !Array.isArray(rawTx.ui.actions) || !rawTx.ui.actions.every(validAction) ||
+          !isRecord(rawTx.ui.detail) || typeof rawTx.ui.detail.kind !== 'string' ||
+          !storedAmounts(rawTx.ui.detail, historyDetailAmounts)
         ) {
           throw new Error(`Invalid transaction ${txIndex} in snapshot entry ${address}.`);
         }
@@ -497,6 +545,7 @@ export class MemoryStore {
         transaction.address = address;
         transaction.hash = canonicalHash;
         transaction.ui.txId = `${transaction.lt}:${canonicalHash}`;
+        refreshStoredTransfer(transaction, opcodes);
         if (hasPredecessorLt && canonicalPredecessorHash) {
           transaction.prevTransactionLt = rawTx.prevTransactionLt as string;
           transaction.prevTransactionHash = canonicalPredecessorHash;
@@ -540,7 +589,7 @@ export class MemoryStore {
           !isRecord(rawBalance) ||
           typeof rawBalance.address !== 'string' ||
           normalizeAddress(rawBalance.address) !== address ||
-          typeof rawBalance.balance !== 'string' ||
+          !isCoinAmount(rawBalance.balance) ||
           typeof rawBalance.updatedAt !== 'number' ||
           !Number.isFinite(rawBalance.updatedAt) ||
           hasLastTxLt !== hasLastTxHash ||
@@ -564,6 +613,7 @@ export class MemoryStore {
 
       return {
         address,
+        historyRevision: ++this.nextHistoryRevision,
         txs,
         txIndex,
         pageIndex: rebuildPageIndex(txs, this.config.pageSize),
@@ -575,102 +625,50 @@ export class MemoryStore {
 
   private certifiesCompleteHistory(txs: IndexedTx[], balance: AccountState | undefined) {
     if (!balance) return false;
-    const hasBalanceHeadLt = balance.lastTxLt !== undefined;
-    const hasBalanceHeadHash = balance.lastTxHash !== undefined;
-    if (hasBalanceHeadLt !== hasBalanceHeadHash) return false;
+    const { lastTxLt: lt, lastTxHash: hash } = balance;
 
     if (txs.length === 0) {
-      return !hasBalanceHeadLt && !hasBalanceHeadHash;
+      return hasEmptyAccountHistory(balance) ||
+        (balance.accountState == null && lt === undefined && hash === undefined);
     }
 
-    const newest = txs[0];
-    if (
-      !hasBalanceHeadLt ||
-      !hasBalanceHeadHash ||
-      balance.lastTxLt !== newest.lt ||
-      !sameHash32(balance.lastTxHash, newest.hash)
-    ) {
-      return false;
-    }
-
-    for (let index = 0; index < txs.length; index += 1) {
-      const transaction = txs[index];
-      if (!isCanonicalLt(transaction.prevTransactionLt)) return false;
-      const predecessorHash = parseHash32(transaction.prevTransactionHash);
-      if (!predecessorHash) return false;
-
-      const predecessor = txs[index + 1];
-      if (predecessor) {
-        const predecessorTransactionHash = parseHash32(predecessor.hash);
-        if (
-          transaction.prevTransactionLt !== predecessor.lt ||
-          !predecessorTransactionHash ||
-          !predecessorHash.equals(predecessorTransactionHash)
-        ) {
-          return false;
-        }
-      } else if (
-        transaction.prevTransactionLt !== '0' ||
-        !predecessorHash.equals(ZERO_HASH)
-      ) {
-        return false;
-      }
-    }
-
-    return true;
+    return lt !== undefined && hash !== undefined && transactionPageReachesHistoryStart(txs, { lt, hash });
   }
 
   private enforceGlobalLimit() {
     const maxTxs = this.config.globalMaxPages * this.config.pageSize;
-    if (this.totalTxs <= maxTxs) return;
-
-    for (const [address, entry] of this.cache.rentries() as Iterable<[string, AddressEntry]>) {
-      if (this.totalTxs <= maxTxs) break;
-      if (this.addressLocks.has(normalizeAddress(address))) continue;
-      this.cache.delete(address);
-    }
+    this.evictWhile(() => this.totalTxs > maxTxs);
   }
 
   private enforceAddressLimit() {
-    if (this.cache.size <= this.config.maxAddresses) return;
-    for (const [address] of this.cache.rentries() as Iterable<[string, AddressEntry]>) {
-      if (this.cache.size <= this.config.maxAddresses) break;
-      if (this.addressLocks.has(normalizeAddress(address))) continue;
-      this.cache.delete(address);
+    this.evictWhile(() => this.cache.size > this.config.maxAddresses);
+  }
+
+  /** Gives up retained histories while over a limit: first those nobody is looking at any more, least
+   * recently requested first, and only then followed ones. A client that asks for many addresses once
+   * therefore cannot push out the histories other clients keep asking for. */
+  private evictWhile(over: () => boolean) {
+    if (!over()) return;
+    const now = Date.now();
+    for (const followed of [false, true]) {
+      for (const [address] of this.cache.rentries() as Iterable<[string, AddressEntry]>) {
+        if (!over()) return;
+        if (this.addressLocks.has(normalizeAddress(address)) || this.interest.watched(address, now) !== followed) continue;
+        this.cache.delete(address);
+      }
     }
   }
 
   private findIndexByCursor(txs: IndexedTx[], cursor: PageCursor): number | null {
-    if (txs.length === 0) return null;
-    const cursorLt = BigInt(cursor.lt);
-    const cursorHash = cursor.hash;
     let lo = 0;
     let hi = txs.length - 1;
-    let result: number | null = null;
-
     while (lo <= hi) {
       const mid = Math.floor((lo + hi) / 2);
-      const tx = txs[mid];
-      const txLt = BigInt(tx.lt);
-      let cmp: number;
-      if (txLt === cursorLt) {
-        if (tx.hash === cursorHash) {
-          cmp = 0;
-        } else {
-          cmp = tx.hash > cursorHash ? -1 : 1;
-        }
-      } else {
-        cmp = txLt > cursorLt ? -1 : 1;
-      }
-
-      if (cmp >= 0) {
-        result = mid;
-        hi = mid - 1;
-      } else {
-        lo = mid + 1;
-      }
+      const order = compareTxDesc(txs[mid], cursor);
+      if (order === 0) return mid;
+      if (order < 0) lo = mid + 1;
+      else hi = mid - 1;
     }
-
-    return result;
+    return null;
   }
 }

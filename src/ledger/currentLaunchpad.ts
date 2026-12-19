@@ -1,27 +1,33 @@
-import { Address, Cell, Dictionary } from '@ton/core';
+import { Address, Cell } from '@ton/core';
 import type { OrderTransactionEvidence } from '../orders/evidence';
 import { activeOrderAccount } from '../orders/evidence';
 import { decodeLaunchSale, decodeLaunchLp, decodeLaunchVesting, launchChildAddress, LAUNCH_OP } from './currentLaunchpadState';
-import { verifyLaunchpadArchiveClaim, verifyLaunchpadHolderClaim } from './currentLaunchpadRecovery';
+import { verifyLaunchOwedCreditedTx, verifyLaunchpadHolderClaim } from './currentLaunchpadRecovery';
+export { decodeLaunchOwedCredited, launchOwedOpenRecord, verifyLaunchOwedCredit } from './currentLaunchpadRecovery';
 import { verifyManualLpAutomation, LP_SEED_REPLY, readSeedPreview } from './currentLaunchpadSeed';
 import { verifyCurrentLaunchpadLiquidity } from './currentLaunchpadLiquidity';
-import { currentLaunchpadBindingFromManifest, descendants, launchpadChild, launchpadFactory, linked, receives, maybe, need, physicalTransfer, raw, tokenTransfer, verifyLaunchpadTransaction,
+import { currentLaunchpadBindingFromManifest, descendants, launchpadChild, launchpadFactory, linked, receives, maybe, need, originalLaunchpadBounce, physicalTransfer, raw, tokenTransfer, verifyLaunchpadTransaction,
   type CurrentLaunchpadBinding, type CurrentLaunchpadTransaction as Tx, type LaunchpadCash, type LaunchpadToken } from './currentLaunchpadProof';
 
-export const CURRENT_LAUNCHPAD_USER_OPS = new Set<number>([...Object.values(LAUNCH_OP), 0x434c4d41, 0x4a52434d]);
+import { verifyVestingCount } from './currentLaunchpadVesting';
+
+export const CURRENT_LAUNCHPAD_USER_OPS = new Set<number>([...Object.values(LAUNCH_OP), 0x4a52434d]);
 export type CurrentLaunchpadEconomics = {
-  kind: string; outcome: 'unresolved' | 'accepted' | 'delivered' | 'refunded'; owner: string; factory: string; child: string;
+  kind: string; outcome: 'unresolved' | 'accepted' | 'delivered' | 'refunded' | 'owed' | 'superseded' | 'bounced'; owner: string; factory: string; child: string;
   creator: string | null; nonce: string | null; model: number | null; role: number | null; queryId: string; requestBodyHash: string;
   dispatch: { lt: string; hash: string }; projectRoot: string | null;
   contributionRaw: string; allocationAcquiredRaw: string; allocationRetiredRaw: string; contributionRetiredRaw: string;
   inventorySuppliedRaw: string; feeAllocatedRaw: string; lpFundingAllocatedRaw: string; creatorProceedsAllocatedRaw: string;
   recoveredAccountingRaw: string; owedRetiredRaw: string; recoveryBeneficiary: string | null;
+  owedCredits: { holder: string; root: string; beneficiary: string; amountRaw: string; creditTransaction: string }[];
+  /** T3 purchase tender credited back to this buyer as an owed claim, including unused change. */
+  owedCreditedRaw: string;
   lpShares: { owner: string; pool: string; binId: number; beforeRaw: string; afterRaw: string; deltaRaw: string }[];
   lpSeed?: { beneficiary:string; unlockAt:number; side:number; amountRaw:string; reserveBeforeRaw:string; reserveAfterDispatchRaw:string };
   aggregateOwed: boolean; paidIn: Record<string, string>; paidOut: Record<string, string>; pendingOut: Record<string, string>;
   cash: LaunchpadCash[]; evidenceHashes: string[]; issues: string[];
 };
-export type CurrentLaunchpadOperation = { economics: CurrentLaunchpadEconomics };
+export type CurrentLaunchpadOperation = { economics: CurrentLaunchpadEconomics; commandKey: string };
 type Child = ReturnType<typeof launchpadChild>;
 const one = <T>(rows: T[]) => rows.length === 1 ? rows[0] : null;
 const sum = (values: Record<string, string>, root: string, amount: bigint) => { values[root] = String(BigInt(values[root] ?? '0') + amount); };
@@ -41,33 +47,43 @@ function token(root: string, at: Tx, b: CurrentLaunchpadBinding, txs: Tx[], evid
   if (!evidenceHashes.includes(master.hash)) evidenceHashes.push(master.hash);
   return { root, family, walletCodeHash: pin.wallet };
 }
-function owed(c: Child, slot: number, owner: string) {
-  if (!c.owed) return 0n;
-  const slots = Dictionary.loadDirect(Dictionary.Keys.Uint(8), { serialize() { throw Error('Read only'); }, parse(s) {
-    s.loadCoins(); s.loadUint(16); const entries = s.loadDict(Dictionary.Keys.Address(), Dictionary.Values.BigVarUint(4)); s.loadMaybeRef(); s.endParse(); return entries;
-  } }, c.owed);
-  return slots.get(slot)?.get(Address.parse(owner)) ?? 0n;
+function owedCredited(t: Tx, binding: CurrentLaunchpadBinding, slot: number, owner: string, amount: bigint, reason: number | null) {
+  verifyLaunchOwedCreditedTx(t, launchpadChild(t, binding), launchpadChild(t, binding, true), slot, owner, amount, reason);
 }
-/** The execution-time price has raw T3/token units at 1e18 precision. Bonding
- * buys the greatest affordable cumulative-cost increment, including rounding. */
+const SALE_PURCHASE_EVENT = 1;
+/** SaleEvent external logs: SEVT queryId:uint64 kind:uint8 owner:MsgAddress a:Coins b:Coins. */
+export function decodeLaunchSaleEvent(body: Cell) {
+  need(!body.isExotic && body.refs.length === 0); const s = body.beginParse(); need(s.loadUint(32) === LAUNCH_OP.EVENT);
+  const e = { queryId: s.loadUintBig(64), kind: s.loadUint(8), owner: raw(s.loadMaybeAddress()), a: s.loadCoins(), b: s.loadCoins() }; s.endParse(); return e;
+}
+function saleEvents(t: Tx) {
+  return t.tx.outMessages.values().filter(m => m.info.type === 'external-out' && !m.body.isExotic && m.body.bits.length >= 32 && m.body.beginParse().preloadUint(32) === LAUNCH_OP.EVENT).map(m => decodeLaunchSaleEvent(m.body));
+}
+/** The returned part of a purchase is its own transfer: the purchase's query, the rest, to the buyer, nothing forwarded. */
+export const isLaunchPurchaseReturn = (request: ReturnType<typeof tokenTransfer>, queryId: bigint, amount: bigint, buyer: string) =>
+  request.queryId === queryId && request.amount === amount && request.owner === buyer && request.response === buyer
+    && request.custom === null && request.forward === 0n && request.payload.bits.length === 0 && request.payload.refs.length === 0;
+/** sale_quote at the credit instant: the tokens a payment buys and their exact cost, the only part the sale books.
+ * The price has raw T3/token units at 1e18 precision; fixed and Dutch round the cost up to whole raw T3. Bonding
+ * buys the greatest affordable cumulative-cost increment, including rounding, within the unsold supply. */
 export function currentLaunchpadQuote(sale: ReturnType<typeof decodeLaunchSale>, payment: bigint, at: number) {
   const p = sale.pricing, scale = 10n ** 18n;
   if (p.kind !== 1) {
     const price = p.kind === 0 ? p.price : (() => { need(p.decayInterval > 0); const drop = BigInt(Math.floor(Math.max(0, at - sale.terms.startTime) / p.decayInterval)) * p.tickSize; return p.startPrice - drop > p.reservePrice ? p.startPrice - drop : p.reservePrice; })();
-    need(price > 0n); return payment * scale / price;
+    need(price > 0n); const tokens = payment * scale / price; return { tokens, exact: (tokens * price + scale - 1n) / scale };
   }
   need(p.slopeDenominator > 0n);
   const cost = (sold: bigint) => { const d = 2n * p.slopeDenominator * scale; return (sold * (2n * p.slopeDenominator * p.basePrice + p.slopeNumerator * sold) + d - 1n) / d; };
   const start = cost(sale.sold); let low = 0n, high = sale.terms.caps.saleSupply - sale.sold; need(high >= 0n);
   while (low < high) { const mid = low + (high - low + 1n) / 2n; if (cost(sale.sold + mid) - start <= payment) low = mid; else high = mid - 1n; }
-  return low;
+  return { tokens: low, exact: cost(sale.sold + low) - start };
 }
 function initial(owner: Tx, child: string, state: Child | null, kind: string, queryId: bigint, bodyHash: string, b: CurrentLaunchpadBinding): CurrentLaunchpadEconomics {
   return { kind, outcome: 'unresolved', owner: owner.account, factory: b.manifest.contracts.SaleFactory!.address, child,
     creator: state ? raw(state.identity.creator)! : null, nonce: state ? String(state.identity.nonce) : null, model: state?.identity.kind ?? null, role: state?.identity.role ?? null, queryId: String(queryId),
     requestBodyHash: bodyHash, dispatch: { lt: String(owner.tx.lt), hash: owner.hash }, projectRoot: null,
     contributionRaw: '0', allocationAcquiredRaw: '0', allocationRetiredRaw: '0', contributionRetiredRaw: '0', inventorySuppliedRaw: '0', feeAllocatedRaw: '0', lpFundingAllocatedRaw: '0', creatorProceedsAllocatedRaw: '0',
-    recoveredAccountingRaw: '0', owedRetiredRaw: '0', recoveryBeneficiary: null, lpShares: [],
+    recoveredAccountingRaw: '0', owedRetiredRaw: '0', recoveryBeneficiary: null, owedCredits: [], owedCreditedRaw: '0', lpShares: [],
     aggregateOwed: false, paidIn: {}, paidOut: {}, pendingOut: {}, cash: [], evidenceHashes: [], issues: [] };
 }
 
@@ -79,7 +95,7 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
   const txs = evidence.map(verifyLaunchpadTransaction).sort((a, b) => a.tx.lt < b.tx.lt ? -1 : a.tx.lt > b.tx.lt ? 1 : a.hash.localeCompare(b.hash));
   need(new Set(txs.map(t => `${t.account}:${t.tx.lt}`)).size === txs.length && new Set(txs.map(t => t.hash)).size === txs.length);
   const result: CurrentLaunchpadOperation[] = [];
-  for (const origin of txs.filter(t => t.account === owner && t.succeeded)) for (const message of origin.tx.outMessages.values()) {
+  for (const origin of txs.filter(t => t.account === owner && t.succeeded)) for (const [messageIndex, message] of origin.tx.outMessages) {
     if (message.info.type !== 'internal' || message.info.bounced || message.body.isExotic || message.body.bits.length < 32) continue;
     const destination = raw(message.info.dest);
     const first = one(txs.filter(t => t.account === destination && receives(origin, message, t)));
@@ -95,27 +111,26 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
       executed = candidates[0] ?? null; child = executed ? maybe(() => launchpadChild(executed!, binding)) : known;
       kind = child?.identity.role === 2 ? 'vest-supply' : contribute ? 'contribute' : 'supply'; query = transfer.queryId;
     } else {
-      const names: Record<number, string> = { [LAUNCH_OP.CLAIM]: 'claim', [LAUNCH_OP.FINALIZE]: 'finalize', [LAUNCH_OP.CANCEL]: 'cancel', [LAUNCH_OP.OWED]: 'owed',
-        [LAUNCH_OP.LP_SEED]: 'lp-seed', [LAUNCH_OP.LP_RELEASE]: 'lp-release', [LAUNCH_OP.VEST_CLAIM]: 'vest-claim', [LAUNCH_OP.VEST_RETURN]: 'vest-return', 0x434c4d41: 'archive-claim', 0x4a52434d: 'holder-claim' };
+      const names: Record<number, string> = { [LAUNCH_OP.CLAIM]: 'claim', [LAUNCH_OP.FINALIZE]: 'finalize', [LAUNCH_OP.CANCEL]: 'cancel',
+        [LAUNCH_OP.LP_SEED]: 'lp-seed', [LAUNCH_OP.LP_RELEASE]: 'lp-release', [LAUNCH_OP.VEST_CLAIM]: 'vest-claim', [LAUNCH_OP.VEST_RETURN]: 'vest-return', [LAUNCH_OP.VEST_SYNC]: 'vest-sync', 0x4a52434d: 'holder-claim' };
       kind = names[op]; if (!kind) continue;
       const parsed = maybe(() => { const s = message.body.beginParse(); s.loadUint(32); return op === 0x4a52434d ? 0n : s.loadUintBig(64); });
       if (parsed === null) continue; query = parsed;
     }
     const e = initial(origin, transfer?.owner ?? destination!, child, kind, query, message.body.hash().toString('hex'), binding);
-    const reached = descendants(origin, txs); e.evidenceHashes = [...reached]; result.push({ economics: e });
+    e.evidenceHashes = [origin.hash, ...(first ? descendants(first, txs) : [])]; result.push({ economics: e, commandKey: String(messageIndex) });
     try {
       need(first && executed && first.succeeded && executed.succeeded && child?.config);
       const before = child, after = launchpadChild(executed, binding, true);
       need(before.config && after.config);
       if (!after.config.equals(before.config)) {
-        need(binding.manifest.schema === 'tonswap-release-v2');
         if(before.identity.role===1&&after.identity.role===1){
           verifyManualLpAutomation(decodeLaunchLp(before),decodeLaunchLp(after),kind,query,executed);
         }else{
         need(before.identity.role === 0 && after.identity.role === 0
           && (kind === 'finalize' || kind === 'cancel'));
         const oldSale = decodeLaunchSale(before), newSale = decodeLaunchSale(after);
-        need(oldSale.phase === 1 && [2, 3, 4].includes(newSale.phase) && oldSale.settlementReserve !== null
+        need(oldSale.phase === 1 && [2, 3, 4].includes(newSale.phase)
           && oldSale.settlementReserve > 0n && newSale.settlementReserve === 0n
           && oldSale.feeBps === newSale.feeBps && oldSale.termsCell.equals(newSale.termsCell)
           && before.config.refs[0].equals(after.config.refs[0]));
@@ -123,9 +138,9 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
       }
       const factory = txs.filter(t => t.account === binding.manifest.contracts.SaleFactory!.address && t.tx.lt < executed.tx.lt).at(-1);
       need(factory); const factoryState = launchpadFactory(factory, binding, true); e.evidenceHashes.push(factory.hash);
-      const sale = raw(launchChildAddress({ ...before.identity, role: 0 }, factoryState.codes.get(before.identity.kind)!.code));
-      const lp = raw(launchChildAddress({ ...before.identity, role: 1 }, factoryState.codes.get(3)!.code));
-      const vest = raw(launchChildAddress({ ...before.identity, role: 2 }, factoryState.codes.get(4)!.code));
+      const sale = raw(launchChildAddress({ ...before.identity, role: 0 }, factoryState.codes.get(before.identity.kind)!.code, before.debtJournal !== null));
+      const lp = raw(launchChildAddress({ ...before.identity, role: 1 }, factoryState.codes.get(3)!.code, before.debtJournal !== null));
+      const vest = raw(launchChildAddress({ ...before.identity, role: 2 }, factoryState.codes.get(4)!.code, before.debtJournal !== null));
       if (before.identity.role === 0) { const state = decodeLaunchSale(before); need(raw(state.lpVault) === lp && (!state.vestingVault || raw(state.vestingVault) === vest)); }
       else if (before.identity.role === 1) { const state = decodeLaunchLp(before); need(raw(state.sale) === sale && raw(state.dlmmFactory) === binding.manifest.contracts.DlmmPoolFactory!.address); }
       else need(raw(decodeLaunchVesting(before).sale) === sale);
@@ -139,25 +154,58 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
         if (cash.to === owner) sum(e.paidOut, cash.root, BigInt(cash.amountRaw));
         for (const hash of [cash.debitTransaction, cash.creditTransaction]) if (!e.evidenceHashes.includes(hash)) e.evidenceHashes.push(hash);
       };
-      let payoutComplete = true, proveLpShares = false, refundAmount: bigint | null = null;
+      let payoutComplete = true, proveLpShares = false, refundAmount: bigint | null = null, returnAmount: bigint | null = null;
+      const recordCredit = (tx: Tx, root: string, beneficiary: string, amount: bigint) => {
+        e.owedCredits.push({ holder: tx.account, root, beneficiary, amountRaw: String(amount), creditTransaction: tx.hash });
+        if (kind === 'contribute' && root === binding.manifest.contracts.T3Hub!.address && beneficiary === owner)
+          e.owedCreditedRaw = String(BigInt(e.owedCreditedRaw) + amount);
+      };
       if (funding) {
         need(transfer && transfer.custom === null && transfer.response === owner);
-        const slot = [...before.slots.values()].find(s => raw(s.wallet) !== null && txs.some(t => t.account === raw(s.wallet) && linked(first, t) && linked(t, executed)));
-        need(slot); const pin = tokens.get(raw(slot.master)!)!, cash = physicalTransfer(first, pin, owner, binding, txs); need(cash && cash.to === executed.account); addCash(cash);
+        // The child's own wallet carries the transfer from the owner's wallet to the child's notification.
+        const relay = txs.filter(t => linked(first, t) && linked(t, executed)); need(relay.length === 1);
+        const childWallet = relay[0].account, nominee = before.identity.role === 0 ? raw(decodeLaunchSale(before).nominee) : null;
+        // A sale's project wallet is the nominee its master named until that wallet's own first notification binds it
+        // (K02); a vesting vault's wallet may still be undiscovered, when the vault cannot count the notification.
+        const binds = kind === 'supply' && nominee === childWallet && raw(after.slots.get(1)?.wallet) === childWallet;
+        const entry = [...before.slots].find(([idx, s]) => raw(s.wallet) === childWallet || raw(s.wallet) === null && (binds && idx === 1 || kind === 'vest-supply'));
+        need(entry); const [, slot] = entry, pin = tokens.get(raw(slot.master)!)!, cash = physicalTransfer(first, pin, owner, binding, txs);
+        need(cash && cash.to === executed.account && cash.targetWallet === childWallet); addCash(cash);
         const notification = executed.tx.inMessage; need(notification?.info.type === 'internal' && !notification.info.bounced && raw(notification.info.src) === cash.targetWallet);
         const credit = notification.body.beginParse(); need(credit.loadUint(32) === 0x7362d09c && credit.loadUintBig(64) === transfer.queryId && credit.loadCoins() === transfer.amount && raw(credit.loadAddress()) === owner);
         const payload = credit.loadBit() ? (() => { const p = credit.loadRef(); credit.endParse(); return p; })() : Cell.EMPTY.asBuilder().storeSlice(credit).endCell(); need(payload.equals(transfer.payload));
         if (kind === 'contribute') {
-          need(before.identity.role === 0 && pin.family === 't3');
+          need(before.identity.role === 0 && pin.family === 't3' && raw(slot.wallet) === childWallet);
           const a = decodeLaunchSale(before), z = decodeLaunchSale(after), old = a.entries.get(Address.parse(owner)), next = z.entries.get(Address.parse(owner));
           const p = transfer.payload.beginParse(); need(p.loadUint(32) === LAUNCH_OP.CONTRIBUTE); const minimum = p.loadCoins(); p.endParse();
-          const acquired = (next?.tokens ?? 0n) - (old?.tokens ?? 0n), paid = (next?.paid ?? 0n) - (old?.paid ?? 0n);
-          if (paid === transfer.amount) { need(acquired >= minimum && acquired === currentLaunchpadQuote(a, paid, executed.tx.now) && z.raised - a.raised === paid && z.sold - a.sold === acquired); e.contributionRaw = String(paid); e.allocationAcquiredRaw = String(acquired); }
-          else { need(paid === 0n && acquired === 0n); refundAmount = transfer.amount; e.issues.push('launchpad_contribution_refund'); }
+          const acquired = (next?.tokens ?? 0n) - (old?.tokens ?? 0n), booked = (next?.paid ?? 0n) - (old?.paid ?? 0n), events = saleEvents(executed);
+          if (acquired > 0n) {
+            // K13: the sale books only the exact cost, at the credit instant, of the tokens it credits (SEVT kind 1 logs it
+            // as a, the tokens as b) and returns the rest of the payment to the buyer in the same transaction.
+            const quote = currentLaunchpadQuote(a, transfer.amount, executed.tx.now), logged = events.filter(v => v.kind === SALE_PURCHASE_EVENT);
+            need(logged.length === 1 && logged[0].queryId === transfer.queryId && logged[0].owner === owner && logged[0].a === booked && logged[0].b === acquired);
+            need(acquired >= minimum && acquired === quote.tokens && booked === quote.exact && booked <= transfer.amount
+              && z.raised - a.raised === booked && z.sold - a.sold === acquired);
+            e.contributionRaw = String(booked); e.allocationAcquiredRaw = String(acquired);
+            returnAmount = transfer.amount - booked;
+          } else { need(booked === 0n && z.raised === a.raised && z.sold === a.sold && events.length === 0); refundAmount = transfer.amount; }
+        } else if (kind === 'supply') {
+          const a = decodeLaunchSale(before), z = decodeLaunchSale(after);
+          if (binds) need(z.nominee === null);
+          need(z.inventory - a.inventory === transfer.amount); e.inventorySuppliedRaw = String(transfer.amount);
         } else {
-          const growth = kind === 'vest-supply' ? decodeLaunchVesting(after).deposited - decodeLaunchVesting(before).deposited : decodeLaunchSale(after).inventory - decodeLaunchSale(before).inventory;
-          need(growth === transfer.amount); e.inventorySuppliedRaw = String(growth);
+          // Before the vault learns its wallet the notification is not counted; the creator's VVSY can count those
+          // tokens later (vest-sync). A counted notification adds exactly the transfer.
+          const growth = decodeLaunchVesting(after).deposited - decodeLaunchVesting(before).deposited;
+          need(growth === (raw(slot.wallet) === null ? 0n : transfer.amount)); e.inventorySuppliedRaw = String(growth);
         }
+      } else if (kind === 'vest-sync') {
+        need(project && before.identity.role === 2);
+        const count = verifyVestingCount(executed, binding, tokens.get(project)!, txs);
+        e.inventorySuppliedRaw = String(count.counted);
+        e.evidenceHashes.push(...count.evidence);
+        e.outcome = count.outcome;
+        continue;
       } else if (kind === 'claim') {
         const a = decodeLaunchSale(before), z = decodeLaunchSale(after), entry = a.entries.get(Address.parse(owner)); need(entry && !z.entries.has(Address.parse(owner)) && [2, 3].includes(a.phase));
         e.allocationRetiredRaw = String(entry.tokens); e.contributionRetiredRaw = String(entry.paid);
@@ -167,14 +215,13 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
         const a = decodeLaunchSale(before), z = decodeLaunchSale(after); need(z.phase >= 2 && (a.phase === 1 || a.phase === z.phase));
         if (a.phase === 1 && z.phase === 2) { const fee = a.raised * BigInt(a.feeBps) / 10000n, net = a.raised - fee; e.feeAllocatedRaw = String(fee); e.lpFundingAllocatedRaw = String(net / 2n); e.creatorProceedsAllocatedRaw = String(net - net / 2n); need(z.tokDue === a.sold); }
         else if (a.phase === 1 && z.phase === 3) need(z.t3Due === a.raised);
-      } else if (kind === 'owed') {
-        const s = message.body.beginParse(); s.skip(96); const slot = s.loadUint(8), beneficiary = raw(s.loadAddress())!; s.endParse(); const amount = owed(before, slot, beneficiary);
-        need(before.slots.has(slot) && amount > 0n && owed(after, slot, beneficiary) === 0n); e.aggregateOwed = true; e.owedRetiredRaw = String(amount); e.recoveryBeneficiary = beneficiary;
-      } else if (kind === 'archive-claim') {
-        const claim = verifyLaunchpadArchiveClaim(message.body, executed.account, before, after);
-        e.aggregateOwed = true; e.owedRetiredRaw = claim.amountRaw; e.recoveryBeneficiary = claim.beneficiary;
       } else if (kind === 'holder-claim') {
         const claim = verifyLaunchpadHolderClaim(executed, before, after);
+        if (before.identity.role === 0) {
+          const slot = before.slots.get(claim.slot);
+          need(slot);
+          recordCredit(executed, raw(slot.master)!, claim.beneficiary, BigInt(claim.amountRaw));
+        }
         e.aggregateOwed = true; e.recoveredAccountingRaw = claim.amountRaw; e.recoveryBeneficiary = claim.beneficiary; e.queryId = claim.queryId;
       } else if (kind === 'vest-claim' || kind === 'vest-return') {
         const a = decodeLaunchVesting(before), z = decodeLaunchVesting(after); need(kind === 'vest-claim' ? z.claimed > a.claimed : z.returned > a.returned);
@@ -183,7 +230,7 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
         proveLpShares = true;
       } else if (kind === 'lp-release') {
         const s = message.body.beginParse(); s.skip(96); s.loadCoins(); s.loadCoins(); proveLpShares = s.loadBit(); s.endParse();
-      } else { e.issues.push('launchpad_recovery_economics_unresolved'); }
+      }
       if (proveLpShares) {
         const liquidity = verifyCurrentLaunchpadLiquidity(executed, binding, txs, tokens);
         if (liquidity.status === 'unavailable') e.issues.push('launchpad_lp_share_boundary_required');
@@ -198,19 +245,39 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
       }
       // Every original emitted transfer remains pending until its independently
       // authenticated source debit and destination credit are both present.
+      let returned = false;
       for (const outgoing of executed.tx.outMessages.values()) {
         if (outgoing.info.type !== 'internal') continue;
         const request = maybe(() => tokenTransfer(outgoing.body)); if (!request) continue;
-        const wallet = raw(outgoing.info.dest)!, slot = [...before.slots.values()].find(s => raw(s.wallet) === wallet); need(slot);
+        const wallet = raw(outgoing.info.dest)!, entry = [...before.slots].find(([, s]) => raw(s.wallet) === wallet); need(entry);
+        const [slotIndex, slot] = entry;
+        if (returnAmount !== null) {
+          need(!returned && isLaunchPurchaseReturn(request, query, returnAmount, owner));
+          returned = true;
+        }
         const root = raw(slot.master)!, source = one(txs.filter(t => t.account === wallet && receives(executed, outgoing, t))), cash = source ? physicalTransfer(source, tokens.get(root)!, executed.account, binding, txs) : null;
-        if (cash) addCash(cash); else { payoutComplete = false; sum(e.pendingOut, root, request.amount); }
+        if (cash) { addCash(cash); continue; }
+        // A transfer the child's wallet refuses bounces to the child, which credits it to the recipient's owed balance.
+        const bounce = source ? one(txs.filter(t => t.account === executed.account && linked(source, t) && maybe(() => originalLaunchpadBounce(t, outgoing)) === true)) : null;
+        if (bounce && maybe(() => { owedCredited(bounce, binding, slotIndex, request.owner, request.amount, 3); return true; })) {
+          if (!e.evidenceHashes.includes(bounce.hash)) e.evidenceHashes.push(bounce.hash);
+          recordCredit(bounce, root, request.owner, request.amount);
+          continue;
+        }
+        payoutComplete = false; sum(e.pendingOut, root, request.amount);
       }
+      if (returnAmount !== null) need(returned === (returnAmount > 0n));
+      // A refused purchase the sale cannot refund at once is owed to the buyer in the same transaction.
+      if (refundAmount !== null && kind === 'contribute' && !executed.tx.outMessages.values().some(m => m.info.type === 'internal' && maybe(() => tokenTransfer(m.body)) !== null)
+        && maybe(() => { owedCredited(executed, binding, 0, owner, refundAmount!, null); return true; })) recordCredit(executed, binding.manifest.contracts.T3Hub!.address, owner, refundAmount);
       const refund = refundAmount !== null;
-      if (refund) need(e.cash.some(c => c.to === owner && c.root === binding.manifest.contracts.T3Hub!.address && BigInt(c.amountRaw) === refundAmount) || !payoutComplete);
-      e.outcome = payoutComplete && !e.issues.some(i => i.endsWith('_required') || i.endsWith('_unresolved')) ? (refund ? 'refunded' : 'delivered') : 'accepted';
+      if (refund) need(e.cash.some(c => c.to === owner && c.root === binding.manifest.contracts.T3Hub!.address && BigInt(c.amountRaw) === refundAmount) || e.owedCredits.some(c => c.beneficiary === owner && c.root === binding.manifest.contracts.T3Hub!.address && BigInt(c.amountRaw) === refundAmount) || !payoutComplete);
+      if (!payoutComplete || e.issues.includes('launchpad_lp_share_boundary_required')) e.outcome = 'accepted';
+      else if (e.owedCredits.length) e.outcome = 'owed';
+      else e.outcome = refund ? 'refunded' : 'delivered';
     } catch { e.outcome = 'unresolved'; e.issues.push('launchpad_current_evidence_incomplete'); }
   }
-  if(binding.manifest.schema==='tonswap-release-v2')for(const executed of txs){
+  for(const executed of txs){
     const message=executed.tx.inMessage;
     if(!executed.succeeded||message?.info.type!=='internal'||message.info.bounced||message.body.isExotic||message.body.bits.length<32
       ||message.body.beginParse().preloadUint(32)!==LP_SEED_REPLY)continue;
@@ -218,7 +285,7 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
     const child=maybe(()=>launchpadChild(executed,binding));
     if(!r?.allowed||child?.identity.role!==1)continue;
     const before=maybe(()=>decodeLaunchLp(child)),after=maybe(()=>decodeLaunchLp(launchpadChild(executed,binding,true)));
-    if(!before?.automation||!after?.automation||raw(before.pool)!==raw(message.info.src)||before.automation.fund<=after.automation.fund
+    if(!before||!after||raw(before.pool)!==raw(message.info.src)||before.automation.fund<=after.automation.fund
       ||!([raw(before.identity.creator),raw(before.lpRecipient),executed.account].includes(owner)))continue;
     const e=initial(executed,executed.account,child,'lp-seed-automatic',r.id,message.body.hash().toString('hex'),binding);
     e.owner=owner;e.evidenceHashes=[executed.hash];
@@ -235,7 +302,7 @@ export function decodeCurrentLaunchpadOperations(owner: string, binding: Current
         e.outcome=proof.status==='confirmed'?'delivered':'accepted';
       }
     }catch{e.issues.push('launchpad_current_evidence_incomplete');}
-    result.push({economics:e});
+    result.push({ economics: e, commandKey: 'incoming' });
   }
   return result;
 }

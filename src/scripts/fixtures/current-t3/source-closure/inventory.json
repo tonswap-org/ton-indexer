@@ -1,334 +1,909 @@
 {
   "schema": "tonswap-current-t3-source-closure-v1",
-  "originalManifestSha256": "366e72a3593a321128bb6744018e51599980c9d7f40af9c063417f23d1320a4b",
-  "originalBuildHash": "e7c9ea2bfb0cdff6375b72d64599eeefd39c00330a4050e8e26e737cc038cebf",
+  "originalManifestSha256": "cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939",
+  "originalBuildHash": "0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb",
+  "contractsCommit": "55f6adf08e7459246f29194340cd571783cabbc9",
   "targets": [
+    "CoverVault",
+    "DlmmPool",
+    "EmissionsSplitter",
+    "FeeRouter",
+    "Governance",
+    "JettonOwedAccount",
     "JettonV21Minter",
     "JettonV21Wallet",
+    "LpVault",
+    "MerkleClaim",
+    "OptionVault",
+    "PerpsEngine",
+    "Remint",
+    "RiskVault",
+    "SaleAuction",
+    "SaleBonding",
+    "SaleFixed",
+    "SpotOrder",
+    "SwapCoordinator",
     "T3Hub",
+    "T3HubRecord",
     "T3RecoveryProof",
-    "T3Wallet"
+    "T3Wallet",
+    "T3WalletRecord",
+    "TestnetFaucet",
+    "Treasury"
   ],
   "files": [
     {
-      "file": "source/config/opcodes.json",
-      "sha256": "e34259d8c3fa0561088d6fb2cd238b1cca1498e4df905992738406863549fc64",
-      "bytes": 27797,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/config/opcodes.json"
+      "file": "artifacts/CoverVault.boc",
+      "sha256": "3ed95c2614093363724b88ef6ff594b6e9ca4de1aab61e737aee454819207b4f",
+      "bytes": 15666,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/CoverVault.boc"
     },
     {
-      "file": "source/contracts/generated/op/governance.tolk",
-      "sha256": "bfa1c2bfa74d49fe9fb0a2addda0f34184706133280ca62ad41b6a45c3d19bca",
-      "bytes": 1583,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/generated/op/governance.tolk"
+      "file": "artifacts/DlmmPool.boc",
+      "sha256": "d86d20276cf9aef7c38f7b66504592b46e4b01663d97d918609087ec3fcb3950",
+      "bytes": 50567,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/DlmmPool.boc"
     },
     {
-      "file": "source/contracts/generated/op/jetton.tolk",
-      "sha256": "0775e79e018bb8c4454dc23fb5ad028a86303823344d01ac0ac6714bf09edd2c",
-      "bytes": 543,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/generated/op/jetton.tolk"
+      "file": "artifacts/EmissionsSplitter.boc",
+      "sha256": "ca63d3b553a13512557793d808115a6102e44e68cd252e90fa69dedb9b648759",
+      "bytes": 12897,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/EmissionsSplitter.boc"
     },
     {
-      "file": "source/contracts/generated/op/restricted_owed_claim_receipt.tolk",
-      "sha256": "8c433430184767520aa04e22aea3632fd7af17163e4b945d05accc9cf6217447",
-      "bytes": 101,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/generated/op/restricted_owed_claim_receipt.tolk"
+      "file": "artifacts/FeeRouter.boc",
+      "sha256": "7e98c79cb11a266d1b159d1948aee98ec45cf9d54eaf626c08b25d7a32e4c065",
+      "bytes": 15842,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/FeeRouter.boc"
     },
     {
-      "file": "source/contracts/generated/op/t3.tolk",
-      "sha256": "f83691efaa414aacc996d87202f860e99a62c6f34ad81ea28cffe39dbd037fcb",
-      "bytes": 1065,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/generated/op/t3.tolk"
+      "file": "artifacts/Governance.boc",
+      "sha256": "73bae04faf408bf7d4a20dd4157dd9600a69d1496b51f7f904bc7e78f8fb33ff",
+      "bytes": 29677,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/Governance.boc"
     },
     {
-      "file": "source/contracts/generated/op/tep.tolk",
-      "sha256": "711f959aa6dd9f308b6e72ce02fc1712080c715d07c826163b6c5aa7fbeeeeea",
-      "bytes": 450,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/generated/op/tep.tolk"
-    },
-    {
-      "file": "source/contracts/shared/governance/module_gate.tolk",
-      "sha256": "afb1612ff159d5a083680a7a8e7dd2a3cf3cdf62963c1a41cfb0ffeedacdf2de",
-      "bytes": 1542,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/shared/governance/module_gate.tolk"
-    },
-    {
-      "file": "source/contracts/shared/jetton/jetton_quotes.tolk",
-      "sha256": "c1ba468a6644795ae21d6ead7676a0bd74f6914eda9c703bf046aac794e0be0e",
-      "bytes": 5839,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/shared/jetton/jetton_quotes.tolk"
-    },
-    {
-      "file": "source/contracts/shared/jetton/jetton_slots.tolk",
-      "sha256": "76f1cc5ede8f953c37557cf28a8a118c1dd20f01e10a93256bb552e25a898fd6",
-      "bytes": 24539,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/shared/jetton/jetton_slots.tolk"
-    },
-    {
-      "file": "source/contracts/shared/jetton/owed_archive.tolk",
-      "sha256": "58eacacbcb66eff792aa5047f2817ffb102c209dfc4336987097f9772df6000d",
-      "bytes": 3799,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/shared/jetton/owed_archive.tolk"
-    },
-    {
-      "file": "source/contracts/shared/jetton/protected_credit.tolk",
-      "sha256": "1f7ed42f92916e0b994c946b9a061d72c0395c304144cbd193253475858271ca",
-      "bytes": 1119,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/shared/jetton/protected_credit.tolk"
-    },
-    {
-      "file": "source/contracts/shared/jetton/tep74_codec.tolk",
-      "sha256": "aa5bb6af5d7374fbf269d564d41408b79ebe350a998188ff12f1b54854be2148",
-      "bytes": 10352,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/shared/jetton/tep74_codec.tolk"
-    },
-    {
-      "file": "source/contracts/shared/jetton/tep89_codec.tolk",
-      "sha256": "03cb6f24ead5ff36de3b4352a2968cd1b2fc4b1573c0610d627fdc5894d005e8",
-      "bytes": 5374,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/shared/jetton/tep89_codec.tolk"
-    },
-    {
-      "file": "source/contracts/shared/math/full_math.tolk",
-      "sha256": "d2b0ea2d3dd311fa76f57fc85d88faab310c8d85281abf6f238a3b09bdbffd4f",
-      "bytes": 1138,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/shared/math/full_math.tolk"
-    },
-    {
-      "file": "source/contracts/shared/utils/error_codes.tolk",
-      "sha256": "02ee5172283568fca3fc65ddb586734742ac8f0914df6fc66c320613d5dff19c",
-      "bytes": 5484,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/shared/utils/error_codes.tolk"
-    },
-    {
-      "file": "source/contracts/shared/utils/rich_bounce.tolk",
-      "sha256": "9a335a6e60b06384a7b39d716472438d5846e06affcdf5f07bb74159ae07cfd8",
-      "bytes": 1566,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/shared/utils/rich_bounce.tolk"
-    },
-    {
-      "file": "source/contracts/t3/deposit_intent.tolk",
-      "sha256": "5ddb880bfaf21ebfa6c1f1cb921bcd8d42ebc97cd1fe1c61ff5bdb0bf96a5861",
-      "bytes": 1585,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/t3/deposit_intent.tolk"
-    },
-    {
-      "file": "source/contracts/t3/fresh_math.tolk",
-      "sha256": "ec9f410fc3c7a173c154a514cf4ff850af5422b72c321a682dbab176cdbcaa3c",
-      "bytes": 12794,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/t3/fresh_math.tolk"
-    },
-    {
-      "file": "source/contracts/t3/hub.tolk",
-      "sha256": "919ecdf7aebf2b9e7d30e5c9c0232eba120c431bf07394025e9356c1dfe808ac",
-      "bytes": 26743,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/t3/hub.tolk"
-    },
-    {
-      "file": "source/contracts/t3/hub_helpers.tolk",
-      "sha256": "788923c34db6e3747ebcb1d95c1f285e8d68593108746d253fec73140b396155",
-      "bytes": 7305,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/t3/hub_helpers.tolk"
-    },
-    {
-      "file": "source/contracts/t3/hub_types.tolk",
-      "sha256": "a2c9f9d7317bc993212d6708e6d7f55883d62dc9e9e89b4d858f2b234527482c",
-      "bytes": 5464,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/t3/hub_types.tolk"
-    },
-    {
-      "file": "source/contracts/t3/receipt_tree.tolk",
-      "sha256": "22a916c4b730336d7f4464f30468c7a2f6919b49b790753daeddb6c9b1650216",
-      "bytes": 5035,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/t3/receipt_tree.tolk"
-    },
-    {
-      "file": "source/contracts/t3/recovery_proof.tolk",
-      "sha256": "72da137d95ff3d1b1257af1c42e0794a02401700133015f127f16090862f1576",
-      "bytes": 31822,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/t3/recovery_proof.tolk"
-    },
-    {
-      "file": "source/contracts/t3/recovery_types.tolk",
-      "sha256": "8985e0572cfefb4f43fa2c40b3eea71331b80a44c615d2cb560db94a81a96b2d",
-      "bytes": 1414,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/t3/recovery_types.tolk"
-    },
-    {
-      "file": "source/contracts/t3/reserve_credit.tolk",
-      "sha256": "a53bbc326a5b7c3fabca4985cf88abbeff1559ab81b3c4783603ebd9082c13f5",
-      "bytes": 2616,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/t3/reserve_credit.tolk"
-    },
-    {
-      "file": "source/contracts/t3/wallet.tolk",
-      "sha256": "541047231bf34b54ae8b1a6f162ef05db6009e0f1fa7414389f4623105757373",
-      "bytes": 15147,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/t3/wallet.tolk"
-    },
-    {
-      "file": "source/contracts/t3/wallet_budget.tolk",
-      "sha256": "83e7fb8b154c72e496e2666c7a0c2366c4145163b3c6a32b179aa810de39c107",
-      "bytes": 4974,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/t3/wallet_budget.tolk"
-    },
-    {
-      "file": "source/contracts/t3/wallet_tree.tolk",
-      "sha256": "689f119d58bbcc11afb768fc613295ef2be22895931ae804f7ccde58938440f4",
-      "bytes": 3744,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/t3/wallet_tree.tolk"
-    },
-    {
-      "file": "source/contracts/t3/wallet_types.tolk",
-      "sha256": "43d30a774779dd49ec5b1032a84c722c3cf14302724848a43892dffc0f21cd72",
-      "bytes": 2403,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/t3/wallet_types.tolk"
-    },
-    {
-      "file": "source/contracts/targets.ts",
-      "sha256": "8035d586ce27840c380875b2cb30cc6d55cc184929fab112ab8c158c5a032146",
-      "bytes": 4210,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/targets.ts"
-    },
-    {
-      "file": "source/contracts/vendor/jetton-v2.1/JettonMinter.tolk",
-      "sha256": "1f2706111e63d5fe4241e1c362d271f2038e6612a1b6418cd5bdaddd3e6819bd",
-      "bytes": 7515,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/vendor/jetton-v2.1/JettonMinter.tolk"
-    },
-    {
-      "file": "source/contracts/vendor/jetton-v2.1/JettonWallet.tolk",
-      "sha256": "53d5b55e04da9c09a94d306a19454b5817cce2499f6d82b53fa1ae24b5c12f7d",
-      "bytes": 6276,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/vendor/jetton-v2.1/JettonWallet.tolk"
-    },
-    {
-      "file": "source/contracts/vendor/jetton-v2.1/LICENSE",
-      "sha256": "f668e6538d3e3bddf985af87f9b74fd6da1784115395157ea2f70d6c7aab439d",
-      "bytes": 1065,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/vendor/jetton-v2.1/LICENSE"
-    },
-    {
-      "file": "source/contracts/vendor/jetton-v2.1/PROVENANCE.json",
-      "sha256": "b7a048c6cdda3e7524f00394109c3c784a52cd6ac2a47b0a427e8de914c18650",
-      "bytes": 2114,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/vendor/jetton-v2.1/PROVENANCE.json"
-    },
-    {
-      "file": "source/contracts/vendor/jetton-v2.1/errors.tolk",
-      "sha256": "480df1ae5d924bac198579a80daae2d1f3bf90d7385cee83f0c0a1dcac5be91e",
-      "bytes": 249,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/vendor/jetton-v2.1/errors.tolk"
-    },
-    {
-      "file": "source/contracts/vendor/jetton-v2.1/fees-management.tolk",
-      "sha256": "8676718dffaf33c0f01e1126743e25272bb20c7fad49ef52a9309de6c115acf8",
-      "bytes": 3764,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/vendor/jetton-v2.1/fees-management.tolk"
-    },
-    {
-      "file": "source/contracts/vendor/jetton-v2.1/jetton-utils.tolk",
-      "sha256": "a693f71e69017a524c963e2cb3a3eb6caeec3747bf7a20bbcdd173c34e59fe1d",
-      "bytes": 776,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/vendor/jetton-v2.1/jetton-utils.tolk"
-    },
-    {
-      "file": "source/contracts/vendor/jetton-v2.1/messages.tolk",
-      "sha256": "c1ba257033aa9e9dcb823fc8970ac7df37722c0af2976a0bcffd6238ade5c39b",
-      "bytes": 2594,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/vendor/jetton-v2.1/messages.tolk"
-    },
-    {
-      "file": "source/contracts/vendor/jetton-v2.1/sharding.tolk",
-      "sha256": "b5f0df1edc90bcfea0a9b155255c4e6ddddf3d0d468a01a152aea0b7dafdedca",
-      "bytes": 325,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/vendor/jetton-v2.1/sharding.tolk"
-    },
-    {
-      "file": "source/contracts/vendor/jetton-v2.1/storage.tolk",
-      "sha256": "bea2c27d85738a293d8b30801ec40462fdb45da6ecdb26755450f98820645fb1",
-      "bytes": 1023,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/vendor/jetton-v2.1/storage.tolk"
-    },
-    {
-      "file": "source/contracts/vendor/jetton-v2.1/types.tolk",
-      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "bytes": 0,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/vendor/jetton-v2.1/types.tolk"
-    },
-    {
-      "file": "source/contracts/vendor/stablecoin/JettonMinter.code.boc",
-      "sha256": "107d8c83ec97394964b1413cb8a4c0afe2a8a69639017150ca1077b2a0c78fcb",
-      "bytes": 1483,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/vendor/stablecoin/JettonMinter.code.boc"
-    },
-    {
-      "file": "source/contracts/vendor/stablecoin/JettonWallet.code.boc",
-      "sha256": "b3675b699237150e722ca3106c2d0203aaabd835468e4a29894207cdc58efb3e",
-      "bytes": 989,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/vendor/stablecoin/JettonWallet.code.boc"
-    },
-    {
-      "file": "source/contracts/vendor/stablecoin/LICENSE",
-      "sha256": "f600c131414b70552efca80f8da027ad8d4a5e0cc76e6140e45181729820fbec",
-      "bytes": 1065,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/vendor/stablecoin/LICENSE"
-    },
-    {
-      "file": "source/contracts/vendor/stablecoin/PROVENANCE.json",
-      "sha256": "959df08a8f3e73d14a29a727f3f6ef82da588d29f9b3f8c988bfc83fe9090668",
-      "bytes": 3837,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/contracts/vendor/stablecoin/PROVENANCE.json"
-    },
-    {
-      "file": "source/scripts/build/compiler.json",
-      "sha256": "73fb0f058cd4959f65d5f9f55ebd85aed63003d2a7ff1aed66be525de177200a",
-      "bytes": 139,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/scripts/build/compiler.json"
-    },
-    {
-      "file": "manifest.json",
-      "sha256": "366e72a3593a321128bb6744018e51599980c9d7f40af9c063417f23d1320a4b",
-      "bytes": 117245,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/build/manifest.json"
+      "file": "artifacts/JettonOwedAccount.boc",
+      "sha256": "7705ad549184894a83507760d10bd2175050ce0a2d8de9575b2591bdd52bacfd",
+      "bytes": 1421,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/JettonOwedAccount.boc"
     },
     {
       "file": "artifacts/JettonV21Minter.boc",
       "sha256": "e6e9ca2348b06b4414b966592fd895f4fcd7bbfc0ca3290bf9ad3c0722292234",
       "bytes": 1590,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/build/JettonV21Minter.boc"
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/JettonV21Minter.boc"
     },
     {
       "file": "artifacts/JettonV21Wallet.boc",
       "sha256": "332b673ea75b5d30f7b467299ea8c6b8814dc6f439f573184843ee3ed640152c",
       "bytes": 707,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/build/JettonV21Wallet.boc"
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/JettonV21Wallet.boc"
+    },
+    {
+      "file": "artifacts/LpVault.boc",
+      "sha256": "af70689ae91e29b5097e2af83e8f630e903cdc0fd1bf0db33751c1b9e7e2fecb",
+      "bytes": 18473,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/LpVault.boc"
+    },
+    {
+      "file": "artifacts/MerkleClaim.boc",
+      "sha256": "dd3efb9740bbe594a47f6744504ff8b690447c82c18d90038dcb5d1e7e618738",
+      "bytes": 12321,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/MerkleClaim.boc"
+    },
+    {
+      "file": "artifacts/OptionVault.boc",
+      "sha256": "0e3327ff0db75ba129ea0713eed0d7b7c47fa5b56b241d318d3c3e8a81ca4886",
+      "bytes": 27450,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/OptionVault.boc"
+    },
+    {
+      "file": "artifacts/PerpsEngine.boc",
+      "sha256": "5f35db205249feb6a6dc4851e6f70f3f6e7f290e4090204e6d10703fe404f880",
+      "bytes": 53750,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/PerpsEngine.boc"
+    },
+    {
+      "file": "artifacts/Remint.boc",
+      "sha256": "2661319fedcecc612f6f3ae3927b6b2e6053f4636b647a2cc09d8d249309402d",
+      "bytes": 4207,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/Remint.boc"
+    },
+    {
+      "file": "artifacts/RiskVault.boc",
+      "sha256": "1d597bf4319569cb304bc1bc5bed1c937c6f28726ef643c7aba90925b54ff721",
+      "bytes": 22149,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/RiskVault.boc"
+    },
+    {
+      "file": "artifacts/SaleAuction.boc",
+      "sha256": "4ae207ef9e54bbc27bc4b8b2b2f6a8546c96b4e097541f3bbef7dd897bd1d7c4",
+      "bytes": 22839,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/SaleAuction.boc"
+    },
+    {
+      "file": "artifacts/SaleBonding.boc",
+      "sha256": "4ae207ef9e54bbc27bc4b8b2b2f6a8546c96b4e097541f3bbef7dd897bd1d7c4",
+      "bytes": 22839,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/SaleBonding.boc"
+    },
+    {
+      "file": "artifacts/SaleFixed.boc",
+      "sha256": "4ae207ef9e54bbc27bc4b8b2b2f6a8546c96b4e097541f3bbef7dd897bd1d7c4",
+      "bytes": 22839,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/SaleFixed.boc"
+    },
+    {
+      "file": "artifacts/SpotOrder.boc",
+      "sha256": "6d99fba2c61a64cbe63106141b63fbbb5a0cd00695d64001f858e805c84c477a",
+      "bytes": 12193,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/SpotOrder.boc"
+    },
+    {
+      "file": "artifacts/SwapCoordinator.boc",
+      "sha256": "b1e4c93c306068aba63805e763ec5a5796bfd432a6287186d797af25c9be020a",
+      "bytes": 15639,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/SwapCoordinator.boc"
     },
     {
       "file": "artifacts/T3Hub.boc",
-      "sha256": "36175ba5d3e434bcc16904ccbe0c3c054e8513f23052c3c776e348a826323d03",
-      "bytes": 22507,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/build/T3Hub.boc"
+      "sha256": "9592e4560c5af1c19dd2e379a70169cd9e6331e060d99022ce3e832f4f677505",
+      "bytes": 19304,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/T3Hub.boc"
+    },
+    {
+      "file": "artifacts/T3HubRecord.boc",
+      "sha256": "b81b8545e8e20821a4bbde97b46b9d7cdd6dafdbb602ec5a6b4077fbb6317d25",
+      "bytes": 2247,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/T3HubRecord.boc"
     },
     {
       "file": "artifacts/T3RecoveryProof.boc",
-      "sha256": "bd8fb94194ff50ec733290a98677a0bf0f6ce5dfcb8e81bddcc443316240b60b",
-      "bytes": 5664,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/build/T3RecoveryProof.boc"
+      "sha256": "6d05e87eaa5462d54673b6e8a438deb0101515f2e82000cd1f41f02fd88f428f",
+      "bytes": 6468,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/T3RecoveryProof.boc"
     },
     {
       "file": "artifacts/T3Wallet.boc",
-      "sha256": "9bfaea10002418ef0f9714783ebaa72745bf46a7dedd5cb861900fbb711a38e7",
-      "bytes": 7276,
-      "originalPath": "/Users/mtakemiya/dev/tonswap/.work/cw/system-fresh/tonswap_tolk/build/T3Wallet.boc"
+      "sha256": "319bc74cad854cb6637b3d52c33a41eb1e1b68a0088e0179b749d6fd37104e00",
+      "bytes": 5372,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/T3Wallet.boc"
+    },
+    {
+      "file": "artifacts/T3WalletRecord.boc",
+      "sha256": "1b4a5af3e2a993635d1e8147633f2ff2e70f292bef19e90633bb11806c31578d",
+      "bytes": 1840,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/T3WalletRecord.boc"
+    },
+    {
+      "file": "artifacts/TestnetFaucet.boc",
+      "sha256": "c76dae7ca22a21ac362a14da9cf54705473b3fb1fc14e0e9a7bad113fdfb5418",
+      "bytes": 8777,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/TestnetFaucet.boc"
+    },
+    {
+      "file": "artifacts/Treasury.boc",
+      "sha256": "9c2c5f83d36af6f30065faa97e7ef0178fa70ae7c702d395fd8dc8053d32c4b3",
+      "bytes": 10433,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/Treasury.boc"
+    },
+    {
+      "file": "manifest.json",
+      "sha256": "cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939",
+      "bytes": 132788,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/build/manifest.json"
+    },
+    {
+      "file": "source/config/opcodes.json",
+      "sha256": "54a9ab208dc2bd05d79bceb66c6509c63ca06adae85a51987c5f430d274ddd38",
+      "bytes": 32336,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/config/opcodes.json"
+    },
+    {
+      "file": "source/contracts/cover/cover_vault.tolk",
+      "sha256": "47dae545c4b10bbdb8b73842b457c31b3ae13513de190b8c3409ecde7c54b756",
+      "bytes": 10902,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/cover/cover_vault.tolk"
+    },
+    {
+      "file": "source/contracts/dex/spot_order_messages.tolk",
+      "sha256": "8d770bb85e2cca8f9547526aea794e44f8ad50725b49d08fa19cf927415fa865",
+      "bytes": 12061,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/dex/spot_order_messages.tolk"
+    },
+    {
+      "file": "source/contracts/dex/spot_order.tolk",
+      "sha256": "e2b3ea7e7dd6da74282ed3bda1438dc03727f863ec4cd47ca43913ff67fae1a6",
+      "bytes": 29056,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/dex/spot_order.tolk"
+    },
+    {
+      "file": "source/contracts/dex/swap_coordinator.tolk",
+      "sha256": "d936c825f7ddd64563f5f05eacbefd279609e36e893b7751f294cf72a99c777c",
+      "bytes": 18529,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/dex/swap_coordinator.tolk"
+    },
+    {
+      "file": "source/contracts/dlmm/constants.tolk",
+      "sha256": "42de4246676fa44f1400f4f0f0d8301e72974bfafc715d916a46d2836ea01498",
+      "bytes": 1330,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/dlmm/constants.tolk"
+    },
+    {
+      "file": "source/contracts/dlmm/farming.tolk",
+      "sha256": "8a3b61d3527910c519e8d20ad3ad2b8e79c4c944a107dba79638be0ec07c8861",
+      "bytes": 1834,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/dlmm/farming.tolk"
+    },
+    {
+      "file": "source/contracts/dlmm/math.tolk",
+      "sha256": "860d0629c26624d1eee0db49e2818e4256b51d096773388364e384a2908fe76e",
+      "bytes": 3024,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/dlmm/math.tolk"
+    },
+    {
+      "file": "source/contracts/dlmm/option_mark_policy.tolk",
+      "sha256": "456ce254db8cd9cb0e3d75fff324731c9773862db49e79cc5a3aca315361ec96",
+      "bytes": 1242,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/dlmm/option_mark_policy.tolk"
+    },
+    {
+      "file": "source/contracts/dlmm/pool_book.tolk",
+      "sha256": "b1daea1fa65287f8586041a8e9012e5728397eb6f82e804702d9f861a6bcb9b8",
+      "bytes": 21170,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/dlmm/pool_book.tolk"
+    },
+    {
+      "file": "source/contracts/dlmm/pool_codec.tolk",
+      "sha256": "9c10456acd0cda1afd11d856d6f5199a0e9d16981268c3443171800493f45e61",
+      "bytes": 4091,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/dlmm/pool_codec.tolk"
+    },
+    {
+      "file": "source/contracts/dlmm/pool_funding.tolk",
+      "sha256": "89e6d913553b6d0e27046875191b191f30bc6c54d883a464baa6d434a4ca0812",
+      "bytes": 3203,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/dlmm/pool_funding.tolk"
+    },
+    {
+      "file": "source/contracts/dlmm/pool_positions.tolk",
+      "sha256": "bffed0bbaa74c1110019b94d5c7466db9eaada46fb63d2e3492a3c208974a466",
+      "bytes": 3519,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/dlmm/pool_positions.tolk"
+    },
+    {
+      "file": "source/contracts/dlmm/pool_state_init.tolk",
+      "sha256": "6f3fcc6ca94ac2e3e2b37bccf5cb6064e816d488ba0eb81b744d5dbfe5abf401",
+      "bytes": 3114,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/dlmm/pool_state_init.tolk"
+    },
+    {
+      "file": "source/contracts/dlmm/pool_storage.tolk",
+      "sha256": "91f4d5493cc21ffbed4331f6bb0efc3d16b4dc22a3e066e3b64b81c44f5d90fe",
+      "bytes": 3331,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/dlmm/pool_storage.tolk"
+    },
+    {
+      "file": "source/contracts/dlmm/pool.tolk",
+      "sha256": "7551ace723ffbc779e45f01e20f3f2bc16fb1e5ab0684944d33e2137843a6537",
+      "bytes": 68337,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/dlmm/pool.tolk"
+    },
+    {
+      "file": "source/contracts/governance/genesis_types.tolk",
+      "sha256": "c4ededdb4db60e6ec19c64cb96f0cc5863c4b07e329499e25d534325916e1af8",
+      "bytes": 3432,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/governance/genesis_types.tolk"
+    },
+    {
+      "file": "source/contracts/governance/governance_activity.tolk",
+      "sha256": "4621399f3c3d39bd8cd4243c0f4071f33c754a148eb220f1298b98488dcd8cfa",
+      "bytes": 3357,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/governance/governance_activity.tolk"
+    },
+    {
+      "file": "source/contracts/governance/governance_book.tolk",
+      "sha256": "b0e2d41f5ed6f17fbaac0e1a40c9fbf98e494c22a577203cabc3279b4fb05e46",
+      "bytes": 5932,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/governance/governance_book.tolk"
+    },
+    {
+      "file": "source/contracts/governance/governance_policy.tolk",
+      "sha256": "9f170ff37b29cb5b32d5988a0df1e7f944e2451a1b190a0bfca8ffda0044b608",
+      "bytes": 4218,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/governance/governance_policy.tolk"
+    },
+    {
+      "file": "source/contracts/governance/governance_proposals.tolk",
+      "sha256": "7090af6dcbbc8751722b57addaac553bb909d894cc8851fdd58066397f0a4da2",
+      "bytes": 2937,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/governance/governance_proposals.tolk"
+    },
+    {
+      "file": "source/contracts/governance/governance_types.tolk",
+      "sha256": "e936a947f70c69ba28a193ac7c2741c60dfdc1ce1e46148abfd17a6a574fbb64",
+      "bytes": 4218,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/governance/governance_types.tolk"
+    },
+    {
+      "file": "source/contracts/governance/governance.tolk",
+      "sha256": "27bb395badae3d82c464cffc7c730fc9b6b613ff3e72fc736f9788c3744e7505",
+      "bytes": 35196,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/governance/governance.tolk"
+    },
+    {
+      "file": "source/contracts/governance/merkle_claim.tolk",
+      "sha256": "610d0f8c825f0b7db862eff2903a8f626c5a0d4abc67e4b4da19424a07990741",
+      "bytes": 20722,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/governance/merkle_claim.tolk"
+    },
+    {
+      "file": "source/contracts/governance/remint.tolk",
+      "sha256": "1d0fb23447631eb048943b2a5bc702b2f2b6989a0dc642b67b161e6479066fec",
+      "bytes": 9422,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/governance/remint.tolk"
+    },
+    {
+      "file": "source/contracts/governance/treasury.tolk",
+      "sha256": "e009f4eb4379ec3a70d7370ce853f8b74cc4fca1f91154a14052aab2994bf308",
+      "bytes": 18669,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/governance/treasury.tolk"
+    },
+    {
+      "file": "source/contracts/launchpad/lp_automation.tolk",
+      "sha256": "0f4f4d8c18d21c9d2b517989cb4437c9b37947cebad4ce44211e094da0e6b536",
+      "bytes": 7649,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/launchpad/lp_automation.tolk"
+    },
+    {
+      "file": "source/contracts/launchpad/lp_vault.tolk",
+      "sha256": "b7830114571e6f2fff4fad79e5e04d32a053b85d958cb969db981a4e1b007841",
+      "bytes": 14147,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/launchpad/lp_vault.tolk"
+    },
+    {
+      "file": "source/contracts/launchpad/pricing.tolk",
+      "sha256": "dd5b15a50841079b5e5cb8b5bbad7d66819ee2c13f03e85a12fbe0b00b6fd179",
+      "bytes": 577,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/launchpad/pricing.tolk"
+    },
+    {
+      "file": "source/contracts/launchpad/recovery.tolk",
+      "sha256": "9694ec9eb450fe900542af24abbb4d770b80b2f5434594977ad1e4ade4cbb0bc",
+      "bytes": 1834,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/launchpad/recovery.tolk"
+    },
+    {
+      "file": "source/contracts/launchpad/sale_auction.tolk",
+      "sha256": "375df8006c7d9ae2513cd416933017255b459a1ccbc42f00b14ca58cb026c642",
+      "bytes": 30,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/launchpad/sale_auction.tolk"
+    },
+    {
+      "file": "source/contracts/launchpad/sale_bonding.tolk",
+      "sha256": "375df8006c7d9ae2513cd416933017255b459a1ccbc42f00b14ca58cb026c642",
+      "bytes": 30,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/launchpad/sale_bonding.tolk"
+    },
+    {
+      "file": "source/contracts/launchpad/sale_config_codec.tolk",
+      "sha256": "9d7672c75fee9eba2c0f12dc43c40d6e1e2678fbded630e485dbc500a6e72610",
+      "bytes": 15396,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/launchpad/sale_config_codec.tolk"
+    },
+    {
+      "file": "source/contracts/launchpad/sale_core.tolk",
+      "sha256": "c07b2d8c64949cbf20c94745dfc2c19c671e8c950cbcfb5b6dc4ada880890f7e",
+      "bytes": 23068,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/launchpad/sale_core.tolk"
+    },
+    {
+      "file": "source/contracts/launchpad/sale_fixed.tolk",
+      "sha256": "375df8006c7d9ae2513cd416933017255b459a1ccbc42f00b14ca58cb026c642",
+      "bytes": 30,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/launchpad/sale_fixed.tolk"
+    },
+    {
+      "file": "source/contracts/options/child_budget.tolk",
+      "sha256": "0f33ef72f4073768c53bd6b8b78f7686b4b108ad909fc32375b968e2f575448c",
+      "bytes": 2166,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/options/child_budget.tolk"
+    },
+    {
+      "file": "source/contracts/options/child_types.tolk",
+      "sha256": "4c81fea2216ea2c24015ceaf03c93662a24e38c8863f1bf36b57464627d8d8f3",
+      "bytes": 4245,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/options/child_types.tolk"
+    },
+    {
+      "file": "source/contracts/options/factory_budget.tolk",
+      "sha256": "18e32703f19331e65175b27258c6daf2c06ee785134d8253f59ef166b0dd6430",
+      "bytes": 2535,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/options/factory_budget.tolk"
+    },
+    {
+      "file": "source/contracts/options/option_limits.tolk",
+      "sha256": "35392fa75ad6d0a4af508860875f5e7efdb55d1ba4167833b5e129ae368f76cf",
+      "bytes": 1387,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/options/option_limits.tolk"
+    },
+    {
+      "file": "source/contracts/options/option_messages.tolk",
+      "sha256": "b5cdc87dfbb87656dd7d267c5327c050381b4fc93dfb4d1340d3c67c9ed91612",
+      "bytes": 4835,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/options/option_messages.tolk"
+    },
+    {
+      "file": "source/contracts/options/vault_state.tolk",
+      "sha256": "1936ca897d3030494d21a3b95fcb6c028df5044f13d7214db0057f965fc6ad22",
+      "bytes": 2643,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/options/vault_state.tolk"
+    },
+    {
+      "file": "source/contracts/options/vault.tolk",
+      "sha256": "92e7ca73e499b90bf12530d03facb5222d6cf07ba147c6bc8c829844adfab9a6",
+      "bytes": 30332,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/options/vault.tolk"
+    },
+    {
+      "file": "source/contracts/perps/engine_commit.tolk",
+      "sha256": "c117d2ea8035f87a393c6c784208a828ac0d73d9eedc89e135fbd972bd80cedc",
+      "bytes": 2799,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/perps/engine_commit.tolk"
+    },
+    {
+      "file": "source/contracts/perps/engine_echo.tolk",
+      "sha256": "a1b6d2fe335f1d837f52563bfa29af2153ae87fb93bd703dc82fe224cae4ccc2",
+      "bytes": 3302,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/perps/engine_echo.tolk"
+    },
+    {
+      "file": "source/contracts/perps/engine_flow.tolk",
+      "sha256": "6ac734876e037b8fc51389daedbc714c1e003c44c066faacf5fa368d1d904ea8",
+      "bytes": 27179,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/perps/engine_flow.tolk"
+    },
+    {
+      "file": "source/contracts/perps/engine_math.tolk",
+      "sha256": "c145588bc5557d9bb16664e86634681859a362fc408f205e6b846922423b0586",
+      "bytes": 12667,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/perps/engine_math.tolk"
+    },
+    {
+      "file": "source/contracts/perps/engine_messages.tolk",
+      "sha256": "0ab9410a826b273aee19acb39b898081aa1f375b2b0f52e2279df625d7b837c3",
+      "bytes": 3182,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/perps/engine_messages.tolk"
+    },
+    {
+      "file": "source/contracts/perps/engine_recovery.tolk",
+      "sha256": "f2c6a8cf73db5be2a60c587934ec82b34c3ebb0bffb628fd430efe21c2ee2310",
+      "bytes": 4531,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/perps/engine_recovery.tolk"
+    },
+    {
+      "file": "source/contracts/perps/engine_state.tolk",
+      "sha256": "fcda53e670f4c1ae989c8faab6f8a868c6502799051649755a293358a9ff4fd3",
+      "bytes": 7413,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/perps/engine_state.tolk"
+    },
+    {
+      "file": "source/contracts/perps/engine_types.tolk",
+      "sha256": "43b2ecdd91ef7038031fd307489fe851a88648799c3ae559e80485134badad00",
+      "bytes": 2000,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/perps/engine_types.tolk"
+    },
+    {
+      "file": "source/contracts/perps/engine.tolk",
+      "sha256": "b0f1659bb5275d954ca78bcd69ae6cef4c6e79258404ce0dc6c45af944e943dd",
+      "bytes": 30812,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/perps/engine.tolk"
+    },
+    {
+      "file": "source/contracts/perps/native_budget.tolk",
+      "sha256": "f7ad1286e950b95a799d7446247c3196769116e50673b3e8535921a1c33dd762",
+      "bytes": 1663,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/perps/native_budget.tolk"
+    },
+    {
+      "file": "source/contracts/referral/emissions_splitter.tolk",
+      "sha256": "06c9b96f0760bae0bfdb71405b599ab661b0dfd6e8d85419b944054f19f64494",
+      "bytes": 12724,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/referral/emissions_splitter.tolk"
+    },
+    {
+      "file": "source/contracts/risk/risk_vault.tolk",
+      "sha256": "bd73f8ec8db99e2c68ae77d19a80e532aafa366cb084f4d97c01a840b35f229d",
+      "bytes": 31262,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/risk/risk_vault.tolk"
+    },
+    {
+      "file": "source/contracts/shared/dex/swap_payload.tolk",
+      "sha256": "91446b8c38b02df668167f86568560e0c448fb92eb6a53a58abaee22831c3e0b",
+      "bytes": 8006,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/dex/swap_payload.tolk"
+    },
+    {
+      "file": "source/contracts/shared/governance/module_gate.tolk",
+      "sha256": "afb1612ff159d5a083680a7a8e7dd2a3cf3cdf62963c1a41cfb0ffeedacdf2de",
+      "bytes": 1542,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/governance/module_gate.tolk"
+    },
+    {
+      "file": "source/contracts/shared/governance/policy_types.tolk",
+      "sha256": "83ec6198840b96eb533727466fc11019fbca703eb2eb3d537a8c08056f0d6d84",
+      "bytes": 17288,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/governance/policy_types.tolk"
+    },
+    {
+      "file": "source/contracts/shared/jetton/holder_recovery.tolk",
+      "sha256": "e65324c1bd40eab9af392f92847544a19f22d59d76c6005f04dff0362cbb0725",
+      "bytes": 10351,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/jetton/holder_recovery.tolk"
+    },
+    {
+      "file": "source/contracts/shared/jetton/jetton_quotes.tolk",
+      "sha256": "1d9441bb1341f1e81dd057405bf403a75628a6123007e3e7f677bf7272f56778",
+      "bytes": 9497,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/jetton/jetton_quotes.tolk"
+    },
+    {
+      "file": "source/contracts/shared/jetton/jetton_slots.tolk",
+      "sha256": "02d0b5bedc9725a24ce82115197e2d0b8e729dd11956d4a15d59248923e2e41d",
+      "bytes": 26849,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/jetton/jetton_slots.tolk"
+    },
+    {
+      "file": "source/contracts/shared/jetton/jetton_sweep.tolk",
+      "sha256": "7688d9fb43ff7013484a7a653a68befb8c370abdf15fb31a3e6f15d4a7d5f8b6",
+      "bytes": 10405,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/jetton/jetton_sweep.tolk"
+    },
+    {
+      "file": "source/contracts/shared/jetton/owed_account.tolk",
+      "sha256": "79edc0d8a0d605cf6cecd7b29c57dc12f84f1dfc54cc36e44acf3fd4a14c5993",
+      "bytes": 8950,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/jetton/owed_account.tolk"
+    },
+    {
+      "file": "source/contracts/shared/jetton/owed_types.tolk",
+      "sha256": "d7e91dfe353c880dd1037897d35aa400ab220f6ad290cb24e2e4b3058d6876eb",
+      "bytes": 4933,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/jetton/owed_types.tolk"
+    },
+    {
+      "file": "source/contracts/shared/jetton/protected_credit.tolk",
+      "sha256": "0d113a601016bd796d02375da47208a7d54739276fe4380b0b61eafe3053f48f",
+      "bytes": 1654,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/jetton/protected_credit.tolk"
+    },
+    {
+      "file": "source/contracts/shared/jetton/tep74_codec.tolk",
+      "sha256": "aa5bb6af5d7374fbf269d564d41408b79ebe350a998188ff12f1b54854be2148",
+      "bytes": 10352,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/jetton/tep74_codec.tolk"
+    },
+    {
+      "file": "source/contracts/shared/jetton/tep89_codec.tolk",
+      "sha256": "03cb6f24ead5ff36de3b4352a2968cd1b2fc4b1573c0610d627fdc5894d005e8",
+      "bytes": 5374,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/jetton/tep89_codec.tolk"
+    },
+    {
+      "file": "source/contracts/shared/jetton/vendor_minter.tolk",
+      "sha256": "b52f374ef212b79a6b95054cb32208a2f8cf63434887e909f246205d832296de",
+      "bytes": 2960,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/jetton/vendor_minter.tolk"
+    },
+    {
+      "file": "source/contracts/shared/math/full_math.tolk",
+      "sha256": "d2b0ea2d3dd311fa76f57fc85d88faab310c8d85281abf6f238a3b09bdbffd4f",
+      "bytes": 1138,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/math/full_math.tolk"
+    },
+    {
+      "file": "source/contracts/shared/oracle/evidence.tolk",
+      "sha256": "71b82bbf9a0bf6f6fb21a79b714901920bcb46b9a2a1904d1253686ee8a6ed6e",
+      "bytes": 5943,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/oracle/evidence.tolk"
+    },
+    {
+      "file": "source/contracts/shared/oracle/obs_ring.tolk",
+      "sha256": "699caa36a711752f45e78289f4d0c108e77878501f8b7611f7568bcf85de4173",
+      "bytes": 12146,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/oracle/obs_ring.tolk"
+    },
+    {
+      "file": "source/contracts/shared/oracle/responder.tolk",
+      "sha256": "d8c95a70aa9cdd4c1b2a39cb835bce03f01d7695c86d40688e9db00a44bcf13e",
+      "bytes": 10523,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/oracle/responder.tolk"
+    },
+    {
+      "file": "source/contracts/shared/oracle/verdict.tolk",
+      "sha256": "122b4a961ddf16b3a7436010f223df64ad194695f1f5ba6fdad8e8cd1ce4ca12",
+      "bytes": 3874,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/oracle/verdict.tolk"
+    },
+    {
+      "file": "source/contracts/shared/platform_activity.tolk",
+      "sha256": "1f5b9de30453142b3a0c9f7f886d43be40184fc50e757a4f3c356251c6b43d9e",
+      "bytes": 1955,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/platform_activity.tolk"
+    },
+    {
+      "file": "source/contracts/shared/risk/change_box.tolk",
+      "sha256": "f86748868e94a7bb44bb4a1949637988aa8dd3f717b443c6de3a9be9bdfe41ad",
+      "bytes": 2277,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/risk/change_box.tolk"
+    },
+    {
+      "file": "source/contracts/shared/risk/counterparty.tolk",
+      "sha256": "b1df08e578daed8e994ef5add2af2849477d48bb54193b96aea47e5c6436a874",
+      "bytes": 6085,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/risk/counterparty.tolk"
+    },
+    {
+      "file": "source/contracts/shared/risk/exposure_cap.tolk",
+      "sha256": "244d7885311079d4ff85bef82b628d4d2df771c6a907e943ece7a1d74231a1a9",
+      "bytes": 1070,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/risk/exposure_cap.tolk"
+    },
+    {
+      "file": "source/contracts/shared/risk/settle.tolk",
+      "sha256": "68003934f08e60c88a5b7703651589e83f4a4b1fdf5d3d1a6399a5acd6c76071",
+      "bytes": 2988,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/risk/settle.tolk"
+    },
+    {
+      "file": "source/contracts/shared/utils/error_codes.tolk",
+      "sha256": "41e97c1b13af73d7d21259d21700617a528a3811c5ecb3b4b82558a456006aec",
+      "bytes": 5478,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/utils/error_codes.tolk"
+    },
+    {
+      "file": "source/contracts/shared/utils/rich_bounce.tolk",
+      "sha256": "9a335a6e60b06384a7b39d716472438d5846e06affcdf5f07bb74159ae07cfd8",
+      "bytes": 1566,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/shared/utils/rich_bounce.tolk"
+    },
+    {
+      "file": "source/contracts/t3/deposit_intent.tolk",
+      "sha256": "bafe92aff0d92e030207a8cec80551edc7f775cc5be85d9d5dae03e0b9724c74",
+      "bytes": 1756,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/t3/deposit_intent.tolk"
+    },
+    {
+      "file": "source/contracts/t3/fresh_math.tolk",
+      "sha256": "ec9f410fc3c7a173c154a514cf4ff850af5422b72c321a682dbab176cdbcaa3c",
+      "bytes": 12794,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/t3/fresh_math.tolk"
+    },
+    {
+      "file": "source/contracts/t3/hub_helpers.tolk",
+      "sha256": "c546f5f0713de254cfb12269c47dad9643a2dba3716f6337d4fd9e2c345d1b4f",
+      "bytes": 7221,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/t3/hub_helpers.tolk"
+    },
+    {
+      "file": "source/contracts/t3/hub_record_types.tolk",
+      "sha256": "fe80a045d84ee6541a6efc2dbfb4fd4158a723e9a91cfd92352ce1ae78c127df",
+      "bytes": 3908,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/t3/hub_record_types.tolk"
+    },
+    {
+      "file": "source/contracts/t3/hub_record.tolk",
+      "sha256": "c4be5cb3dd64b01d4126476c436ee84265e57f9c976f504f6b88ef9441c6373d",
+      "bytes": 13200,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/t3/hub_record.tolk"
+    },
+    {
+      "file": "source/contracts/t3/hub_types.tolk",
+      "sha256": "7a09f0089759360de0e8a39e635b63926b924e8d1a8edc32d6097ef6ccf3ae97",
+      "bytes": 3807,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/t3/hub_types.tolk"
+    },
+    {
+      "file": "source/contracts/t3/hub.tolk",
+      "sha256": "bda4fb390b6c10fb1758d8a858dd573d377df5c4b43e1433634043c9378062b7",
+      "bytes": 24807,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/t3/hub.tolk"
+    },
+    {
+      "file": "source/contracts/t3/receipt_tree.tolk",
+      "sha256": "0bd387adea2f50c3e4d39fc7d1b59269f18c3ab9dfe942cb7934eeddf5370ce3",
+      "bytes": 5615,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/t3/receipt_tree.tolk"
+    },
+    {
+      "file": "source/contracts/t3/recovery_proof.tolk",
+      "sha256": "e7383f85676980807aef28388e4cf78e7cd9313d753d721591891f9b73e45a81",
+      "bytes": 36615,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/t3/recovery_proof.tolk"
+    },
+    {
+      "file": "source/contracts/t3/recovery_types.tolk",
+      "sha256": "8985e0572cfefb4f43fa2c40b3eea71331b80a44c615d2cb560db94a81a96b2d",
+      "bytes": 1414,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/t3/recovery_types.tolk"
+    },
+    {
+      "file": "source/contracts/t3/reserve_credit.tolk",
+      "sha256": "017af07101240b9259d43855f9c9e5f39f287391e5815cf9b200d007282a2df9",
+      "bytes": 1776,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/t3/reserve_credit.tolk"
+    },
+    {
+      "file": "source/contracts/t3/wallet_budget.tolk",
+      "sha256": "91fc3d648d9aef1b79af897318c17322e9b15cca545a3706949bdbf98f25a8a2",
+      "bytes": 7586,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/t3/wallet_budget.tolk"
+    },
+    {
+      "file": "source/contracts/t3/wallet_record.tolk",
+      "sha256": "364ff697ab220fef058044a6b427487a8e89575f7d5650c82cc49cbc219e9a90",
+      "bytes": 8342,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/t3/wallet_record.tolk"
+    },
+    {
+      "file": "source/contracts/t3/wallet_types.tolk",
+      "sha256": "00ad2bfc9b97147bdd9ae90ecd50d4f47ddc55e035a8dde1a183eff43d8f3f04",
+      "bytes": 3313,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/t3/wallet_types.tolk"
+    },
+    {
+      "file": "source/contracts/t3/wallet.tolk",
+      "sha256": "06ed7032df0d1e261b82150facec705c3d2745e18f99f3c78a4613688bc65574",
+      "bytes": 14611,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/t3/wallet.tolk"
+    },
+    {
+      "file": "source/contracts/targets.ts",
+      "sha256": "ab988ff2732ad26bb5b2a1ba8ca531fa0076c3a6cd8a5b06d4e2d36fb7b6a04a",
+      "bytes": 4666,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/targets.ts"
+    },
+    {
+      "file": "source/contracts/testnet/faucet.tolk",
+      "sha256": "f0a51302a75683e6f83ee0290141e82a5c1d3c9c402eecc720031ad8292dc689",
+      "bytes": 15237,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/testnet/faucet.tolk"
+    },
+    {
+      "file": "source/contracts/treasury/fee_router_quote.tolk",
+      "sha256": "9f841592feadbfa9c34e69706d14c7cd61d6656a28ba0dca36ab145ab6450801",
+      "bytes": 177,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/treasury/fee_router_quote.tolk"
+    },
+    {
+      "file": "source/contracts/treasury/fee_router.tolk",
+      "sha256": "3b855d50f6a22a77e2b45bc290131d218fd0841f049de9feaaa6f507758496e2",
+      "bytes": 14489,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/treasury/fee_router.tolk"
+    },
+    {
+      "file": "source/contracts/vendor/jetton-v2.1/errors.tolk",
+      "sha256": "480df1ae5d924bac198579a80daae2d1f3bf90d7385cee83f0c0a1dcac5be91e",
+      "bytes": 249,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/vendor/jetton-v2.1/errors.tolk"
+    },
+    {
+      "file": "source/contracts/vendor/jetton-v2.1/fees-management.tolk",
+      "sha256": "8676718dffaf33c0f01e1126743e25272bb20c7fad49ef52a9309de6c115acf8",
+      "bytes": 3764,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/vendor/jetton-v2.1/fees-management.tolk"
+    },
+    {
+      "file": "source/contracts/vendor/jetton-v2.1/jetton-utils.tolk",
+      "sha256": "a693f71e69017a524c963e2cb3a3eb6caeec3747bf7a20bbcdd173c34e59fe1d",
+      "bytes": 776,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/vendor/jetton-v2.1/jetton-utils.tolk"
+    },
+    {
+      "file": "source/contracts/vendor/jetton-v2.1/JettonMinter.tolk",
+      "sha256": "1f2706111e63d5fe4241e1c362d271f2038e6612a1b6418cd5bdaddd3e6819bd",
+      "bytes": 7515,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/vendor/jetton-v2.1/JettonMinter.tolk"
+    },
+    {
+      "file": "source/contracts/vendor/jetton-v2.1/JettonWallet.tolk",
+      "sha256": "53d5b55e04da9c09a94d306a19454b5817cce2499f6d82b53fa1ae24b5c12f7d",
+      "bytes": 6276,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/vendor/jetton-v2.1/JettonWallet.tolk"
+    },
+    {
+      "file": "source/contracts/vendor/jetton-v2.1/LICENSE",
+      "sha256": "f668e6538d3e3bddf985af87f9b74fd6da1784115395157ea2f70d6c7aab439d",
+      "bytes": 1065,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/vendor/jetton-v2.1/LICENSE"
+    },
+    {
+      "file": "source/contracts/vendor/jetton-v2.1/messages.tolk",
+      "sha256": "c1ba257033aa9e9dcb823fc8970ac7df37722c0af2976a0bcffd6238ade5c39b",
+      "bytes": 2594,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/vendor/jetton-v2.1/messages.tolk"
+    },
+    {
+      "file": "source/contracts/vendor/jetton-v2.1/PROVENANCE.json",
+      "sha256": "b7a048c6cdda3e7524f00394109c3c784a52cd6ac2a47b0a427e8de914c18650",
+      "bytes": 2114,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/vendor/jetton-v2.1/PROVENANCE.json"
+    },
+    {
+      "file": "source/contracts/vendor/jetton-v2.1/sharding.tolk",
+      "sha256": "b5f0df1edc90bcfea0a9b155255c4e6ddddf3d0d468a01a152aea0b7dafdedca",
+      "bytes": 325,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/vendor/jetton-v2.1/sharding.tolk"
+    },
+    {
+      "file": "source/contracts/vendor/jetton-v2.1/storage.tolk",
+      "sha256": "bea2c27d85738a293d8b30801ec40462fdb45da6ecdb26755450f98820645fb1",
+      "bytes": 1023,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/vendor/jetton-v2.1/storage.tolk"
+    },
+    {
+      "file": "source/contracts/vendor/jetton-v2.1/types.tolk",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/vendor/jetton-v2.1/types.tolk"
+    },
+    {
+      "file": "source/contracts/vendor/stablecoin/JettonMinter.code.boc",
+      "sha256": "107d8c83ec97394964b1413cb8a4c0afe2a8a69639017150ca1077b2a0c78fcb",
+      "bytes": 1483,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/vendor/stablecoin/JettonMinter.code.boc"
+    },
+    {
+      "file": "source/contracts/vendor/stablecoin/JettonWallet.code.boc",
+      "sha256": "b3675b699237150e722ca3106c2d0203aaabd835468e4a29894207cdc58efb3e",
+      "bytes": 989,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/vendor/stablecoin/JettonWallet.code.boc"
+    },
+    {
+      "file": "source/contracts/vendor/stablecoin/LICENSE",
+      "sha256": "f600c131414b70552efca80f8da027ad8d4a5e0cc76e6140e45181729820fbec",
+      "bytes": 1065,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/vendor/stablecoin/LICENSE"
+    },
+    {
+      "file": "source/contracts/vendor/stablecoin/PROVENANCE.json",
+      "sha256": "959df08a8f3e73d14a29a727f3f6ef82da588d29f9b3f8c988bfc83fe9090668",
+      "bytes": 3837,
+      "originalPath": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_tolk/contracts/vendor/stablecoin/PROVENANCE.json"
     }
   ],
   "virtualInputsWithoutPhysicalFile": [
-    "contracts/generated/JettonWallet.code.tolk"
+    "contracts/generated/JettonMinter.code.tolk",
+    "contracts/generated/JettonWallet.code.tolk",
+    "contracts/generated/op/automation.tolk",
+    "contracts/generated/op/dex.tolk",
+    "contracts/generated/op/dlmm.tolk",
+    "contracts/generated/op/governance.tolk",
+    "contracts/generated/op/jetton.tolk",
+    "contracts/generated/op/launchpad.tolk",
+    "contracts/generated/op/options.tolk",
+    "contracts/generated/op/oracle.tolk",
+    "contracts/generated/op/orders.tolk",
+    "contracts/generated/op/perps.tolk",
+    "contracts/generated/op/referral.tolk",
+    "contracts/generated/op/restricted_jetton_claim_admin.tolk",
+    "contracts/generated/op/restricted_jetton_mint.tolk",
+    "contracts/generated/op/restricted_jetton_top_up.tolk",
+    "contracts/generated/op/restricted_oracle_result.tolk",
+    "contracts/generated/op/restricted_owed_claim_receipt.tolk",
+    "contracts/generated/op/risk.tolk",
+    "contracts/generated/op/t3.tolk",
+    "contracts/generated/op/tep.tolk",
+    "contracts/generated/op/testnet.tolk",
+    "contracts/generated/op/treasury.tolk",
+    "contracts/generated/owed_account_code.tolk",
+    "contracts/generated/t3_wallet_geometry.tolk",
+    "contracts/generated/t3_wallet_record.tolk"
   ],
   "limitations": [
-    "The original receipts contain no historical TypeScript producer-source lock or compiler-binary lock; neither is inferred.",
-    "The existing verifier derives virtual opcode and vendored-code compiler inputs from the original registry and artifact bytes and checks their exact manifest input hashes.",
+    "The receipts contain no TypeScript producer-source lock or compiler-binary lock; neither is inferred.",
+    "The verifier derives the virtual opcode, wallet-geometry and vendored-code compiler inputs from the retained registry and artifact bytes and checks their exact manifest input hashes.",
     "Sandbox account-map/block anchors and intentional account injections do not qualify public consensus or continuous physical history across injected boundaries."
   ]
 }

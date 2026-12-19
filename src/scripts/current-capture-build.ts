@@ -4,10 +4,17 @@ import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, posix, resolve } from 'node:path';
 import { Cell } from '@ton/core';
 import ts from 'typescript';
-import { CAPTURE_SANDBOX_TREASURY_HASH, type CaptureBuiltTarget, type CaptureBoundTarget } from './capture-build';
 
-/** Explicit 1.5 producer qualification. The retained 1.4.2 verifier stays unchanged.
- * Neither a manifest nor this verification enables a runtime business decoder. */
+type CaptureBuiltTarget = {
+  source: string; codeHash: string; bocBytes: number; cells: number; bits: number; inputs: Record<string, string>;
+};
+type CaptureBoundTarget = {
+  source: string; codeHash: string; artifact: string; artifactSha256: string;
+  inputs: Record<string, string>; inputsSha256: string;
+};
+const CAPTURE_SANDBOX_TREASURY_HASH = 'd992502b94ea96e7b34e5d62ffb0c6fc73d78b3e61f11f0848fb3a1eb1afc912';
+
+/** Qualify the original producer build and per-target source closures. */
 export const CURRENT_CAPTURE_COMPILER = {
   version: '1.5.0', source: 'https://codeload.github.com/ton-blockchain/tolk-js/tar.gz/50d69ab6678de0607db03a7e0e8e3e1c62e07dce',
 } as const;
@@ -17,6 +24,19 @@ const digest = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{
 const relative = (v: unknown): v is string => typeof v === 'string' && /^(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+$/.test(v) && v.split('/').every(s => s !== '.' && s !== '..');
 const sourcePath = (v: unknown): v is string => relative(v) && v.startsWith('contracts/') && v.endsWith('.tolk');
 const roleName = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z][A-Za-z0-9]*$/.test(v);
+const T3_WALLET_GEOMETRY = 'contracts/generated/t3_wallet_geometry.tolk';
+const embeddedAccountModules = [
+  { file: 'contracts/generated/t3_wallet_record.tolk', role: 'T3WalletRecord', getter: 't3_wallet_record_code', geometry: 'T3_RECORD_CODE' },
+  { file: 'contracts/generated/owed_account_code.tolk', role: 'JettonOwedAccount', getter: 'jetton_owed_account_code', geometry: 'JETTON_OWED_CODE' },
+] as const;
+
+/** Artifacts needed to reproduce the generated compiler inputs of one target. */
+export function generatedTargetDependencies(inputs: Record<string, string>): string[] {
+  const dependencies: string[] = Object.hasOwn(inputs, T3_WALLET_GEOMETRY) ? ['T3Wallet'] : [];
+  for (const { file, role } of embeddedAccountModules) if (Object.hasOwn(inputs, file)) dependencies.push(role);
+  return dependencies;
+}
+
 function exact(v: unknown, keys: string[], at: string): asserts v is Record<string, any> {
   assert(object(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k)), `${at}: invalid fields`);
 }
@@ -56,8 +76,13 @@ export type CurrentCaptureSnapshot = {
   manifest: CurrentCaptureManifest; bytes: Buffer; sha256: string; registryBytes: Buffer;
   nativeRoot: string; artifactRoot: string;
 };
+/** The toolchain of the current capture build's producers: contracts tests/helpers/captureRun.ts records it in each
+ * receipt (`runtime`) and binding (`tolkVersion`, `sandboxVersion`). Every corpus is on the current capture build, so
+ * the check is exact against this one toolchain. */
+export type CaptureRuntime = { node: string; tolk: string; sandbox: string };
+export const CURRENT_CAPTURE_RUNTIME: CaptureRuntime = { node: 'v22.23.5', tolk: '1.5.0', sandbox: '0.45.0' };
 export type CurrentCaptureBinding = {
-  schema: 'tonswap-capture-build-v1'; producer: string; suite: string; tolkVersion: '1.5.0'; sandboxVersion: '0.42.0';
+  schema: 'tonswap-capture-build-v1'; producer: string; suite: string; tolkVersion: string; sandboxVersion: string;
   manifestSha256: string; buildHash: string; targets: Record<string, CaptureBoundTarget>;
   captures: Record<string, { executed: string[]; embedded: string[]; unbuiltCode: string[] }>;
 };
@@ -152,6 +177,15 @@ function virtualSources(snapshot: CurrentCaptureSnapshot) {
     assert(!Object.hasOwn(virtual,row.module),`${role}: duplicate virtual source`);
     const bytes=artifact(snapshot,role);virtual[row.module]=`fun ${row.function}(): cell asm "B{${bytes.toString('hex')}} B>boc PUSHREF";\n`;dependencies.push(role);
   }
+  // The contracts build generates the T3 wallet's own code geometry (scripts/build/walletGeometry.ts), which the
+  // wallet's rent calculation prices: its distinct cells plus the one cell wrapping the code reference, and its bits.
+  // A target whose closure imports it also authenticates the T3Wallet artifact (assertCurrentCaptureTargets), so a
+  // wallet compiled against another geometry fails its closure.
+  if(snapshot.manifest.targets.T3Wallet) {
+    const wallet=snapshot.manifest.targets.T3Wallet;
+    assert(!Object.hasOwn(virtual,T3_WALLET_GEOMETRY),'T3 wallet geometry: duplicate virtual source');
+    virtual[T3_WALLET_GEOMETRY]=`const T3_SELF_CODE_CELLS = ${wallet.cells+1};\nconst T3_SELF_CODE_BITS = ${wallet.bits};\n`;
+  }
   return {virtual,dependencies};
 }
 function sourceClosure(snapshot: CurrentCaptureSnapshot, source: string, virtual: Record<string,string>) {
@@ -172,10 +206,20 @@ function sourceClosure(snapshot: CurrentCaptureSnapshot, source: string, virtual
 }
 export function assertCurrentCaptureTargets(snapshot: CurrentCaptureSnapshot, roles: readonly string[]) {
   manifestIdentity(snapshot);assert(roles.length>0&&new Set(roles).size===roles.length,'Current target selection is empty/repeated');
-  const {virtual,dependencies}=virtualSources(snapshot);
-  for(const role of new Set([...roles,...dependencies])) {
+  const {virtual,dependencies}=virtualSources(snapshot),pending=[...roles,...dependencies],verified=new Set<string>();
+  while(pending.length) {
+    const role=pending.shift()!;if(verified.has(role))continue;verified.add(role);
     assert(roleName(role)&&snapshot.manifest.targets[role],`${role}: unknown current target`);const target=snapshot.manifest.targets[role];
-    assert.deepEqual(sourceClosure(snapshot,target.source,virtual),target.inputs,`${role}: current producer source closure differs`);artifact(snapshot,role);
+    for (const module of embeddedAccountModules) {
+      if (!Object.hasOwn(target.inputs, module.file) || Object.hasOwn(virtual, module.file)) continue;
+      const boc = artifact(snapshot, module.role);
+      const { cells, bits } = snapshot.manifest.targets[module.role];
+      virtual[module.file] = `fun ${module.getter}(): cell asm "B{${boc.toString('hex')}} B>boc PUSHREF";\n`
+        + `const ${module.geometry}_CELLS = ${cells + 1};\nconst ${module.geometry}_BITS = ${bits};\n`;
+    }
+    const closure=sourceClosure(snapshot,target.source,virtual);
+    assert.deepEqual(closure,target.inputs,`${role}: current producer source closure differs`);artifact(snapshot,role);
+    pending.push(...generatedTargetDependencies(closure));
   }
   // Stablecoin executable libraries are not compiler targets; authenticate their original bytes separately.
   for(const [file,expected] of Object.entries(snapshot.manifest.vendor)) {
@@ -187,9 +231,10 @@ export function assertCurrentCaptureTargets(snapshot: CurrentCaptureSnapshot, ro
 }
 const authenticated = new WeakMap<CurrentCaptureBinding,{snapshot:CurrentCaptureSnapshot; bytes:string}>();
 export function assertCurrentCaptureBinding(value:unknown,snapshot:CurrentCaptureSnapshot,expected:{producer:string;suite:string;bindingSha256:string}):CurrentCaptureBinding {
+  const runtime=CURRENT_CAPTURE_RUNTIME;
   exact(value,['schema','producer','suite','tolkVersion','sandboxVersion','manifestSha256','buildHash','targets','captures'],'Current capture binding');
   assert.equal(currentCaptureSha256(JSON.stringify(value,null,2)+'\n'),expected.bindingSha256,'Current capture differs from reviewed binding bytes');
-  assert(value.schema==='tonswap-capture-build-v1'&&value.producer===expected.producer&&value.suite===expected.suite&&value.tolkVersion==='1.5.0'&&value.sandboxVersion==='0.42.0','Current capture producer/toolchain differs');
+  assert(value.schema==='tonswap-capture-build-v1'&&value.producer===expected.producer&&value.suite===expected.suite&&value.tolkVersion===runtime.tolk&&value.sandboxVersion===runtime.sandbox,'Current capture producer/toolchain differs');
   assert.equal(value.manifestSha256,snapshot.sha256,'Current capture requires its original producer manifest');assert.equal(value.buildHash,snapshot.manifest.buildHash,'Current capture buildHash differs');
   assert(object(value.targets)&&object(value.captures)&&Object.keys(value.captures).length>0,'Current capture maps are absent');
   const covered=new Set<string>(), permitted=new Set([CAPTURE_SANDBOX_TREASURY_HASH,...Object.values(snapshot.manifest.vendor).map(v=>v.cellHash)]);
@@ -229,7 +274,8 @@ export function assertCurrentCaptureProducer(snapshot: CurrentCaptureSnapshot, o
   exact(receipt,['schema','producer','suite','tests','captureDirectory','exitCode','runtime','logSha256','build','compiled','artifacts'],'Current producer receipt');
   assert(receipt.schema==='tonswap-capture-producer-v1'&&receipt.producer===options.producer&&receipt.suite===options.suite&&receipt.tests===options.tests&&receipt.exitCode===0,'Current producer identity/completion differs');
   assert(typeof receipt.captureDirectory==='string'&&receipt.captureDirectory.startsWith('/'),'Current producer original directory is absent');
-  assert.deepEqual(receipt.runtime,{node:'v22.23.3',tolk:'1.5.0',sandbox:'0.42.0'},'Current producer runtime differs');
+  const runtime=CURRENT_CAPTURE_RUNTIME;
+  assert.deepEqual(receipt.runtime,{node:runtime.node,tolk:runtime.tolk,sandbox:runtime.sandbox},'Current producer runtime differs');
   assert.equal(receipt.logSha256,currentCaptureSha256(options.log),'Current producer log differs');
   const log=options.log.toString('utf8'),lines=log.split(/\r?\n/),escape=(s:string)=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
   assert.doesNotMatch(log,/^(?:FAIL\s|(?:Test Suites|Tests):.*(?:failed|skipped|pending|todo))/mi,'Current producer did not fully pass');

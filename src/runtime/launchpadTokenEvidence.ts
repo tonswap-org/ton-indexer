@@ -7,6 +7,7 @@ import { verifyOrderTransaction } from '../orders/evidence';
 import { createPhysicalEvidenceReader, type PhysicalEvidenceStore } from './physicalEvidence';
 import { boundProductResponse, collectProductPhysicalGraph, productAddress, productCell, productDispatch, productUint,
   ProductEvidenceError, PRODUCT_EVIDENCE_LIMITS, requireProduct, type ProductDispatch, type ProductPhysicalGraph } from './productEvidence';
+import { EVIDENCE_ANSWER_BYTES } from './evidenceSize';
 
 export type CurrentLaunchpadTokenRequest = { network: string; releaseId: string; manifestHash: string; owner: string; root: string; wallet: string;
   masterCodeHash: string; walletCodeHash: string; amountRaw: string; queryId: string; bodyBoc: string; bodyHash: string;
@@ -44,7 +45,7 @@ export async function collectLaunchpadTokenEvidence(manifest: RuntimeReleaseMani
   const reader = createPhysicalEvidenceReader(source, store, head, { signal, newTransactions: PRODUCT_EVIDENCE_LIMITS.newTransactions });
   const response = (graph: ProductPhysicalGraph) => { assertFreshHeadTime(head.utime); signal?.throwIfAborted(); return boundProductResponse<CurrentLaunchpadTokenEvidence>({ schema: 'tonswap-launchpad-token-evidence-v1',
     releaseId: manifest.releaseId, manifestHash: manifest.manifestHash, asOf: { masterchainSeqno: head.seqno, unixTime: head.utime, blockRootHash: head.rootHashHex },
-    request: { owner: p.owner, bodyHash: p.bodyHash }, ...graph }, p.root); };
+    request: { owner: p.owner, bodyHash: p.bodyHash }, ...graph }); };
   try {
     const original = verifyOrderTransaction((await reader.exact(p.owner, p.dispatch.lt, p.dispatch.hash)).evidence);
     const messages = [...original.outgoing.values()].map(cell => loadMessage(cell.beginParse())).filter(m => m.info.type === 'internal' && !m.info.bounced
@@ -58,8 +59,8 @@ export async function collectLaunchpadTokenEvidence(manifest: RuntimeReleaseMani
   const wallets = createJettonWalletReader({ source, tokens: [{ master: p.root, masterCodeHash: p.masterCodeHash, walletCodeHash: p.walletCodeHash }] });
   const identity = await wallets.identity(p.root, p.owner, { at: head, signal });
   requireProduct(identity.wallet === p.wallet);
-  const graph = await collectProductPhysicalGraph(source, store, head, { owner: p.owner, target: p.root, body: parsed.body, dispatch: p.dispatch,
-    pins: new Map([[p.root, p.masterCodeHash]]), completeAccounts: [p.root, p.wallet], reader }, signal);
+  const graph = await collectProductPhysicalGraph(source, store, head, { answerBytes: EVIDENCE_ANSWER_BYTES, owner: p.owner, target: p.root, body: parsed.body, dispatch: p.dispatch,
+    pins: new Map([[p.root, p.masterCodeHash]]), products: [p.root], includeAccounts: [p.wallet], reader }, signal);
   // A refused mint may leave the canonical wallet uninitialized or frozen.
   // Every original active wallet boundary still has the exact installed code
   // and owner/master identity; current inactivity cannot invent a credit.

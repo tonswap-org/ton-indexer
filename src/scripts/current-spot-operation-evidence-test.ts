@@ -10,7 +10,7 @@ import { hashReleaseManifest, type RuntimeReleaseManifest } from '../config/runt
 import { readCurrentT3Wallet } from '../ledger/currentT3State';
 import { orderCell, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { canonicalOrderTerms, orderInitialData, orderTermsToCell, parseOrderTerms } from '../orders/state';
-import { collectSpotOperationEvidence, SPOT_EVIDENCE_LIMITS } from '../runtime/spotOperationEvidence';
+import { collectSpotOperationEvidence, SPOT_EVIDENCE_LIMITS, spotEvidenceTransactions } from '../runtime/spotOperationEvidence';
 import { readSpotOperationRequest, type CurrentSpotRequest, type SpotOrderCreation } from '../runtime/spotOperationRequest';
 import { boundaryState, canonicalPhysicalMessage, createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore } from '../runtime/physicalEvidence';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
@@ -140,8 +140,16 @@ export function spotEvidenceFixtureAdapter(manifest: RuntimeReleaseManifest, acc
     },
     getTransactions: async () => { control.archiveReads++; throw Error('Original archive evidence is absent'); },
   });
-  const store: PhysicalEvidenceStore = { evidenceBoundary: async (account, lt, hash) => control.missingAccount === account
-    || control.missingBoundary === `${account}:${lt}:${hash}` ? null : retained.get(`${account}:${lt}:${hash}`) ?? null,
+  const answer = (account: string, lt: string, hash: string) => control.missingAccount === account
+    || control.missingBoundary === `${account}:${lt}:${hash}` ? null : retained.get(`${account}:${lt}:${hash}`) ?? null;
+  // Range reads answer what the release store's indexed range queries answer over the same retained rows.
+  const ordered = (account: string) => [...retained.values()].filter(row => row.evidence.account === account)
+    .map(row => { const checked = verifyOrderTransaction(row.evidence); return { lt: checked.tx.lt, hash: checked.hash }; })
+    .sort((a, b) => a.lt < b.lt ? -1 : a.lt > b.lt ? 1 : 0)
+    .flatMap(({ lt, hash }) => { const row = answer(account, lt.toString(), hash); return row ? [{ lt: lt.toString(), hash, ...row }] : []; });
+  const store: Required<Omit<PhysicalEvidenceStore, 'replayStore'>> = { evidenceBoundary: async (account, lt, hash) => answer(account, lt, hash),
+    evidenceChain: async (account, lt, limit) => ordered(account).filter(row => BigInt(row.lt) <= BigInt(lt)).reverse().slice(0, limit),
+    evidenceAfter: async (account, lt, limit) => ordered(account).filter(row => BigInt(row.lt) > BigInt(lt)).slice(0, limit),
     retain: async () => { throw Error('Read-only retained evidence'); } };
   return { source, store, head, states, control };
 }
@@ -151,6 +159,14 @@ function latestAccounts(rows: OrderTransactionEvidence[]): CurrentAccount[] {
   for (const row of rows) if (!latest.has(row.account) || verifyOrderTransaction(latest.get(row.account)!).tx.lt < verifyOrderTransaction(row).tx.lt) latest.set(row.account, row);
   return [...latest].map(([address, row]) => ({ address, shardAccountBoc: row.afterShardAccountBoc }));
 }
+// A stored capture is decoded using the wallet and debt formats of its producing build.
+export function bindOrderCaptureTemplates(manifest: RuntimeReleaseManifest, targets: Record<string,{codeHash:string}>) {
+  for (const name of ['T3Wallet', 'T3RecoveryProof', 'DlmmPool', 'T3WalletRecord', 'T3HubRecord', 'JettonOwedAccount'] as const) {
+    if (targets[name]) manifest.templates[name] = targets[name].codeHash;
+    else delete manifest.templates[name];
+  }
+}
+
 export function scopedSpotEvidenceManifest(pool: string, originalData: string, tokens: RuntimeReleaseManifest['tokens'], patches: Partial<RuntimeReleaseManifest> = {}) {
   const base = runtimeManifestFixture(), p = poolObservation(orderCell(originalData)), t3 = tokens.find(t => t.symbol === 'T3')!;
   const manifest = { ...base, network: 'ton:localnet' as const, releaseId: 'synthetic-native-spot-collector', tokens,
@@ -164,8 +180,11 @@ async function main() {
   const capturePath = process.argv[2], ordersPath = process.argv[3], outputPath = process.argv[4];
   assert(capturePath && isAbsolute(capturePath) && ordersPath && isAbsolute(ordersPath), 'Supply absolute direct capture JSON and retained G14 orders directory');
   const captureBytes = readFileSync(capturePath), capture = JSON.parse(captureBytes.toString());
+  const fixtureRoot = process.env.TONSWAP_SPOT_ARTIFACT_FIXTURE_DIR ?? join(__dirname, 'fixtures');
+  assert(isAbsolute(fixtureRoot), 'Supply an absolute artifact fixture directory');
   for (const artifact of Object.values(capture.artifacts) as any[]) {
-    const bytes = readFileSync(artifact.file); assert.equal(hash(bytes), artifact.sha256); assert.equal(digest(Cell.fromBoc(bytes)[0]), artifact.codeHash);
+    const bytes = readFileSync(isAbsolute(artifact.file) ? artifact.file : join(fixtureRoot, artifact.file));
+    assert.equal(hash(bytes), artifact.sha256); assert.equal(digest(Cell.fromBoc(bytes)[0]), artifact.codeHash);
   }
   const exported: unknown[] = [], originalNow = Date.now; let canonicalLinks = 0, differentOriginalEncodings = 0;
   try {
@@ -174,20 +193,24 @@ async function main() {
         'Pending native capture extension: each case needs original currentAccounts [{address, shardAccountBoc}], including both masters and all four wallets. Never reconstruct missing envelopes.');
       const rows = c.transactions as OrderTransactionEvidence[]; rows.forEach(verifyOrderTransaction);
       const manifest = scopedSpotEvidenceManifest(c.pool.address, c.pool.dataBoc, c.tokens);
-      assert.notEqual(manifest.tokens[0].masterCodeHash, capture.artifacts.T3Hub.codeHash, 'test authority must not masquerade as production T3Hub');
+      bindOrderCaptureTemplates(manifest, capture.artifacts);
+      manifest.manifestHash = hashReleaseManifest(manifest);
+      assert.equal(manifest.tokens[0].masterCodeHash, capture.artifacts.T3Hub.codeHash, 'the swaps run against the release T3Hub');
       const a = spotEvidenceFixtureAdapter(manifest, c.currentAccounts, rows, c.now, c.getters); Date.now = () => c.now * 1000;
       const origin = rows.find(row => { const m = verifyOrderTransaction(row).tx.inMessage; return row.account === c.wallets.owner[c.side]
         && m?.info.type === 'internal' && m.info.src.toRawString() === c.owner && m.body.bits.length >= 32 && m.body.beginParse().preloadUint(32) === 0x0f8a7ea5; });
       assert(origin); const message = verifyOrderTransaction(origin).tx.inMessage!; assert(message.info.type === 'internal');
       const request: CurrentSpotRequest = { kind: 'direct', network: 'localnet', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
         owner: c.owner, pool: c.pool.address, payRoot: c.tokens[c.side].root, receiveRoot: c.tokens[1 - c.side].root,
-        sourceWallet: origin.account, valueNano: message.info.value.coins.toString(), bodyBoc: message.body.toBoc().toString('base64'), bodyHash: digest(message.body) };
+        sourceWallet: origin.account, valueNano: message.info.value.coins.toString(), bodyBoc: message.body.toBoc().toString('base64'), bodyHash: digest(message.body),
+        dispatch: { lt: verifyOrderTransaction(origin).tx.lt.toString(), hash: verifyOrderTransaction(origin).hash } };
       const parsed = readSpotOperationRequest(request, manifest), response = await collectSpotOperationEvidence(manifest, a.source, a.store, parsed);
-      assert.equal(response.coverage.complete, true, JSON.stringify(response.coverage)); response.transactions.forEach(verifyOrderTransaction);
-      assert(response.transactions.length > 0 && response.transactions.length <= SPOT_EVIDENCE_LIMITS.returnedTransactions);
+      const responseRows = spotEvidenceTransactions(response);
+      assert.equal(response.coverage.complete, true, JSON.stringify(response.coverage)); responseRows.forEach(verifyOrderTransaction);
+      assert(responseRows.length > 0 && responseRows.length <= SPOT_EVIDENCE_LIMITS.returnedTransactions);
       assert(Buffer.byteLength(JSON.stringify(response)) <= SPOT_EVIDENCE_LIMITS.responseBytes);
-      for (const row of response.transactions) { const checked = verifyOrderTransaction(row);
-        for (const outgoing of checked.outgoing.values()) for (const next of response.transactions) {
+      for (const row of responseRows) { const checked = verifyOrderTransaction(row);
+        for (const outgoing of checked.outgoing.values()) for (const next of responseRows) {
           const incoming = verifyOrderTransaction(next).incoming;
           if (incoming && canonicalPhysicalMessage(outgoing).equals(canonicalPhysicalMessage(incoming))) {
             canonicalLinks++; if (!outgoing.equals(incoming)) differentOriginalEncodings++;
@@ -197,8 +220,12 @@ async function main() {
       const before = a.control.reads; await collectSpotOperationEvidence(manifest, a.source, a.store, parsed); assert(a.control.reads > before);
       a.control.uninitializedAccounts = new Set([c.wallets.owner[1 - c.side], c.wallets.pool[1 - c.side]]);
       const unusedAbsent = await collectSpotOperationEvidence(manifest, a.source, a.store, parsed);
-      assert.equal(unusedAbsent.coverage.complete, c.refund, 'Only a fully proved refund may omit unused receive accounts');
-      if (c.refund) assert(unusedAbsent.accounts.every(row => !a.control.uninitializedAccounts.has(row.address)));
+      // The collector proves a direct swap by its own transactions, found by lookups, and reads the current state only
+      // of wallets that exist at the head (18c9442): receive wallets absent there are left out of the accounts, refund or
+      // not, and the operation's transactions are unchanged. A browser settles a swap only with its output accounts.
+      assert.equal(unusedAbsent.coverage.complete, true, JSON.stringify(unusedAbsent.coverage));
+      assert(unusedAbsent.accounts.every(row => !a.control.uninitializedAccounts.has(row.address)), 'absent receive wallets are not current accounts');
+      assert.deepEqual(spotEvidenceTransactions(unusedAbsent).map(key), responseRows.map(key), 'the same operation transactions');
       a.control.uninitializedAccounts.clear();
       const tampered = readSpotOperationRequest({ ...request, valueNano: (BigInt(request.valueNano) + 1n).toString() }, manifest);
       const missingValue = await collectSpotOperationEvidence(manifest, a.source, a.store, tampered);
@@ -213,7 +240,7 @@ async function main() {
       a.control.wrongCode = request.payRoot; await assert.rejects(collectSpotOperationEvidence(manifest, a.source, a.store, parsed)); a.control.wrongCode = '';
       await assert.rejects(collectSpotOperationEvidence({ ...manifest, templates: { ...manifest.templates, DlmmPool: '0'.repeat(64) } }, a.source, a.store, parsed));
       exported.push({ index, side: c.side, refund: c.refund, expectedOutput: c.expectedOutput, request, manifest, response });
-      console.log('direct', index, c.side, c.refund, response.transactions.length);
+      console.log('direct', index, c.side, c.refund, responseRows.length);
     }
     assert(canonicalLinks > 0); assert(differentOriginalEncodings > 0, 'Retain real legal message placement differences');
 
@@ -253,10 +280,14 @@ async function main() {
       .concat(latestAccounts([creation, child]));
     const initial = spotEvidenceFixtureAdapter(manifest, initialAccounts, [creation, child], now);
     const response = await collectSpotOperationEvidence(manifest, initial.source, initial.store, parsed);
-    assert.equal(response.coverage.complete, true, JSON.stringify(response.coverage)); assert.equal(response.transactions.length, 2);
-    const initialized = verifyOrderTransaction(response.transactions[1]);
+    const responseRows = spotEvidenceTransactions(response);
+    assert.equal(response.coverage.complete, true, JSON.stringify(response.coverage)); assert.equal(responseRows.length, 2);
+    const initialized = verifyOrderTransaction(responseRows[1]);
     assert(!initialized.before.account || initialized.before.account.storage.state.type === 'uninit');
     const init = initialized.tx.inMessage!.body.beginParse(); assert.equal(init.loadUint(32), 0x4f494e49); init.loadUintBig(64);
+    // OrderInit{queryId, key, terms} (spot_order_messages.tolk:104): key is the factory queue key (startAt<<32)|seq of an
+    // automated child, else 0 (spot_order_factory.tolk:104-108).
+    const queueKey = init.loadUintBig(64); assert(queueKey === 0n || queueKey >> 32n === BigInt(terms.startAt), `OrderInit key ${queueKey}`);
     assert(init.loadRef().equals(canonicalOrderTerms(termsCell, message.info.src, tx.tx.now))); init.endParse();
     assert.equal(terms.startAt, tx.tx.now, 'G14 covers equality, not a nonzero startAt clamp');
     const changed = orderTermsToCell({ ...terms, minOutTotal: terms.minOutTotal + 1n });
@@ -278,6 +309,7 @@ async function main() {
       const child = originalRows.map(row => ({ account: row.account, ...verifyOrderTransaction(row) })).find(t => t.account === clamp.delayed.order && t.succeeded && t.incoming
         && [...f.outgoing.values()].some(raw => canonicalPhysicalMessage(raw).equals(canonicalPhysicalMessage(t.incoming!)))); assert(child);
       const initialized = child.tx.inMessage!.body.beginParse(); assert.equal(initialized.loadUint(32), 0x4f494e49); initialized.loadUintBig(64);
+      const queueKey = initialized.loadUintBig(64); assert(queueKey === 0n || queueKey >> 32n === BigInt(parseOrderTerms(transformed).startAt), `OrderInit key ${queueKey}`);
       assert(initialized.loadRef().equals(transformed)); initialized.endParse();
       exported.push({ capturePath: process.argv[5], captureSha256: hash(clampBytes),
         scope: 'Shared canonicalOrderTerms matches original native factory/child delayed processing with a one-second clamp. This fixture uses placeholder pool/input addresses and does not qualify the full collector or a current pool.' });

@@ -1,12 +1,14 @@
 import { Address, type TupleItem } from '@ton/core';
-import { matchesPublicRpcNetwork } from '../api/rpcNetwork';
 import type { Network } from '../models';
 import type { AccountStateResponse, TonBlockIdExt } from './dataSource';
 import { assertAccountTransactionPointer } from './accountState';
 import { hasSingleRootFreshBoc } from './freshBocValidation';
 
+/** `code: 'hash'` returns the account's code as `code_hash` (the representation hash of the code root the
+ * full answer's `code_boc` carries, from the same proven state) instead of the code BOC, for callers that
+ * only check code identity. */
 export type FreshReadCall =
-  | { kind: 'account'; address: string }
+  | { kind: 'account'; address: string; code?: 'hash' }
   | { kind: 'getter'; address: string; method: string; args: TupleItem[] };
 export type FreshReadResult =
   | { kind: 'account'; address: string; state: AccountStateResponse }
@@ -44,13 +46,6 @@ export function freshMasterchainBlock(block: SourceBlock): TonBlockIdExt {
     rootHashHex: hashBytes(block.rootHash).toString('hex'), fileHashHex: hashBytes(block.fileHash).toString('hex') };
 }
 
-export function assertFreshNetwork(network: Network, init: { workchain?: number; rootHash: Buffer | string; fileHash: Buffer | string }): void {
-  if (!init) throw new FreshReadUnavailableError();
-  const identity = { init: { workchain: init.workchain ?? -1,
-    root_hash: hashBytes(init.rootHash).toString('base64'), file_hash: hashBytes(init.fileHash).toString('base64') } };
-  if (network !== 'localnet' && !matchesPublicRpcNetwork(identity, network)) throw new FreshReadUnavailableError();
-}
-
 export function assertFreshBlock(actual: SourceBlock, expected: TonBlockIdExt): void {
   const normalized = freshMasterchainBlock(actual);
   if ((['workchain', 'shard', 'seqno', 'rootHashHex', 'fileHashHex'] as const).some(key => normalized[key as keyof TonBlockIdExt] !== expected[key as keyof TonBlockIdExt]))
@@ -86,6 +81,10 @@ export function assertFreshReadBatch(batch: FreshReadBatch, calls: FreshReadCall
   }
 }
 
+/** Workers per current batch. Wire attempts also share each peer connection's
+ * capacity with other batches on the same lane. */
+export const FRESH_READ_CONCURRENCY = 16;
+
 export async function executeFreshCalls(calls: FreshReadCall[], read: (call: FreshReadCall, signal: AbortSignal) => Promise<FreshReadResult>, signal?: AbortSignal): Promise<FreshReadResult[]> {
   assertFreshReadActive(signal);
   const results = new Array<FreshReadResult>(calls.length);
@@ -102,7 +101,7 @@ export async function executeFreshCalls(calls: FreshReadCall[], read: (call: Fre
   try {
     // Workers catch locally: rejection must not release this operation's
     // ownership while siblings can still dispatch work or overlap fallback.
-    await Promise.all(Array.from({ length: Math.min(4, calls.length) }, async () => {
+    await Promise.all(Array.from({ length: Math.min(FRESH_READ_CONCURRENCY, calls.length) }, async () => {
       while (!failed && index < calls.length) {
         const current = index++;
         try {

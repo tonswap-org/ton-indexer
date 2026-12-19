@@ -12,6 +12,14 @@ const asId = (block: Block): TonBlockIdExt => {
 };
 const equal = (left: TonBlockIdExt, right: TonBlockIdExt) => left.workchain === right.workchain && left.shard === right.shard
   && left.seqno === right.seqno && left.rootHashHex === right.rootHashHex && left.fileHashHex === right.fileHashHex;
+export function shardContainsAccount(block: Pick<TonBlockIdExt, 'workchain' | 'shard'>, account: Address): boolean {
+  if (block.workchain !== account.workChain || !/^-?[0-9]{1,19}$/.test(block.shard)) return false;
+  const tagged = BigInt.asUintN(64, BigInt(block.shard));
+  if (!tagged || BigInt.asIntN(64, tagged).toString() !== block.shard) return false;
+  const bit = tagged & -tagged;
+  const mask = BigInt.asUintN(64, -(bit << 1n));
+  return bit >= 8n && (account.hash.readBigUInt64BE() & mask) === (tagged & mask);
+}
 function merkleRoot(cell: Cell): Cell {
   if (cell.type !== CellType.MerkleProof || cell.refs.length !== 1) throw new Error('Malformed anchor Merkle proof');
   return cell.refs[0];
@@ -22,7 +30,8 @@ function identity(shard: ReturnType<typeof loadShardIdent>, seqno: number, expec
   if (shard.workchainId !== expected.workchain || seqno !== expected.seqno || id !== expected.shard)
     throw new Error('Anchor shard identity mismatch');
 }
-export function blockHeaderTime(block: Cell, expected: Block): number {
+/** The block's BlockInfo, checked against the expected id, read up to `gen_utime`. */
+function headerInfo(block: Cell, expected: Block) {
   if (!block.hash(0).equals(expected.rootHash)) throw new Error('Anchor block hash mismatch');
   const root = block.beginParse();
   if (root.loadUint(32) !== 0x11ef55aa) throw new Error('Invalid anchor block');
@@ -32,29 +41,32 @@ export function blockHeaderTime(block: Cell, expected: Block): number {
   info.loadUint(32); info.loadUint(8); info.loadUint(8);
   const seqno = info.loadUint(32); info.loadUint(32);
   identity(loadShardIdent(info), seqno, expected);
-  return info.loadUint(32);
+  return info;
+}
+export function blockHeaderTime(block: Cell, expected: Block): number {
+  return headerInfo(block, expected).loadUint(32);
+}
+/** The block's logical-time range from its header: every transaction in the block has `startLt <= lt < endLt`. */
+export function blockHeaderLtRange(block: Cell, expected: Block): { startLt: bigint; endLt: bigint } {
+  const info = headerInfo(block, expected);
+  info.loadUint(32);
+  return { startLt: info.loadUintBig(64), endLt: info.loadUintBig(64) };
 }
 
 /** Bind account time to its requested masterchain context and authenticated
- * shard block/state commitments. Never substitute a server-clock timestamp. */
+ * shard block/state commitments. Never substitute a server-clock timestamp.
+ * `proofCells`, when given, are the already parsed roots of exactly `response.proof`. */
 export async function readAccountAnchor(response: AccountProof, at: ChainHead,
-  getHeader: (block: Block) => Promise<{ id: Block; headerProof: Buffer }>, address?: string): Promise<AccountAnchor> {
+  getHeader: (block: Block) => Promise<{ id: Block; headerProof: Buffer }>, address?: string,
+  proofCells?: readonly Cell[]): Promise<AccountAnchor> {
   try {
     if (!equal(asId(response.block), at)) throw new Error('Anchor masterchain context mismatch');
     const shardBlock = asId(response.shardBlock);
-    if (address) {
-      const account = Address.parse(address);
-      if (account.workChain !== shardBlock.workchain) throw new Error('Anchor account workchain mismatch');
-      const tagged = BigInt.asUintN(64, BigInt(shardBlock.shard));
-      if (!tagged) throw new Error('Invalid tagged shard');
-      const bit = tagged & -tagged;
-      const mask = BigInt.asUintN(64, -(bit << 1n));
-      if ((account.hash.readBigUInt64BE() & mask) !== (tagged & mask)) throw new Error('Anchor account is outside the shard');
-    }
+    if (address && !shardContainsAccount(shardBlock, Address.parse(address))) throw new Error('Anchor account is outside the shard');
     if (shardBlock.workchain === -1 && !equal(shardBlock, at)) throw new Error('Masterchain account has another block');
     let genUtime: number | undefined;
     if (response.proof.length) {
-      const roots = Cell.fromBoc(response.proof);
+      const roots = proofCells ?? Cell.fromBoc(response.proof);
       if (roots.length !== 2) throw new Error('Expected block and state proofs');
       const block = merkleRoot(roots[0]);
       if (!block.hash(0).equals(response.shardBlock.rootHash)) throw new Error('Anchor proof belongs to another block');

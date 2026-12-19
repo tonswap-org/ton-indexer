@@ -5,10 +5,12 @@ on:
     branches:
       - develop
       - master
+      - 'release/**'
   pull_request:
     branches:
       - develop
       - master
+      - 'release/**'
 
 permissions:
   contents: read
@@ -18,6 +20,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - name: Branch flow audit
         run: |
           bash ./scripts/test-branch-flow-audit.sh
@@ -34,8 +39,83 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm audit --omit=dev
-      - run: npm test
+      - name: Require nginx for the rendered proxy tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nginx
+          node --import tsx src/scripts/proxy-config-prerequisite-test.ts
+      - name: Validate the rendered proxies with nginx
+        run: node --import tsx src/scripts/proxy-config-test.ts
+      - name: Check CI readiness requirements
+        run: node --import tsx src/scripts/ledger-readiness-ci-test.ts
+      - name: Run the indexer suite
+        env:
+          INDEXER_READINESS_SUITE: indexer
+        run: npm test
       - run: npm run build
+
+  contracts-validator:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    environment: contracts-readiness
+    env:
+      TONSWAP_TOLK_REV: 0fb1b598fb44123f6de822771df03fd365b50059
+    defaults:
+      run:
+        working-directory: ton-indexer
+    steps:
+      - name: Require read-only access to the contracts repository
+        working-directory: .
+        env:
+          HAS_CONTRACTS_KEY: ${{ secrets.TONSWAP_TOLK_DEPLOY_KEY != '' }}
+        run: |
+          if [ "$HAS_CONTRACTS_KEY" != true ]; then
+            echo 'Contracts validation did not run because the read-only deploy key is missing. 読み取り専用のデプロイキーが設定されていないため、コントラクト側の検証を実行できませんでした。'
+            exit 1
+          fi
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ github.sha }}
+          path: ton-indexer
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: tonswap-org/tonswap_tolk
+          ref: ${{ env.TONSWAP_TOLK_REV }}
+          path: tonswap_tolk
+          ssh-key: ${{ secrets.TONSWAP_TOLK_DEPLOY_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            ton-indexer/package-lock.json
+            tonswap_tolk/package-lock.json
+      - run: npm ci
+      - name: Prepare the pinned contracts validator
+        working-directory: tonswap_tolk
+        run: |
+          npm ci
+          npm run generate:opcodes
+      - name: Validate the candidate indexer's readiness against the pinned contracts
+        env:
+          INDEXER_READINESS_SUITE: contracts
+        run: npm run test:ledger:readiness
+
+  contracts-readiness:
+    needs: contracts-validator
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require completed contracts validation for this candidate
+        env:
+          RESULT: ${{ needs.contracts-validator.result }}
+        run: |
+          if [ "$RESULT" = skipped ]; then
+            echo 'Contracts validation did not run because fork pull requests have no access to the private validator. フォークからのプルリクエストでは非公開の検証ツールにアクセスできないため、コントラクト側の検証を実行しませんでした。'
+          fi
+          test "$RESULT" = success
 
   platform:
     runs-on: ubuntu-latest

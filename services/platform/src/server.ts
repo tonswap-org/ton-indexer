@@ -90,6 +90,8 @@ export async function createServer(config: Config, db: Database, dependencies: S
   };
   app.addHook('onSend', async (_request, reply, payload) => {
     if (releaseHash) reply.header('X-Tonswap-Release', releaseHash);
+    // In-process time, so a client can separate this service (and its indexer read) from CDN and tunnel transport.
+    reply.header('Server-Timing', `app;dur=${reply.elapsedTime.toFixed(1)}`);
     reply.header('X-Content-Type-Options', 'nosniff'); reply.header('Referrer-Policy', 'no-referrer');
     reply.header('Cache-Control', 'no-store');
     if (config.cookieSecure) reply.header('Strict-Transport-Security', 'max-age=31536000');
@@ -108,7 +110,11 @@ export async function createServer(config: Config, db: Database, dependencies: S
       await db.query('SELECT 1');
       const workers = await db.query<{ count: string }>("SELECT count(*) FROM platform_worker_status WHERE last_seen_at>now()-interval '2 minutes'");
       const jobs = await db.query<{ count: string }>("SELECT count(*) FROM platform_jobs WHERE state='failed'");
+      // How long the oldest due job has waited: it grows when the workers have more due work than WORKER_CONCURRENCY carries.
+      const lag = await db.query<{ seconds: string | number | null }>(`SELECT floor(extract(epoch FROM now()-min(available_at))) AS seconds
+        FROM platform_jobs WHERE state='ready' AND available_at<=now()`);
       return { status: 'ok', database: 'ready', ...(config.instanceId ? { instanceId: config.instanceId } : {}), worker: Number(workers.rows[0]?.count) ? 'active' : 'not_seen',
+        workerLagSeconds: Number(lag.rows[0]?.seconds ?? 0),
         failedDeliveryJobs: Number(jobs.rows[0]?.count ?? 0), push: push.available ? 'configured' : 'unavailable',
         prices: config.networks.some(network => dex.configured(network)) ? 'configured' : 'unavailable', priceSource: 'tonswap-dex' };
     } catch { return reply.code(503).send({ status: 'unavailable', database: 'unavailable' }); }

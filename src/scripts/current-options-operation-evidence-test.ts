@@ -4,6 +4,9 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { Cell, serializeTuple, type TupleItem } from '@ton/core';
+import { currentOptionsBindingFromManifest, inspectNativeOptionEvidence } from '../ledger/currentOptionsProof';
+import { projectOwnerLedger } from '../ledger/project';
+import { currentOptionsProjectionFixture, currentOptionsGraphFixture } from './support/currentOptionsFixture';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 import { boundaryState, type PhysicalEvidenceStore } from '../runtime/physicalEvidence';
 import { verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
@@ -48,7 +51,9 @@ export function optionsCaptureAdapter(c:any){
     contracts:{...base.contracts,OptionFactory:{address:b.factory,codeHash:b.factoryHash},OptionVault:{address:b.vault,codeHash:b.vaultHash},
       OptionSeriesManager:{address:b.manager,codeHash:b.managerHash},Governance:{...base.contracts.Governance!,address:b.governance},FeeRouter:{...base.contracts.FeeRouter!,address:b.feeSink},
       Treasury:{...base.contracts.Treasury!,address:b.treasury},T3Hub:{address:b.t3Root,codeHash:b.t3MasterHash}},
-    templates:{...base.templates,ShoutOption:b.shoutHash,OutperformanceOption:b.outperfHash,T3Wallet:b.t3WalletHash,T3RecoveryProof:c.binding.proofCodeHash},
+    templates:{...base.templates,ShoutOption:b.shoutHash,OutperformanceOption:b.outperfHash,T3Wallet:b.t3WalletHash,T3RecoveryProof:c.binding.proofCodeHash,
+      ...(b.walletRecordHash ? {T3WalletRecord:b.walletRecordHash} : {}),
+      ...(b.debtAccountHash ? {JettonOwedAccount:b.debtAccountHash} : {})},
     tokens:[{symbol:'T3',root:b.t3Root,decimals:9,masterCodeHash:b.t3MasterHash,walletCodeHash:b.t3WalletHash}]};
   return {source,store,manifest,head,control,refusedAccounts};
 }
@@ -59,7 +64,36 @@ async function main(){
     const a=optionsCaptureAdapter(c),parsed=readOptionsOperationRequest(c.request,a.manifest),response=await collectOptionsOperationEvidence(a.manifest,a.source,a.store,parsed);
     if (!diagnostic) assert(response.coverage.complete,`${file}: ${JSON.stringify(response.coverage)}`);response.transactions.forEach(verifyOrderTransaction);
     assert(response.transactions.some(row=>row.account===c.request.owner&&verifyOrderTransaction(row).hash===c.request.dispatch.hash));
-    a.control.missingAccount=c.request.vault;const missing=await collectOptionsOperationEvidence(a.manifest,a.source,a.store,parsed);assert(!missing.coverage.complete);a.control.missingAccount='';
+    if (c.binding.options.walletRecordHash && c.binding.options.debtAccountHash && !diagnostic) {
+      const binding = currentOptionsBindingFromManifest(a.manifest);
+      const original = inspectNativeOptionEvidence(c.request, binding, c.transactions);
+      const collected = inspectNativeOptionEvidence(c.request, binding, response.transactions);
+      assert(!['unavailable', 'pending'].includes(original.status), file);
+      assert.deepEqual(collected, original, file + ': collection must preserve the original settlement');
+      if (c.request.kind === 'withdraw') {
+        const input = currentOptionsProjectionFixture({ binding, request: c.request, completeTransactions: c.completeTransactions });
+        const graph = await currentOptionsGraphFixture(input);
+        assert.equal(graph.bindings['current-options:' + c.request.factory], true, file);
+        const ledger = await projectOwnerLedger({ ...input, ...graph, t3Hubs: input.t3Hubs });
+        const payment = ledger.events.find(e => e.settlement?.currentOptions?.requestBodyHash === c.request.bodyHash
+          && e.settlement?.currentOptions?.dispatch.hash === c.request.dispatch.hash);
+        assert(payment?.settlement, file);
+        assert(original.status === 'delivered' || original.status === 'accepted', file);
+        const credit = payment.movements.filter(m => m.asset.kind === 'jetton' && m.asset.master === binding.options.t3Root.toRawString()
+          && m.direction === 'in' && m.evidence.kind === 'jetton_internal_transfer').reduce((sum, m) => sum + BigInt(m.amountRaw!), 0n);
+        assert.equal(credit, original.status === 'delivered' ? BigInt(c.request.amountRaw) : 0n, file);
+        assert.equal(payment.settlement.status, original.status === 'delivered' ? 'confirmed' : 'incomplete', file);
+        if (original.status === 'delivered') {
+          const withheld = response.transactions.filter(row => verifyOrderTransaction(row).hash !== original.transactionHash);
+          assert.notEqual(inspectNativeOptionEvidence(c.request, binding, withheld).status, 'delivered', file);
+        }
+      }
+    }
+    // Withholding any request account the evidence carries leaves it incomplete. A refused early exercise stops at the series
+    // (contracts/options/factory.tolk:255-260 forwards it; only a paid exercise reaches the vault), so the vault is withheld only where it took part.
+    const carried=new Set(response.transactions.map(row=>row.account)),withheld=[...new Set([c.request.vault,c.request.factory,c.request.series,c.request.sourceWallet].filter(account=>account&&carried.has(account)))];
+    assert(carried.has(c.request.vault)||carried.has(c.request.series),`${file}: the evidence reaches the vault or the series`);
+    for(const account of withheld){a.control.missingAccount=account;const missing=await collectOptionsOperationEvidence(a.manifest,a.source,a.store,parsed);assert(!missing.coverage.complete,`${file}: ${account} withheld`);a.control.missingAccount='';}
     const wrong=readOptionsOperationRequest({...c.request,dispatch:{...c.request.dispatch,hash:'0'.repeat(64)}},a.manifest);
     assert(!(await collectOptionsOperationEvidence(a.manifest,a.source,a.store,wrong)).coverage.complete);
     const abort=new AbortController();abort.abort();await assert.rejects(collectOptionsOperationEvidence(a.manifest,a.source,a.store,parsed,abort.signal));

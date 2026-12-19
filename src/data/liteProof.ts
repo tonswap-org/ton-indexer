@@ -1,5 +1,5 @@
 import { Address, Cell, CellType, type Slice, loadAccount, loadDepthBalanceInfo, loadShardIdent } from '@ton/core';
-import { blockHeaderTime } from './accountAnchor';
+import { blockHeaderTime, shardContainsAccount } from './accountAnchor';
 import type { ChainHead } from './dataSource';
 
 export type ProofBlockId = { workchain: number; shard: string; seqno: number; rootHash: Buffer; fileHash: Buffer };
@@ -8,8 +8,8 @@ export const sameProofBlock = (a: ProofBlockId, b: ProofBlockId) => a.workchain 
 export const headProofBlock = (head: ChainHead): ProofBlockId => ({ ...head,
   rootHash: Buffer.from(head.rootHashHex, 'hex'), fileHash: Buffer.from(head.fileHashHex, 'hex') });
 
-export function proofRoots(bytes: Buffer, count: number): Cell[] {
-  const roots = Cell.fromBoc(bytes);
+export function proofRoots(bytes: Buffer | readonly Cell[], count: number): Cell[] {
+  const roots = Buffer.isBuffer(bytes) ? Cell.fromBoc(bytes) : bytes;
   if (roots.length !== count || roots.some(root => root.type !== CellType.MerkleProof || root.refs.length !== 1)) {
     throw new Error('Invalid lite Merkle proof roots.');
   }
@@ -128,16 +128,13 @@ function bindShardToMasterchain(shard: ProofBlockId, proof: Buffer, head: ChainH
   }
 }
 
+/** `proofCells`, when given, are the already parsed roots of exactly `response.proof`. */
 export function provenShardAccount(response: { block: ProofBlockId; shardBlock: ProofBlockId; proof: Buffer; shardProof: Buffer; raw: Buffer },
-  head: ChainHead, address: Address): Cell | null {
+  head: ChainHead, address: Address, proofCells?: readonly Cell[]): Cell | null {
   if (!sameProofBlock(response.block, headProofBlock(head))) throw new Error('Account masterchain head mismatch.');
-  if (response.shardBlock.workchain !== address.workChain) throw new Error('Account proof workchain mismatch.');
-  const tagged = BigInt.asUintN(64, BigInt(response.shardBlock.shard));
-  if (!tagged) throw new Error('Invalid shard identifier.');
-  const mask = BigInt.asUintN(64, -((tagged & -tagged) << 1n));
-  if ((address.hash.readBigUInt64BE() & mask) !== (tagged & mask)) throw new Error('Account is outside the proven shard.');
+  if (!shardContainsAccount(response.shardBlock, address)) throw new Error('Account is outside the proven shard.');
   bindShardToMasterchain(response.shardBlock, response.shardProof, head);
-  const [block, root] = proofRoots(response.proof, 2);
+  const [block, root] = proofRoots(proofCells ?? response.proof, 2);
   const { accounts, utime } = boundState(block, root, response.shardBlock);
   if (utime > head.utime || (address.workChain === -1 && utime !== head.utime)) throw new Error('Account proof time mismatch.');
   const map = accounts.beginParse();

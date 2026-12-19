@@ -1,20 +1,23 @@
 # Current lifecycle producer corpus
 
-These are unchanged outputs of the maintained native capture runner on contracts
-80ae2cda, Tolk1.5.0 and sandbox0.42.0, with their original logs, completion receipts,
-build bindings, compiler BOCs and compiled cell serializations. `packages.json`
-pins each original receipt and binding. The shared original build manifest and
-physical Tolk/import/vendor inputs are retained in `source-closure`; generated
-virtual imports are reconstructed and checked by `current-capture-build.ts`.
-The unchanged build hash is 639a09ce4da115b89df5bfbf2e7f9a0a36eef78689e2023f7f0fae6e4664e26d.
+These are unchanged outputs of the contracts' own capture runner
+(`npm run capture -- <producer> <dir>`, tests/helpers/captureRun.ts) on the current
+capture build, with their original logs, completion receipts, build bindings,
+compiler BOCs and compiled cell serializations. `packages.json` pins each original
+receipt and binding; each receipt records the producer toolchain (Node, Tolk,
+sandbox) and each binding the build hash. The shared build manifest and physical
+Tolk/import/vendor inputs are retained in `source-closure`; generated virtual
+imports are reconstructed and checked by `current-capture-build.ts`.
+`npm run recapture` (src/scripts/recapture) re-produces this corpus together with
+every other native corpus from one contracts checkout.
 
-| Producer | Complete producer tests | Current decoder exercised |
-| --- | ---: | --- |
-| claims |2| Merkle claim facts |
-| remint |2| Remint accounting logs |
-| route |8| Pool SWE3 and coordinator RTE3 logs |
-| gasVault |2| Successful GVTK and FRFL calls |
-| owed |2| Pool JOWC and successful CLMJ |
+| Producer | Contracts suite | Current decoder exercised |
+| --- | --- | --- |
+| claims | tests/system/ReleaseGovernance.spec.ts | Merkle claim facts |
+| remint | tests/system/ReleaseUserSmoke.spec.ts | Remint accounting logs |
+| route | tests/dex/FreshT3Route.spec.ts | Pool SWE3 and coordinator RTE3 logs |
+| gasVault | tests/system/ReleaseUserSmoke.spec.ts | Successful GVTK and FRFL calls |
+| owed | tests/system/ReleaseUserSmoke.spec.ts | Pool JOWC (OwedCredited) logs |
 
 Governance GHEV/GPEV/GVEV/GLEV originals are shared from the separate
 `current-governance` corpus. Other exact current library/supply layouts have
@@ -36,8 +39,8 @@ projection. This corpus does not qualify public consensus, a deployed release,
 complete event coverage or target execution. No historical TypeScript producer
 source lock or compiler-binary lock is invented by the capture verifier.
 
-Run `npm run test:ledger:protocol` from the indexer root. Operational originals
-remain separately retained under the contracts repo's ignored `.local/state`.
+Run `npm run test:ledger:protocol` from the indexer root. The re-capture's run
+directory keeps the producer directories this corpus was copied from.
 
 The same gate additionally consumes `current-route`'s full production-Hub
 originals. All nine default/stress/x6 success and refund cases join SWE3/RTE3

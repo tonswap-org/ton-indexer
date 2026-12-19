@@ -75,7 +75,14 @@ export function originalProductCaptureAdapter(c: any) {
     for(const duplicate of matches.slice(1)){assert.equal(duplicate.result.exitCode,result.exitCode);assert(serializeTuple(stack(duplicate.result.stack)).equals(serializeTuple(stack(result.stack))),'Conflicting getter observations at one exact head');}
     assert.equal(result.kind, 'getter'); return { exitCode: result.exitCode, stack: stack(result.stack) };
   } });
-  const store: PhysicalEvidenceStore = { evidenceBoundary: async (account, lt, hash) => control.missingAccount === account || control.missingBoundary === `${account}:${lt}:${hash}` ? null : originals.get(`${account}:${lt}:${hash}`) ?? null,
+  const withheld = (account: string, lt: string | bigint, hash: string) => control.missingAccount === account || control.missingBoundary === `${account}:${lt}:${hash}`;
+  // Ordered rows per account, as the persistent store serves its retained rows to forward replays.
+  const ordered = new Map<string, { lt: bigint; hash: string; evidence: OrderTransactionEvidence; seqno: number }[]>();
+  for (const row of checked) ordered.set(row.evidence.account, [...ordered.get(row.evidence.account) ?? [], { lt: row.checked.tx.lt, hash: row.checked.hash, evidence: row.evidence, seqno: head.seqno }]);
+  for (const rows of ordered.values()) rows.sort((a, b) => a.lt < b.lt ? -1 : a.lt > b.lt ? 1 : 0);
+  const served = (rows: { lt: bigint; hash: string; evidence: OrderTransactionEvidence; seqno: number }[]) => rows.map(row => ({ lt: row.lt.toString(), hash: row.hash, evidence: row.evidence, seqno: row.seqno }));
+  const store: PhysicalEvidenceStore = { evidenceBoundary: async (account, lt, hash) => withheld(account, lt, hash) ? null : originals.get(`${account}:${lt}:${hash}`) ?? null,
+    evidenceAfter: async (account, lt, limit) => served((ordered.get(account) ?? []).filter(row => row.lt > BigInt(lt)).slice(0, limit).filter(row => !withheld(account, row.lt, row.hash))),
     retain: async () => { throw Error('Read-only original native capture'); } };
   return { source, store, head, control, refusedAccounts, checked };
 }
@@ -107,7 +114,13 @@ async function main() {
         const response = await collectLaunchpadOperationEvidence(a.manifest, a.source, a.store, parsed).catch(error => { console.error(requestFile, a.control, a.refusedAccounts); throw error; });
         assert(response.coverage.complete, `${requestFile}: ${JSON.stringify(response.coverage)}`); response.transactions.forEach(verifyOrderTransaction);
         assert(response.transactions.some(row => row.account === request.owner && verifyOrderTransaction(row).hash === request.dispatch.hash));
-        a.control.missingAccount = request.factory; assert(!(await collectLaunchpadOperationEvidence(a.manifest, a.source, a.store, parsed)).coverage.complete); a.control.missingAccount = '';
+        // Withholding any request account the evidence carries leaves it incomplete. A claim or an LP seed never reaches the
+        // factory (contracts/launchpad/sale_core.tolk:159-164), so the factory is withheld only where it took part; the target always does.
+        const carried = new Set(response.transactions.map(row => row.account));
+        assert(carried.has(request.target), `${requestFile}: the evidence reaches the target`);
+        for (const account of new Set([request.factory, request.target, request.sale].filter(account => account && carried.has(account)))) {
+          a.control.missingAccount = account; assert(!(await collectLaunchpadOperationEvidence(a.manifest, a.source, a.store, parsed)).coverage.complete, `${requestFile}: ${account} withheld`); a.control.missingAccount = '';
+        }
         const wrong = readLaunchpadOperationRequest({ ...request, dispatch: { ...request.dispatch, hash: '0'.repeat(64) } }, a.manifest);
         assert(!(await collectLaunchpadOperationEvidence(a.manifest, a.source, a.store, wrong)).coverage.complete);
         const abort = new AbortController(); abort.abort(); await assert.rejects(collectLaunchpadOperationEvidence(a.manifest, a.source, a.store, parsed, abort.signal));

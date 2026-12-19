@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { isIP } from 'node:net';
 import { isAbsolute } from 'node:path';
 
 const SECRET_NAMES = ['DATABASE_URL', 'DATA_ENCRYPTION_KEY', 'INDEXER_API_KEY',
@@ -65,4 +66,42 @@ export function readSecretText(env: NodeJS.ProcessEnv, name: SecretName, require
 
 export function readDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string {
   return readSecretText(env, 'DATABASE_URL', true);
+}
+
+const URL_TLS_PARAMETERS = ['sslmode', 'ssl', 'sslcert', 'sslkey', 'sslrootcert', 'sslnegotiation', 'uselibpqcompat'];
+/** A database on this host: a loopback address, or a Unix socket directory. */
+const onThisHost = (url: URL) => {
+  const host = url.searchParams.get('host') ?? decodeURIComponent(url.hostname).replace(/^\[|\]$/g, '');
+  return host === '' || host.startsWith('/') || host === 'localhost' || host === '::1' || (isIP(host) === 4 && host.startsWith('127.'));
+};
+
+/** The database URL every pool connects with, carrying the TLS decision (the indexer's rule, ton-indexer
+ * src/config/database.ts readDatabaseConnection). DATABASE_TLS=verify encrypts the connection and verifies the
+ * server certificate and its host name, against DATABASE_CA_FILE when given and the system authorities otherwise;
+ * off connects in clear. Unset, it is verify for a database on another host and off for one on this host, so
+ * credentials and user data never cross a network in clear by omission. A URL that already carries its own TLS
+ * parameters keeps them and cannot be combined with these settings. Refusals never repeat the URL. */
+export function readDatabaseConnection(env: NodeJS.ProcessEnv = process.env): string {
+  const mode = env.DATABASE_TLS, ca = env.DATABASE_CA_FILE;
+  if (mode !== undefined && mode !== 'off' && mode !== 'verify') throw new Error('DATABASE_TLS must be off or verify.');
+  if (ca !== undefined && !ca) throw new Error('DATABASE_CA_FILE must name a certificate file.');
+  // The string is passed on exactly as configured unless TLS parameters are added to it.
+  const value = readDatabaseUrl(env);
+  let url: URL;
+  try { url = new URL(value.trim()); if (!['postgres:', 'postgresql:'].includes(url.protocol)) throw new Error(); }
+  catch { throw new Error('DATABASE_URL must be a PostgreSQL connection URL.'); }
+  if (URL_TLS_PARAMETERS.some(name => url.searchParams.has(name))) {
+    if (mode !== undefined || ca !== undefined) throw new Error('DATABASE_TLS and DATABASE_CA_FILE cannot be combined with TLS parameters in the database URL.');
+    return value;
+  }
+  if ((mode ?? (onThisHost(url) ? 'off' : 'verify')) === 'off') {
+    if (ca !== undefined) throw new Error('DATABASE_CA_FILE requires DATABASE_TLS=verify.');
+    return value;
+  }
+  url.searchParams.set('sslmode', 'verify-full');
+  if (ca !== undefined) {
+    if (!isAbsolute(ca) || !fs.existsSync(ca)) throw new Error('DATABASE_CA_FILE must be an absolute path to a readable certificate file.');
+    url.searchParams.set('sslrootcert', ca);
+  }
+  return url.toString();
 }

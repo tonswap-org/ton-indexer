@@ -4,6 +4,7 @@ import { currentLaunchpadBindingFromManifest, verifyLaunchpadTransaction } from 
 import { projectOwnerLedger } from '../ledger/project';
 import { currentLaunchpadCaptures } from './support/currentLaunchpadCaptures';
 import { currentLaunchpadProjectionFixture } from './support/currentLaunchpadFixture';
+import { assertPhysicalMovementEvidence } from './support/ledgerMovementEvidence';
 
 async function main() {
   let checks = 0;
@@ -17,7 +18,16 @@ async function main() {
         const op = operations.find(o => o.economics.dispatch.hash === request.dispatch.hash && o.economics.requestBodyHash === request.bodyHash);
         assert(op, `${file}: original ${request.kind} dispatch`); const e = op.economics;
         assert.equal(e.outcome, 'delivered', `${file}: ${e.kind}: ${e.issues}`);
-        if (e.kind === 'contribute') { assert.equal(e.contributionRaw, request.amountRaw); assert(BigInt(e.allocationAcquiredRaw) > 0n); }
+        if (e.kind === 'contribute') {
+          // K13: the sale books the exact cost of the tokens it credits; the rest of the payment is its own transfer back
+          // in these successful native captures. The owner paid the whole transfer.
+          const t3 = c.bindings.t3Root, booked = BigInt(e.contributionRaw), rest = BigInt(request.amountRaw) - booked;
+          assert(booked > 0n && rest >= 0n && BigInt(e.allocationAcquiredRaw) > 0n, `${file}: booked ${booked} of ${request.amountRaw}`);
+          assert.equal(e.paidIn[t3], request.amountRaw);
+          assert.equal(BigInt(e.paidOut[t3] ?? '0'), rest, `${file}: the buyer received the whole rest`);
+          assert.equal(e.owedCreditedRaw, '0');
+          assert.deepEqual(e.owedCredits, []);
+        }
         if (e.kind === 'claim') assert(BigInt(e.allocationRetiredRaw) > 0n);
         if (e.kind === 'lp-seed' || e.kind === 'lp-release') assert(e.lpShares.length > 0);
         assert.equal(new Set(e.cash.map(l => l.root + ':' + l.debitTransaction)).size, e.cash.length);
@@ -42,6 +52,20 @@ async function main() {
       if (file.endsWith('-default-complete.json')) {
         const input = currentLaunchpadProjectionFixture({ ...c, binding, request: { owner } });
         const projected = await projectOwnerLedger(input);
+        // A contribution is the owner's T3 debit: it names its original outgoing transfer.
+        assertPhysicalMovementEvidence(file, input, projected.events); checks++;
+        // The LP-share proof needs the pool factory's original deployment. Without it the operation's own reason, that the
+        // shares are unproven, is the event's issue (not only inside settlement.currentLaunchpad).
+        for (const seed of refund ? [] : expected.filter(r => r.kind === 'lp-seed')) {
+          const factory = binding.manifest.contracts.DlmmPoolFactory!.address;
+          const withoutFactory = rows.filter((row: any) => verifyLaunchpadTransaction(row).account !== factory);
+          const unproven = await projectOwnerLedger(currentLaunchpadProjectionFixture({ ...c, completeTransactions: withoutFactory, binding, request: { owner } }));
+          const event = unproven.events.find(event => event.settlement?.currentLaunchpad?.requestBodyHash === seed.bodyHash);
+          assert(event, `${file}: lp-seed without the pool factory is still an operation`);
+          assert.equal(event.settlement!.status, 'incomplete');
+          assert.deepEqual(event.settlement!.currentLaunchpad!.issues, ['launchpad_lp_share_boundary_required']);
+          assert(event.issues.includes('launchpad_lp_share_boundary_required'), `${file}: ${event.issues}`); checks++;
+        }
         for (const { economics: e } of operations.filter(o => ['delivered', 'refunded'].includes(o.economics.outcome))) {
           const event = projected.events.find(event => event.settlement?.currentLaunchpad?.dispatch.hash === e.dispatch.hash && event.settlement.currentLaunchpad.requestBodyHash === e.requestBodyHash);
           assert(event, `${file}: ordinary projection ${e.kind}`);

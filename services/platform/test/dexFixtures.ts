@@ -44,7 +44,7 @@ export function dexConfig(overrides: Partial<Config> = {}): Config {
 }
 const num = (value: string | number | bigint) => ['num', String(value)];
 const addr = (value: string) => ['slice', { bytes: beginCell().storeAddress(Address.parse(value)).endCell().toBoc().toString('base64') }];
-export interface FixtureCall { kind: string; address: string; method?: string; stack?: unknown[] }
+export interface FixtureCall { kind: string; address: string; code?: string; method?: string; stack?: unknown[] }
 export function oracleFixture(overrides: Record<string, number | bigint> = {}): string {
   const t = BigInt(Math.floor(NOW.getTime() / 1000) - 1);
   const v = { servedAt: t, at: t, flags: 15, spot: 1_000_000_000n, short: 1_000_000_000n, medium: 1_000_000_000n, long: 1_000_000_000n, ...overrides };
@@ -58,6 +58,8 @@ export function poolIdFixture(overrides: Record<string, any> = {}): string {
   return beginCell().storeAddress(Address.parse(v.xMaster)).storeUint(v.binSpacing,16).storeUint(v.feePips,32).storeUint(v.xDecimals,8)
     .storeUint(v.walletGasX,32).storeCoins(BigInt(v.walletGramX)).storeRef(budget.endCell()).endCell().toBoc().toString('base64');
 }
+/** A synthetic basechain shard block; the indexer returns each account's authenticated shard block and time. */
+export const FIXTURE_SHARD_BLOCK = { workchain: 0, shard: '-9223372036854775808', seqno: 100_000_000, rootHashHex: 'c'.repeat(64), fileHashHex: 'd'.repeat(64) };
 export function freshDexBody(calls: FixtureCall[], now = NOW): Record<string, any> {
   const chainTime = Math.floor(now.getTime() / 1000) - 1, release = dexConfig().dexRelease!;
   return { network: 'testnet', release: { releaseId: release.releaseId, manifestHash: release.manifestHash },
@@ -65,11 +67,12 @@ export function freshDexBody(calls: FixtureCall[], now = NOW): Record<string, an
       head: { workchain: -1, shard: '-9223372036854775808', seqno: 90_000_000, rootHashHex: 'a'.repeat(64), fileHashHex: 'b'.repeat(64), utime: chainTime } },
     results: calls.map(call => {
       if (call.kind === 'account') return { kind: 'account', address: call.address, account_state: 'active', balance_raw: '1',
-        code_boc: (call.address === POOL ? POOL_CODE : ROOT_CODE).toBoc().toString('base64'),
-        data_boc: beginCell().endCell().toBoc().toString('base64') };
+        ...(call.code === 'hash' ? { code_hash: (call.address === POOL ? POOL_CODE : ROOT_CODE).hash().toString('hex') }
+          : { code_boc: (call.address === POOL ? POOL_CODE : ROOT_CODE).toBoc().toString('base64') }),
+        data_boc: beginCell().endCell().toBoc().toString('base64'), shard_block: { ...FIXTURE_SHARD_BLOCK }, shard_utime: chainTime };
       const stack = {
         get_pool_info: [['cell',{bytes:poolIdFixture()}], addr(release.factory), addr(release.feeSink), addr(release.treasury), addr(T3),
-          num(1),num(-1),num(0),num(10n ** 13n),num(10n ** 13n),num(0),num(1),num(1),num(0)],
+          num(5),num(-1),num(0),num(10n ** 13n),num(10n ** 13n),num(0),num(1),num(1),num(0)],
         oracle_evidence: [['cell',{bytes:oracleFixture({ servedAt:chainTime, at:chainTime })}]],
       }[call.method!];
       return { kind: 'getter', address: call.address, exit_code: stack ? 0 : 11, stack: stack ?? [], gas_used: null };

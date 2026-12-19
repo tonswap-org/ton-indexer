@@ -1,8 +1,18 @@
+import { historyActionAmounts, historyDetailAmounts } from '../models';
 import type { RegistryMetadata } from '../config/releaseManifest';
 import { ledgerPaths, ledgerSchemas } from '../ledger/openapi';
 import { currentNativeRuntime, resolveServiceMetadata, type ServiceMetadataConfig } from './serviceMetadata';
 import { publicIndexerPath } from './publicMount';
 import { currentReleasePaths, currentReleaseSchemas } from './currentReleaseOpenapi';
+
+const TESTNET_FAUCET_PATHS = ['/api/indexer/v1/faucet/operation-evidence', '/api/indexer/v1/faucet/recovery-evidence', '/api/indexer/v1/t3/faucet-proof-session'];
+/** The request and response schemas only those routes use. */
+const TESTNET_FAUCET_SCHEMAS = ['CurrentFaucetEvidenceRequest', 'CurrentFaucetProofSessionRequest', 'FaucetOperationEvidenceResponse',
+  'FaucetRecoveryEvidenceResponse', 'FaucetProofSessionResponse'];
+
+const atomicAmount = { type: 'string', pattern: '^(0|[1-9][0-9]*)$' } as const;
+const amountProperties = (names: readonly string[]) =>
+  Object.fromEntries(names.map(name => [name + 'Raw', atomicAmount]));
 
 export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryMetadata) => {
   const { serviceId } = resolveServiceMetadata(config, metadata);
@@ -114,7 +124,8 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
           type: 'object', additionalProperties: false, required: ['calls'],
           properties: { includeFundingPrices: { const: true }, calls: { type: 'array', minItems: 1, maxItems: 32, items: { oneOf: [
             { type: 'object', additionalProperties: false, required: ['kind', 'address'],
-              properties: { kind: { const: 'account' }, address: { type: 'string' } } },
+              properties: { kind: { const: 'account' }, address: { type: 'string' },
+                code: { const: 'hash', description: 'Return code_hash (lowercase hex representation hash of the code root of the same proven state) instead of code_boc.' } } },
             { type: 'object', additionalProperties: false, required: ['kind', 'address', 'method'],
               properties: { kind: { const: 'getter' }, address: { type: 'string' }, method: { type: 'string', pattern: '^[a-zA-Z0-9_]{1,64}$' },
                 stack: { type: 'array', items: { type: 'array', items: {} } } } }
@@ -140,6 +151,12 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
                   account_state: { type: 'string', enum: ['active', 'uninitialized', 'frozen'] },
                   code_boc: { type: ['string', 'null'] }, data_boc: { type: ['string', 'null'] },
                   last_tx_lt: { type: ['string', 'null'] }, last_tx_hash: { type: ['string', 'null'] }, shard_block: {oneOf:[{$ref:'#/components/schemas/TonBlockId'},{type:'null'}]}, shard_utime: {type:['integer','null'],minimum:1} } },
+              { type: 'object', required: ['kind', 'address', 'balance_raw', 'account_state', 'code_hash', 'data_boc', 'last_tx_lt', 'last_tx_hash', 'shard_block', 'shard_utime'],
+                description: 'Account read with code: "hash".',
+                properties: { kind: { const: 'account' }, address: { type: 'string' }, balance_raw: { type: 'string', pattern: '^(0|[1-9][0-9]*)$' },
+                  account_state: { type: 'string', enum: ['active', 'uninitialized', 'frozen'] },
+                  code_hash: { type: ['string', 'null'], pattern: '^[0-9a-f]{64}$' }, data_boc: { type: ['string', 'null'] },
+                  last_tx_lt: { type: ['string', 'null'] }, last_tx_hash: { type: ['string', 'null'] }, shard_block: {oneOf:[{$ref:'#/components/schemas/TonBlockId'},{type:'null'}]}, shard_utime: {type:['integer','null'],minimum:1} } },
               { type: 'object', required: ['kind', 'address', 'stack', 'exit_code', 'gas_used'], properties: {
                 kind: { const: 'getter' }, address: { type: 'string' }, stack: { type: 'array', items: { type: 'array', items: {} } },
                 exit_code: { type: 'integer' }, gas_used: { type: 'null' } } }
@@ -163,51 +180,6 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
             stack: { type: 'array', items: { type: 'array', items: {} } },
           },
           required: ['exit_code', 'gas_used', 'stack'],
-        },
-        DlmmPoolsSnapshotRequest: {
-          type: 'object',
-          properties: {
-            t3Root: { type: 'string' },
-            dlmmRegistry: { type: ['string', 'null'] },
-            dlmmFactory: { type: ['string', 'null'] },
-            tokens: { type: 'array', items: { type: 'string' } },
-          },
-          required: ['t3Root', 'tokens'],
-        },
-        DlmmPoolsSnapshotResponse: {
-          type: 'object',
-          properties: {
-            t3Root: { type: 'string' },
-            registry: { type: ['string', 'null'] },
-            factory: { type: ['string', 'null'] },
-            pools: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  token: { type: 'string' },
-                  pool: { type: ['string', 'null'] },
-                  kind: { type: ['integer', 'null'] },
-                  status: { type: ['integer', 'null'] },
-                  activeBinId: { type: ['integer', 'null'] },
-                  walletCodeHash: { type: ['string', 'null'] },
-                  binReserves: {
-                    type: ['object', 'null'],
-                    properties: {
-                      reserveT: { type: ['string', 'null'] },
-                      reserveX: { type: ['string', 'null'] }
-                    },
-                    additionalProperties: false
-                  }
-                },
-                required: ['token', 'pool', 'kind', 'status', 'activeBinId', 'walletCodeHash', 'binReserves'],
-                additionalProperties: false
-              }
-            },
-            network: { type: 'string' },
-            updated_at: { type: 'integer' },
-          },
-          required: ['t3Root', 'pools', 'network', 'updated_at'],
         },
         AssetBalanceResponse: {
           oneOf: [
@@ -237,7 +209,7 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
             reason: { type: 'string' },
             txType: { type: 'string' },
             inSource: { type: 'string' },
-            inValue: { type: 'string' },
+            inValueRaw: atomicAmount,
             outCount: { type: 'integer' },
             detail: {
               type: 'object',
@@ -245,27 +217,25 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
                 kind: { type: 'string' },
                 payToken: { type: 'string' },
                 receiveToken: { type: 'string' },
-                payAmount: { type: 'string' },
-                receiveAmount: { type: 'string' },
-                minimumReceiveAmount: { type: 'string' },
+                ...amountProperties(historyDetailAmounts),
                 queryId: { type: 'string' },
                 executionType: { type: 'string', enum: ['market', 'limit', 'twap', 'unknown'] },
-                twapSlice: { type: 'integer' },
-                twapTotal: { type: 'integer' },
                 querySequence: { type: 'integer' },
                 queryNonce: { type: 'integer' },
               },
             },
             kind: { type: 'string' },
-            actions: { type: 'array', items: { type: 'object' } },
+            actions: { type: 'array', items: { type: 'object', properties: amountProperties(historyActionAmounts) } },
             lt: { type: 'string' },
             hash: { type: 'string' },
+            prevTransactionLt: { type: 'string', description: 'Logical time of the previous account transaction, or zero at the start of history.' },
+            prevTransactionHash: { type: 'string', description: 'Base64 hash paired with prevTransactionLt when the transaction carries its predecessor.' },
             inMessage: {
               type: 'object',
               properties: {
                 source: { type: 'string' },
                 destination: { type: 'string' },
-                value: { type: 'string' },
+                valueRaw: atomicAmount,
                 op: { type: 'integer' },
                 body: { type: 'string' },
               },
@@ -277,7 +247,7 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
                 properties: {
                   source: { type: 'string' },
                   destination: { type: 'string' },
-                  value: { type: 'string' },
+                  valueRaw: atomicAmount,
                   op: { type: 'integer' },
                   body: { type: 'string' },
                 },
@@ -403,7 +373,8 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
             schema: { type: 'string', const: 'tonswap-governance-snapshot-v1' },
             ...Object.fromEntries(['releaseId', 'manifestHash', 'network', 'governance', 'codeHash', 'dataHash', 'totalLockedRaw', 'escrowRaw', 'nextProposalId']
               .map(key => [key, { type: 'string' }])),
-            ...Object.fromEntries(['bucketSeconds', 'phase', 'bootstrapDeadline', 'handoffBucket', 'liveProposalCount'].map(key => [key, { type: 'integer', minimum: 0 }])),
+            ...Object.fromEntries(['bucketSeconds', 'bootstrapDeadline', 'handoffBucket', 'liveProposalCount'].map(key => [key, { type: 'integer', minimum: 0 }])),
+            phase: { type: 'integer', enum: [0, 1, 2], description: '0 setup (the bootstrap key relays and writes policy), 1 governed (holders propose), 2 sealed (the bootstrap key keeps only the gated handoff).' },
             asOf: { allOf: [{ $ref: '#/components/schemas/TonBlockId' }, { type: 'object', properties: { utime: { type: 'integer' } }, required: ['utime'] }] },
             owner: { type: ['string', 'null'] }, supplyBaseRaw: { type: ['string', 'null'] }, genesisTotalRaw: { type: ['string', 'null'] },
             lock: { oneOf: [{ $ref: '#/components/schemas/GovernanceLockResponse' }, { type: 'null' }] },
@@ -434,8 +405,11 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
             snapshot_path: { type: ['string', 'null'] },
             snapshot_on_exit: { type: 'boolean' },
             watchlist_size: { type: 'integer' },
+            watch_followed: { type: 'integer' },
+            watch_clients: { type: 'integer' },
             backfill_pending: { type: 'integer' },
             backfill_inflight: { type: 'integer' },
+            backfill_dropped: { type: 'integer' },
             entries: { type: 'array', items: { type: 'object' } },
           },
         },
@@ -448,8 +422,10 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
             data_source: { type: 'string' },
             addresses: { type: 'integer' },
             total_txs: { type: 'integer' },
+            followed_addresses: { type: 'integer' },
             backfill_pending: { type: 'integer' },
             backfill_inflight: { type: 'integer' },
+            backfill_dropped: { type: 'integer' },
             backfill_batches: { type: 'integer' },
             backfill_txs: { type: 'integer' },
             request_stats: { type: 'object' },
@@ -528,29 +504,6 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
           },
         },
       },
-      '/api/indexer/v1/dlmm/pools/snapshot': {
-        post: {
-          summary: 'DLMM pools snapshot',
-          requestBody: {
-            required: true,
-            content: {
-              'application/json': { schema: { $ref: '#/components/schemas/DlmmPoolsSnapshotRequest' } },
-            },
-          },
-          responses: {
-            200: {
-              description: 'DLMM pools snapshot response',
-              content: {
-                'application/json': { schema: { $ref: '#/components/schemas/DlmmPoolsSnapshotResponse' } },
-              },
-            },
-            400: {
-              description: 'Bad request',
-              content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
-            },
-          },
-        },
-      },
       '/api/indexer/v1/metrics': {
         get: {
           summary: 'Metrics snapshot (admin only)',
@@ -595,7 +548,7 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
       '/api/indexer/v1/accounts/{addr}/original-transactions': {
         get: {
           summary: 'Original account transactions',
-          description: 'Reads the original transaction BOCs in descending order. An optional paired logical time and base64 transaction hash select an inclusive cursor.',
+          description: 'Reads the original transaction BOCs in descending order. An optional paired logical time and base64 transaction hash select an inclusive cursor. A cursor transaction the chain does not hold is 404 transaction_not_held; JSON-RPC getTransactions with lt and hash answers it as HTTP 404 with {"ok":false,"code":404,"error":"transaction_not_held"}.',
           parameters: [
             { $ref: '#/components/parameters/addr' },
             { name: 'limit', in: 'query', required: true, schema: { type: 'integer', minimum: 1, maximum: 50 } },
@@ -608,6 +561,8 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
                 properties: { data: { type: 'string' }, transaction_id: { type: 'object' } } } } },
             } },
             400: { description: 'Invalid address, limit or cursor.' },
+            404: { description: 'transaction_not_held: every lite server that answered located the account\'s block at the cursor logical time and it holds no transaction with that hash (at least two answered, none held it). Final for this cursor: no Retry-After.',
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
             503: { description: 'Original transaction history is unavailable.' },
           },
         },
@@ -615,6 +570,7 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
       '/api/indexer/v1/accounts/{addr}/txs': {
         get: {
           summary: 'Account transactions',
+          description: 'An inclusive cursor matches a retained transaction by logical time and hash. A missing cursor row returns an empty page with the account history counts.',
           parameters: [
             { $ref: '#/components/parameters/addr' },
             {
@@ -844,7 +800,10 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
     }
   }
   const indexer = currentNativeRuntime(config.network, metadata)?.services.indexer;
-  spec.paths = Object.fromEntries(Object.entries(spec.paths).map(([route, operation]) =>
+  // The testnet faucet routes are not registered on mainnet, so they are not documented there either.
+  const faucet = new Set(config.network === 'mainnet' ? TESTNET_FAUCET_PATHS : []);
+  spec.paths = Object.fromEntries(Object.entries(spec.paths).filter(([route]) => !faucet.has(route)).map(([route, operation]) =>
     [publicIndexerPath(indexer, route), operation])) as typeof spec.paths;
+  if (config.network === 'mainnet') for (const name of TESTNET_FAUCET_SCHEMAS) delete (spec.components.schemas as Record<string, unknown>)[name];
   return spec;
 };

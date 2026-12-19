@@ -1,5 +1,5 @@
 import { decodeCurrentPerpsOperations } from './currentPerps';
-import { currentT3OriginalBoundary } from './currentT3Proof';
+import { currentT3ProjectionBoundary } from './currentT3Proof';
 import { canonicalLedgerHash } from './normalize';
 import { chainCoversTransaction, type Node, type ProjectionInput } from './project';
 import type { OrderTransactionEvidence } from '../orders/evidence';
@@ -10,7 +10,7 @@ export async function projectCurrentPerps(input:ProjectionInput,nodes:Node[],att
  const binding=input.currentPerpsBinding;if(!binding)return[];
  const evidence:OrderTransactionEvidence[]=[],byHash=new Map(nodes.map(n=>[Buffer.from(canonicalLedgerHash(n.raw.hash),'base64').toString('hex'),n]));
  for(const n of nodes){if(!n.raw.rawBoc||!n.raw.prevTransactionLt||!n.raw.prevTransactionHash)continue;
-  try{const before=await input.stateAt(n.account,n.raw.prevTransactionLt,n.raw.prevTransactionHash),after=await input.stateAt(n.account,n.raw.lt,n.raw.hash);if(!before||!after)continue;currentT3OriginalBoundary(n,before,after);evidence.push({account:n.account,transactionBoc:n.raw.rawBoc,beforeShardAccountBoc:before.state.shardAccountBoc!,afterShardAccountBoc:after.state.shardAccountBoc!});}catch{/* An absent original boundary cannot be supplied by a current getter. */}
+  try{const before=await input.stateAt(n.account,n.raw.prevTransactionLt,n.raw.prevTransactionHash,n.raw),after=await input.stateAt(n.account,n.raw.lt,n.raw.hash);if(!before||!after)continue;evidence.push(currentT3ProjectionBoundary(n,before,after, 'perps').evidence);}catch{/* An absent original boundary cannot be supplied by a current getter. */}
  }
  const result:CurrentPerpsLedgerOperation[]=[];
  for(const{request,economics}of decodeCurrentPerpsOperations(input.owner,binding,evidence)){

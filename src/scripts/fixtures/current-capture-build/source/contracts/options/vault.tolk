@@ -4,6 +4,7 @@ import "@stdlib/gas-payments"
 import "vault_state"
 import "option_messages"
 import "option_limits"
+import "../shared/oracle/verdict"
 import "../shared/jetton/jetton_quotes"
 import "../shared/jetton/tep89_codec"
 import "../shared/jetton/tep74_codec"
@@ -19,6 +20,7 @@ import "../shared/jetton/holder_recovery"
 import "../t3/recovery_types"
 import "../t3/receipt_tree"
 import "@gen/op/t3"
+import "../shared/platform_activity"
 import "../shared/governance/module_gate"
 
 struct (0x46535750) HolderFeeSweep {
@@ -33,6 +35,17 @@ fun vault_return(to:address){
     }
     ).send(128|2);
 }
+// A refused continuation changes nothing here and gives the value it carried to the party it names.
+fun vault_refuse(value:coins,to:address){
+    vault_reserve(value,0);
+    vault_return(to);
+}
+// Ordinary option traffic reports activity: accepted funding and buys, writer withdrawals and settlements
+// the holder pays for. Due work, resends and recovery never do, and a notice can never undo its action.
+fun vault_activity(feeSink:address,refundTo:address){
+    createMessage({bounce:BounceMode.NoBounce,dest:feeSink,value:activity_relay_value(),body:PlatformActivity{refundTo}})
+        .send(SEND_MODE_PAY_FEES_SEPARATELY|SEND_MODE_IGNORE_ERRORS);
+}
 fun vault_log(q:uint64,kind:uint8,seriesId:uint64,tokenId:uint64,intentId:uint64,amount:coins,party:address){
     createExternalLogMessage({
         dest:createAddressNone(),body:OvEvent{
@@ -44,19 +57,23 @@ fun vault_log(q:uint64,kind:uint8,seriesId:uint64,tokenId:uint64,intentId:uint64
 fun vault_refund():JettonRefund{
     return{
         forwardGram:0,payload:null,payloadBits:0,payloadCells:0,plain:true,keep:0,spent:0,
-        bounceGas:OV_BOUNCE_GAS,tailGas:JETTON_REFUND_TAIL_GAS,owedCap:JETTON_OWED_CAP
+        bounceGas:OV_BOUNCE_GAS,tailGas:JETTON_REFUND_TAIL_GAS,owe:true
     }
     ;
 }
+fun vault_pay_local():coins{
+    return calculateGasFee(BASECHAIN,OV_PAY_GAS)+4*calculateForwardFee(BASECHAIN,1300,2);
+}
 fun vault_pay_value(l:JettonLedger):coins{
-    return calculateGasFee(BASECHAIN,OV_PAY_GAS)+4*calculateForwardFee(BASECHAIN,1300,2)+l.legValue(0,0,0,0,OV_BOUNCE_GAS);
+    return vault_pay_local()+l.legValue(0,0,0,0,OV_BOUNCE_GAS);
+}
+fun vault_withdraw_value(payValue:coins):coins{
+    return payValue+calculateGasFee(BASECHAIN,OV_WITHDRAW_GAS)+6*calculateForwardFee(BASECHAIN,1400,2)
+        +of_min_value(OP_OPTION_WITHDRAW_REQUEST)+activity_pool_cost();
 }
 fun vault_min(l:JettonLedger,op:int):coins{
-    if(op==OP_CLAIM_OWED){
-        return l.jetton_min_claim(0,OV_BOUNCE_GAS);
-    }
-    if(op==OP_CLAIM_ARCHIVED){
-        return l.jetton_min_archive_claim(0,OV_BOUNCE_GAS);
+    if(op==OP_OWED_PAY||op==OP_OWED_FUND){
+        return 0; // the ledger checks a payout's value against its debt, and a funded opening's against its cost
     }
     if(op==OP_DISCOVER_WALLETS){
         return l.minDiscover()+calculateForwardFee(BASECHAIN,1300,2);
@@ -71,7 +88,7 @@ fun vault_min(l:JettonLedger,op:int):coins{
         return calculateGasFee(BASECHAIN,OV_ADMIN_GAS)+6*calculateForwardFee(BASECHAIN,1400,2)+of_min_value(OP_OPTION_WITHDRAW_REQUEST);
     }
     if(op==OP_WRITER_WITHDRAW){
-        return vault_pay_value(l)+calculateGasFee(BASECHAIN,OV_WITHDRAW_GAS)+6*calculateForwardFee(BASECHAIN,1400,2)+of_min_value(OP_OPTION_WITHDRAW_REQUEST);
+        return vault_withdraw_value(vault_pay_value(l));
     }
     if(op==OP_HOLDER_FEE_SWEEP){
         return calculateGasFee(BASECHAIN,OV_PAY_GAS)+4*calculateForwardFee(BASECHAIN,1300,2)
@@ -85,7 +102,7 @@ fun vault_min(l:JettonLedger,op:int):coins{
 fun vault_forward(l:JettonLedger,op:int):coins{
 
     return max(l.refundFloor(0,vault_refund(),OV_CREDIT_GAS),calculateGasFee(BASECHAIN,OV_CREDIT_GAS)+of_admission_value(op==OP_OV_FUND?1:2)
-    +12*calculateForwardFee(BASECHAIN,1400,2)+vault_pay_value(l));
+    +12*calculateForwardFee(BASECHAIN,1400,2)+vault_pay_value(l)+activity_pool_cost());
 }
 // An accepted buy may reach Factory before its commit reaches this vault.
 fun vault_pending(t:VaultTotals,series:uint64):int{
@@ -100,6 +117,12 @@ fun vault_drop_pending(mutate t:VaultTotals,series:uint64){
     else{
         t.pendingBuys.set(series,(n-1) as uint16);
     }
+}
+// Factory refuses every buy from the cutoff on, so such a buy is refunded here instead of
+// holding the series' pending count, which gates the writer's backing withdrawal.
+fun vault_buy_closed(b:VaultBook,series:uint64):bool{
+    val w=b.writers.get(series);
+    return w.isFound&&blockchain.now()>=w.loadValue().expiry-OPTION_BUY_CUTOFF;
 }
 fun vault_liabilities(st:VaultStorage):coins{
     val t=st.book.load().totals.load();
@@ -137,6 +160,7 @@ fun on_credit_vault(sender:address,value:coins,body:slice){
         if(received.dirty){
             st.save();
         }
+        if(received.kind==1){ jetton_bounce_excess(received.credit!.from,received.credit!.queryId,value,0); }
         return;
     }
     val c=received.credit!;
@@ -168,7 +192,7 @@ fun on_credit_vault(sender:address,value:coins,body:slice){
     val peers=st.peers.load();
     val op=kind==1?OP_OV_FUND:OP_OV_BUY;
     if(!valid||!l.canPay(c.from)||vault_peer(st,c.from)||peers.factory==null||st.gate.withdrawalsOnly||b.intentCount>=OV_MAX_INTENTS
-    ||(kind==1&&b.writerCount+b.intentCount>=OV_MAX_WRITERS)||(kind==2&&b.escrowCount+b.intentCount>=OV_MAX_ESCROWS)
+    ||(kind==1&&b.writerCount+b.intentCount>=OV_MAX_WRITERS)||(kind==2&&(b.escrowCount+b.intentCount>=OV_MAX_ESCROWS||vault_buy_closed(b,series)))
     ||b.nextIntentId>=(1<<64)||value<vault_forward(l,op)||c.amount>JETTON_MAX_COINS-t.intent){
         val result=l.refundOrOwe(c,c.from,value,vault_refund(),4);
         assert(result!=0||protection==null) throw ERR_JETTON_RECOVERY;
@@ -202,16 +226,14 @@ fun on_credit_vault(sender:address,value:coins,body:slice){
     ).send(128|2);
 }
 // Fee payouts restore only fees; every other failed send retains its exact payee.
-fun vault_source_failure(mutate st:VaultStorage,mutate l:JettonLedger,c:JettonSourceFailure,value:coins,cap:int){
+fun vault_source_failure(mutate st:VaultStorage,mutate l:JettonLedger,c:JettonSourceFailure,value:coins){
     if(!c.claimReceipt&&c.destination==st.peers.load().feeSink&&c.payload!=null&&jetton_exact_tag(c.payload!,OP_HOLDER_FEE_SWEEP)){
         var b=st.book.load(); var t=b.totals.load(); t.fees+=c.amount;
         b.totals=t.toCell(); st.book=b.toCell();
         jetton_bounce_excess(c.excessTo,c.queryId,value,0);
     }else{
-        val(result,keep)=l.owedCredit(0,c.destination,c.amount,cap);
-        assert(result!=0) throw ERR_JETTON_RECOVERY;
-        jetton_log_owed(0,c.destination,c.amount,3);
-        jetton_bounce_excess(c.excessTo,c.queryId,value,keep);
+        assert(l.owedFailure(0,c.destination,c,3,jetton_owed_at_hand(value))) throw ERR_JETTON_RECOVERY;
+        jetton_bounce_excess(c.excessTo,c.queryId,value,0);
     }
 }
 fun vault_recovery_accept(sender:address,value:coins,body:slice){
@@ -234,12 +256,11 @@ fun vault_recovery_claim(sender:address,value:coins,body:slice){
         // Admission never committed. Do not buy later at different terms or time.
         val c=jetton_parse_notification(item.slot,item.body.beginParse());
         assert(c!=null&&!c!.claimReceipt&&c!.amount==item.amount) throw ERR_JETTON_RECOVERY;
-        val(result,keep)=l.owedCredit(item.slot,c!.from,item.amount,1);
-        assert(result!=0) throw ERR_JETTON_RECOVERY;
-        jetton_log_owed(item.slot,c!.from,item.amount,3); jetton_bounce_excess(sender,c!.queryId,value,keep);
+        assert(l.owedCredit(item.slot,c!.from,item.amount,c!.queryId,0,null,4,jetton_owed_at_hand(value))) throw ERR_JETTON_RECOVERY;
+        jetton_bounce_excess(sender,c!.queryId,value,0);
     }else{
         val c=jetton_source_failure(item.body); assert(c.amount==item.amount) throw ERR_JETTON_RECOVERY;
-        vault_source_failure(mutate st,mutate l,c,value,1);
+        vault_source_failure(mutate st,mutate l,c,value);
     }
     st.setLedger(l); st.save();
 }
@@ -257,8 +278,7 @@ fun onBouncedMessage(in:InMessageBounced){
         }
         return;
     }
-    val command:JettonSourceFailure={queryId:r.b.queryId,amount:r.b.amount,destination:r.b.destination!,excessTo:r.b.excessTo!,claimReceipt:r.b.claimReceipt,payload:r.b.payload};
-    vault_source_failure(mutate st,mutate l,command,in.valueCoins,JETTON_OWED_CAP);
+    vault_source_failure(mutate st,mutate l,jetton_bounce_failure(r.b),in.valueCoins);
     st.restored(r.b.amount);
     st.setLedger(l); st.save();
 }
@@ -292,9 +312,9 @@ fun onInternalMessage(in:InMessage){
         return;
     }
     if(op==OP_OV_COMMIT||op==OP_OV_REJECT||op==OP_OV_SETTLE||op==OP_VOID_REFUND||op==OP_OPTION_WITHDRAW_ACK){
-        if(peers.factory==null||in.senderAddress!=peers.factory!){
-            return;
-        }
+        // A refused continuation never keeps the value it carried: a stranger's bounces, and the factory's returns
+        // to the party its record names. Only a continuation for a record that no longer exists names nobody.
+        assert(peers.factory!=null&&in.senderAddress==peers.factory!) throw ERR_OPTIONS_CONFIG;
         if(op==OP_OV_COMMIT){
             val m=OvCommit.fromSlice(in.body);
             val found=b.intents.get(m.intentId);
@@ -303,11 +323,13 @@ fun onInternalMessage(in:InMessage){
             }
             val i=found.loadValue();
             if(i.kind!=m.kind||i.seriesId!=m.seriesId){
+                vault_refuse(in.valueCoins,i.owner);
                 return;
             }
             val w=b.writers.get(m.seriesId);
             if(m.kind==1){
                 if(w.isFound||b.writerCount>=OV_MAX_WRITERS||in.valueCoins+i.kept<vault_pay_value(l)){
+                    vault_refuse(in.valueCoins,i.owner);
                     return;
                 }
                 b.writers.set(m.seriesId,WriterReserve{
@@ -324,11 +346,13 @@ fun onInternalMessage(in:InMessage){
             else{
                 if(!w.isFound||b.escrowCount>=OV_MAX_ESCROWS||m.net+m.fee!=i.amount||m.lock==0){
                     vault_log(i.queryId,7,i.seriesId,0,m.intentId,i.amount,i.owner);
+                    vault_refuse(in.valueCoins,i.owner);
                     return;
                 }
                 var writer=w.loadValue();
                 var a=writer.amounts.load();
                 if(m.expiry!=writer.expiry||m.lock>a.available||in.valueCoins<calculateGasFee(BASECHAIN,OV_PAY_GAS)+3*calculateForwardFee(BASECHAIN,1300,2)){
+                    vault_refuse(in.valueCoins,i.owner);
                     return;
                 }
                 a.available-=m.lock;
@@ -353,6 +377,7 @@ fun onInternalMessage(in:InMessage){
             st.save();
             vault_reserve(in.valueCoins,m.kind==1?-i.kept:0);
             vault_log(i.queryId,m.kind==1?1:2,m.seriesId,m.kind==1?0:m.intentId,m.intentId,i.amount,i.owner);
+            vault_activity(peers.feeSink,i.owner);
             vault_return(i.owner);
             return;
         }
@@ -364,6 +389,7 @@ fun onInternalMessage(in:InMessage){
             }
             val i=found.loadValue();
             if(in.valueCoins+i.kept<vault_pay_value(l)){
+                vault_refuse(in.valueCoins,i.owner);
                 return;
             }
             if(i.kind==2){
@@ -392,10 +418,12 @@ fun onInternalMessage(in:InMessage){
             }
             var w=found.loadValue();
             if(w.pending==null){
+                vault_refuse(in.valueCoins,w.owner);
                 return;
             }
             val p=w.pending!.load();
             if(m.cumulativeBacking!=w.released+p.backing||in.valueCoins+p.kept<vault_pay_value(l)){
+                vault_refuse(in.valueCoins,w.owner);
                 return;
             }
             w.released=m.cumulativeBacking;
@@ -417,12 +445,14 @@ fun onInternalMessage(in:InMessage){
         var series:uint64=0;
         var token:uint64=0;
         var owner:address;
+        var caller:address;
         var payout:coins=0;
         if(op==OP_OV_SETTLE){
             val m=OvSettle.fromSlice(in.body);
             series=m.seriesId;
             token=m.tokenId;
             owner=m.holder;
+            caller=m.caller;
             payout=m.payout;
         }
         else{
@@ -430,17 +460,22 @@ fun onInternalMessage(in:InMessage){
             series=m.seriesId;
             token=m.tokenId;
             owner=m.holder;
+            caller=m.caller;
         }
         val key=vault_key(series,token);
-        val found=b.escrows.get(key);
+        val found=b.escrows.deleteAndGetDeleted(key);
         val wf=b.writers.get(series);
         if(!found.isFound||!wf.isFound){
+            vault_refuse(in.valueCoins,caller);
             return;
         }
         val e=found.loadValue();
         var w=wf.loadValue();
         var a=w.amounts.load();
-        if(owner!=e.owner||in.valueCoins+e.kept<vault_pay_value(l)){
+        val leg=l.legValue(0,0,0,0,OV_BOUNCE_GAS);
+        val payValue=vault_pay_local()+leg;
+        if(owner!=e.owner||in.valueCoins+e.kept<payValue){
+            vault_refuse(in.valueCoins,caller);
             return;
         }
         val paid:coins=op==OP_OV_SETTLE?(min(payout,e.locked) as coins):e.net+e.fee;
@@ -453,7 +488,6 @@ fun onInternalMessage(in:InMessage){
         }
         w.amounts=a.toCell();
         b.writers.set(series,w);
-        b.escrows.delete(key);
         b.escrowCount-=1;
         totals.escrow-=e.net+e.fee;
         totals.nativeHeld-=e.kept;
@@ -463,8 +497,65 @@ fun onInternalMessage(in:InMessage){
         st.save();
         vault_reserve(in.valueCoins,-e.kept);
         vault_log(e.queryId,op==OP_OV_SETTLE?4:5,series,token,token,paid,owner);
-        vault_send(l,e.queryId,paid,owner,owner,l.legValue(0,0,0,0,OV_BOUNCE_GAS),1,0);
+        vault_send(l,e.queryId,paid,owner,owner,leg,1,0);
+        // The escrow's retained native prepaid this payout. The caller gets back its own inbound value,
+        // less any shortfall it covered, and pays that refund's forward fee; the holder keeps the rest
+        // of the retained native, so a due-work payer is never credited more than it sent.
+        val refund=in.valueCoins-max(payValue-e.kept,0);
+        if(caller!=owner && refund>0){
+            createMessage({bounce:BounceMode.NoBounce,dest:caller,value:refund}).send(SEND_MODE_REGULAR | SEND_MODE_IGNORE_ERRORS);
+        }
+        if(caller==owner){vault_activity(peers.feeSink,owner);}
         vault_return(owner);
+        return;
+    }
+    if(op==OP_WRITER_WITHDRAW){
+        val leg=l.legValue(0,0,0,0,OV_BOUNCE_GAS);
+        val kept=vault_pay_local()+leg;
+        assert(in.valueCoins>=vault_withdraw_value(kept)) throw ERR_JETTON_VALUE;
+        val m=WriterWithdraw.fromSlice(in.body);
+        var w=b.writers.mustGet(m.seriesId,ERR_OPTIONS_CLAIM);
+        var a=w.amounts.load();
+        assert(in.senderAddress==w.owner&&blockchain.now()>=w.expiry&&m.amount>0) throw ERR_OPTIONS_CLAIM;
+        val amount=min(m.amount,a.available+a.premium);
+        assert(amount>0) throw ERR_OPTIONS_CLAIM;
+        val premium=min(amount,a.premium);
+        val backing=amount-premium;
+        assert(backing==0||(w.pending==null&&vault_pending(totals,m.seriesId)==0)) throw ERR_OPTIONS_CLAIM;
+        a.premium-=premium;
+        a.available-=backing;
+        w.amounts=a.toCell();
+        if(backing>0){
+            w.pending=WriterPending{
+                queryId:m.queryId,backing,premium,kept
+            }
+            .toCell();
+            totals.nativeHeld+=kept;
+            b.writers.set(m.seriesId,w);
+            b.totals=totals.toCell();
+            st.book=b.toCell();
+            st.save();
+            vault_reserve(in.valueCoins,kept);
+            vault_activity(peers.feeSink,w.owner);
+            createMessage({
+                bounce:BounceMode.Only256BitsOfBody,dest:peers.factory!,value:0,body:OptionWithdrawRequest{
+                    seriesId:m.seriesId,cumulativeBacking:w.released+backing
+                }
+            }
+            ).send(128|16);
+            return;
+        }
+        totals.writer-=amount;
+        b.writers.set(m.seriesId,w);
+        b.totals=totals.toCell();
+        st.book=b.toCell();
+        st.dispatch(amount);
+        st.save();
+        vault_reserve(in.valueCoins,0);
+        vault_log(m.queryId,6,m.seriesId,0,0,amount,w.owner);
+        vault_send(l,m.queryId,amount,w.owner,w.owner,leg,17,0);
+        vault_activity(peers.feeSink,w.owner);
+        vault_return(w.owner);
         return;
     }
     assert(in.valueCoins>=vault_min(l,op)) throw ERR_JETTON_VALUE;
@@ -503,51 +594,6 @@ fun onInternalMessage(in:InMessage){
         ).send(64|16);
         return;
     }
-    if(op==OP_WRITER_WITHDRAW){
-        val m=WriterWithdraw.fromSlice(in.body);
-        var w=b.writers.mustGet(m.seriesId,ERR_OPTIONS_CLAIM);
-        var a=w.amounts.load();
-        assert(in.senderAddress==w.owner&&blockchain.now()>=w.expiry&&m.amount>0) throw ERR_OPTIONS_CLAIM;
-        val amount=min(m.amount,a.available+a.premium);
-        assert(amount>0) throw ERR_OPTIONS_CLAIM;
-        val premium=min(amount,a.premium);
-        val backing=amount-premium;
-        assert(backing==0||(w.pending==null&&vault_pending(totals,m.seriesId)==0)) throw ERR_OPTIONS_CLAIM;
-        a.premium-=premium;
-        a.available-=backing;
-        w.amounts=a.toCell();
-        if(backing>0){
-            val kept=vault_pay_value(l);
-            w.pending=WriterPending{
-                queryId:m.queryId,backing,premium,kept
-            }
-            .toCell();
-            totals.nativeHeld+=kept;
-            b.writers.set(m.seriesId,w);
-            b.totals=totals.toCell();
-            st.book=b.toCell();
-            st.save();
-            vault_reserve(in.valueCoins,kept);
-            createMessage({
-                bounce:BounceMode.Only256BitsOfBody,dest:peers.factory!,value:0,body:OptionWithdrawRequest{
-                    seriesId:m.seriesId,cumulativeBacking:w.released+backing
-                }
-            }
-            ).send(128|16);
-            return;
-        }
-        totals.writer-=amount;
-        b.writers.set(m.seriesId,w);
-        b.totals=totals.toCell();
-        st.book=b.toCell();
-        st.dispatch(amount);
-        st.save();
-        vault_reserve(in.valueCoins,0);
-        vault_log(m.queryId,6,m.seriesId,0,0,amount,w.owner);
-        vault_send(l,m.queryId,amount,w.owner,w.owner,l.legValue(0,0,0,0,OV_BOUNCE_GAS),17,0);
-        vault_return(w.owner);
-        return;
-    }
     if(op==OP_OPTION_WITHDRAW_RESEND){
         val m=OptionWithdrawResend.fromSlice(in.body);
         val w=b.writers.mustGet(m.seriesId,ERR_OPTIONS_CLAIM);
@@ -581,19 +627,10 @@ fun onInternalMessage(in:InMessage){
         vault_return(in.senderAddress);
         return;
     }
-    if(op==OP_CLAIM_OWED){
-        val m=ClaimOwed.fromSlice(in.body);
-        val before=l.owedTotal(m.slot);
-        l.claim(m.slot,m.owner,m.queryId,in.senderAddress,in.valueCoins,false,OV_BOUNCE_GAS,0);
-        st.dispatch(before-l.owedTotal(m.slot));
-        st.setLedger(l);
-        st.save();
-        return;
-    }
-    if(op==OP_CLAIM_ARCHIVED){
-        val m=ClaimArchived.fromSlice(in.body);
-        l.claimArchived(m,in.senderAddress,in.valueCoins,false,OV_BOUNCE_GAS,0);
-        st.dispatch(m.amount);
+    if(op==OP_OWED_FUND){l.owedFund(in.senderAddress, in.valueCoins, in.body); return;}
+    if(op==OP_OWED_PAY){
+        val(_,amount)=l.owedPay(in.senderAddress,in.valueCoins,in.body,OV_BOUNCE_GAS,0);
+        st.dispatch(amount);
         st.setLedger(l);
         st.save();
         return;
@@ -658,21 +695,20 @@ get fun get_unattributed_surplus(slot:uint8,observed:coins,protectedCredits:int?
     val n=get_jetton_liabilities(slot)+VaultStorage.load().jetton.load().recovery.excluded(slot,protectedCredits,acceptedTransfers);
     return(n,max(observed-n,0),max(n-observed,0));
 }
-get fun get_owed(slot:uint8,owner:address):coins{
-    return VaultStorage.load().ledger().owedOf(slot,owner);
+get fun get_owed_total(slot:uint8):coins{
+    return VaultStorage.load().ledger().owedTotal(slot);
 }
-get fun get_owed_book(slot:uint8):(coins,int){
-    val l=VaultStorage.load().ledger();
-    return(l.owedTotal(slot),l.owedCount(slot));
+get fun get_owed_next():int{
+    return VaultStorage.load().ledger().debts;
 }
-get fun get_owed_archive(slot:uint8):(uint65,uint256,coins){
-    return VaultStorage.load().ledger().owedArchive(slot);
+get fun get_owed_journal():int{
+    return VaultStorage.load().ledger().journal;
 }
-get fun get_min_claim(slot:uint8):coins{
-    return VaultStorage.load().ledger().jetton_min_claim(slot,OV_BOUNCE_GAS);
+get fun get_owed_address(id:uint64):address{
+    return jetton_owed_account(id).calculateAddress();
 }
-get fun get_min_archive_claim(slot:uint8):coins{
-    return VaultStorage.load().ledger().jetton_min_archive_claim(slot,OV_BOUNCE_GAS);
+get fun get_owed_claim_value(debt:cell):coins{
+    return VaultStorage.load().ledger().owedClaimValue(debt,OV_BOUNCE_GAS,0);
 }
 get fun get_min_discover():coins{
     return vault_min(VaultStorage.load().ledger(),OP_DISCOVER_WALLETS);
@@ -686,8 +722,7 @@ get fun get_min_sweep(slot:uint8):coins{
 get fun get_rent_runway():(coins,coins){
     val st=VaultStorage.load();
     val b=st.book.load();
-    val(bits,cells)=st.ledger().owedStorageBounds();
-    return(max(contract.getOriginalBalance()-b.totals.load().nativeHeld,0),calculateStorageFee(BASECHAIN,31536000,2000000+bits+1200*(b.writerCount+b.intentCount+b.escrowCount),4096+cells+4*b.writerCount+4*b.intentCount+2*b.escrowCount));
+    return(max(contract.getOriginalBalance()-b.totals.load().nativeHeld,0),calculateStorageFee(BASECHAIN,31536000,2000000+1200*(b.writerCount+b.intentCount+b.escrowCount),4096+4*b.writerCount+4*b.intentCount+2*b.escrowCount));
 }
 
 get fun get_recovery(slot:uint8):Cell<JettonRecovery>?{ return VaultStorage.load().jetton.load().recovery.get(slot); }
@@ -697,6 +732,5 @@ get fun get_min_recovery(certificate:cell):coins{
     return jetton_receipt_value(T3Receipt{key:e.key,payload:e.item.toCell()}.toCell());
 }
 get fun get_min_recovery_claim(receipt:Cell<T3Receipt>):coins{
-    JettonRecoveryItem.fromCell(receipt.load().payload);
-    return calculateGasFee(0,JETTON_RECEIPT_GAS)+jetton_recovery_rent();
+    return calculateGasFee(0,JETTON_RECEIPT_GAS)+jetton_recovery_open_value(JettonRecoveryItem.fromCell(receipt.load().payload));
 }

@@ -4,8 +4,8 @@ Twelve fresh native sandbox captures exercise production `T3Hub`, factory-create
 immutable Orders, and actual T3/stablecoin wallets under default and x6 fee
 profiles. For each profile they cover never-funded cancel/expiry on both input
 sides, a failed T3 owner refund, and a failed T3 first leg followed by owner
-recovery. The producer is `tests/wire/currentOrderLedgerRecovery.native.test.ts`
-at web commit `d05e2822ce763b817313bf0c0b4862b1af46aa01`.
+recovery. The producer is `tests/wire/currentOrderLedgerRecovery.native.test.ts`;
+`index.json` records the web commit it ran at.
 
 Never-funded completion requires the original closing owner dispatch, withdrawal
 and bounce plus authenticated same-head absence or an exact empty ShardAccount.
@@ -28,19 +28,18 @@ these cases do not grant settlement authority from a certificate or SENT status.
 byte-for-byte; it never reserializes cells. `inventory.json`, `source-lock.json`,
 `completion.json`, `native.log` and `producer-runner.py` are original producer
 records. `source-bytes.json.gz` retains every original source/virtual/artifact byte
-in those records, including the native worker. The verifier checks all 386
-physical lock entries, all 165 compiler inputs, passing unchanged-source receipt
+in those records, including the native worker. The verifier checks every
+physical lock entry and compiler input, the passing unchanged-source receipt
 and log, all 12 original outputs, and the maintained complete import/artifact
-closure for all 59 current build targets. Temporary materialization of archived
+closure for every current build target. Temporary materialization of archived
 source is only for reading; the archived worker and producer are never run.
 
 This is native sandbox evidence, with explicit synthetic block/source and SQL
 adapters. It is not public-consensus, continuous-history, deployment or activation
 qualification. The producer lock does not claim installed npm dependency bytes
 from package-lock metadata. Unexecuted manifest roles are not qualified merely
-because their pins occur in the fixture. The original run and preceding failed
-attempts remain under the web repository's ignored
-`.local/state/order-ledger-recovery-native-20261018-v1/`.
+because their pins occur in the fixture. `npm run recapture` re-produces the
+corpus (src/scripts/recapture/packOrderRecovery.ts writes this format).
 
 Run `npm run test:ledger:orders`. It includes ordinary projection, discovery,
 missing-original and same-head absence negatives, alongside the existing funded

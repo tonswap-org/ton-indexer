@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { Address, beginCell } from '@ton/core';
 import { loadConfig } from '../src/config.js';
 import { governanceBinding } from '../src/governanceObservations.js';
-import { DexPrices, dexTwapRatio, loadDexReleaseManifest, parseDexReleaseManifest } from '../src/dexPrices.js';
-import { ASSET, NOW, POOL, ROOT_CODE, T3, currentNativeDexManifest, dexConfig, dexFetcher, dexManifest, freshDexBody, oracleFixture, poolIdFixture, signDexManifest, type FixtureCall } from './dexFixtures.js';
+import { DexPrices, dexPoolFlags, dexTwapRatio, loadDexReleaseManifest, parseDexReleaseManifest } from '../src/dexPrices.js';
+import { ASSET, NOW, POOL, POOL_CODE, ROOT_CODE, T3, currentNativeDexManifest, dexConfig, dexFetcher, dexManifest, freshDexBody, oracleFixture, poolIdFixture, signDexManifest, type FixtureCall } from './dexFixtures.js';
 
 const clock = () => new Date(NOW);
 const stack = (body: Record<string, any>, calls: FixtureCall[], method: string) => body.results[calls.findIndex(call => call.method === method)].stack;
@@ -25,11 +25,11 @@ describe('release-bound DEX configuration', () => {
   });
   it('loads the complete native schema through startup configuration with synthetic testnet services', () => {
     // Exact producer bytes remain localnet sandbox evidence, not a deployed r4 claim.
-    expect(createHash('sha256').update(nativeLocalnetManifestText).digest('hex')).toBe('d6d327121711c74450cf70bcafddbb5769503f2707adcd4ccc6904ddcd141fea');
+    expect(createHash('sha256').update(nativeLocalnetManifestText).digest('hex')).toBe('94c98eef46cfd22ce85dab9e0faa642c9e4848da924ea4d08b66311f3b4cc1a9');
     const original = JSON.parse(nativeLocalnetManifestText);
     expect(signDexManifest(original).manifestHash).toBe(original.manifestHash);
     const manifest = currentNativeDexManifest();
-    for (const field of ['contracts', 'templates', 'tokens', 'vendor', 'campaign', 'supplyBase', 'orderKeeper', 'spotMarkets', 'perpsMarkets', 'options']) {
+    for (const field of ['contracts', 'templates', 'tokens', 'vendor', 'campaign', 'supplyBase', 'execution', 'spotMarkets', 'perpsMarkets', 'options']) {
       expect(manifest[field]).toEqual(original[field]);
     }
     const directory = mkdtempSync(join(tmpdir(), 'tonswap-current-manifest-test-')); directories.push(directory);
@@ -69,22 +69,25 @@ describe('release-bound DEX configuration', () => {
     ['campaign id overflow', (m: any) => { m.campaign.id = (1n << 256n).toString(); }],
     ['missing supplyBase', (m: any) => { delete m.supplyBase; }],
     ['excess supplyBase', (m: any) => { m.supplyBase = (BigInt(m.campaign.total) + 1n).toString(); }],
-    ['missing keeper', (m: any) => { delete m.orderKeeper; }],
-    ['null keeper', (m: any) => { m.orderKeeper = null; }],
-    ['obsolete keeper tuning', (m: any) => { m.orderKeeper.maxSteps = 1; }],
-    ['keeper aliases a contract', (m: any) => { m.orderKeeper.address = m.contracts.T3Hub.address; }],
-    ['keeper aliases a pool', (m: any) => { m.orderKeeper.address = m.spotMarkets[0].pool; }],
+    ['missing execution', (m: any) => { delete m.execution; }],
+    ['invalid execution', (m: any) => { m.execution = 'keeper'; }],
+    ['obsolete keeper', (m: any) => { m.orderKeeper = { address: POOL }; }],
     ['missing wallet profile', (m: any) => { delete m.spotMarkets[0].walletBudgetX; }],
     ['incorrect market precision', (m: any) => { m.spotMarkets[0].xDecimals = 18; }],
     ['inconsistent sender budget', (m: any) => { m.spotMarkets[0].walletBudgetX.senderGas = m.spotMarkets[0].walletGasX + 1; }],
     ['unbounded wallet rent', (m: any) => { m.spotMarkets[0].walletBudgetX.rentSeconds = 2 ** 32; }],
     ['excess wallet attachment', (m: any) => { m.spotMarkets[0].walletGramX = '500000001'; }],
-    ['unbound perps pool', (m: any) => { m.perpsMarkets[0].pool = m.orderKeeper.address; }],
+    ['unbound perps pool', (m: any) => { m.perpsMarkets[0].pool = m.contracts.T3Hub.address; }],
     ['invalid option comparison', (m: any) => { m.options[0].kind = 'outperformance'; m.options[0].comparisonSymbol = m.options[0].symbol; }],
     ['partial listed option', (m: any) => { m.options[0].seriesId = '1'; delete m.options[0].option; }],
     ['obsolete indexer mount', (m: any) => { m.services.indexer += '-r2'; }],
   ])('rejects current-schema %s even with a recomputed hash', (_label, change) => {
     const manifest = currentNativeDexManifest(); change(manifest);
+    expect(() => parseDexReleaseManifest(signDexManifest(manifest))).toThrow();
+  });
+  it.each([1, 3])('refuses an unsupported release version %i with a valid hash', version => {
+    const { execution, ...base } = currentNativeDexManifest();
+    const manifest = { ...base, schema: `tonswap-release-v${version}`, orderKeeper: { address: POOL } };
     expect(() => parseDexReleaseManifest(signDexManifest(manifest))).toThrow();
   });
   it('rejects a manifest whose contents changed after its hash was computed', () => {
@@ -124,16 +127,61 @@ describe('release-bound DEX configuration', () => {
     expect((await unavailable.prices('testnet', [ASSET])).quotes[0]!.issues).toEqual(['dex_release_not_configured']);
     expect(fetcher).not.toHaveBeenCalled();
     expect(() => loadConfig({ ...environment, INDEXER_URL_TESTNET: 'https://other.example.test/v1' })).toThrow('must match');
-    expect(() => loadConfig({ ...environment, NETWORKS: 'mainnet' })).toThrow('must match');
+    // Serving mainnet first needs public mainnet values (`.example` names here; reserved names are refused), then the mainnet release.
+    const mainnetPublic = { APP_ORIGIN: 'https://app.mainnet.example', PLATFORM_URL: 'https://app.mainnet.example/api/platform',
+      TON_RPC_URL_MAINNET: 'https://rpc.mainnet.example/jsonRPC' };
+    expect(() => loadConfig({ ...environment, NETWORKS: 'mainnet' })).toThrow('when NETWORKS includes mainnet');
+    expect(() => loadConfig({ ...environment, ...mainnetPublic, NETWORKS: 'mainnet' })).toThrow('INDEXER_RELEASE_MANIFEST must name the mainnet release manifest');
     for (const NETWORKS of ['testnet', 'testnet,mainnet']) {
-      expect(() => loadConfig({ ...environment, NETWORKS,
-        INDEXER_URL_MAINNET: 'https://other.example.test/api/indexer/v1' })).toThrow('must match');
+      expect(() => loadConfig({ ...environment, ...(NETWORKS === 'testnet' ? {} : mainnetPublic), NETWORKS,
+        INDEXER_URL_MAINNET: 'https://other.example.test/api/indexer/v1' }))
+        .toThrow(NETWORKS === 'testnet' ? 'must match' : 'INDEXER_RELEASE_MANIFEST must name the mainnet release manifest');
     }
-    writeFileSync(path, JSON.stringify(dexManifest()).replace('"schema":', '"schema":"tonswap-release-v1","schema":'));
+    writeFileSync(path, JSON.stringify(dexManifest()).replace('"schema":', '"schema":"duplicate","schema":'));
     expect(() => loadDexReleaseManifest(path)).toThrow('duplicate JSON keys');
   });
 });
 
+describe('optional SCCP release binding', () => {
+  const binding = () => ({
+    network: 'ton_testnet', networkTag: 0x45, domain: 6, routeId: 'taira_ton_testnet_xor',
+    toriiUrl: '/api/taira', connectToriiUrl: 'https://taira.sora.org',
+    tairaNetworkId: `hash:${'4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D9'}1#ABCD`,
+    consensusInstance: 'b2e4'.padStart(64, '0'), minter: `0:${'4'.repeat(63)}0`,
+    feeLimit: { assetDefinitionId: '5ZQwxKZd6jDcAFWr2sNRkBGqV7Kzp', maxAmount: '0.5' },
+  });
+  const withBinding = (change: (b: any, m: any) => void = () => {}) => {
+    const manifest = dexManifest(); manifest.sccp = binding(); change(manifest.sccp, manifest); return signDexManifest(manifest);
+  };
+  it('accepts the binding of the release network profile as part of the hashed manifest', () => {
+    expect(parseDexReleaseManifest(withBinding()).manifestHash).toBe(withBinding().manifestHash);
+    const tampered = withBinding(); tampered.sccp.minter = `0:${'4'.repeat(63)}1`;
+    expect(() => parseDexReleaseManifest(tampered)).toThrow('manifestHash');
+  });
+  it.each([
+    ['another network profile', (b: any) => { b.network = 'ton_mainnet'; b.networkTag = 0x44; b.domain = 4; b.routeId = 'taira_ton_xor'; }],
+    ['wrong domain', (b: any) => { b.domain = 4; }],
+    ['Taira tag', (b: any) => { b.networkTag = 0x40; }],
+    ['insecure Torii', (b: any) => { b.toriiUrl = 'http://taira.sora.org'; }],
+    ['dot-segment Torii path', (b: any) => { b.toriiUrl = '/api/../taira'; }],
+    ['connect URL with a path', (b: any) => { b.connectToriiUrl = 'https://taira.sora.org/v1'; }],
+    ['short network id', (b: any) => { b.tairaNetworkId = 'hash:4978D0BD#ABCD'; }],
+    ['zero consensus instance', (b: any) => { b.consensusInstance = '0'.repeat(64); }],
+    ['zero minter', (b: any) => { b.minter = `0:${'0'.repeat(64)}`; }],
+    ['zero fee limit', (b: any) => { b.feeLimit.maxAmount = '0'; }],
+    ['incomplete fee limit', (b: any) => { b.feeLimit = { maxAmount: '1' }; }],
+    ['unknown field', (b: any) => { b.extra = true; }],
+    ['minter aliasing a TONSwap contract', (b: any, m: any) => { b.minter = m.contracts.Governance.address; }],
+    ['minter aliasing a pool', (b: any, m: any) => { b.minter = m.spotMarkets[0].pool; }],
+  ])('rejects %s even with a recomputed hash', (_label, change) => {
+    expect(() => parseDexReleaseManifest(withBinding(change))).toThrow();
+  });
+});
+describe('release pool flags', () => {
+  it('requires the seed lock exactly on the USDT and USDC reserve pools', () => {
+    expect(['spot:USDT-T3', 'spot:USDC-T3', 'spot:TS-T3', 'spot:KUSD-T3', 'spot:USDTX-T3'].map(dexPoolFlags)).toEqual([5, 5, 1, 1, 1]);
+  });
+});
 describe('covered T3 TWAP arithmetic', () => {
   it('uses whole-token E9 prices directly without inversion or token precision scaling', () => {
     expect(dexTwapRatio(2_000_000_000n)).toEqual({ numerator: '2', denominator: '1', price: '2' });
@@ -157,6 +205,7 @@ describe('current covered DEX TWAP quote', () => {
     expect(init?.redirect).toBe('error');
     const calls = JSON.parse(String(init?.body)).calls;
     expect(calls).toHaveLength(5);
+    expect(calls.filter((call: any) => call.kind === 'account')).toEqual([T3, ASSET, POOL].map(address => ({ kind:'account', address, code:'hash' })));
     expect(calls.filter((call: any) => call.kind === 'getter')).toEqual([
       { kind:'getter', address:POOL, method:'get_pool_info', stack:[] },
       { kind:'getter', address:POOL, method:'oracle_evidence', stack:[['num','0']] },
@@ -164,7 +213,7 @@ describe('current covered DEX TWAP quote', () => {
     expect(response.quotes[0]).toMatchObject({ assetId:ASSET, price:'1', observedAt:'2026-10-09T06:59:59.000Z', status:'available', stale:false,
       evidence:{ method:'pool_twap_median_v1', precision:'indicative_display', source:'ton-indexer/lite',
         exactRatio:{numerator:'1',denominator:'1'}, oracle:{evidenceBoc:oracleFixture(),windowsSeconds:[300,1800,7200],medianPriceE9:'1000000000'},
-        pool:{ idBoc:poolIdFixture(),ready:true,flags:1,activeBin:0 }, head:{utime:Math.floor(NOW.getTime()/1000)-1} } });
+        pool:{ idBoc:poolIdFixture(),ready:true,flags:5,activeBin:0 }, head:{utime:Math.floor(NOW.getTime()/1000)-1} } });
     for (const retired of ['q64','lastMarketObservationAt','executableDepthT3Raw','executableDepthAssetRaw','perpsOracleSafetyAvailable'])
       expect(response.quotes[0]!.evidence).not.toHaveProperty(retired);
   });
@@ -196,8 +245,10 @@ describe('current covered DEX TWAP quote', () => {
     ['wrong result address',(b:any)=>{b.results[2].address=ASSET;},'dex_result_identity_mismatch'],
     ['missing result',(b:any)=>{b.results.pop();},'dex_result_identity_mismatch'],
     ['frozen root',(b:any)=>{b.results[1].account_state='frozen';},'dex_account_inactive'],
-    ['wrong root code',(b:any)=>{b.results[0].code_boc=beginCell().storeUint(4,8).endCell().toBoc().toString('base64');},'dex_code_hash_mismatch'],
-    ['wrong pool code',(b:any)=>{b.results[2].code_boc=ROOT_CODE.toBoc().toString('base64');},'dex_code_hash_mismatch'],
+    ['wrong root code',(b:any)=>{b.results[0].code_hash=beginCell().storeUint(4,8).endCell().hash().toString('hex');},'dex_code_hash_mismatch'],
+    ['wrong pool code',(b:any)=>{b.results[2].code_hash=ROOT_CODE.hash().toString('hex');},'dex_code_hash_mismatch'],
+    ['uppercase code hash',(b:any)=>{b.results[2].code_hash=POOL_CODE.hash().toString('hex').toUpperCase();},'dex_code_hash_mismatch'],
+    ['code BOC instead of hash',(b:any)=>{b.results[0].code_boc=ROOT_CODE.toBoc().toString('base64');delete b.results[0].code_hash;},'dex_code_hash_mismatch'],
     ['retired http source',(b:any)=>{b.readContext.source='http4';},'dex_invalid_read_context'],
     ['bad block hash',(b:any)=>{b.readContext.head.rootHashHex='invalid';},'dex_invalid_read_context'],
     ['old query',(b:any)=>{b.readContext.queriedAt-=31000;},'dex_stale_state'],
@@ -220,7 +271,7 @@ describe('current covered DEX TWAP quote', () => {
     expect(response.quotes[0]!.issues).toEqual(['dex_pool_binding_mismatch']);
   });
   it.each([
-    ['paused',5,'3','dex_pool_unavailable'],['unknown flags',5,'5','dex_pool_unavailable'],['not ready',6,'0','dex_pool_unavailable'],
+    ['paused',5,'7','dex_pool_unavailable'],['reserve pool without its seed lock',5,'1','dex_pool_unavailable'],['unknown flags',5,'13','dex_pool_unavailable'],['not ready',6,'0','dex_pool_unavailable'],
     ['invalid TVM bool',6,'1','dex_integer_out_of_range'],['active bin overflow',7,'2147483648','dex_integer_out_of_range'],
     ['negative reserve',8,'-1','dex_integer_out_of_range'],['reserve overflow',9,(1n<<120n).toString(),'dex_integer_out_of_range'],
   ])('rejects pool %s',async(_label,index,value,issue)=>{
@@ -235,6 +286,25 @@ describe('current covered DEX TWAP quote', () => {
   });
   it('binds oracle served time to the exact head',async()=>{
     const response=await mutate((b,c)=>replaceOracle(b,c,{servedAt:1n,at:1n}));expect(response.quotes[0]!.issues).toEqual(['dex_oracle_head_mismatch']);
+  });
+  // The getter runs on the pool's shard state: on testnet that block is often one or two seconds older than the head.
+  const poolIndex=(c:FixtureCall[])=>c.findIndex(call=>call.kind==='account'&&call.address===POOL);
+  it('binds oracle served time to the pool shard block of that head',async()=>{
+    const head=Math.floor(NOW.getTime()/1000)-1, shard=head-2;
+    const response=await mutate((b,c)=>{b.results[poolIndex(c)].shard_utime=shard;replaceOracle(b,c,{servedAt:BigInt(shard),at:BigInt(shard)});});
+    expect(response.quotes[0]).toMatchObject({status:'available',price:'1',observedAt:new Date(head*1000).toISOString(),
+      evidence:{head:{utime:head},poolShard:{utime:shard,block:{workchain:0,seqno:100_000_000}}}});
+    const masterTime=await mutate((b,c)=>{b.results[poolIndex(c)].shard_utime=shard;});
+    expect(masterTime.quotes[0]!.issues).toEqual(['dex_oracle_head_mismatch']);
+  });
+  it.each([
+    ['missing pool shard time',(b:any,c:FixtureCall[])=>{delete b.results[poolIndex(c)].shard_utime;},'dex_invalid_read_context'],
+    ['missing pool shard block',(b:any,c:FixtureCall[])=>{b.results[poolIndex(c)].shard_block=null;},'dex_invalid_read_context'],
+    ['masterchain pool shard',(b:any,c:FixtureCall[])=>{b.results[poolIndex(c)].shard_block.workchain=-1;},'dex_invalid_read_context'],
+    ['pool shard after the head',(b:any,c:FixtureCall[])=>{b.results[poolIndex(c)].shard_utime=b.readContext.head.utime+1;},'dex_invalid_read_context'],
+    ['stale pool shard',(b:any,c:FixtureCall[])=>{const old=b.readContext.head.utime-40;b.results[poolIndex(c)].shard_utime=old;replaceOracle(b,c,{servedAt:BigInt(old),at:BigInt(old)});},'dex_stale_state'],
+  ])('fails closed for %s',async(_label,change,issue)=>{
+    const response=await mutate(change); expect(response.quotes[0]).toMatchObject({price:null,status:'unavailable',issues:[issue]});
   });
   it('rejects malformed current getter shapes and cells',async()=>{
     for(const change of [

@@ -97,7 +97,7 @@ fun onBouncedMessage(in:InMessageBounced) {
     val r=JettonSweeps.onBounce(mutate sweeps,ledger,in.senderAddress,in.bouncedBody);
     if(r.dirty){st.sweeps=sweeps.toCell();}
     if(!r.probe && r.b.kind==1){
-        if(r.b.claimReceipt){ledger.bounceToOwed(r.b,r.b.destination!,in.valueCoins,JETTON_OWED_CAP);st.jetton=ledger.toCell();}
+        if(r.b.claimReceipt){ledger.bounceToOwed(r.b,r.b.destination!,in.valueCoins);st.jetton=ledger.toCell();}
         else{st.stream.releasable+=r.b.amount;st.sent=max(st.sent-r.b.amount,0);jetton_bounce_excess(r.b.excessTo,r.b.queryId,in.valueCoins,0);}
         st.save();return;
     }
@@ -136,8 +136,8 @@ fun onInternalMessage(in:InMessage) {
         createMessage({bounce:BounceMode.Only256BitsOfBody,dest:st.merkleClaim!,value:0,body:MerkleClaim{queryId:msg.queryId,index:msg.index,proof:msg.proof}})
             .send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);return;
     }
-    if(op==OP_CLAIM_ARCHIVED){val msg=ClaimArchived.fromSlice(in.body);ledger.claimArchived(msg,in.senderAddress,in.valueCoins,false,ES_BOUNCE_GAS,0);st.jetton=ledger.toCell();st.save();return;}
-    if(op==OP_CLAIM_OWED){val msg=ClaimOwed.fromSlice(in.body);ledger.claim(msg.slot,msg.owner,msg.queryId,in.senderAddress,in.valueCoins,false,ES_BOUNCE_GAS,0);st.jetton=ledger.toCell();st.save();return;}
+    if(op==OP_OWED_FUND){ledger.owedFund(in.senderAddress, in.valueCoins, in.body); return;}
+    if(op==OP_OWED_PAY){ledger.owedPay(in.senderAddress,in.valueCoins,in.body,ES_BOUNCE_GAS,0);st.jetton=ledger.toCell();st.save();return;}
     if(op==OP_SWEEP_PROBE){val msg=SweepProbe.fromSlice(in.body);var sweeps=st.sweeps.load();sweeps.probe(ledger,msg.slot,st.liabilities(msg.slot),in.senderAddress,in.valueCoins,ES_BOUNCE_GAS);st.sweeps=sweeps.toCell();st.save();return;}
     assert(in.senderAddress==peers.governance) throw ERR_GOVERNANCE_UNAUTHORIZED;
     if(op==OP_SPLITTER_BIND){val msg=SplitterBind.fromSlice(in.body);
@@ -161,15 +161,14 @@ get fun get_peers(): (address,address,address,address?){val st=EmissionsStorage.
 get fun get_jetton_slots(): map<uint8,JettonSlot>{return EmissionsStorage.load().jetton.load().slots;}
 get fun get_jetton_liabilities(slot:uint8): coins{return EmissionsStorage.load().liabilities(slot);}
 get fun get_unattributed_surplus(slot:uint8,observed:coins): (coins,coins,coins){val l=get_jetton_liabilities(slot);return(l,max(observed-l,0),max(l-observed,0));}
-get fun get_owed(slot:uint8,owner:address): coins{return EmissionsStorage.load().jetton.load().owedOf(slot,owner);}
-get fun get_owed_book(slot:uint8): (coins,int){val l=EmissionsStorage.load().jetton.load();return(l.owedTotal(slot),l.owedCount(slot));}
+get fun get_owed_total(slot:uint8): coins{return EmissionsStorage.load().jetton.load().owedTotal(slot);}
+get fun get_owed_next(): int{return EmissionsStorage.load().jetton.load().debts;}
+get fun get_owed_journal(): int{return EmissionsStorage.load().jetton.load().journal;}
+get fun get_owed_address(id:uint64): address{return jetton_owed_account(id).calculateAddress();}
+get fun get_owed_claim_value(debt:cell): coins{return EmissionsStorage.load().jetton.load().owedClaimValue(debt,ES_BOUNCE_GAS,0);}
 get fun get_sweep(slot:uint8): SweepSlot{return EmissionsStorage.load().sweeps.load().get(slot);}
 get fun get_min_value(op:uint32): coins{return es_min_value(EmissionsStorage.load(),op);}
 get fun get_min_forward(): coins{return calculateGasFee(BASECHAIN,ES_CREDIT_GAS);}
 get fun get_min_sweep(slot:uint8): coins{return EmissionsStorage.load().jetton.load().jetton_min_sweep(slot,ES_BOUNCE_GAS);}
-get fun get_min_claim(slot:uint8): coins{return EmissionsStorage.load().jetton.load().jetton_min_claim(slot,ES_BOUNCE_GAS);}
 get fun get_min_discover(): coins{return es_min_value(EmissionsStorage.load(),OP_DISCOVER_WALLETS);}
 get fun get_claim_value(claimValue:coins,proof:cell): coins{val size=proof.calculateSizeStrict(256);return claimValue+calculateGasFee(BASECHAIN,ES_ADMIN_GAS)+calculateForwardFee(BASECHAIN,size.1+1000,size.0+2);}
-
-get fun get_owed_archive(slot:uint8): (uint65,uint256,coins){return EmissionsStorage.load().jetton.load().owedArchive(slot);}
-get fun get_min_archive_claim(slot:uint8): coins{return EmissionsStorage.load().jetton.load().jetton_min_archive_claim(slot,ES_BOUNCE_GAS);}

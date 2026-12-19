@@ -1,0 +1,144 @@
+/** Check full collector bytes against the retained expectations for each original
+ * capture and head. ACCOUNT_REPLAY_STORE selects memory, embedded or native
+ * PostgreSQL. ACCOUNT_REPLAY_PAGE can force the SQL replay to reopen every row.
+ * ACCOUNT_REPLAY_DUMP=<directory> writes every full response there as <name>.json and
+ * lists every response that differs from its expectation before failing, so a
+ * re-record can be justified field by field against the previous responses.
+ * ACCOUNT_REPLAY_RECORD=<file> (memory store, every group) writes each response's digest there instead of checking it:
+ * the recapture re-records the expectations from the corpora it packs. */
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { createHash } from 'node:crypto';
+import { t3OperationFixture } from './current-t3-operation-evidence-test';
+import { currentT3BasketFixture } from './support/currentT3BasketFixture';
+import { t3BasketCaptureAdapter } from './current-t3-basket-evidence-test';
+import { currentLaunchpadCaptures } from './support/currentLaunchpadCaptures';
+import { launchpadCaptureAdapter } from './current-launchpad-native-evidence-test';
+import { currentOwedFixture } from './support/currentOwedFixture';
+import { currentOwedNativeAdapter } from './support/currentOwedNativeAdapter';
+import { syntheticBlockChain } from './support/syntheticBlockChain';
+import { orderHash, type OrderRelease } from '../orders/discovery';
+import { verifyOrderTransaction } from '../orders/evidence';
+import { ACCOUNT_REPLAY_LIMITS, createAccountReplayIndex, shareAccountReplays } from '../runtime/accountReplayIndex';
+import type { PhysicalEvidenceStore } from '../runtime/physicalEvidence';
+import { collectT3OperationEvidence } from '../runtime/t3OperationEvidence';
+import { readT3OperationRequest } from '../runtime/t3OperationRequest';
+import { collectLaunchpadHolderRecoveryEvidence, readLaunchpadHolderRecoveryRequest } from '../runtime/launchpadHolderRecoveryEvidence';
+import { collectOwedOperationEvidence, collectReleaseOwedEvidence, readOwedOperationRequest } from '../runtime/owedEvidence';
+import { collectCurrentOrders } from '../runtime/orderChain';
+import { embeddedReplayDatabase, nativeReplayDatabase, replayNamespace, retainedInPostgres, type ReplayDatabase } from './support/replayStoreBackends';
+import { atReplayTime, realTimeReplayPool, withReplayClock } from './account-replay-clock';
+import { replayExpectations } from './account-replay-expectations';
+
+const fixture = (file: string) => readFileSync(join(__dirname, 'fixtures', file));
+const zipped = (file: string) => JSON.parse(gunzipSync(fixture(file)).toString());
+function expandOriginal(x: any, strings: string[]): any {
+  if (!x || typeof x !== 'object') return x;
+  if (Array.isArray(x)) return x.map(value => expandOriginal(value, strings));
+  return Object.hasOwn(x, 'originalString') ? strings[x.originalString] : Object.fromEntries(Object.entries(x).map(([key, value]) => [key, expandOriginal(value, strings)]));
+}
+const mode = process.env.ACCOUNT_REPLAY_STORE ?? 'memory', page = Number(process.env.ACCOUNT_REPLAY_PAGE ?? ACCOUNT_REPLAY_LIMITS.walk);
+assert(['memory', 'native', 'embedded'].includes(mode) && (mode !== 'memory' || page === ACCOUNT_REPLAY_LIMITS.walk), 'Unknown replay store mode');
+let database: ReplayDatabase | undefined;
+const checked = new Set<string>(), dump = process.env.ACCOUNT_REPLAY_DUMP, mismatched: string[] = [];
+const filter = process.argv[2] ?? 'all', record = process.env.ACCOUNT_REPLAY_RECORD, recorded: Record<string, string> = {};
+assert(!record || (mode === 'memory' && filter === 'all'), 'ACCOUNT_REPLAY_RECORD records every group on the memory store');
+const enabled = (group: string) => filter === 'all' || filter.split(',').includes(group);
+
+const session = () => ({ namespace: replayNamespace(), index: createAccountReplayIndex() });
+
+function replayStore(store: PhysicalEvidenceStore, kept = session()) {
+  if (database) return retainedInPostgres(store, database.pool, kept.namespace, { walk: page });
+  shareAccountReplays(store, kept.index);
+  return store;
+}
+
+async function compare(name: string, unixTime: number, run: () => Promise<unknown>) {
+  const bytes = JSON.stringify(await atReplayTime(unixTime, run));
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  const coverage = JSON.parse(bytes)?.coverage;
+  const partial = coverage?.complete === false ? ' partial ' + [...new Set(coverage.gaps.map((g: {code: string}) => g.code))].join(',') : '';
+  console.log(name, Buffer.byteLength(bytes), hash + partial);
+  if (dump) writeFileSync(join(dump, name.replace(/[^\w.-]+/g, '_') + '.json'), bytes);
+  if (record) {
+    assert(!(name in recorded) || recorded[name] === hash, name + ' answers the same bytes each time');
+    recorded[name] = hash; checked.add(name); return bytes;
+  }
+  if (dump && hash !== replayExpectations[name]) { mismatched.push(name); checked.add(name); return bytes; }
+  assert.equal(hash, replayExpectations[name], name + ' full response bytes');
+  checked.add(name);
+  return bytes;
+}
+
+async function main() {
+  if (mode !== 'memory') {
+    database = mode === 'native' ? await nativeReplayDatabase() : await embeddedReplayDatabase();
+    database.pool = realTimeReplayPool(database.pool);
+  }
+  try { await groups(); } finally { await database?.close(); }
+  if (record) {
+    writeFileSync(record, JSON.stringify(recorded, null, 2) + '\n');
+    return console.log(Object.keys(recorded).length, 'full responses recorded to', record);
+  }
+  assert.deepEqual(mismatched, [], `full responses that differ from their expectation (dumped to ${dump})`);
+  assert(checked.size, 'the selected groups must exercise a collector');
+  if (filter === 'all') assert.deepEqual([...checked].sort(), Object.keys(replayExpectations).sort(), 'every recorded expectation is exercised');
+  console.log(checked.size, 'distinct full responses matched on', mode, 'page', page);
+}
+
+async function groups() {
+  if (enabled('hub')) {
+    for (const kind of ['mint', 'redeem'] as const) {
+      const f = t3OperationFixture();
+      await compare('hub ' + kind, f.unixTime, () => collectT3OperationEvidence(f.manifest, f.source, replayStore(f.store), f.makeRequest(kind)));
+    }
+    for (const { file, capture: c } of currentT3BasketFixture().cases()) {
+      const a = t3BasketCaptureAdapter(c), p = readT3OperationRequest(c.request, c.manifest);
+      await compare(file, c.unixTime, () => collectT3OperationEvidence(c.manifest, a.source, replayStore(a.store), p));
+    }
+  }
+  if (enabled('launchpad')) {
+    const { capture: c, requests } = currentLaunchpadCaptures().next().value!;
+    const request = requests.find((p: any) => p.kind === 'finalize') ?? requests[0];
+    const h = launchpadCaptureAdapter(c, request);
+    await compare('launchpad holder', h.head.utime, () => collectLaunchpadHolderRecoveryEvidence(h.manifest, h.source, replayStore(h.store), readLaunchpadHolderRecoveryRequest(request, h.manifest)));
+    const dir = 'current-launchpad-holder-native/capture/captures/lost-bounce-default/';
+    const lost = zipped(dir + '0-default-complete.json.gz'), original = zipped(dir + 'original.json.gz').request;
+    const a = launchpadCaptureAdapter(lost, original), p = readLaunchpadHolderRecoveryRequest(original, a.manifest);
+    await compare('native lost-bounce holder response', lost.unixTime, () => collectLaunchpadHolderRecoveryEvidence(a.manifest, a.source, replayStore(a.store), p));
+  }
+  if (enabled('owed')) {
+    for (const { file, capture: c } of currentOwedFixture().cases()) {
+      if (!['account-refused-default.json', 'protected-failed-default.json'].includes(file)) continue;
+      for (const kind of ['discovery', 'operation']) {
+        const a = currentOwedNativeAdapter(c), p = c.plan, store = replayStore(a.store);
+        await compare('owed ' + kind + ' ' + file, a.head.utime, async () => {
+          if (kind === 'discovery') return collectReleaseOwedEvidence(a.manifest, a.source, store, { ...p.scope, cursor: p.account.id });
+          return collectOwedOperationEvidence(a.manifest, a.source, store, readOwedOperationRequest({ ...p.scope, kind: 'account', debtId: p.account.id, queryId: p.queryId,
+            amountRaw: p.amountRaw, bodyBoc: p.bodyBoc, bodyHash: p.bodyHash, valueNano: p.valueNano, dispatch: c.dispatch }, a.manifest));
+        });
+      }
+    }
+  }
+  if (enabled('orders')) {
+    const pooled = zipped('current-order-expired-native/originals.json.gz');
+    const c = expandOriginal(pooled.cases.at(-1).original, pooled.strings), release: OrderRelease = { releaseId: c.manifest.releaseId, manifestHash: orderHash(c.manifest), network: 'ton:localnet',
+      factory: c.original.factory, factoryCodeHash: c.manifest.contracts.SpotOrderFactory.codeHash, orderCodeHash: c.manifest.templates.SpotOrder };
+    const rows = c.completeTransactions.map((row: any) => ({ row, t: verifyOrderTransaction(row) })).sort((a: any, b: any) => a.t.tx.lt < b.t.tx.lt ? -1 : 1);
+    const kept = session();
+    for (const [i, { row }] of rows.entries()) {
+      if (![release.factory, c.original.order].includes(row.account)) continue;
+      const collect = (use: ReturnType<typeof session>) => {
+        const a = syntheticBlockChain({ rows: rows.slice(0, i + 1).map((e: any) => e.row), account: async () => null,
+          getter: async () => { throw Error('unexpected getter'); } });
+        return compare('orders cut ' + i, a.head.utime, () => collectCurrentOrders(a.source, release, replayStore(a.store, use), { now: () => a.head.utime * 1000 }));
+      };
+      const incremental = await collect(kept), rebuilt = await collect(session());
+      assert.equal(incremental, rebuilt, 'incremental and rebuilt order snapshot at cut ' + i);
+    }
+  }
+}
+
+withReplayClock(main).catch(error => { console.error(error); process.exitCode = 1; });

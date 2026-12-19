@@ -11,11 +11,21 @@ import {
   readCanonicalReleaseManifest,
 } from '../config/releaseManifest';
 import {
+  isFreshReadinessTime,
   runProductionSmoke,
   productionSmokeBaseUrl,
   type ProductionSmokeOptions,
 } from './production-smoke';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
+
+export const checkReadinessClock = () => {
+  const now = Date.UTC(2026, 0, 1);
+  for (const [offset, accepted] of [[-60_001, false], [-60_000, true], [-5_001, true], [-5_000, true],
+    [0, true], [5_000, true], [5_001, false]] as const) {
+    assert.equal(isFreshReadinessTime(new Date(now + offset).toISOString(), now), accepted, `checkedAt offset ${offset} ms`);
+  }
+  for (const invalid of [null, now, 'invalid', '2026-01-01T00:00:00Z']) assert.equal(isFreshReadinessTime(invalid, now), false);
+};
 
 type Route = {
   status?: number;
@@ -24,6 +34,8 @@ type Route = {
   bodyMode?: 'chunked' | 'stall';
   expectedSearchParams?: Record<string, string>;
   releaseHeader?: string;
+  /** The server stamps `checkedAt` with its current time, as the indexer's readiness answer does. */
+  fresh?: boolean;
 };
 
 type Routes = Record<string, Route>;
@@ -193,6 +205,11 @@ const strictFixture = (root: string, comparisonOnly = false, indexer = 'https://
     '/api/indexer/v1/openapi.json': { body: openApi() },
   };
   routes['/api/indexer/v1/service-info'].releaseHeader = parsed.manifestHash;
+  routes['/api/indexer/v1/ledger/readiness'] = { fresh: true, body: {
+    schema: 'tonswap-native-ledger-readiness-v1', ecosystem: 'ton', network: 'testnet', chainId: 'ton:testnet',
+    serviceId: `${new URL(indexer).host}${new URL(indexer).pathname.replace(/\/$/, '')}`, publicBaseUrl: indexer,
+    release: { releaseId, manifestHash: parsed.manifestHash }, build: { sha256: '1'.repeat(64), sqlSha256: '2'.repeat(64) },
+    database: { schema: `tonswap_${parsed.manifestHash.slice(0, 55)}`, manifestHash: parsed.manifestHash }, checkedAt: null } };
   routes[`/api/indexer/v1/accounts/${parsed.contracts.T3Hub}/balances`] = {body:balanceBody(parsed.contracts.T3Hub!, 'testnet', parsed.runtime.tokens)};
   for (const [index, market] of parsed.spotMarkets.entries()) {
     const routePath = `/api/indexer/v1/markets/${encodeURIComponent(market.marketKey)}/candles`;
@@ -311,7 +328,8 @@ const withServer = async (
     }
     response.statusCode = route.status ?? 200;
     response.setHeader('content-type', route.contentType ?? 'application/json');
-    const body = typeof route.body === 'string' ? route.body : JSON.stringify(route.body);
+    const stamped = route.fresh ? { ...(route.body as object), checkedAt: new Date().toISOString() } : route.body;
+    const body = typeof stamped === 'string' ? stamped : JSON.stringify(stamped);
     if (route.bodyMode) {
       response.write(body);
       if (route.bodyMode === 'chunked') response.end();
@@ -405,6 +423,7 @@ const withSmokeEnvironment = async (
 };
 
 const main = async () => {
+  checkReadinessClock();
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'ton-production-smoke-')));
   await withSmokeEnvironment({}, async () => {
     assert.throws(() => productionSmokeBaseUrl(undefined), /requires the native manifest/);
@@ -542,11 +561,55 @@ const main = async () => {
     await assertSmokeRejects(staleSpec, /OpenAPI is missing/, stable.options, { corsOrigins: [expectedCorsOrigin] });
 
     const strict = strictFixture(root);
+    const strictRequests: string[] = [];
     await withServer(
       strict.routes,
       async (baseUrl) => runProductionSmoke(baseUrl, strict.options),
-      { corsOrigins: [expectedCorsOrigin] }
+      { corsOrigins: [expectedCorsOrigin], requests: strictRequests }
     );
+    assert(strictRequests.includes('GET /api/indexer/v1/ledger/readiness'), 'a release-bound smoke asks for ledger readiness');
+
+    // The release depends on the durable ledger: a disabled ledger always fails, a release-bound smoke needs `ready`
+    // and an exact readiness answer for the release it was told to expect.
+    const readinessPath = '/api/indexer/v1/ledger/readiness';
+    const ledgerState = (routes: Routes, state: string) => {
+      const changed = cloneRoutes(routes);
+      (changed['/api/indexer/v1/health'].body as Record<string, unknown>).ledger = state;
+      return changed;
+    };
+    await assertSmokeRejects(ledgerState(basicRoutes(), 'disabled'), /health ledger is disabled/);
+    await assertSmokeRejects(ledgerState(strict.routes, 'disabled'), /health ledger is disabled/, strict.options, { corsOrigins: [expectedCorsOrigin] });
+    for (const state of ['connecting', 'unavailable'])
+      await assertSmokeRejects(ledgerState(strict.routes, state), new RegExp(`health ledger must be ready for release ${releaseId}`),
+        strict.options, { corsOrigins: [expectedCorsOrigin] });
+    const readiness = (change: (body: Record<string, any>, route: Route) => void) => {
+      const changed = cloneRoutes(strict.routes);
+      change(changed[readinessPath].body as Record<string, any>, changed[readinessPath]);
+      return changed;
+    };
+    const missingReadiness = cloneRoutes(strict.routes);
+    delete missingReadiness[readinessPath];
+    const strictHash = strict.options.expectedReleaseManifestHash!;
+    for (const [label, routes] of [
+      ['readiness route missing', missingReadiness],
+      ['readiness 503', readiness((_body, route) => { route.status = 503; route.body = { code: 'ledger_not_ready', error: 'The current native durable ledger build or database is not ready.' }; })],
+      ['wrong network', readiness(body => { body.network = 'mainnet'; body.chainId = 'ton:mainnet'; })],
+      ['wrong chain id', readiness(body => { body.chainId = 'ton:mainnet'; })],
+      ['wrong release id', readiness(body => { body.release.releaseId = `testnet-other-${'b'.repeat(12)}`; })],
+      ['wrong manifest hash', readiness(body => { body.release.manifestHash = 'b'.repeat(64); })],
+      ['wrong database schema', readiness(body => { body.database.schema = `tonswap_${'b'.repeat(55)}`; })],
+      ['wrong database release', readiness(body => { body.database.manifestHash = 'b'.repeat(64); })],
+      ['wrong service id', readiness(body => { body.serviceId = 'other.example/api/indexer'; })],
+      ['wrong public URL', readiness(body => { body.publicBaseUrl = 'https://other.example/api/indexer'; })],
+      ['malformed build', readiness(body => { body.build.sqlSha256 = 'not-a-digest'; })],
+      ['extra field', readiness(body => { body.ready = true; })],
+      ['stale observation', readiness((body, route) => { route.fresh = false; body.checkedAt = new Date(Date.now() - 10 * 60_000).toISOString(); })],
+    ] as const) {
+      assert.equal(strictHash.length, 64);
+      await assertSmokeRejects(routes, /ledger readiness/i, strict.options, { corsOrigins: [expectedCorsOrigin] }).catch(error => {
+        throw Object.assign(error, { message: `${label}: ${error.message}` });
+      });
+    }
     await withSmokeEnvironment(
       {
         TON_INDEXER_EXPECTED_NETWORK: 'testnet',
@@ -660,7 +723,7 @@ const main = async () => {
     const retiredManifestPath = join(root, 'retired-schema.json');
     const retired = { ...strict.manifest, schema: 'tonswap-first-release-manifest-v1' };
     writeFileSync(retiredManifestPath, JSON.stringify({ ...retired, manifestHash: hashReleaseManifest(retired) }));
-    assert.throws(() => readCanonicalReleaseManifest(retiredManifestPath, 'testnet'), /schema must be tonswap-release-v1/);
+    assert.throws(() => readCanonicalReleaseManifest(retiredManifestPath, 'testnet'), /schema must be tonswap-release-v2/);
 
     const writable = cloneRoutes(strict.routes);
     (writable['/api/indexer/v1/service-info'].body as Record<string, unknown>).readOnly = false;
@@ -795,7 +858,7 @@ const main = async () => {
   });
 };
 
-main().catch((error) => {
+if (require.main === module) main().catch((error) => {
   console.error(error);
   process.exit(1);
 });

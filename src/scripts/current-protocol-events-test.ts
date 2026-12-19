@@ -29,14 +29,11 @@ const vectors: Vector[] = [
     .storeUint(1,8).storeUint(2,8).storeCoins(amount).storeAddress(null).storeAddress(owner).endCell(), { queryId: '9', pool: null, amountRaw: String(amount) }],
   ['BuybackExecutor', 'external-log', 'buyback-dispatch', beginCell().storeUint(0x42424556,32).storeUint(9,64)
     .storeCoins(amount).storeCoins(amount-1n).storeUint(amount,128).endCell(), { minOutRaw: String(amount-1n), referencePriceE9: String(amount) }],
-  ['Treasury', 'external-log', 'owed-accounting', beginCell().storeUint(0x4a4f5743,32).storeUint(1,8)
-    .storeAddress(owner).storeCoins(amount).storeUint(9,8).endCell(), { slot: 1, reason: 9 }],
-  ['Treasury', 'external-log', 'owed-archived', beginCell().storeUint(0x4a415243,32).storeUint(1,8)
-    .storeUint(9,64).storeAddress(owner).storeCoins(amount).endCell(), { id: '9' }],
+  ['Treasury', 'external-log', 'owed-accounting', beginCell().storeUint(0x4a4f5743,32).storeUint(7,64).storeUint(1,8)
+    .storeAddress(owner).storeCoins(amount).storeUint(9,64).storeUint(4,8).endCell(), { id: '7', slot: 1, owner: owner.toRawString(), amountRaw: String(amount), queryId: '9', reason: 4 }],
   ['GasVault', 'successful-call', 'gas-tick-call', beginCell().storeUint(0x4756544b,32).storeUint(9,64).storeUint(7,32).endCell(), { queryId: '9', jobId: 7 }],
   ['FeeRouter', 'successful-call', 'fee-flush-call', beginCell().storeUint(0x4652464c,32).storeUint(9,64).endCell(), { queryId: '9' }],
   ['ReferralRegistry', 'successful-call', 'referral-link', beginCell().storeUint(0x52524c4b,32).storeUint(9,64).storeAddress(owner).endCell(), { sponsor: owner.toRawString() }],
-  ['Treasury', 'successful-call', 'owed-claim-call', beginCell().storeUint(0x434c4d4a,32).storeUint(9,64).storeUint(1,8).storeAddress(owner).endCell(), { owner: owner.toRawString(), slot: 1 }],
 ];
 for (const [role, source, name, body, expected] of vectors) {
   const decoded = decodeCurrentProtocolBody(role, body, source);

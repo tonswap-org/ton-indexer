@@ -1,4 +1,3 @@
-import { Cell } from '@ton/core';
 import type { LedgerEvent } from './ledger.js';
 import type { NewNotification } from './store.js';
 import { stageTime } from './notificationEvidence.js';
@@ -12,6 +11,9 @@ const hex = (hash: string) => Buffer.from(hash, 'base64').toString('hex');
 const positive = (value: string | null | undefined) => value != null && BigInt(value) > 0n;
 const total = (legs: readonly Cash[], direction: Cash['direction']) =>
   legs.filter(leg => leg.direction === direction).reduce((n, leg) => n + BigInt(leg.amountRaw), 0n);
+/** Owner credits of the pool's T3 (t3: true) or of its other token. */
+const credited = (legs: readonly Cash[], t3Root: string, t3: boolean) =>
+  total(legs.filter(leg => (leg.root === t3Root) === t3), 'in');
 function refsBound(movement: Movement, settlement: Settlement) {
   return !!movement.evidence?.transactions?.length && movement.evidence.transactions.every(ref =>
     settlement.evidence.some(s => s.account === ref.account && s.lt === ref.lt && s.hash === ref.hash && s.utime === ref.utime));
@@ -60,11 +62,10 @@ function currentT3Notification(event: LedgerEvent, common: Common): NewNotificat
     title = 'T3 redemption cancelled'; body = 'The failed burn was cancelled and your T3 balance was restored.';
     identity = `${recovery.wallet}:${recovery.id}:${recovery.recoveryBodyHash}`;
   } else {
-    const r = t.receipt;
+    const r = t.identity;
     if (!r || !r.request.bodyHash || !r.request.sourceWallet || r.request.owner !== t.owner || r.request.queryId !== t.queryId ||
       r.request.amountRaw !== t.amountRaw || !s.evidence.some(ref => ref.account === t.hub) ||
       new Set(t.reserveRoots).size !== 3) return null;
-    try { if (Cell.fromBase64(r.recordBoc).hash().toString('hex') !== r.hash) return null; } catch { return null; }
     const sums = (purpose: string, direction: 'in' | 'out', roots: string[]) => roots.map(root =>
       event.movements.filter(m => m.purpose === purpose && m.direction === direction && token(m, root))
         .reduce((n, m) => n + BigInt(m.amountRaw), 0n));
@@ -75,7 +76,7 @@ function currentT3Notification(event: LedgerEvent, common: Common): NewNotificat
         m.purpose === 't3_collateral' && t.reserveRoots.some(root => token(m, root))));
     if (!originalDebit) return null;
     if (t.stage === 'minted') {
-      if (s.operation !== 't3_mint' || !positive(t.mintedRaw) || r.phase !== 2 ||
+      if (s.operation !== 't3_mint' || !positive(t.mintedRaw) ||
         event.movements.filter(m => token(m, t.root) && m.direction === 'in' && m.purpose === 't3_mint' &&
           m.amountRaw === t.mintedRaw && m.evidence?.kind === 't3_mint').length !== 1 ||
         !sums('t3_collateral', 'out', t.reserveRoots).every((n, i) => n === BigInt(t.basketRaw[i]!))) return null;
@@ -85,13 +86,13 @@ function currentT3Notification(event: LedgerEvent, common: Common): NewNotificat
       if (t.stage === 'redeemed' && (s.operation !== 't3_redeem' ||
         event.movements.filter(m => token(m, t.root) && m.direction === 'out' && m.purpose === 't3_burn' &&
           m.amountRaw === t.amountRaw && m.evidence?.kind === 't3_burn').length !== 1)) return null;
-      if (t.stage === 'refunded' && (r.phase !== 3 || !event.movements.some(m => m.direction === 'out' &&
+      if (t.stage === 'refunded' && (!event.movements.some(m => m.direction === 'out' &&
         m.purpose === 't3_collateral' && t.reserveRoots.some(root => token(m, root)) && positive(m.amountRaw)))) return null;
-      if (t.stage === 'swapped' && (s.operation !== 'swap' || r.phase !== 2)) return null;
+      if (t.stage === 'swapped' && s.operation !== 'swap') return null;
       title = t.stage === 'redeemed' ? 'T3 redemption confirmed' : t.stage === 'refunded' ? 'T3 refund confirmed' : 'Reserve swap confirmed';
       body = t.stage === 'refunded' ? 'Your reserve refund was credited to your wallet.' : 'Your reserve tokens were credited to your wallet.';
     } else return null;
-    // Receipt identity survives retries and projection generations.
+    // The hub identity survives retries and projection generations.
     identity = `${t.hub}:${r.slot}:${r.key}`;
   }
   const timed = stageTime(common, s.evidence);
@@ -118,8 +119,11 @@ export function currentLedgerNotification(event: LedgerEvent, common: Common): N
     const d = s.currentDlmm;
     if (s.protocol !== 'dlmm' || s.pool !== d.pool || !refs.some(ref => ref.account === d.pool) || d.pendingOutT3Raw !== '0' || d.pendingOutXRaw !== '0' ||
       !cashBound(event, d.requestBodyHash, d.cash) || total(d.cash, 'out') !== BigInt(d.paidInRaw) ||
-      total(d.cash, 'in') !== BigInt(d.paidOutT3Raw) + BigInt(d.paidOutXRaw) ||
+      credited(d.cash, d.t3Root, true) !== BigInt(d.paidOutT3Raw) || credited(d.cash, d.t3Root, false) !== BigInt(d.paidOutXRaw) ||
       BigInt(d.grossFeeT3Raw) !== BigInt(d.protocolFeeT3Raw) + BigInt(d.lpFeeT3Raw)) return null;
+    // A coordinator refusal names what the coordinator returned; it is the T3 this record says was credited.
+    if ((d.route?.stage === 'coordinator-refunded') !== !!d.route?.coordinatorRefusal ||
+      d.route?.coordinatorRefusal && d.route.coordinatorRefusal.amountRaw !== d.paidOutT3Raw) return null;
     for (const share of d.shares) {
       const delta = BigInt(share.deltaRaw);
       if (BigInt(share.afterRaw) - BigInt(share.beforeRaw) !== delta) return null;
@@ -128,7 +132,9 @@ export function currentLedgerNotification(event: LedgerEvent, common: Common): N
         BigInt(m.amountRaw) === (delta > 0n ? delta : -delta) && m.evidence?.kind === 'lp_position_delta' &&
         m.evidence.requestBodyHash === d.requestBodyHash && refsBound(m, s))) return null;
     }
-    title = d.outcome === 'refunded' ? 'Pool refund confirmed' : d.aggregateOwed ? 'Pool recovery confirmed' :
+    title = d.route?.stage === 'second-refunded' ? 'Route stopped at the second pool: T3 returned' :
+      d.route?.stage === 'coordinator-refunded' ? 'Route stopped before the second pool: T3 returned' :
+      d.route?.stage === 'first-refunded' ? 'Route refunded' : d.outcome === 'refunded' ? 'Pool refund confirmed' : d.aggregateOwed ? 'Pool recovery confirmed' :
       ({ add: 'Liquidity deposit confirmed', remove: 'Liquidity withdrawal confirmed', swap: 'Swap confirmed',
         order: 'Order settlement confirmed', 'farm-create': 'Farm funding confirmed', 'farm-action': 'Farm operation confirmed', owed: 'Pool recovery confirmed' })[d.kind];
     body = d.cash.some(leg => leg.direction === 'in') ? 'The recorded token outputs were credited to your wallet.' :
@@ -161,6 +167,7 @@ export function currentLedgerNotification(event: LedgerEvent, common: Common): N
       ' The recorded T3 payout was credited to your wallet.';
   } else {
     const l = s.currentLaunchpad!;
+    if (l.outcome === 'superseded' || l.outcome === 'bounced') return null;
     if (s.protocol !== 'launchpad' || s.operation !== 'launchpad_operation' || s.factory !== l.factory ||
       !refs.some(ref => ref.account === l.child) || !refs.some(ref => ref.account === l.factory) ||
       Object.values(l.pendingOut).some(n => n !== '0')) return null;
@@ -175,13 +182,25 @@ export function currentLedgerNotification(event: LedgerEvent, common: Common): N
       const roots = new Set([...Object.keys(amounts), ...legs.filter(c => c.direction === direction).map(c => c.root!)]);
       for (const root of roots) if (total(legs.filter(c => c.root === root), direction) !== BigInt(amounts[root] ?? '0')) return null;
     }
-    title = l.outcome === 'refunded' ? 'Launchpad refund confirmed' : l.aggregateOwed ? 'Launchpad recovery confirmed' :
+    const incoming = legs.some(c => c.direction === 'in');
+    if ((l.outcome === 'owed') !== (l.owedCredits.length > 0) || (l.outcome === 'refunded' && !incoming)) return null;
+    if (l.owedCredits.some(c => c.holder !== l.child || !positive(c.amountRaw)
+      || !refs.some(r => r.account === c.holder && hex(r.hash) === c.creditTransaction))) return null;
+    const ownerCredits = l.owedCredits.filter(c => c.beneficiary === event.account);
+    const refundOwed = ownerCredits.length > 0 && (l.kind === 'contribute' && l.contributionRaw === '0'
+      || l.kind === 'claim' && positive(l.contributionRetiredRaw) && ownerCredits.some(c => c.root !== l.projectRoot && c.amountRaw === l.contributionRetiredRaw));
+    title = refundOwed ? 'Launchpad refund owed' : l.outcome === 'refunded' ? 'Launchpad refund confirmed' : l.outcome === 'owed' ? 'Launchpad claim recorded'
+      : l.aggregateOwed && incoming ? 'Launchpad recovery confirmed' :
       l.kind === 'contribute' ? 'Launchpad contribution confirmed' : 'Launchpad operation confirmed';
     body = 'The sale accounting change was verified. Allocations and retired claims are not token delivery.';
-    if (legs.some(c => c.direction === 'in')) body += ' The recorded token payout was credited to your wallet.';
+    if (incoming) body += ' The recorded token payout was credited to your wallet.';
+    for (const c of ownerCredits) {
+      const asset = c.root === l.projectRoot ? 'project token' : 'T3';
+      body += ` The contract recorded a claim for ${c.amountRaw} atomic units of ${asset} in your name.`;
+    }
   }
   const timed = stageTime(common, refs);
   return { ...timed, category: 'activity', title, body,
-    sourceEventId: `current:${s.protocol}:${e.owner}:${e.dispatch.lt}:${e.dispatch.hash}:${e.requestBodyHash}`,
+    sourceEventId: `current:${s.protocol}:${e.owner}:${e.dispatch.lt}:${e.dispatch.hash}:${e.requestBodyHash}${s.protocol === 'launchpad' && event.id.includes(':launchpad:') ? ':' + event.id.split(':launchpad:').at(-1) : ''}`,
     evidence: { ...timed.evidence, settlement: s, movements: event.movements } };
 }

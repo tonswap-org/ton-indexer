@@ -1,6 +1,6 @@
 import { Cell } from '@ton/core';
 import { decodeCurrentOptionsOperations } from './currentOptions';
-import { currentT3OriginalBoundary } from './currentT3Proof';
+import { currentT3ProjectionBoundary } from './currentT3Proof';
 import { canonicalLedgerHash } from './normalize';
 import { chainCoversTransaction, type Node, type ProjectionInput } from './project';
 import type { OrderTransactionEvidence } from '../orders/evidence';
@@ -26,11 +26,10 @@ export async function projectCurrentOptions(input: ProjectionInput, nodes: Node[
         if (!node.raw.rawBoc || !node.raw.prevTransactionLt || !node.raw.prevTransactionHash)
             continue;
         try {
-            const before = await input.stateAt(node.account, node.raw.prevTransactionLt, node.raw.prevTransactionHash), after = await input.stateAt(node.account, node.raw.lt, node.raw.hash);
+            const before = await input.stateAt(node.account, node.raw.prevTransactionLt, node.raw.prevTransactionHash, node.raw), after = await input.stateAt(node.account, node.raw.lt, node.raw.hash);
             if (!before || !after)
                 continue;
-            currentT3OriginalBoundary(node, before, after);
-            evidence.push({ account: node.account, transactionBoc: node.raw.rawBoc, beforeShardAccountBoc: before.state.shardAccountBoc!, afterShardAccountBoc: after.state.shardAccountBoc! });
+            evidence.push(currentT3ProjectionBoundary(node, before, after, 'options').evidence);
         }
         catch { /* Each unsupported original boundary remains absent from business proof. */ }
     }

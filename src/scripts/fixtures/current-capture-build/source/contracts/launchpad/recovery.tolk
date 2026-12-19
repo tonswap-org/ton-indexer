@@ -23,4 +23,4 @@ get fun get_min_recovery(certificate:cell):coins{
     val e=jetton_recovery_authenticate(ChildStorage.load().ledger(),0,t3_proof_address(config,code),certificate.beginParse());
     return jetton_receipt_value(T3Receipt{key:e.key,payload:e.item.toCell()}.toCell());
 }
-get fun get_min_recovery_claim(receipt:Cell<T3Receipt>):coins{return calculateGasFee(0,JETTON_RECEIPT_GAS)+jetton_recovery_rent();}
+get fun get_min_recovery_claim(receipt:Cell<T3Receipt>):coins{return calculateGasFee(0,JETTON_RECEIPT_GAS)+jetton_recovery_open_value(JettonRecoveryItem.fromCell(receipt.load().payload));}

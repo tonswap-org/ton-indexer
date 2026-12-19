@@ -26,8 +26,6 @@ export type TxAction =
       sender?: string;
       queryId?: string;
       executionType?: SwapExecutionType;
-      twapSlice?: number;
-      twapTotal?: number;
       querySequence?: number;
       queryNonce?: number;
     }
@@ -95,8 +93,6 @@ export type UiDetail =
       minimumReceiveAmount?: string;
       queryId?: string;
       executionType?: SwapExecutionType;
-      twapSlice?: number;
-      twapTotal?: number;
       querySequence?: number;
       queryNonce?: number;
     }
@@ -118,6 +114,12 @@ export type UiTx = {
   kind: TxKind;
   actions: TxAction[];
 };
+
+/** Atomic quantities in account-history responses. Stored transaction summaries retain source units. */
+export const historyDetailAmounts = ['payAmount', 'receiveAmount', 'minimumReceiveAmount', 'amountA', 'amountB',
+  'inputAmount', 'outputAmount', 'amount'] as const;
+export const historyActionAmounts = ['amountIn', 'amountOut', 'minOut', 'amountA', 'amountB',
+  'lpMinted', 'minLpOut', 'lpBurned', 'amount'] as const;
 
 export type IndexedTx = {
   address: string;

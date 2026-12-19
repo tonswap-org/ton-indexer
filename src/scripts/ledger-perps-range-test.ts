@@ -27,10 +27,34 @@ async function main() {
   await assert.rejects(() => capturePerpsRangeChain(bad(v => [{...v[0], prevTransactionHash: hash(8)}, v[1]]), 'account', head, bounds, budget()), /chain_unverified/);
   await assert.rejects(() => capturePerpsRangeChain(bad(v => [v[0], {...v[1], utime: 221}]), 'account', head, bounds, budget()), /time_unverified/);
   await assert.rejects(() => capturePerpsRangeChain(source, 'account', head, bounds, { ...budget(), pages: 1 }), /capacity_exceeded/);
+  for (const page of [[tx(1, 150)], [tx(2, 99)]]) {
+    const allowance = budget(), first = page[0];
+    const lateSource = fixtureChainSource({ getTransactions: async () => {
+      allowance.deadline = Date.now() - 1;
+      return page;
+    } });
+    await assert.rejects(capturePerpsRangeChain(lateSource, 'account', { ...head, lastTxLt: first.lt, lastTxHash: first.hash }, bounds, allowance),
+      /perps_range_capacity_exceeded/, 'a terminal history page received after the budget expires cannot complete coverage');
+  }
   await assert.rejects(() => capturePerpsRangeChain(fixtureChainSource({getTransactions: async () => []}), 'account', head, bounds, budget()), /chain_unverified/);
   assert.deepEqual(await capturePerpsRangeChain(source, 'account', {balance: '0', accountState: 'uninitialized'}, bounds, budget()), {transactions: [], headTransactions: [], boundary: null});
   await assert.rejects(() => capturePerpsRangeChain(source, 'account', {balance: '0', accountState: 'uninitialized'}, bounds, {pages: 10, deadline: Date.now() - 1}), /capacity_exceeded/, 'Empty custody peers cannot bypass the shared work deadline');
+  const beforeHeadChecks = calls;
+  for (const [lastTxLt, lastTxHash] of [['0', hash(1)], ['1', hash(0)], ['0', 'invalid']]) {
+    await assert.rejects(capturePerpsRangeChain(source, 'account',
+      { balance: '0', accountState: 'uninitialized', lastTxLt, lastTxHash }, bounds, budget()), /perps_range_head_unavailable/);
+  }
+  for (const lastTxHash of [hash(0), hash(0).replace(/=+$/, ''), '0'.repeat(64)]) {
+    assert.deepEqual(await capturePerpsRangeChain(source, 'account',
+      { balance: '0', accountState: 'uninitialized', lastTxLt: '0', lastTxHash }, bounds, budget()),
+      { transactions: [], headTransactions: [], boundary: null });
+  }
+  assert.equal(calls, beforeHeadChecks);
   assert.equal(ledgerFailureCode({code: '22P05'}), 'ledger_storage_unavailable');
+  // A socket or file failure carries an errno name; EPIPE, EPERM, EBADF and E2BIG have the SQLSTATE shape but are not the database's.
+  for (const code of ['EPIPE', 'EPERM', 'EBADF', 'E2BIG'])
+    assert.equal(ledgerFailureCode(Object.assign(Error(`write ${code}`), {code, errno: -32, syscall: 'write'})), 'history_source_unavailable', code);
+  for (const code of ['40001', '57P01', 'XX000', 'HV00R']) assert.equal(ledgerFailureCode({code}), 'ledger_storage_unavailable', code);
   assert.equal(ledgerFailureCode(Error('provider unavailable')), 'history_source_unavailable');
   assert.equal(ledgerFailureCode(Error('perps_range_chain_unverified')), 'perps_range_chain_unverified');
   const probes: number[] = [];
@@ -67,6 +91,65 @@ async function main() {
     { lt: '50', hash: hash(50) }, 910, { transactionTime: 12345 }), null, 'a correct hint cannot authenticate an incorrect transaction hash');
   assert.equal(await findTransactionState(archival, 'account', {lt: '50', hash: hash(50)}), null, 'incorrect replay hash is never interpolated');
   assert.equal(await findTransactionState({...archival, getAccountStateAtTransaction: async () => { throw Error('archive unavailable'); }}, 'account', {lt: '50', hash: hash(50)}), null);
+  const firstBlock = fixtureChainSource({
+    getAccountStateAtSeqno: async (_account, seqno) => {
+      if (seqno < 1) throw Error('block zero is not an archival block');
+      return { balance: '1', lastTxLt: '5', lastTxHash: hash(5) };
+    },
+  });
+  assert.equal((await findTransactionState(firstBlock, 'early', { lt: '5', hash: hash(5) }, 3))?.seqno, 1);
+  const unknownPrevious = fixtureChainSource({ getAccountStateAtSeqno: async (_account, seqno) =>
+    seqno === 1 ? { balance: '1', accountState: 'active' } : { balance: '1', lastTxLt: '5', lastTxHash: hash(5) } });
+  assert.equal(await findTransactionState(unknownPrevious, 'unknown', { lt: '5', hash: hash(5) }, 2), null,
+    'an active predecessor missing its transaction pointer cannot locate a transaction in the following block');
+  const absentPrevious = (proven: boolean) => fixtureChainSource({ getAccountStateAtSeqno: async (_account, seqno) =>
+    seqno === 1 ? { balance: '0', accountState: 'uninitialized', ...(proven ? { provenAbsent: true as const } : {}) }
+      : { balance: '1', lastTxLt: '5', lastTxHash: hash(5) } });
+  assert.equal(await findTransactionState(absentPrevious(false), 'unknown', { lt: '5', hash: hash(5) }, 2), null);
+  assert.equal((await findTransactionState(absentPrevious(true), 'absent', { lt: '5', hash: hash(5) }, 2))?.seqno, 2,
+    'the authenticated absence of a dictionary entry establishes a transaction-free predecessor');
+  const contradictory = fixtureChainSource({ getAccountStateAtSeqno: async (_account, seqno) => seqno === 1
+    ? { balance: '1', accountState: 'uninitialized', provenAbsent: true }
+    : { balance: '1', lastTxLt: '5', lastTxHash: hash(5) } });
+  assert.equal(await findTransactionState(contradictory, 'absent', { lt: '5', hash: hash(5) }, 2), null,
+    'a positive balance contradicts dictionary absence and cannot date the following transaction');
+  const skippedProbe = fixtureChainSource({ getAccountStateAtSeqno: async (_account, seqno) => seqno === 4
+    ? { balance: '0', accountState: 'active' }
+    : { balance: '1', lastTxLt: seqno < 7 ? '4' : '5', lastTxHash: hash(seqno < 7 ? 4 : 5) } });
+  assert.equal((await findTransactionState(skippedProbe, 'retained', { lt: '5', hash: hash(5) }, 12))?.seqno, 7,
+    'an unreadable exploratory probe cannot hide an independently verified pair of adjacent blocks');
+  const nearRetentionEdge = (firstAvailable: number) => fixtureChainSource({
+    getAccountStateAtSeqno: async (_account, seqno) => {
+      if (seqno < firstAvailable) throw Error('pruned history');
+      const lt = seqno < 900 ? 49 : 50;
+      return { balance: '1', lastTxLt: String(lt), lastTxHash: hash(lt) };
+    },
+  });
+  assert.equal((await findTransactionState(nearRetentionEdge(890), 'retained', { lt: '50', hash: hash(50) }, 1000))?.seqno, 900,
+    'a pruned exploratory probe cannot hide the retained before and after blocks');
+  assert.equal(await findTransactionState(nearRetentionEdge(910), 'pruned', { lt: '50', hash: hash(50) }, 1000), null,
+    'a later readable copy of the state cannot identify a pruned containing block');
+  const beforeActivation = (firstAvailable: number) => fixtureChainSource({
+    getAccountStateAtSeqno: async (_account, seqno) => {
+      if (seqno < firstAvailable) throw Error('pruned history');
+      return seqno < 900
+        ? { balance: '0', accountState: 'uninitialized', lastTxLt: '0', lastTxHash: hash(0) }
+        : { balance: '1', accountState: 'active', lastTxLt: '50', lastTxHash: hash(50) };
+    },
+  });
+  assert.equal((await findTransactionState(beforeActivation(890), 'retained', { lt: '0', hash: hash(0) }, 1000))?.seqno, 899,
+    'an explicit pre-activation state can be proven from the retained archive');
+  assert.equal(await findTransactionState(beforeActivation(900), 'pruned', { lt: '0', hash: hash(0) }, 1000), null,
+    'pruned pre-activation history does not prove an empty account');
+  const prunedTimeHint = { ...nearRetentionEdge(890), getMasterchainSeqnoAtTime: async () => 880 };
+  assert.equal((await findTransactionState(prunedTimeHint, 'retained', { lt: '50', hash: hash(50) }, 1000,
+    { transactionTime: 12345 }))?.seqno, 900, 'a pruned timestamp hint falls back to the captured head');
+  const cancel = new AbortController();
+  const interrupted = { ...archival, async getAccountStateAtTransaction() {
+    cancel.abort(); return { balance: '1', lastTxLt: '50', lastTxHash: hash(50) };
+  } };
+  assert.equal(await findTransactionState(interrupted, 'cancelled', { lt: '50', hash: hash(50) }, 910,
+    { signal: cancel.signal }), null, 'a replay that returns after cancellation cannot publish a boundary');
   const db = new PGlite();
   const pool: LedgerSqlPool = { query: async (q, p) => !p && q.includes(';') ? { rows: (await db.exec(q)).at(-1)?.rows ?? [] } : db.query(q, p),
     connect: async () => pool, end: () => db.close() };

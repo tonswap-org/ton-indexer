@@ -141,5 +141,5 @@ const ERR_JETTON_SLOT: int = 1220;
 const ERR_JETTON_NOTHING_OWED: int = 1221;
 const ERR_JETTON_VALUE: int = 1222;
 const ERR_JETTON_DEST: int = 1223;
-const ERR_OWED_ARCHIVE_PROOF: int = 1224;
+const ERR_OWED_ACCOUNT: int = 1227;
 const ERR_JETTON_NOT_OWNER: int = 1225;

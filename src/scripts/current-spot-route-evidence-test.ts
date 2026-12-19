@@ -10,7 +10,7 @@ import { validateReleaseManifest } from '../config/runtimeManifest';
 import { verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { boundaryState, canonicalPhysicalMessage } from '../runtime/physicalEvidence';
 import { collectSpotOperationEvidence } from '../runtime/spotOperationEvidence';
-import { readSpotOperationRequest, type ParsedRouteSpotOperationRequest } from '../runtime/spotOperationRequest';
+import { readSpotOperationRequest, SpotEvidenceError, type ParsedRouteSpotOperationRequest } from '../runtime/spotOperationRequest';
 import { SPOT_EVIDENCE_LIMITS } from '../runtime/spotEvidenceIdentity';
 import { collectSpotRouteEvidence } from '../runtime/spotRouteEvidence';
 import { spotEvidenceFixtureAdapter } from './current-spot-operation-evidence-test';
@@ -93,7 +93,7 @@ export function routeCaptureAdapter(c: any) {
 
 async function main() {
   const directory = process.argv[2], output = process.argv[3]; assert(!directory || isAbsolute(directory));
-  const inputs = directory ? readdirSync(directory).filter(file => /^route-(success|first-refund|second-refund)-(default|stress|x6)\.json$/.test(file)).sort()
+  const inputs = directory ? readdirSync(directory).filter(file => /^route-(success|first-refund|second-refund|coordinator-refund)-(default|stress|x6)\.json$/.test(file)).sort()
     .map(file => { const bytes = readFileSync(join(directory, file)); return { file, bytes, capture: JSON.parse(bytes.toString()) }; })
     : currentRouteFixture().cases();
   const cases: unknown[] = [], originalNow = Date.now;
@@ -126,8 +126,11 @@ async function main() {
       }
       for (const [key, value] of Object.entries(response.wallets)) assert.equal(value, c.binding.wallets[key].address);
 
+      // A coordinator refund stops at the coordinator, which sends the input back to the owner and never to the second
+      // pool (contracts/dex/swap_coordinator.tolk:126-140): the route never reaches pool2.
+      if (c.mode === 'coordinator-refund') assert(!response.transactions.some(row => row.account === parsed.request.pool2), `${file}: no second-pool hop`);
       for (const address of [parsed.request.owner, parsed.request.sourceWallet, parsed.request.pool,
-        ...(c.mode === 'first-refund' ? [] : [parsed.request.coordinator, parsed.request.pool2])]) {
+        ...(c.mode === 'first-refund' ? [] : c.mode === 'coordinator-refund' ? [parsed.request.coordinator] : [parsed.request.coordinator, parsed.request.pool2])]) {
         a.control.missingAccount = address; const missing = await read(); assert(!missing.coverage.complete, `${file}: missing ${address}`);
       }
       a.control.missingAccount = '';
@@ -169,11 +172,14 @@ async function main() {
         }
       }
       const emptyBytes = Buffer.byteLength(JSON.stringify({ ...response, transactions: [] }));
-      for (const budget of [{ historyTransactions: 1 }, { returnedTransactions: 1 }, { messageEdges: 1 }, { responseBytes: emptyBytes + 512 }]) {
+      // A route reads no account history (every hop is reached at its own block), so only these budgets bound it.
+      for (const budget of [{ returnedTransactions: 1 }, { messageEdges: 1 }]) {
         const limited = await collectSpotRouteEvidence(a.manifest, a.source, a.store, parsed, undefined, budget);
         assert(!limited.coverage.complete && limited.coverage.gaps.length > 0, 'limits cannot return truncated-complete evidence');
-        if ('responseBytes' in budget) assert(Buffer.byteLength(JSON.stringify(limited)) <= budget.responseBytes!);
       }
+      // An answer over the size bound is never truncated: it is the typed final refusal evidence_too_large.
+      await assert.rejects(collectSpotRouteEvidence(a.manifest, a.source, a.store, parsed, undefined, { responseBytes: emptyBytes + 512 }),
+        (error: unknown) => error instanceof SpotEvidenceError && error.status === 422 && error.code === 'evidence_too_large');
       const clamped = await collectSpotRouteEvidence(a.manifest, a.source, a.store, parsed, undefined,
         Object.fromEntries(Object.entries(SPOT_EVIDENCE_LIMITS).map(([key, value]) => [key, value + 1])));
       assert.deepEqual(clamped, response, 'internal overrides cannot raise production maxima');
@@ -184,7 +190,7 @@ async function main() {
       cases.push({ file, sourceSha256: sha(bytes), request: c.request, nativeHead: a.nativeHead, response });
       console.log(file, response.transactions.length, 'original owner and physical branches retained; missing/wrong/abort/stale refused');
     }
-    assert.equal(cases.length, 9, 'default/stress/x6 profiles of success and each-hop refund');
+    assert.equal(cases.length, 12, 'default/stress/x6 profiles of success, each-hop refund and the coordinator refund');
     if (output) {
       assert(isAbsolute(output)); writeFileSync(output, JSON.stringify({ schema: 'tonswap-current-route-collector-test-v1',
         qualification: 'Unchanged production-Hub native originals and native getters; synthetic head/source adapter. No public consensus, deployment or event-only payout claim.',

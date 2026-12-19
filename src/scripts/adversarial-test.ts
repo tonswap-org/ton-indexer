@@ -707,7 +707,9 @@ const testGetterRoutesRejectMalformedJsonShapesBeforeServiceCall = async () => {
 const testJsonRpcAddressInformationRejectsUnavailableAnchor = async () => {
   let calls = 0;
   const app = fastify();
-  registerTestRoutes(app, testConfig(), { async getAccountAnchor() { calls++; throw new ChainReadError('upstream_unavailable'); } });
+  const config = testConfig(), source = makeSource({ physicalCurrentReads: true,
+    async getAccountState() { calls++; throw new ChainReadError('upstream_unavailable'); } });
+  registerTestRoutes(app, config, new IndexerService(config, new MemoryStore(config), source, loadOpcodes(), []));
   const response = await app.inject({method:'POST',url:'/jsonRPC',payload:{id:'missing-anchor',jsonrpc:'2.0',method:'getAddressInformation',params:{address:validAddress}}});
   assert.equal(response.statusCode,503); assert.equal(response.json().ok,false); assert.equal(response.json().result,undefined);
   assert.equal(response.headers['retry-after'],'2'); assert.equal(calls,1); await app.close();
@@ -842,53 +844,6 @@ const testRunGetMethodRejectsOversizedStackBeforeServiceCall = async () => {
 
 
 
-
-const testDlmmPoolsSnapshotRejectsInvalidInputsBeforeServiceCall = async () => {
-  let calls = 0;
-  const service = {
-    async getDlmmPoolsSnapshot() {
-      calls += 1;
-      return {};
-    },
-  };
-  const app = fastify({ logger: false });
-  registerRoutes(app, { ...loadConfig() }, service as any, undefined, undefined, undefined, undefined, undefined, runtimeMetadataFixture(({ ...loadConfig() }).network));
-  await app.ready();
-
-  const missingTokens = await app.inject({
-    method: 'POST',
-    url: '/api/indexer/v1/dlmm/pools/snapshot',
-    payload: { t3Root: validAddress, tokens: [] },
-  });
-  assert.equal(missingTokens.statusCode, 400);
-  assert.equal(missingTokens.json().code, 'bad_request');
-
-  const invalidRegistry = await app.inject({
-    method: 'POST',
-    url: '/api/indexer/v1/dlmm/pools/snapshot',
-    payload: { t3Root: validAddress, dlmmRegistry: 'bad-registry', tokens: [validAddress] },
-  });
-  assert.equal(invalidRegistry.statusCode, 400);
-  assert.equal(invalidRegistry.json().code, 'invalid_address');
-
-  const invalidToken = await app.inject({
-    method: 'POST',
-    url: '/api/indexer/v1/dlmm/pools/snapshot',
-    payload: { t3Root: validAddress, tokens: [validAddress, 'bad-token'] },
-  });
-  assert.equal(invalidToken.statusCode, 400);
-  assert.equal(invalidToken.json().code, 'invalid_address');
-
-  const tooManyTokens = await app.inject({
-    method: 'POST',
-    url: '/api/indexer/v1/dlmm/pools/snapshot',
-    payload: { t3Root: validAddress, tokens: Array.from({ length: 65 }, () => validAddress) },
-  });
-  assert.equal(tooManyTokens.statusCode, 400);
-  assert.equal(tooManyTokens.json().code, 'bad_request');
-  assert.equal(calls, 0);
-  await app.close();
-};
 
 const testSnapshotGetRoutesRejectInvalidAddressesBeforeServiceCall = async () => {
   const service = {};
@@ -1031,12 +986,11 @@ const testDebugEndpointReturnsDisabledWithoutService = async () => {
 
 const testOperationalRoutesRequireAdminAndPublicReadsStayOpen = async () => {
   const app = fastify({ logger: false });
-  const service = {
-    async runGetMethod() {
-      return { stack: [['num', '7']], exit_code: 0, gas_used: 12 };
-    },
-  };
-  registerRoutes(app, { ...loadConfig() }, service as any, undefined, undefined, undefined, undefined, undefined, runtimeMetadataFixture(({ ...loadConfig() }).network));
+  const config = loadConfig(), source = makeSource({
+    async head() { return { seqno: 1, utime: Math.floor(Date.now() / 1000) }; },
+    async runGetMethod() { return { stack: [{ type: 'int', value: 7n }], exitCode: 0 }; },
+  });
+  registerTestRoutes(app, config, new IndexerService(config, new MemoryStore(config), source, loadOpcodes(), []));
   await app.ready();
 
   const metrics = await app.inject({ method: 'GET', url: '/api/indexer/v1/metrics' });
@@ -1219,12 +1173,16 @@ const testSnapshotFileLoaderRejectsMalformedFiles = () => {
     assert.equal(loadSnapshotFile(invalidJson), null);
 
     const wrongVersion = join(dir, 'wrong-version.json');
-    writeFileSync(wrongVersion, JSON.stringify({ version: 2, entries: [] }), 'utf8');
+    writeFileSync(wrongVersion, `${JSON.stringify({ version: 1, createdAt: 1, entries: 0 })}\n`, 'utf8');
     assert.equal(loadSnapshotFile(wrongVersion), null);
 
     const wrongEntries = join(dir, 'wrong-entries.json');
-    writeFileSync(wrongEntries, JSON.stringify({ version: 1, entries: {} }), 'utf8');
-    assert.equal(loadSnapshotFile(wrongEntries), null);
+    for (const entries of [{}, [], -1, 1.5, 1]) {
+      writeFileSync(wrongEntries, `${JSON.stringify({ version: 2, createdAt: 1, entries })}\n`, 'utf8');
+      assert.equal(loadSnapshotFile(wrongEntries), null);
+    }
+    writeFileSync(wrongEntries, `${JSON.stringify({ version: 2, createdAt: 1, entries: 0 })}\n`, 'utf8');
+    assert.deepEqual(loadSnapshotFile(wrongEntries), { version: 1, createdAt: 1, entries: [] });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1243,7 +1201,7 @@ const testClassifierIgnoresMalformedBodies = () => {
         source: `0:${'2'.repeat(64)}`,
         destination: validAddress,
         value: '1',
-        op: 0x53574150,
+        op: 0x4c515233, // LiqRemove, the one plain-message pool operation the classifier names
         body: 'not-valid-base64!',
       },
       outMessages: [
@@ -1257,9 +1215,12 @@ const testClassifierIgnoresMalformedBodies = () => {
     },
     loadOpcodes()
   );
-  assert.equal(indexed.kind, 'swap');
-  assert.equal(indexed.ui.kind, 'swap');
-  assert.equal(indexed.actions.length, 1);
+  // A pool operation is named only when its body decodes as that operation's wire. An opcode in a provider's
+  // summary over a body that is not the operation is not a withdrawal without amounts: nothing names it.
+  assert.equal(indexed.actions.some(action => action.kind === 'lp_withdraw'), false);
+  assert.notEqual(indexed.kind, 'lp_withdraw');
+  assert.notEqual(indexed.ui.kind, 'lp_withdraw');
+  assert.equal(indexed.kind, indexed.ui.kind);
   assert.equal(indexed.ui.txId, '777:malformed-body');
 };
 
@@ -1769,11 +1730,11 @@ const testBackfillContinuesAfterShortPagesUntilHistoryStartProof = async () => {
       if (lt === '141') {
         return makeLinkedRawRange(141, 123);
       }
-      if (lt === '123') {
-        return makeLinkedRawRange(123, 75);
+      if (lt === '122') {
+        return makeLinkedRawRange(122, 75);
       }
-      if (lt === '75') return makeLinkedRawRange(75, 27);
-      if (lt === '27') return makeLinkedRawRange(27, 1);
+      if (lt === '74') return makeLinkedRawRange(74, 27);
+      if (lt === '26') return makeLinkedRawRange(26, 1);
       throw new Error(`unexpected cursor ${String(lt)}:${String(hash)}`);
     },
   });
@@ -1788,7 +1749,7 @@ const testBackfillContinuesAfterShortPagesUntilHistoryStartProof = async () => {
   await (worker as any).processAddress(validAddress);
 
   const entry = store.get(validAddress);
-  assert.deepEqual(calls.map((call) => call.lt), ['141', '123', '75', '27']);
+  assert.deepEqual(calls.map((call) => call.lt), ['141', '122', '74', '26']);
   assert.deepEqual(calls.map((call) => call.limit), [50, 50, 50, 50]);
   assert.equal(entry?.txs.length, 158);
   assert.deepEqual(
@@ -2054,7 +2015,6 @@ const run = async () => {
   await testLocalnetJsonRpcDoesNotDiscoverPublicEndpoints();
   await testRunGetMethodRejectsMalformedStackBeforeServiceCall();
   await testRunGetMethodRejectsOversizedStackBeforeServiceCall();
-  await testDlmmPoolsSnapshotRejectsInvalidInputsBeforeServiceCall();
   await testSnapshotGetRoutesRejectInvalidAddressesBeforeServiceCall();
   await testSnapshotEndpointsSurfaceLoadErrors();
   await testDebugEndpointReturnsDisabledWithoutService();

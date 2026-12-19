@@ -1,17 +1,21 @@
 import { Address, Cell, beginCell } from '@ton/core';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
+import { EVIDENCE_TOO_LARGE_MESSAGE } from './evidenceSize';
 
 type RequestIdentity = { network: string; releaseId: string; manifestHash: string; owner: string; hub: string; queryId: string;
   amountRaw: string; recipient: string; minimumRaw: string; bodyBoc: string; bodyHash: string };
 type Dispatch = { lt:string; hash:string };
 export type T3PairDeposit = { dispatch:Dispatch|null; queryId: string; amountRaw: string; bodyBoc: string; bodyHash: string; collateralRoot: string; input: 0 | 1; sourceWallet: string; valueNano: string };
 type Deposit = { collateralRoot: string; input: 0 | 1 | 2; sourceWallet: string; valueNano: string; submittedAt: number };
+/** `dispatch` names the source wallet's transaction that executed the person's own request (the wallet request's first
+ * hop), or null while the web has not proven it yet. Every kind names it; nothing walks the source wallet instead. */
 export type CurrentT3Request = RequestIdentity & (
-  Deposit & ({ kind: 'mint' } | { kind: 'swap'; outputToken: 0 | 1 | 2; dispatch:Dispatch|null } | { kind: 'pair'; counterpart: T3PairDeposit; dispatch:Dispatch|null })
-  | { kind: 'redeem'; wallet: string; single: boolean; outputToken: 0 | 1 | 2; createdAt: number });
+  Deposit & ({ kind: 'mint'; dispatch:Dispatch|null } | { kind: 'swap'; outputToken: 0 | 1 | 2; dispatch:Dispatch|null } | { kind: 'pair'; counterpart: T3PairDeposit; dispatch:Dispatch|null })
+  | { kind: 'redeem'; wallet: string; single: boolean; outputToken: 0 | 1 | 2; createdAt: number; dispatch:Dispatch|null });
 export class T3EvidenceError extends Error {
-  constructor(readonly status: 400 | 409 | 503, readonly code: 'bad_request' | 'release_mismatch' | 'upstream_unavailable') {
-    super(status === 400 ? 'The T3 operation request is invalid.' : status === 409 ? 'The T3 operation belongs to another release.' : 'Current T3 evidence is unavailable.');
+  constructor(readonly status: 400 | 409 | 422 | 503, readonly code: 'bad_request' | 'release_mismatch' | 'evidence_too_large' | 'upstream_unavailable') {
+    super(status === 400 ? 'The T3 operation request is invalid.' : status === 409 ? 'The T3 operation belongs to another release.'
+      : status === 422 ? EVIDENCE_TOO_LARGE_MESSAGE : 'Current T3 evidence is unavailable.');
   }
 }
 const requireRequest = (ok: unknown) => { if (!ok) throw new T3EvidenceError(400, 'bad_request'); };
@@ -28,7 +32,7 @@ export function readT3OperationRequest(value: unknown, manifest: RuntimeReleaseM
     requireRequest(value && typeof value === 'object' && !Array.isArray(value));
     const x = value as Record<string, unknown>, common = ['network', 'releaseId', 'manifestHash', 'owner', 'hub', 'queryId', 'amountRaw', 'recipient', 'minimumRaw', 'bodyBoc', 'bodyHash', 'kind'];
     requireRequest(['mint', 'pair', 'swap', 'redeem'].includes(x.kind as string));
-    const fields = x.kind !== 'redeem' ? ['collateralRoot', 'input', 'sourceWallet', 'valueNano', 'submittedAt', ...(x.kind === 'pair' ? ['counterpart','dispatch'] : x.kind === 'swap' ? ['outputToken','dispatch'] : [])] : ['wallet', 'single', 'outputToken', 'createdAt'];
+    const fields = x.kind !== 'redeem' ? ['collateralRoot', 'input', 'sourceWallet', 'valueNano', 'submittedAt', 'dispatch', ...(x.kind === 'pair' ? ['counterpart'] : x.kind === 'swap' ? ['outputToken'] : [])] : ['wallet', 'single', 'outputToken', 'createdAt', 'dispatch'];
     requireRequest(Object.keys(x).sort().join() === [...common, ...fields].sort().join());
     if (x.network !== manifest.network.slice(4) || x.releaseId !== manifest.releaseId || x.manifestHash !== manifest.manifestHash || x.hub !== manifest.contracts.T3Hub?.address)
       throw new T3EvidenceError(409, 'release_mismatch');
@@ -51,13 +55,14 @@ export function readT3OperationRequest(value: unknown, manifest: RuntimeReleaseM
     }
     requireRequest(!intent.isExotic && intent.refs.length === 0); const terms = intent.beginParse();
     requireRequest(terms.loadUint(32) === ({ mint: 0x54334d4e, pair: 0x5433504d, swap: 0x54335357, redeem: 0x54335244 } as const)[x.kind as CurrentT3Request['kind']]);
-    if (x.kind === 'swap') requireRequest([0, 1, 2].includes(x.outputToken as number) && x.input !== x.outputToken && terms.loadUint(2) === x.outputToken && !terms.loadBit());
+    if (x.kind === 'swap') requireRequest([0, 1, 2].includes(x.outputToken as number) && x.input !== x.outputToken && terms.loadUint(2) === x.outputToken);
     if (x.kind === 'redeem') {
-      requireRequest(terms.loadBit() === x.single && terms.loadUint(2) === x.outputToken && !terms.loadBit());
+      requireRequest(terms.loadBit() === x.single && terms.loadUint(2) === x.outputToken);
       requireRequest(x.single || (x.outputToken === 0 && minimum === 0n));
     }
     requireRequest(terms.loadCoins() === minimum && terms.loadAddress().toRawString() === x.recipient); terms.endParse();
-    if(x.kind==='pair'||x.kind==='swap'){requireRequest(minimum>0n);readDispatch(x.dispatch);}
+    if(x.kind==='pair'||x.kind==='swap')requireRequest(minimum>0n);
+    readDispatch(x.dispatch);
     const time = x.kind !== 'redeem' ? x.submittedAt : x.createdAt;
     if (x.kind === 'pair') {
       const c = x.counterpart as Record<string, unknown>;

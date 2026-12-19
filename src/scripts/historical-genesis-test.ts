@@ -4,8 +4,13 @@ import { join } from 'node:path';
 import { Address, Cell, Dictionary, beginCell, external, internal, loadShardAccount, loadTransaction, storeMessage, type Message } from '@ton/core';
 import { Executor, TreasuryContract } from '@ton/sandbox';
 import { createLiteChainSource } from '../data/liteClientSource';
-import { FakeLiteEngine, proofBlock, proofMasterchain, merkleProof, transactionAccountBlocks } from './support/fakeLiteEngine';
+import type { AccountStateResponse } from '../data/dataSource';
+import { FakeLiteEngine, masterAnswer, proofBlock, proofMasterchain, merkleProof, transactionAccountBlocks } from './support/fakeLiteEngine';
+import { TEST_TRUST } from './support/signedChain';
 import { replayHistoricalAccount } from '../data/historicalReplay';
+import { readLedgerTransactionState, type LedgerStateSnapshot } from '../ledger/archive';
+import { decodeOriginalTransaction } from '../data/transactionEvidence';
+import { verifyOrderTransaction } from '../orders/evidence';
 
 // Synthetic native-TVM replay regression, not captured chain/deployment evidence.
 const config = Cell.fromBoc(readFileSync(join(__dirname, 'fixtures/perps-intermediate-state/config.boc')))[0];
@@ -78,6 +83,7 @@ async function main() {
     const afterMaster = proofMasterchain(101, now, afterShard, config);
     let mode = '';
     const engine = new FakeLiteEngine(async request => {
+      if (request.kind === 'liteServer.getMasterchainInfoExt') return masterAnswer(afterMaster);
       if (request.kind === 'liteServer.lookupBlock') {
         const master = request.id.seqno === 100 ? beforeMaster : afterMaster;
         return { id: master.id, headerProof: master.headerProof };
@@ -97,7 +103,7 @@ async function main() {
         configProof: merkleProof(beforeMaster.state).toBoc() };
       throw Error(`unexpected source replay query ${request.kind}`);
     });
-    const source = createLiteChainSource({ network: 'testnet', logger: { info() {}, warn() {}, debug() {}, error() {} },
+    const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger: { info() {}, warn() {}, debug() {}, error() {} },
       peers: [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }], engineFactory: () => engine });
     try {
       const replay = await source.getAccountStateAtTransaction(address.toRawString(), example.input.cursor, 101);
@@ -111,6 +117,60 @@ async function main() {
       const historical = await source.getAccountStateAtSeqno(address.toRawString(), 101);
       assert.deepEqual(historical.sourceMasterchain, containingContext, 'Historical account read retains the requested masterchain identity');
       assert.equal(historical.anchor!.shardBlock.seqno, 71, 'Masterchain context is not a shard sequence alias');
+      if (!before) {
+        const previous = await source.getAccountStateAtSeqno(address.toRawString(), 100);
+        const raw = decodeOriginalTransaction(tx, address), zero = { lt: '0', hash: '0'.repeat(64) };
+        const lookup = (older: AccountStateResponse, head = containingContext, successor = raw, storedZero?: LedgerStateSnapshot,
+          replayOnly = false) => readLedgerTransactionState({
+          async query(sql, params) {
+            if (replayOnly && sql.startsWith('SELECT') && params?.[2] === raw.lt) return { rows: [{ snapshot: { seqno: 101, state: replay } }] };
+            if (sql.startsWith('SELECT') && params?.[2] === '0' && storedZero) return { rows: [{ snapshot: storedZero }] };
+            assert(!(sql.startsWith('INSERT') && params?.[2] === '0'), 'Account lifetimes must not share a persisted zero cursor');
+            return { rows: [] };
+          },
+        }, {
+          head: source.head.bind(source), getMasterchainSeqnoAtTime: async () => 101,
+          getAccountStateAtTransaction: async () => { throw Error('fixture replay unavailable'); },
+          async getAccountStateAtSeqno(_account, seqno) {
+            if (seqno === 100 && !replayOnly) return older;
+            if (seqno === 101) return historical;
+            if (seqno > 101) return { ...previous, sourceMasterchain: { ...head, seqno } };
+            throw Error('fixture block unavailable');
+          },
+        }, 'testnet', address.toRawString(), zero, head, { successor });
+        const predecessor = await lookup(previous);
+        assert.equal(previous.provenAbsent, true);
+        assert.equal(previous.shardAccountBoc, undefined);
+        assert.equal(predecessor?.seqno, 100, 'Ledger must recover the proven predecessor of the first transaction');
+        assert.deepEqual(predecessor.state.anchor, previous.anchor);
+        assert.deepEqual(predecessor.state.sourceMasterchain, previous.sourceMasterchain);
+        assert.equal(predecessor.state.lastTxLt, '0');
+        assert.equal(predecessor.state.lastTxHash, Buffer.alloc(32).toString('base64'));
+        assert.deepEqual(predecessor.followingMasterchain, containingContext);
+        assert.ok(Cell.fromBase64(predecessor.state.shardAccountBoc!).equals(empty));
+        const checked = verifyOrderTransaction({ account: address.toRawString(), transactionBoc: tx.toBoc().toString('base64'),
+          beforeShardAccountBoc: predecessor.state.shardAccountBoc!, afterShardAccountBoc: historical.shardAccountBoc! });
+        assert.equal(checked.hash, tx.hash().toString('hex'));
+        const anchor = previous.anchor!, master = previous.sourceMasterchain!;
+        assert.equal(await lookup(previous, master, raw, predecessor), null, 'The first transaction is beyond this captured head');
+        assert.equal(await lookup(previous, { ...containingContext, fileHashHex: '9'.repeat(64) }, raw, predecessor), null,
+          'Cached absence must stay bound to its witnessed successor');
+        assert.deepEqual(await lookup(previous, { ...containingContext, seqno: 300 }, raw, { ...predecessor, seqno: 210 }), predecessor,
+          'After deletion the original transaction identifies its own lifetime');
+        assert.equal(await lookup(previous, containingContext, { ...raw, hash: '7'.repeat(64) }), null);
+        const replayed = await lookup(previous, containingContext, raw, undefined, true);
+        assert.equal(replayed?.seqno, 101);
+        assert.equal(replayed.state.shardAccountBoc, replay.replayBoundary!.beforeShardAccountBoc);
+        const otherShard = address.hash[0] < 128 ? '-4611686018427387904' : '4611686018427387904';
+        const invalid: Partial<AccountStateResponse>[] = [
+          { provenAbsent: undefined }, { balance: '1' }, { accountState: 'frozen' }, { codeBoc: 'unexpected' }, { dataBoc: 'unexpected' },
+          { shardAccountBoc: empty.toBoc().toString('base64') }, { lastTxLt: '0' }, { lastTxLt: '0', lastTxHash: '0'.repeat(64) },
+          { anchor: undefined }, { sourceMasterchain: undefined }, { sourceMasterchain: { ...master, seqno: 99 } },
+          { anchor: { ...anchor, genUtime: now + 1 } }, { anchor: { ...anchor, shardBlock: { ...anchor.shardBlock, shard: otherShard } } },
+        ];
+        for (const override of invalid) assert.equal(await lookup({ ...previous, ...override }), null, Object.keys(override).join(','));
+        checks++; console.log('PASS ledger verifies the original first transaction from adjacent proof-bound archive states');
+      }
       mode = 'unbound-block';
       await assert.rejects(source.getAccountStateAtTransaction(address.toRawString(), example.input.cursor, 101));
     } finally { await source.close(); }

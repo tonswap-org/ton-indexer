@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Address, beginCell, Cell, Dictionary, loadShardAccount } from '@ton/core';
-import { FakeLiteEngine, proofBlock, proofMasterchain, merkleProof } from './support/fakeLiteEngine';
+import { FakeLiteEngine, masterAnswer, proofBlock, proofMasterchain } from './support/fakeLiteEngine';
+import { TEST_TRUST } from './support/signedChain';
 import { createLiteChainSource } from '../data/liteClientSource';
 import { validateRecoveryProofAnchor, validateRecoveryProofHistory, recoveryAccountPath } from '../data/t3ProofBundle';
 import { recoveryInitialData, readRecoverySessionData } from '../runtime/t3ProofSession';
@@ -27,15 +28,18 @@ validateRecoveryProofHistory(history);assert.throws(()=>validateRecoveryProofHis
 const cfg=beginCell().storeUint(1,256).storeRef(Cell.EMPTY).storeRef(Cell.EMPTY).endCell();assert.equal(readRecoverySessionData(recoveryInitialData(cfg),cfg).phase,0);assert.throws(()=>readRecoverySessionData(recoveryInitialData(cfg),Cell.EMPTY));
 async function main(){
  const engine=new FakeLiteEngine(async q=>{
-  if(q.kind==='liteServer.lookupBlock')return q.id.seqno===101?{id:newer.id,headerProof:newer.headerProof}:{id:master.id,headerProof:master.headerProof};
+  // The source stands on the newer block; the engine proves the older one its ancestor through the state above.
+  if(q.kind==='liteServer.getMasterchainInfoExt')return masterAnswer(newer);
+  if(q.kind==='liteServer.lookupBlock')return{id:master.id,headerProof:master.headerProof};
   if(q.kind==='liteServer.getAccountState')return{id:master.id,shardblk:shard.id,state:account.toBoc(),proof:shard.proof,shardProof:master.proof};
-  if(q.kind==='liteServer.getBlockProof')return{complete:true,from:newer.id,to:master.id,steps:[{kind:'liteServer.blockLinkBack',from:newer.id,to:master.id,proof:newer.headerProof,stateProof:merkleProof(newer.state).toBoc(),destProof:master.headerProof,toKeyBlock:false}]};
   throw Error(q.kind);
  });
- const source=createLiteChainSource({network:'testnet',logger:{info(){},warn(){},debug(){},error(){}},peers:[{host:'127.0.0.1',port:1,publicKey:Buffer.alloc(32)}],engineFactory:()=>engine});
+ const source=createLiteChainSource({network:'testnet',trust:TEST_TRUST,logger:{info(){},warn(){},debug(){},error(){}},peers:[{host:'127.0.0.1',port:1,publicKey:Buffer.alloc(32)}],engineFactory:()=>engine});
  try{const actual=await source.getRecoveryProofAnchor(address.toRawString(),{at:head});assert.deepEqual(actual,a);const old=await source.getRecoveryProofHistory(head,{at:newHead});assert.deepEqual(old,history);
   await assert.rejects(source.getRecoveryProofAnchor(address.toRawString(),{at:{...head,rootHashHex:'ff'.repeat(32)}}));
+  // A caller names the block and states its time. The masterchain proof under the block's hash carries the block's own time: any other is refused, never echoed.
+  for(const off of[1,600,-1])await assert.rejects(source.getRecoveryProofAnchor(address.toRawString(),{at:{...head,utime:head.utime+off}}),(e:any)=>/Masterchain proof time mismatch/.test(String(e?.cause?.message)));
  }finally{await source.close();}
- console.log('PASS T3 original anchor, native account cursor, historical prev_blocks and ChainSource transport (17 checks)');
+ console.log('PASS T3 original anchor, native account cursor, historical prev_blocks, block time and ChainSource transport (20 checks)');
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

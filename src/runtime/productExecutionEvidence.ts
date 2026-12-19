@@ -14,7 +14,8 @@ type ExecutionInput = Pick<Parameters<typeof collectProductPhysicalGraph>[3],
 export async function collectProductExecutionGraph(source: ChainSource, store: PhysicalEvidenceStore, head: ChainHead,
   input: ExecutionInput, signal?: AbortSignal): Promise<ProductPhysicalGraph> {
   const { provesExecution, ...origin } = input;
-  const graph = await collectProductPhysicalGraph(source, store, head, { ...origin, completeAccounts: [] }, signal);
+  // Execution can return rows only after a positive verdict. Its caller bounds the final response.
+  const graph = await collectProductPhysicalGraph(source, store, head, origin, signal);
   if (!graph.coverage.complete) return { coverage: graph.coverage, transactions: [] };
   const successful = graph.transactions.every(row => {
     const { tx, succeeded } = verifyOrderTransaction(row);

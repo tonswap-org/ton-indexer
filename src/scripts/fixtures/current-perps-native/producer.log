@@ -1,9 +1,34 @@
 
- RUN  v4.1.11 /Users/mtakemiya/dev/tonswap/ton-indexer/.local/fresh-consumer-20261018/perps-current440-producer-v5/source/tonswap_web
+ RUN  v5.0.5 /Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_web
 
+ ✓ tests/wire/perps.native.test.ts (19 tests) 109004ms
+   ✓ current Perps browser funding and native physical execution (3)
+     ✓ rechecks identical discoveries at a later head and rejects changed final funding or a conflicting head 5132ms
+     ✓ opens, increases, adjusts isolated margin and closes through real T3/RiskVault/DLMM (default) 6307ms
+     ✓ opens, increases, adjusts isolated margin and closes through real T3/RiskVault/DLMM (x6) 6245ms
+   ✓ current Perps refusals and native physical recovery (4)
+     ✓ proves reserve refusal refunds, stale limit rejection and funding (default) 5598ms
+     ✓ proves reserve refusal refunds, stale limit rejection and funding (x6) 5592ms
+     ✓ proves original withdrawal after recipient failure and exact wallet retry (default) 5561ms
+     ✓ proves original withdrawal after recipient failure and exact wallet retry (x6) 5667ms
+   ✓ current Perps owed continuation (2)
+     ✓ retains original withdrawal until a later exact owed claim delivers (default) 5920ms
+     ✓ retains original withdrawal until a later exact owed claim delivers (x6) 5823ms
+   ✓ current Perps profitable RiskVault settlement (8)
+     ✓ proves real-pool profit and exact RiskVault physical credit (default plain) 6913ms
+     ✓ proves real-pool profit and exact RiskVault physical credit (x6 plain) 6416ms
+     ✓ proves real-pool profit and exact RiskVault physical credit (default settleRetry) 4985ms
+     ✓ proves real-pool profit and exact RiskVault physical credit (x6 settleRetry) 4904ms
+     ✓ proves real-pool profit and exact RiskVault physical credit (default riskOwed) 5087ms
+     ✓ proves real-pool profit and exact RiskVault physical credit (x6 riskOwed) 5062ms
+     ✓ proves real-pool profit and exact RiskVault physical credit (default riskRetry) 5841ms
+     ✓ proves real-pool profit and exact RiskVault physical credit (x6 riskRetry) 5781ms
+   ✓ current Perps incoming collateral recovery (2)
+     ✓ recovers a failed owner transfer and physically refunds the expired original intent (default) 6049ms
+     ✓ recovers a failed owner transfer and physically refunds the expired original intent (x6) 6117ms
 
  Test Files  1 passed (1)
-      Tests  18 passed (18)
-   Start at  14:32:03
-   Duration  297.76s (transform 3.66s, setup 412ms, import 2.67s, tests 294.25s, environment 0ms)
+      Tests  19 passed (19)
+   Start at  10:18:31
+   Duration  109.62s (tests 100%)
 

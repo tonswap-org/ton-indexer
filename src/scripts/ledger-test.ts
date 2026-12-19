@@ -233,10 +233,14 @@ async function testProjectionScope(store: PostgresLedgerStore, pool: LedgerSqlPo
   assert.deepEqual(first.coverage.projectionScope, firstScope); assert(first.nextCursor);
   const nextGeneration = randomUUID();
   await store.begin('testnet', owner, nextGeneration, { lt: '2', hash: hash(2) }, '2025-02-01T00:00:00Z');
-  await store.project(nextGeneration, projection(owner, [event1, event2], secondScope.physicalAccounts), [], ['supported_partial_decoding_gap']);
+  const sibling = { ...event2, id: event2.id + ':launchpad:1', actions: [], totalFeesRaw: '0', movements: [] };
+  await store.project(nextGeneration, projection(owner, [event1, event2, sibling], secondScope.physicalAccounts), [], ['supported_partial_decoding_gap']);
   await store.complete('testnet', owner, nextGeneration, '2025-02-01T00:00:00Z');
   const current = await store.page('testnet', owner);
-  assert.deepEqual(current.coverage.projectionScope, secondScope); assert.equal(current.events.length, 2);
+  assert.deepEqual(current.coverage.projectionScope, secondScope); assert.equal(current.events.length, 3);
+  const boundary = await store.page('testnet', owner, { limit: 1 });
+  const continued = await store.page('testnet', owner, { cursor: boundary.nextCursor! });
+  assert.deepEqual([...boundary.events, ...continued.events].map(e => e.id), [sibling.id, event2.id, event1.id]);
   assert.equal(current.coverage.snapshotComplete, true); assert.equal(current.coverage.decodingComplete, false);
   const pinned = await store.page('testnet', owner, { cursor: first.nextCursor! });
   assert.deepEqual(pinned.coverage.projectionScope, firstScope); assert.equal(pinned.coverage.generation, firstGeneration);
@@ -381,7 +385,7 @@ async function testDatabase() {
       'history is independent of the 1,500 transaction cache limit'
     );
     const counts = await pool.query(
-      'SELECT (SELECT count(*) FROM ledger_runs)::text AS runs,(SELECT count(*) FROM ledger_membership)::text AS members,(SELECT count(*) FROM ledger_projection_events)::text AS events'
+      'SELECT (SELECT count(*) FROM ledger_runs)::text AS runs,(SELECT count(*) FROM ledger_transactions)::text AS transactions,(SELECT count(*) FROM ledger_projection_events)::text AS events'
     );
     await service.runOwnerCycle(account);
     const quiet = await store.page('testnet', account);
@@ -395,7 +399,7 @@ async function testDatabase() {
     assert.deepEqual(
       (
         await pool.query(
-          'SELECT (SELECT count(*) FROM ledger_runs)::text AS runs,(SELECT count(*) FROM ledger_membership)::text AS members,(SELECT count(*) FROM ledger_projection_events)::text AS events'
+          'SELECT (SELECT count(*) FROM ledger_runs)::text AS runs,(SELECT count(*) FROM ledger_transactions)::text AS transactions,(SELECT count(*) FROM ledger_projection_events)::text AS events'
         )
       ).rows,
       counts.rows,
@@ -461,15 +465,15 @@ async function testDatabase() {
       0,
       'unpublished evidence is hidden'
     );
-    assert.equal(
+    assert.deepEqual(
       (
         await pool.query(
-          'SELECT count(*)::text AS count FROM ledger_projection_events WHERE generation=$1',
-          [generation]
+          'SELECT (SELECT count(*) FROM ledger_transactions WHERE account=$2)::text AS count,(SELECT count(*) FROM ledger_projection_events WHERE generation=$1)::text AS events',
+          [generation, other]
         )
-      ).rows[0].count,
-      '1',
-      'repeated evidence is deduplicated'
+      ).rows[0],
+      { count: '1', events: '0' },
+      'repeated evidence is stored once, and an unprojected run holds no event copy'
     );
     assert.equal(
       (await store.page('testnet', other)).coverage.historyComplete,
@@ -616,12 +620,13 @@ async function testDatabase() {
     assert.equal(
       (
         await pool.query(
-          'SELECT count(*)::text AS count FROM ledger_membership WHERE generation=$1',
-          [boundedGeneration]
+          'SELECT count(*)::text AS count FROM ledger_transactions WHERE account=$1',
+          [largeAccount]
         )
       ).rows[0].count,
       '205'
     );
+    assert.equal((await store.rawHistory(boundedGeneration)).length, 205, 'a run reads its chain from the shared transaction rows');
     const physicalAccount = `0:${'a'.repeat(64)}`;
     await createRefreshDependency({ network: 'testnet', store, source: sourceWithHistory(() => 205), opcodes, logger: createLogger('silent'), resolveIdentity: async () => null, maxPagesPerAccount: 3 })(physicalAccount, { boundary: fixtureHead() });
     const physicalOnly = await store.page('testnet', physicalAccount);

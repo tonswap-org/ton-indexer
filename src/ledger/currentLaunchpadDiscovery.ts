@@ -3,20 +3,33 @@ import { activeOrderAccount } from '../orders/evidence';
 import { decodeLaunchFactory, decodeLaunchLp, decodeLaunchSale, decodeLaunchVesting, launchChildAddress } from './currentLaunchpadState';
 import { launchpadChildState, need, raw, type CurrentLaunchpadBinding } from './currentLaunchpadProof';
 
-/** Empty-forward project-token supplies have no product opcode. Probe their
- * recipients against exact current code and canonical child derivation before
- * admitting discovery dependencies; an ordinary token recipient is not a child. */
-export async function discoverCurrentLaunchpadSupplies(candidates: readonly string[], binding: CurrentLaunchpadBinding,
-  read: (account: string) => Promise<ShardAccount>, limit: number) {
-  need(candidates.length <= limit);
-  const children: string[] = [];
-  for (const account of new Set(candidates)) {
+/** A message target is a Launchpad dependency only when its own current account
+ * proves it: pinned template code and the address derived from this factory's
+ * identity. `roles` narrows the proof to configured children of those roles
+ * (empty-forward project-token supplies carry no product opcode, so only a sale
+ * or vesting vault can receive one). A target that proves nothing is ignored:
+ * what a message names is no product authority. A failed read propagates, so an
+ * outage never passes for "not a child".
+ *
+ * `limit` bounds the reads of one pass, not the owner's lifetime: an account
+ * whose active code is no template can never become a child (a child's address
+ * commits to its template code), so it is recorded in `never` and costs nothing
+ * on later passes. `limited` reports targets left for the next pass. */
+export async function currentLaunchpadChildren(candidates: readonly string[], binding: CurrentLaunchpadBinding,
+  read: (account: string) => Promise<ShardAccount | null>, limit: number, options: { roles?: readonly number[]; never?: Set<string> } = {}) {
+  const { roles, never } = options, t = binding.manifest.templates;
+  const pins = new Set([t.SaleFixed, t.SaleBonding, t.SaleAuction, t.LpVault, t.VestingVault]);
+  const targets = [...new Set(candidates)].filter(account => !never?.has(account)), pass = targets.slice(0, Math.max(0, limit));
+  const proved = await Promise.all(pass.map(async account => {
+    const shard = await read(account), state = shard?.account?.storage.state;
+    if (!shard || state?.type !== 'active' || !state.state.code) return false;
+    if (!pins.has(state.state.code.hash().toString('hex'))) { never?.add(account); return false; }
     try {
-      const child = launchpadChildState(account, await read(account), binding);
-      if (child.config && (child.identity.role === 0 || child.identity.role === 2)) children.push(account);
-    } catch { /* An optional generic transfer recipient is not product authority. */ }
-  }
-  return children;
+      const child = launchpadChildState(account, shard, binding);
+      return !roles || !!child.config && roles.includes(child.identity.role);
+    } catch { return false; /* Template code at an address this factory did not derive. */ }
+  }));
+  return { children: pass.filter((_, index) => proved[index]), limited: targets.length > pass.length };
 }
 
 /** Current discovery determines bounded dependencies only. Business acceptance
@@ -37,9 +50,9 @@ export async function discoverCurrentLaunchpad(owner: string, candidates: readon
     const account = queue.shift()!; if (children.has(account)) continue;
     need(children.size < limit);
     const c = launchpadChildState(account, await read(account), binding); need(c.config);
-    const id = c.identity, sale = raw(launchChildAddress({ ...id, role: 0 }, f.codes.get(id.kind)!.code))!;
-    const lp = raw(launchChildAddress({ ...id, role: 1 }, f.codes.get(3)!.code))!;
-    const vest = raw(launchChildAddress({ ...id, role: 2 }, f.codes.get(4)!.code))!;
+    const id = c.identity, sale = raw(launchChildAddress({ ...id, role: 0 }, f.codes.get(id.kind)!.code, c.debtJournal !== null))!;
+    const lp = raw(launchChildAddress({ ...id, role: 1 }, f.codes.get(3)!.code, c.debtJournal !== null))!;
+    const vest = raw(launchChildAddress({ ...id, role: 2 }, f.codes.get(4)!.code, c.debtJournal !== null))!;
     const peers = new Set<string>([sale, lp]), beneficiaries = new Set<string>([owner, account, raw(id.creator)!, raw(f.feeSink)!]);
     if (id.role === 0) {
       const s = decodeLaunchSale(c); need(raw(s.lpVault) === lp && (!s.vestingVault || raw(s.vestingVault) === vest));

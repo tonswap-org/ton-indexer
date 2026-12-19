@@ -9,16 +9,14 @@ function requireQueue(ok: unknown): asserts ok {
 
 export function readOrderFactory(data: Cell) {
   requireQueue(!data.isExotic);
+  // The deployer includes the activity relay in the initial factory storage.
   const s = data.beginParse(), code = s.loadRef(), salt = s.loadUintBig(64);
-  const activity = s.remainingBits > 0;
-  const queueCount = activity ? s.loadUint(16) : 0;
-  const sequence = activity ? s.loadUint(32) : 0;
-  const root = activity ? s.loadMaybeRef() : null;
-  const relay = activity && s.remainingBits ? s.loadAddress() : null;
+  const queueCount = s.loadUint(16), sequence = s.loadUint(32), root = s.loadMaybeRef();
+  const relay = s.loadAddress();
   s.endParse();
-  requireQueue((!relay || relay.workChain === 0) && !code.isExotic && queueCount <= ORDER_QUEUE_CAPACITY && queueCount <= sequence
+  requireQueue(relay.workChain === 0 && !code.isExotic && queueCount <= ORDER_QUEUE_CAPACITY && queueCount <= sequence
     && (queueCount === 0) === (root === null) && !root?.isExotic);
-  return { code, salt, activity, queueCount, sequence, root, relay };
+  return { code, salt, queueCount, sequence, root, relay };
 }
 
 // A TON dictionary edge stores a compressed label followed by a value or two branches.
@@ -74,12 +72,12 @@ function verifyInsert(before: Cell, after: Cell, width: number, key: bigint, val
 
 export function orderCreationKey(before: Cell, after: Cell, automated: boolean, startAt: number, order: Address) {
   const a = readOrderFactory(before);
-  if (!a.activity || !automated || a.queueCount === ORDER_QUEUE_CAPACITY || a.sequence === ORDER_SEQUENCE_MAX) {
+  if (!automated || a.queueCount === ORDER_QUEUE_CAPACITY || a.sequence === ORDER_SEQUENCE_MAX) {
     requireQueue(before.equals(after));
-    return a.activity ? 0n : null;
+    return 0n;
   }
   const b = readOrderFactory(after);
-  requireQueue(b.activity && b.code.equals(a.code) && b.salt === a.salt && b.relay?.toRawString() === a.relay?.toRawString() && b.queueCount === a.queueCount + 1
+  requireQueue(b.code.equals(a.code) && b.salt === a.salt && b.relay.equals(a.relay) && b.queueCount === a.queueCount + 1
     && b.sequence === a.sequence + 1 && b.root && order.workChain === 0 && Number.isSafeInteger(startAt)
     && startAt >= 0 && startAt <= 0xffff_ffff);
   const key = (BigInt(startAt) << 32n) | BigInt(b.sequence);
@@ -89,9 +87,8 @@ export function orderCreationKey(before: Cell, after: Cell, automated: boolean, 
   return key;
 }
 
-export function readOrderInit(body: Slice, query: bigint, key: bigint | null, terms: Cell) {
-  requireQueue(body.loadUint(32) === 0x4f494e49 && body.loadUintBig(64) === query);
-  if (key !== null) requireQueue(body.loadUintBig(64) === key);
+export function readOrderInit(body: Slice, query: bigint, key: bigint, terms: Cell) {
+  requireQueue(body.loadUint(32) === 0x4f494e49 && body.loadUintBig(64) === query && body.loadUintBig(64) === key);
   requireQueue(body.loadRef().equals(terms));
   body.endParse();
 }

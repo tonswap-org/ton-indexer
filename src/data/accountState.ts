@@ -1,3 +1,22 @@
+import { beginCell, storeShardAccount } from '@ton/core';
+import type { AccountStateResponse } from './dataSource';
+
+const zeroHashBase64 = Buffer.alloc(32).toString('base64');
+const zeroHashHex = '0'.repeat(64);
+
+/** The TON account_none predecessor for a proven absent shard-dictionary key. */
+export const emptyHistoricalShardAccount = beginCell()
+  .store(storeShardAccount({ lastTransactionLt: 0n, lastTransactionHash: 0n })).endCell();
+
+export function hasEmptyAccountHistory(
+  state: Pick<AccountStateResponse, 'accountState' | 'lastTxLt' | 'lastTxHash'> | undefined
+): boolean {
+  if (state?.accountState !== 'uninitialized') return false;
+  const { lastTxLt, lastTxHash } = state;
+  return (lastTxLt === undefined && lastTxHash === undefined) ||
+    (lastTxLt === '0' && (lastTxHash === zeroHashBase64 || lastTxHash === zeroHashHex));
+}
+
 /** Current chain account cursors are an exact uint64 LT and 256-bit hash pair. */
 export function canonicalAccountHash(value: unknown): string {
   if (typeof value !== 'string') throw new Error('Invalid account transaction hash.');

@@ -5,7 +5,7 @@ import { BoundedLiteQueryError, LiteServerAnswerError } from '../data/boundedLit
 import { currentPoolFactoryFixture } from './support/currentPoolFactoryFixture';
 import { testCurrentPoolTracker } from './current-pool-tracker-test';
 import { loadConfig } from '../config';
-import { ChainReadError, type RawTransaction } from '../data/dataSource';
+import { ChainReadError, type ChainHead, type RawTransaction } from '../data/dataSource';
 import { IndexerService } from '../indexerService';
 import { PoolTracker } from '../poolTracker';
 import { MemoryStore } from '../store/memoryStore';
@@ -92,6 +92,329 @@ const opcodes = loadOpcodes();
 const makeWorker = (store: MemoryStore, source: FixtureChainSource) =>
   new BackfillWorker(config, store, source, opcodes, createLogger('fatal'));
 
+const waitForWorkerTurn = () => new Promise<void>(resolve => setImmediate(resolve));
+
+const testBackfillResumesInterruptedAddress = async () => {
+  const store = new MemoryStore(config);
+  store.addTransactions(address, [classifyTransaction(address, linkedTx(3), opcodes)]);
+  let release!: () => void;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  let reads = 0;
+  const source = makeSource({
+    async getTransactions() {
+      if (++reads === 1) await delayed;
+      return linkedRange(3, 1);
+    },
+    async getAccountState() { return { balance: '1', lastTxLt: '3', lastTxHash: hash(3) }; },
+  });
+  const worker = new BackfillWorker({ ...config, watchlistRefreshMs: 60_000 }, store, source, opcodes, createLogger('fatal'));
+  worker.start();
+  try {
+    worker.enqueue(address);
+    await (worker as any).tick();
+    await waitForWorkerTurn();
+    assert.equal(reads, 1);
+    worker.stop();
+    worker.start();
+    release();
+    await waitForWorkerTurn();
+    assert.deepEqual(store.get(address)?.txs.map(tx => tx.lt), ['3'], 'a cancelled read cannot add older rows');
+    assert.deepEqual(worker.getStats(), { pending: 1, inflight: 0, dropped: 0 });
+    await (worker as any).tick();
+    await waitForWorkerTurn();
+    assert.equal(reads, 2);
+    assert.equal(store.get(address)?.stats.historyComplete, true);
+    assert.deepEqual(worker.getStats(), { pending: 0, inflight: 0, dropped: 0 });
+  } finally { release(); worker.stop(); }
+};
+
+const testBackfillResumesShortPagesAcrossTicks = async () => {
+  const bounded = { ...config, pageSize: 3, backfillMaxPagesPerAddress: 2 };
+  const store = new MemoryStore(bounded);
+  store.addTransactions(address, [classifyTransaction(address, linkedTx(5), opcodes)]);
+  const cursors: string[] = [];
+  const source = makeSource({
+    async getTransactions(_address, _limit, lt) { cursors.push(lt!); return [linkedTx(Number(lt))]; },
+    async getAccountState() { return { balance: '1', lastTxLt: '5', lastTxHash: hash(5) }; },
+  });
+  const worker = new BackfillWorker(bounded, store, source, opcodes, createLogger('fatal'));
+  worker.enqueue(address);
+  await (worker as any).tick();
+  await waitForWorkerTurn();
+  assert.deepEqual(cursors, ['5', '4', '3']);
+  assert.deepEqual(worker.getStats(), { pending: 1, inflight: 0, dropped: 0 }, 'a productive partial scan continues on the next tick');
+  await (worker as any).tick();
+  await waitForWorkerTurn();
+  assert.deepEqual(cursors, ['5', '4', '3', '3', '2', '1']);
+  assert.equal(store.get(address)?.stats.historyComplete, true);
+  assert.deepEqual(worker.getStats(), { pending: 0, inflight: 0, dropped: 0 });
+};
+
+const testBackfillRetriesFinalPageAtCapacity = async () => {
+  const capped = { ...config, pageSize: 3, backfillMaxPagesPerAddress: 1 };
+  const store = new MemoryStore(capped);
+  store.addTransactions(address, [classifyTransaction(address, linkedTx(3), opcodes)]);
+  let stateReads = 0;
+  const source = makeSource({
+    async getTransactions(_address, limit, lt) { return linkedRange(Number(lt), 1).slice(0, limit); },
+    async getAccountState() {
+      if (++stateReads === 1) throw new ChainReadError('upstream_timeout');
+      return { balance: '1', lastTxLt: '3', lastTxHash: hash(3) };
+    },
+  });
+  const worker = new BackfillWorker(capped, store, source, opcodes, createLogger('fatal'));
+  await assert.rejects((worker as any).processAddress(address), ChainReadError);
+  await (worker as any).processAddress(address);
+  assert.equal(stateReads, 2, 'the failed head check can be retried at the retention limit');
+  assert.equal(store.get(address)?.stats.historyComplete, true);
+  assert.deepEqual(store.get(address)?.txs.map(tx => tx.lt), ['3', '2', '1']);
+};
+
+const testFollowerRestartsAtInterruptedHead = async () => {
+  const store = new MemoryStore(config);
+  store.touch(address);
+  let listener: ((head: ChainHead) => void) | undefined;
+  const head = fixtureHead(12);
+  const heads = {
+    current: () => head,
+    subscribe(fn: (value: ChainHead) => void) { listener = fn; fn(head); return () => { listener = undefined; }; },
+  };
+  let release!: () => void;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  let reads = 0;
+  const source = makeSource({
+    async getTransactions() {
+      if (++reads === 1) { await delayed; return linkedRange(7, 1); }
+      return linkedRange(8, 1);
+    },
+    async getAccountState() {
+      const lt = reads === 0 ? 7 : 8;
+      return { balance: '1', lastTxLt: String(lt), lastTxHash: hash(lt) };
+    },
+  });
+  const service = new IndexerService(config, store, source, opcodes, []);
+  const follower = new BlockFollower(config, store, source, opcodes, createLogger('fatal'), service, undefined, heads);
+  follower.start();
+  try {
+    await waitForWorkerTurn();
+    assert.equal(reads, 1);
+    const expired = listener!;
+    follower.stop();
+    follower.start();
+    release();
+    await waitForWorkerTurn();
+    assert.equal(reads, 2, 'restart finishes the interrupted head even when the feed has not advanced');
+    assert.equal(store.get(address)?.txs[0]?.lt, '8');
+    expired(fixtureHead(20));
+    await waitForWorkerTurn();
+    assert.equal(store.get(address)?.stats.lastUpdateSeqno, 12, 'a stopped subscription cannot enqueue a newer head');
+    assert.equal(store.get(address)?.stats.historyComplete, true);
+  } finally { release(); follower.stop(); }
+};
+
+const testInvalidOldestPredecessorCannotEnterHistory = async () => {
+  for (const [prevTransactionLt, prevTransactionHash] of [
+    ['5', hash(5)], ['4', hash(4)], ['0', hash(3)], ['3', hash(0)],
+  ]) {
+    const store = new MemoryStore(config);
+    const page = [...linkedRange(7, 5), { ...linkedTx(4), prevTransactionLt, prevTransactionHash }];
+    const source = makeSource({ async getTransactions() { return page; } });
+    const service = new IndexerService(config, store, source, opcodes, []);
+    const result = await service.getTransactions(address, 1);
+    assert.equal(result.total_txs, 0, 'an impossible predecessor invalidates even the last row of a partial page');
+    assert.equal(result.history_complete, false);
+  }
+};
+
+const testMovingHeadDuringInitialHistory = async (keepsMoving: boolean) => {
+  const cursors: string[] = [];
+  const queued: string[] = [];
+  let stateReads = 0;
+  const source = makeSource({
+    async getAccountState() {
+      const lt = 7 + (keepsMoving ? stateReads : Math.min(stateReads, 1));
+      stateReads++;
+      return { balance: '1', lastTxLt: String(lt), lastTxHash: hash(lt) };
+    },
+    async getTransactions(_address, _limit, lt) {
+      cursors.push(String(lt));
+      return linkedRange(Number(lt), 1);
+    },
+  });
+  const store = new MemoryStore(config);
+  const service = new IndexerService(config, store, source, opcodes, []);
+  service.setBackfillEnqueue(account => queued.push(account));
+  await service.ensureInitialTransactions(address);
+  assert.deepEqual(cursors, ['7', '8']);
+  assert.equal(stateReads, 3);
+  const entry = store.get(address);
+  assert.deepEqual(entry?.txs.map(tx => tx.lt), keepsMoving ? [] : linkedRange(8, 1).map(tx => tx.lt));
+  assert.equal(entry?.stats.historyComplete, !keepsMoving);
+  assert.deepEqual(queued, keepsMoving ? [address] : []);
+};
+
+const testEmptyHeadDuringHistoryReplacement = async () => {
+  const store = new MemoryStore(config);
+  store.addTransactions(address, [classifyTransaction(address, linkedTx(3), opcodes)]);
+  store.setBalance(address, { address, balance: '1', lastTxLt: '7', lastTxHash: hash(7), updatedAt: 1 });
+  let reads = 0;
+  const source = makeSource({
+    async getAccountState() {
+      return ++reads === 1
+        ? { balance: '1', lastTxLt: '7', lastTxHash: hash(7) }
+        : { balance: '0', accountState: 'uninitialized', lastTxLt: '0', lastTxHash: hash(0) };
+    },
+    async getTransactions() { return linkedRange(7, 1); },
+  });
+  const service = new IndexerService(config, store, source, opcodes, []);
+  const queued: string[] = [];
+  service.setBackfillEnqueue(account => queued.push(account));
+  const page = await service.getTransactions(address, 1);
+  assert.deepEqual(page.txs, []);
+  assert.equal(page.history_complete, true);
+  assert.deepEqual(queued, []);
+};
+
+const testHistoryFitsGlobalBudget = async () => {
+  const capped = { ...config, pageSize: 2, globalMaxPages: 1 };
+  const limits: number[] = [];
+  const source = makeSource({
+    async getTransactions(_address, limit, lt) {
+      limits.push(limit);
+      return linkedRange(Number(lt), 1).slice(0, limit);
+    },
+  });
+  const store = new MemoryStore(capped);
+  const service = new IndexerService(capped, store, source, opcodes, []);
+  const queued: string[] = [];
+  service.setBackfillEnqueue(account => queued.push(account));
+  const page = await service.getTransactions(address, 1);
+  assert.deepEqual(page.txs.map((tx: { lt: string }) => tx.lt), ['7', '6']);
+  assert.equal(page.history_complete, false);
+  assert.equal(store.getTotalTxs(), 2);
+  assert.deepEqual(limits, [2]);
+  assert.deepEqual(queued, []);
+
+  const worker = new BackfillWorker(capped, store, source, opcodes, createLogger('fatal'));
+  await (worker as any).processAddress(address);
+  assert.deepEqual(limits, [2], 'backfill stops at the global retention limit');
+
+  const watched = new MemoryStore(capped);
+  watched.addTransactions(address, [classifyTransaction(address, linkedTx(1), opcodes)]);
+  const follower = new BlockFollower(capped, watched, source, opcodes, createLogger('fatal'),
+    new IndexerService(capped, watched, source, opcodes, []));
+  await (follower as any).refreshAddress(address, 2);
+  assert.deepEqual(limits, [2, 2], 'the follower requests only the rows it can retain');
+  assert.deepEqual(watched.get(address)?.txs.map(tx => tx.lt), ['7', '6']);
+  assert.equal(watched.get(address)?.stats.historyComplete, false);
+};
+
+const testHistorySurvivesEvictionAtReadCompletion = async () => {
+  const capped = { ...config, pageSize: 1, globalMaxPages: 1 };
+  const store = new MemoryStore(capped);
+  const busy = `0:${'2'.repeat(64)}`;
+  store.addTransactions(busy, [classifyTransaction(busy, linkedTx(1), opcodes)]);
+  const source = makeSource({
+    async getAccountState() { return { balance: '1', lastTxLt: '1', lastTxHash: hash(1) }; },
+    async getTransactions() { return [linkedTx(1)]; },
+  });
+  const service = new IndexerService(capped, store, source, opcodes, []);
+  await store.withAddressLock(busy, async () => {
+    const page = await service.getTransactions(address, 1);
+    assert.deepEqual(page.txs.map((tx: { lt: string }) => tx.lt), ['1']);
+    const cursorPage = await service.getTransactionsByCursor(address, '1', hash(1));
+    assert.deepEqual(cursorPage.txs.map((tx: { lt: string }) => tx.lt), ['1']);
+    const candles = await service.getMarketCandles('example', address, {});
+    assert.equal(candles.history_complete, true);
+    assert.equal(store.get(address), undefined);
+    assert.equal(store.getTotalTxs(), 1);
+  });
+};
+
+const testOneTransactionSourcePages = async () => {
+  const singleConfig = { ...config, pageSize: 1, backfillPageBatch: 1 };
+  const cursors: string[] = [];
+  const source = makeSource({
+    async getAccountState() { return { balance: '1', lastTxLt: '3', lastTxHash: hash(3) }; },
+    async getTransactions(_address, limit, lt, hashValue) {
+      assert.equal(limit, 1);
+      assert.equal(hashValue, hash(Number(lt)));
+      cursors.push(String(lt));
+      return [linkedTx(Number(lt))];
+    },
+  });
+  const store = new MemoryStore(singleConfig);
+  const service = new IndexerService(singleConfig, store, source, opcodes, []);
+  await service.ensureInitialTransactions(address);
+  assert.equal(store.get(address)?.stats.historyComplete, false);
+  const worker = new BackfillWorker(singleConfig, store, source, opcodes, createLogger('fatal'));
+  await (worker as any).processAddress(address);
+  assert.deepEqual(store.get(address)?.txs.map(tx => tx.lt), ['3', '2', '1']);
+  assert.equal(store.get(address)?.stats.historyComplete, true);
+  assert.deepEqual(cursors, ['3', '3', '2', '1']);
+
+  const watched = new MemoryStore(singleConfig);
+  watched.addTransactions(address, [classifyTransaction(address, linkedTx(1), opcodes)]);
+  const follower = new BlockFollower(singleConfig, watched, source, opcodes, createLogger('fatal'),
+    new IndexerService(singleConfig, watched, source, opcodes, []));
+  cursors.length = 0;
+  await (follower as any).refreshAddress(address, 2);
+  assert.deepEqual(watched.get(address)?.txs.map(tx => tx.lt), ['3', '2', '1']);
+  assert.equal(watched.get(address)?.stats.historyComplete, true);
+  assert.deepEqual(cursors, ['3', '2', '1']);
+
+  const disconnected = makeSource({
+    async getTransactions(_address, _limit, lt) {
+      return [lt === '3' ? linkedTx(3) : forkTx('other', 2)];
+    },
+  });
+  const partial = new MemoryStore(singleConfig);
+  partial.addTransactions(address, [classifyTransaction(address, linkedTx(3), opcodes)]);
+  const partialWorker = new BackfillWorker(singleConfig, partial, disconnected, opcodes, createLogger('fatal'));
+  await (partialWorker as any).processAddress(address);
+  assert.deepEqual(partial.get(address)?.txs.map(tx => tx.lt), ['3']);
+  assert.equal(partial.get(address)?.stats.historyComplete, false);
+};
+
+const testExplicitZeroPointerHasEmptyHistory = async () => {
+  const store = new MemoryStore(config);
+  const queued: string[] = [];
+  const reads: string[] = [];
+  const source = makeSource({
+    async getAccountState() {
+      return { accountState: 'uninitialized', balance: '0', lastTxLt: '0', lastTxHash: hash(0) };
+    },
+    async getTransactions(_address, _limit, lt) { reads.push(String(lt)); return []; },
+  });
+  const service = new IndexerService(config, store, source, opcodes, []);
+  service.setBackfillEnqueue(account => queued.push(account));
+  const page = await service.getTransactions(address, 1);
+  assert.equal(page.history_complete, true);
+  assert.deepEqual(page.txs, []);
+  const cursorPage = await service.getTransactionsByCursor(address, '1', hash(1));
+  assert.equal(cursorPage.history_complete, true);
+  assert.equal(cursorPage.total_pages, 0);
+  assert.deepEqual(queued, []);
+  await service.refreshAccountState(address);
+  assert.equal(store.get(address)?.stats.historyComplete, true);
+  const follower = new BlockFollower(config, store, source, opcodes, createLogger('fatal'), service);
+  await (follower as any).refreshAddress(address, 2);
+  assert.deepEqual(reads, []);
+  store.importSnapshot(store.exportSnapshot());
+  assert.equal(store.get(address)?.stats.historyComplete, true);
+  assert.equal(store.get(address)?.balance?.lastTxLt, '0');
+
+  const incomplete = makeSource({
+    async getAccountState() {
+      return { accountState: 'uninitialized', balance: '0', lastTxLt: '0', lastTxHash: hash(3) };
+    },
+  });
+  const invalidService = new IndexerService(config, store, incomplete, opcodes, []);
+  await invalidService.refreshAccountState(address);
+  assert.equal(store.get(address)?.stats.historyComplete, false);
+  await assert.rejects(invalidService.getTransactions(address, 1), ChainReadError);
+};
+
 const testEmptyInitialPageCanResumeFromStoredHead = async () => {
   let reads = 0;
   const store = new MemoryStore(config);
@@ -150,6 +473,27 @@ const testBackfillPersistsTheStateUsedForCertification = async () => {
   assert.equal(entry?.balance?.lastTxLt, '3');
   assert.equal(entry?.balance?.lastTxHash, hash(3));
   assert.equal(entry?.balance?.codeBoc, 'code');
+};
+
+const testBackfillClearsContractCellsWhenAnAccountFreezes = async () => {
+  const store = new MemoryStore(config);
+  store.addTransactions(address, [classifyTransaction(address, linkedTx(3), opcodes)]);
+  store.setBalance(address, {
+    address, balance: '123', lastTxLt: '3', lastTxHash: hash(3), accountState: 'active',
+    codeBoc: 'old code', dataBoc: 'old data', updatedAt: Date.now(),
+  });
+  const source = makeSource({
+    async getTransactions() { return linkedRange(3, 1); },
+    async getAccountState() {
+      return { balance: '100', lastTxLt: '4', lastTxHash: hash(4), accountState: 'frozen', codeBoc: null, dataBoc: null };
+    },
+  });
+  await (makeWorker(store, source) as any).processAddress(address);
+  const saved = store.exportSnapshot().entries[0];
+  assert.equal(saved.stats.historyComplete, false);
+  assert.equal(saved.balance?.accountState, 'frozen');
+  assert.equal(saved.balance?.codeBoc, null);
+  assert.equal(saved.balance?.dataBoc, null);
 };
 
 const testBackfillTruncatesOversizedResponsesAtConfiguredCapacity = async () => {
@@ -468,7 +812,7 @@ const testFailedReplacementReadPreservesContradictedRetainedHistory = async () =
   assert.equal(store.get(address)?.stats.historyComplete, false);
 };
 
-const testPartiallyFilledFinalPageCanStillBackfill = async () => {
+const testPartiallyFilledFinalPageCanStillBackfill = async (singleRow: boolean) => {
   const cappedConfig = {
     ...config,
     pageSize: 2,
@@ -487,9 +831,9 @@ const testPartiallyFilledFinalPageCanStillBackfill = async () => {
   });
   let reads = 0;
   const source = makeSource({
-    async getTransactions() {
+    async getTransactions(_address, _limit, lt) {
       reads += 1;
-      return linkedRange(2, 1);
+      return singleRow ? [linkedTx(Number(lt))] : linkedRange(2, 1);
     },
     async getAccountState() {
       return { balance: '1', lastTxLt: '2', lastTxHash: hash(2) };
@@ -505,7 +849,7 @@ const testPartiallyFilledFinalPageCanStillBackfill = async () => {
 
   await (worker as any).processAddress(address);
 
-  assert.equal(reads, 1);
+  assert.equal(reads, singleRow ? 2 : 1);
   assert.deepEqual(store.get(address)?.txs.map((tx) => tx.lt), ['2', '1']);
   assert.equal(store.get(address)?.stats.historyComplete, true);
 };
@@ -652,6 +996,29 @@ const testFollowerCountsActualProgressAcrossShortPages = async () => {
   assert.equal(store.get(address)?.stats.historyComplete, true);
 };
 
+const testFollowerSkipsEvictedAddresses = async () => {
+  const bounded = { ...config, maxAddresses: 11 };
+  const store = new MemoryStore(bounded);
+  const addresses = Array.from({ length: 12 }, (_, i) => `0:${(i + 1).toString(16).padStart(64, '0')}`);
+  const newcomer = addresses[11];
+  for (const account of addresses.slice(0, 11)) store.touch(account);
+  const reads: string[] = [];
+  const source = makeSource({
+    async getAccountState(account) {
+      reads.push(account);
+      // The first ten addresses are locked by this batch. The oldest is still waiting for its turn.
+      if (reads.length === 1) store.touch(newcomer);
+      return { balance: '0', accountState: 'uninitialized' };
+    },
+  });
+  const service = new IndexerService(bounded, store, source, opcodes, []);
+  const follower = new BlockFollower(bounded, store, source, opcodes, createLogger('fatal'), service);
+  await (follower as any).poll(fixtureHead(12));
+  assert.equal(reads.includes(addresses[0]), false);
+  assert.equal(store.get(addresses[0]), undefined);
+  assert.ok(store.get(newcomer));
+};
+
 const testSnapshotGenerationInvalidatesCapturedFollowerBatches = async () => {
   const followerConfig = {
     ...config,
@@ -724,6 +1091,7 @@ const testSnapshotGenerationInvalidatesCapturedFollowerBatches = async () => {
  * cannot change until the account transacts, so the follower must not re-ask it on every poll. */
 const testFollowerLeavesUnavailableHistoryUntilTheAccountChanges = async () => {
   const store = new MemoryStore(config);
+  store.touch(address);
   let headLt = 7;
   let reads = 0;
   let transport = false;
@@ -789,8 +1157,21 @@ const testRejectedInitialForkDoesNotMutatePoolTracker = async () => {
 };
 
 const run = async () => {
+  await testBackfillResumesShortPagesAcrossTicks();
+  await testBackfillRetriesFinalPageAtCapacity();
+  await testBackfillResumesInterruptedAddress();
+  await testFollowerRestartsAtInterruptedHead();
+  await testInvalidOldestPredecessorCannotEnterHistory();
+  await testMovingHeadDuringInitialHistory(false);
+  await testMovingHeadDuringInitialHistory(true);
+  await testEmptyHeadDuringHistoryReplacement();
+  await testHistoryFitsGlobalBudget();
+  await testHistorySurvivesEvictionAtReadCompletion();
+  await testOneTransactionSourcePages();
+  await testExplicitZeroPointerHasEmptyHistory();
   await testEmptyInitialPageCanResumeFromStoredHead();
   await testBackfillPersistsTheStateUsedForCertification();
+  await testBackfillClearsContractCellsWhenAnAccountFreezes();
   await testBackfillTruncatesOversizedResponsesAtConfiguredCapacity();
   await testUnlinkedInclusivePageIsRejected();
   await testPreexistingGapCannotBeCertifiedComplete();
@@ -800,11 +1181,13 @@ const run = async () => {
   await testReorgReplacesOrphanedHistory();
   await testCachedForkContradictedByBalanceIsRefetched();
   await testFailedReplacementReadPreservesContradictedRetainedHistory();
-  await testPartiallyFilledFinalPageCanStillBackfill();
+  await testPartiallyFilledFinalPageCanStillBackfill(false);
+  await testPartiallyFilledFinalPageCanStillBackfill(true);
   await testFollowerPromotesFullyProvenConservativeHistory();
   await testFollowerRefreshAndCatchUpAreAtomicAgainstQueuedInitialRead();
   await testFollowerCountsActualProgressAcrossShortPages();
   await testSnapshotGenerationInvalidatesCapturedFollowerBatches();
+  await testFollowerSkipsEvictedAddresses();
   await testRejectedInitialForkDoesNotMutatePoolTracker();
   await testFollowerLeavesUnavailableHistoryUntilTheAccountChanges();
   testCurrentPoolTracker();

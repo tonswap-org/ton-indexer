@@ -8,7 +8,7 @@ export const createIndexerShutdown = (options: {
   exit?: (code: number) => void;
 }) => {
   let shutdown: Promise<void> | undefined;
-  return () => {
+  const drain = (exitCode: number) => {
     if (shutdown) return shutdown;
     let complete!: () => void;
     shutdown = new Promise<void>((resolve) => { complete = resolve; });
@@ -21,7 +21,7 @@ export const createIndexerShutdown = (options: {
         if (reason) options.onFailure(reason);
       } finally {
         complete();
-        (options.exit ?? ((code) => process.exit(code)))(reason ? 1 : 0);
+        (options.exit ?? ((code) => process.exit(code)))(reason ? 1 : exitCode);
       }
     };
     // Keep the deadline referenced even after HTTP and worker handles have drained.
@@ -29,4 +29,7 @@ export const createIndexerShutdown = (options: {
     void Promise.resolve().then(options.close).then(() => finish(), () => finish('cleanup'));
     return shutdown;
   };
+  /** A requested stop exits 0 once drained. `afterFault` drains the same way and exits 1, so that a
+   * supervisor replaces the process. */
+  return Object.assign(() => drain(0), { afterFault: () => drain(1) });
 };

@@ -7,6 +7,7 @@ tolk 1.5.0
 import "../generated/op/oracle.tolk";
 import "../shared/oracle/evidence.tolk";
 import "../shared/oracle/responder.tolk";
+import "../shared/oracle/obs_ring.tolk";
 
 struct Storage {
     binSpacing: uint16;
@@ -27,6 +28,28 @@ fun onInternalMessage(in: InMessage) {
     val op = in.body.preloadUint(32);
     if (op == OP_ORACLE_QUERY) {
         oracle_serve(in.senderAddress, in.valueCoins, in.body, s.ring, s.eligible, s.binSpacing);
+        return;
+    }
+    if (op == OP_ORACLE_MARK || op == OP_ORACLE_UNMARK) {
+        s.ring = op == OP_ORACLE_MARK ? oracle_mark(in.senderAddress, in.valueCoins, in.body, s.ring, s.eligible, s.binSpacing)
+            : oracle_unmark(in.senderAddress, in.valueCoins, in.body, s.ring);
+        contract.setData(s.toCell());
+        return;
+    }
+    // Test-only consecutive observations. Use the real write path for every eight-second bucket.
+    if (op == 2) {
+        var body = in.body;
+        body.skipBits(32);
+        val first = body.loadUint(32);
+        val count = body.loadUint(8);
+        body.assertEnd();
+        assert (count > 0 && count <= 32 && first + 8 * (count - 1) == blockchain.now()) throw 0xffff;
+        var at = first;
+        repeat (count) {
+            s.ring = ring_touch(s.ring, at, 500 + ((at / 8) % 2), true);
+            at += 8;
+        }
+        contract.setData(s.toCell());
         return;
     }
     assert (op == STUB_OP_OBSERVE) throw 0xffff;
@@ -51,6 +74,14 @@ get fun twap_at(t: int, window: int): (bool, int, int, int) {
 
 get fun observation_bounds(): (int, int, int, int, bool) {
     return oracle_observation_bounds(Storage.fromCell(contract.getData()).ring);
+}
+
+get fun oracle_marks(): (int, map<uint256, bool>, map<uint256, ObsMark>) {
+    return oracle_marks_of(Storage.fromCell(contract.getData()).ring);
+}
+
+get fun get_oracle_mark_value(): coins {
+    return oracle_mark_value();
 }
 
 get fun get_oracle_min_forward(): coins {

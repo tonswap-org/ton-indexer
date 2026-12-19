@@ -8,11 +8,11 @@ import { assertCurrentCaptureTargets, readCurrentCaptureManifest } from '../curr
 
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const root = join(__dirname, '../fixtures/current-owed');
-const sourceHash = 'f735914748f3b3bbf385ab75fed874d67aa866931c1bb3e92156b7a495068c6b';
-const originalsHash = '3a1e29485b3a00d71d4a4bd4bdea05870e8a36038c878a032928470a1def27f4';
+const sourceHash = '0176d7b29aa94193727e6a7aa5f32ab17bf56a08e7e7eadf08bf0137de1267e2';
+const originalsHash = '05b1dfa010d824267a9d71914662df01f32f7020239a327794ae08491a509892';
 
 /** The full immutable producer source, original worker, compiler inputs,
- * artifacts, receipt, log and all sixteen captures remain in the two archives.
+ * artifacts, receipt, log and every capture remain in the two archives.
  * A temporary physical extraction is solely a verification cache; it never
  * executes the retained worker or establishes public consensus/deployment. */
 export function currentOwedFixture() {
@@ -52,8 +52,7 @@ export function currentOwedFixture() {
     const nativeRoot = join(cache, 'source/contracts');
     const snapshot = readCurrentCaptureManifest({ nativeRoot, artifactRoot: join(nativeRoot, 'build'),
       manifestPath: join(nativeRoot, 'build/manifest.json'),
-      expectedManifestSha256: '9d56c4bf5045e35207f01061f34f26eef6253fdc0b3a619d78cc21249bd319f5' });
-    assert.equal(Object.keys(snapshot.manifest.targets).length, 59);
+      expectedManifestSha256: 'cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939' });
     targets = assertCurrentCaptureTargets(snapshot, Object.keys(snapshot.manifest.targets)); buildHash = snapshot.manifest.buildHash;
   } finally { rmSync(cache, { recursive: true, force: true }); }
   const originalBytes = readFileSync(join(root, 'originals.json.gz'));
@@ -71,10 +70,10 @@ export function currentOwedFixture() {
     }
     return value;
   };
-  assert.equal(pooled.cases.length, 16);
+  assert.equal(pooled.cases.length, 10);
   for (const row of receipt.outputs.filter((r:any)=>r.path.startsWith("captures/deployment-"))) {const data=bytes(row.path.replace("captures/","deployment-records/"));assert.equal(data.length,row.bytes);assert.equal(sha(data),row.sha256);}
   return { buildHash, targets, *cases() {
-    const order=['layouts','direct-refused','archive-refused','direct-delivered','archive-delivered','protected-failed','protected-marked','protected-delivered'];
+    const order=['layouts','account-refused','account-delivered','protected-failed','protected-delivered'];
     const rank=(file:string)=>order.indexOf(file.replace(/-(default|x6)\.json$/,''));
     for (const row of [...pooled.cases].sort((a:any,b:any)=>(a.file.endsWith('-x6.json')?1:0)-(b.file.endsWith('-x6.json')?1:0)||rank(a.file)-rank(b.file))) {
       const capture = restore(row.original), original = Buffer.from(JSON.stringify(capture, null, 2) + '\n');
@@ -83,7 +82,8 @@ export function currentOwedFixture() {
       assert.equal(capture.manifest.source.build, buildHash);
       for (const [role, template] of [['T3Hub', capture.manifest.contracts.T3Hub.codeHash],
         ['SwapCoordinator', capture.manifest.contracts.SwapCoordinator.codeHash], ['DlmmPool', capture.manifest.templates.DlmmPool],
-        ['T3Wallet', capture.manifest.templates.T3Wallet]]) assert.equal(template, targets[role].codeHash);
+        ['T3Wallet', capture.manifest.templates.T3Wallet], ['T3WalletRecord', capture.manifest.templates.T3WalletRecord],
+        ['JettonOwedAccount', capture.manifest.templates.JettonOwedAccount]]) assert.equal(template, targets[role].codeHash);
       yield { file: row.file as string, bytes: original, capture };
     }
   } };

@@ -1,7 +1,7 @@
 import { Cell } from '@ton/core';
 import { boundaryState, boundaryTransaction } from '../../runtime/physicalEvidence';
 import { verifyOrderTransaction, type OrderTransactionEvidence } from '../../orders/evidence';
-import { readCurrentT3Hub, readCurrentT3Wallet } from '../../ledger/currentT3State';
+import { readT3HubIdentity, readCurrentT3Wallet } from '../../ledger/currentT3State';
 import { canonicalLedgerHash } from '../../ledger/normalize';
 import type { LedgerStateSnapshot } from '../../ledger/archive';
 import type { LedgerT3RedemptionBinding } from '../../ledger/bindings';
@@ -58,8 +58,8 @@ export function currentPerpsProjectionFixture(c: {
     const hub = c.binding.perps.t3Root.toRawString(), active = code(hub);
     assert(active?.type === 'active' && active.state.data && active.state.code);
     assert.equal(active.state.code.hash().toString('hex'), c.binding.perps.t3MasterHash);
-    const state = readCurrentT3Hub(active.state.data);
-    const binding: LedgerT3RedemptionBinding = { network: 'localnet', hub, root: hub, governance: state.governance, hubCodeHash: c.binding.perps.t3MasterHash, walletCodeHash: c.binding.perps.t3WalletHash, proofCodeHash: c.binding.proofCodeHash, configHash: state.configHash, reserveRoutes: [] };
+    const state = readT3HubIdentity(active.state.data);
+    const binding: LedgerT3RedemptionBinding = { network: 'localnet', hub, root: hub, governance: state.governance, hubCodeHash: c.binding.perps.t3MasterHash, walletRecordHash: c.binding.perps.walletRecordHash, hubRecordHash: state.recordCodeHash, walletCodeHash: c.binding.perps.t3WalletHash, proofCodeHash: c.binding.proofCodeHash, configHash: state.configHash, immutableConfigHash: state.immutableConfigHash, activity: state.activity, reserveRoutes: [] };
     // Reserve routes are not used to prove these T3-to-T3 physical transfers. The
     // fixture deliberately admits no reserve-wallet or reserve-master decoder.
     const config = { address: hub, root: hub, codeHash: binding.hubCodeHash, redemptionBinding: binding, reserveRoots: [], vaults: [] };
@@ -72,7 +72,9 @@ export async function currentPerpsGraphFixture(input: ProjectionInput, override:
     const { LedgerGraphBuilder } = await import('../../ledger/graph.js');
     const { fakeChainSource } = await import('./fakeChainSource.js');
     const { fixtureHead } = await import('./chainFixture.js');
-    const boundary = fixtureHead(1), signal = new AbortController().signal;
+    // The boundary head is the capture's own: no original transaction can be later than the head it is read at.
+    const latest = Math.max(...[...input.chains.values()].flatMap(chain => chain.transactions.map(tx => tx.utime)));
+    const boundary = fixtureHead(1, latest), signal = new AbortController().signal;
     const source = fakeChainSource({ getAccountState: async (account, options) => {
             assert.deepEqual(options?.at, boundary);
             assert.equal(options?.signal, signal);
@@ -109,5 +111,6 @@ export async function currentPerpsGraphFixture(input: ProjectionInput, override:
                 throw Error('Unexpected graph store query');
             } }, rawHistory: async (generation: string) => (input.chains.get(generation)?.transactions ?? []).map(raw => ({ raw })) } as unknown as import('../../ledger/store').PostgresLedgerStore;
     const refresh: import('../../ledger/cycle').RefreshDependency = async (account) => { const c = input.chains.get(account); return { account, generation: account, head: c?.headLt && c.headHash ? { lt: c.headLt, hash: c.headHash } : null, complete: !!c?.historyComplete, atBoundary: !!c?.atBoundary, errorCode: null }; };
-    return new LedgerGraphBuilder('localnet', source, store, [], undefined, identities, refresh, override.maxAccounts ?? 256, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, [], [], undefined, input.currentPerpsBinding).build(input.owner, input.owner, { boundary, signal });
+    return new LedgerGraphBuilder('localnet', source, store, identities, refresh,
+      { maxRelatedAccounts: override.maxAccounts ?? 256, currentPerpsBinding: input.currentPerpsBinding }).build(input.owner, input.owner, { boundary, signal });
 }

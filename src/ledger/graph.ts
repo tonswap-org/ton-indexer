@@ -1,14 +1,16 @@
+import { recoveryChildrenInHistory } from './currentRecoveryPayments';
 import { decodeOrderFactoryData } from '../orders/state';
 import { currentOrderWalletAbsent } from './currentDlmmOrderAbsence';
 import { currentDlmmOrderCandidate } from './currentDlmmOrderDiscovery';
 import { ownerConnectedProtocolNodes, currentProtocolPins } from './currentProtocolEvents';
 import { readCurrentDlmmOrderCreations } from './currentDlmmOrderProof';
-import { discoverCurrentLaunchpad, discoverCurrentLaunchpadSupplies } from './currentLaunchpadDiscovery';
+import { discoverCurrentLaunchpad, currentLaunchpadChildren } from './currentLaunchpadDiscovery';
 import { LAUNCH_OP } from './currentLaunchpadState';
 import { readLaunchpadProjectToken } from '../runtime/launchpadEvidenceState';
 import { createJettonWalletReader } from '../data/jettonWallet';
 import { assertPoolIdentity } from '../runtime/spotOperationEvidence';
 import { verifySpotPoolData } from './currentDlmmPhysical';
+import { decodeRouteCont, decodeSwap } from './currentDlmmState';
 import { verifyFrozenProductHistory } from '../runtime/productEvidence';
 import { readBoundCurrentPerpsEngine, decodeNativePerpsRiskState } from './currentPerpsProof';
 import { activeOrderAccount, orderShard, verifyOrderTransaction } from '../orders/evidence';
@@ -16,49 +18,25 @@ import { decodeOptionFactory, decodeOptionVault, decodeOptionManager, optionChil
 import { archiveBindingKey } from './publication';
 import type { OwnerCycle, RefreshDependency } from './cycle';
 import type { WalletIdentityStore } from './identities';
-import type { DlmmMarketBinding } from "./marketTypes";
-import { readDlmmRouterState } from "./dlmmRouterState";
-import { readDlmmMarketState } from "./dlmmState";
-import { ROUTED_SWAP_INTENT, ROUTER_POOL_EXECUTE, ROUTER_POOL_COMPLETED, ROUTER_POOL_COMPLETION_ACK } from "./dlmmRoutedWire";
-import type { LedgerPerpsEngine } from "./perps";
-import type { LedgerLaunchpadSale } from "./launchpadModels";
-import type { LedgerLaunchpadCodeHashes } from "./bindings";
-import { readFixedSaleState } from "./launchpadState";
-import { readBondingSaleState } from "./launchpadBondingState";
-import { readAuctionSaleState } from "./launchpadAuctionState";
-import { perpsWalletAddress } from "./perpsWire";
 import { type LedgerT3Hub } from "./t3";
-import { readCurrentT3Hub, readCurrentT3Wallet } from "./currentT3State";
+import { readT3Hub, readCurrentT3Wallet } from "./currentT3State";
 import { t3Delivery } from "./currentT3Wire";
-import { optionBuyForward, type LedgerOptionFactory } from "./options";
-import { optionExercise, optionVaultPayout } from "./optionLifecycleWire";
-import { optionOwnerAbort } from "./optionAbortWire";
-import { readOptionFactoryConfig } from "./optionLifecycleState";
-import type { LedgerOptionsCodeHashes } from "./bindings";
-import { Address, Cell, beginCell } from "@ton/core";
+import { Address, Cell } from "@ton/core";
 import type { ChainSource } from "../data/dataSource";
 import type { Network } from "../models";
 import type { LedgerAsset, LedgerRelatedAccount } from "./types";
-import type { LedgerChain, LedgerPool, ProjectionInput } from "./project";
+import type { LedgerChain, ProjectionInput } from "./project";
 import { PostgresLedgerStore } from "./store";
 import { canonicalLedgerAddress, canonicalLedgerHash } from "./normalize";
 import {
   INTERNAL,
   NOTIFY,
-  REMOVE,
-  COLLECT,
-  COLLECT_TO,
-  collectionRequest,
-  withdrawalRequest,
-  SETTLEMENT_INTERNAL,
   TRANSFER,
   opcode,
-  businessOpcode,
-  protocolForward,
-  unresolvedLaunchpadForward,
+  ordinaryOpcode,
   tokenWire,
 } from "./wire";
-import { findTransactionState, type LedgerStateSnapshot } from "./archive";
+import { readLedgerTransactionState } from "./archive";
 const addr = (value?: string) => {
   try {
     return value ? canonicalLedgerAddress(value) : null;
@@ -66,49 +44,36 @@ const addr = (value?: string) => {
     return null;
   }
 };
-const stackAddress = (item: any) => {
-  try {
-    if (!item || !["cell", "slice", "builder"].includes(item.type)) return null;
-    const s = item.cell.beginParse();
-    const result = s.loadAddress().toRawString();
-    return s.remainingBits || s.remainingRefs ? null : result;
-  } catch {
-    return null;
-  }
+export type LedgerGraphOptions = {
+  jettonRoots?: string[];
+  maxRelatedAccounts?: number;
+  optionFactory?: string;
+  optionVault?: string;
+  t3Hub?: string;
+  t3Root?: string;
+  perpsEngine?: string;
+  t3RedemptionBinding?: import('./bindings').LedgerT3RedemptionBinding;
+  currentOptionsBinding?: import('./currentOptionsProof').NativeOptionProofBinding;
+  currentPerpsBinding?: import('./currentPerpsProof').NativePerpsProofBinding;
+  currentDlmmBinding?: import('./currentDlmmPhysical').CurrentDlmmConfigBinding;
+  currentLaunchpadBinding?: import('./currentLaunchpadProof').CurrentLaunchpadBinding;
 };
+
 export class LedgerGraphBuilder {
   constructor(
     private network: Network,
     private source: ChainSource,
     private store: PostgresLedgerStore,
-    private roots: string[],
-    private registry: string | undefined,
     private identities: WalletIdentityStore,
     private refresh: RefreshDependency,
-    private maxAccounts = 256,
-    private optionFactory?: string,
-    private t3Hub?: string,
-    private t3Root?: string,
-    private perpsEngine?: string,
-    private perpsEngineCodeHash?: string,
-    private optionVault?: string,
-    private optionCodeHashes?: LedgerOptionsCodeHashes,
-    private t3RedemptionBinding?: import("./bindings").LedgerT3RedemptionBinding,
-    private launchpadCodeHashes?: LedgerLaunchpadCodeHashes,
-    private launchpadControllers: string[] = [],
-    private configuredMarketBindings: DlmmMarketBinding[] = [],
-    private currentOptionsBinding?: import("./currentOptionsProof").NativeOptionProofBinding,
-    private currentPerpsBinding?: import("./currentPerpsProof").NativePerpsProofBinding,
-    private currentDlmmBinding?: import("./currentDlmmPhysical").CurrentDlmmConfigBinding,
-    private currentLaunchpadBinding?: import("./currentLaunchpadProof").CurrentLaunchpadBinding,
+    private options: LedgerGraphOptions = {},
   ) {}
+  /** Message targets already proven unable to be a Launchpad child; see currentLaunchpadChildren. */
+  private readonly neverLaunchpadChild = new Set<string>();
   async build(owner: string, generation: string, cycle: OwnerCycle) {
+    const { jettonRoots = [], maxRelatedAccounts = 256 } = this.options;
     const chains = new Map<string, LedgerChain>(),
       wallets = new Map<string, LedgerAsset>(),
-      pools = new Map<string, LedgerPool>(),
-      optionFactories = new Map<string, LedgerOptionFactory>(),
-      launchpadSales = new Map<string, LedgerLaunchpadSale>(),
-      perpsEngines = new Map<string, LedgerPerpsEngine>(),
       t3Hubs = new Map<string, LedgerT3Hub>(),
       issues = new Set<string>();
     const options = { at: cycle.boundary, signal: cycle.signal };
@@ -117,7 +82,7 @@ export class LedgerGraphBuilder {
       runGetMethod: (account: string, method: string, args: Parameters<ChainSource['runGetMethod']>[2] = []) =>
         this.source.runGetMethod(account, method, args, options),
     };
-    const bindings: Record<string, boolean> = {}, pendingAccounts = new Set<string>();
+    const bindings: Record<string, boolean> = {}, pendingAccounts = new Set<string>(), unsolicited = new Set<string>();
     const loading = new Map<string, Promise<void>>();
     let buildFailure: unknown;
     let active = 0;
@@ -128,12 +93,23 @@ export class LedgerGraphBuilder {
       try { return await work(); }
       finally { const next = waiters.shift(); if (next) next(); else active--; }
     };
-    const load = async (account: string, role: LedgerRelatedAccount["role"], knownGeneration?: string) => {
+    // `named` marks an account that only a message names (a counterparty of some
+    // transfer). Anyone can make an owner's history name any number of those, so
+    // they have their own allowance and can never use up the one that the
+    // release's contracts and the owner's positions are loaded under.
+    const load = async (account: string, role: LedgerRelatedAccount["role"], knownGeneration?: string, named = false) => {
       if (chains.has(account)) {
         if (role === "owned_jetton_wallet") chains.get(account)!.role = role;
+        if (!named) unsolicited.delete(account);
         await loading.get(account); return;
       }
-      if (chains.size >= this.maxAccounts) { issues.add("related_account_limit_reached"); pendingAccounts.add(account); return; }
+      if (named ? unsolicited.size >= maxRelatedAccounts : chains.size - unsolicited.size >= maxRelatedAccounts) {
+        issues.add("related_account_limit_reached");
+        // Reading the same history again cannot shrink what it names; only discovery work is retried.
+        if (!named) pendingAccounts.add(account);
+        return;
+      }
+      if (named) unsolicited.add(account);
       const chain: LedgerChain = { account, generation: null, historyComplete: false, atBoundary: false, role, transactions: [] };
       chains.set(account, chain);
       const work = limited(async () => {
@@ -165,6 +141,7 @@ export class LedgerGraphBuilder {
     const wallet = async (
       value: string,
       role: LedgerRelatedAccount["role"],
+      named = false,
     ) => {
       const canonical = addr(value);
       if (!canonical) return null;
@@ -174,6 +151,8 @@ export class LedgerGraphBuilder {
       await load(
         canonical,
         identity.owner === owner ? "owned_jetton_wallet" : role,
+        undefined,
+        named && identity.owner !== owner,
       );
       return identity;
     };
@@ -195,46 +174,19 @@ export class LedgerGraphBuilder {
     };
     const ownerWallet = (root: string) => discoverWallet(root, owner, 'owned_jetton_wallet', 'configured_wallet_discovery_unresolved');
     await load(owner, "owner", generation);
-    await Promise.all([...new Set([...this.roots, ...(this.t3Root ? [this.t3Root] : [])])].sort().map(ownerWallet));
-    const marketBindings = new Map(this.configuredMarketBindings
-      .filter(binding => binding.network === this.network)
-      .map(binding => [binding.pool, binding]));
-    const routedBindings = new Map<string, DlmmMarketBinding>();
-    const candidates = new Set<string>();
-    const launchpadCandidates = new Set<string>();
-    const knownLaunchpadControllers = new Set(
-      this.launchpadControllers.map((value) => addr(value)).filter((value): value is string => Boolean(value)),
-    );
-    const optionIds = new Set<string>(),
-      configuredOptionFactory = addr(this.optionFactory);
+    await Promise.all([...new Set([...jettonRoots, ...(this.options.t3Root ? [this.options.t3Root] : [])])].sort().map(ownerWallet));
     for (const tx of chains.get(owner)!.transactions) {
       for (const msg of [tx.inMessage, ...tx.outMessages]) {
         if (!msg) continue;
-        const op = businessOpcode(msg);
-        if (op === 0x434c414d && addr(msg.source) === owner && msg.destination) {
-          const target = addr(msg.destination);
-          if (target) {
-            launchpadCandidates.add(target);
-            knownLaunchpadControllers.add(target);
-          }
-        }
-        const exercise = optionExercise(msg) ?? optionOwnerAbort(msg);
-        if (
-          exercise &&
-          addr(msg.destination) === configuredOptionFactory &&
-          addr(msg.source) === owner
-        )
-          optionIds.add(exercise.seriesId);
+        const op = ordinaryOpcode(msg);
         if (
           op === TRANSFER &&
           addr(msg.source) === owner &&
           msg.destination
         )
-          await wallet(msg.destination, "owned_jetton_wallet");
+          await wallet(msg.destination, "owned_jetton_wallet", true);
         if (op === NOTIFY && addr(msg.destination) === owner && msg.source)
-          await wallet(msg.source, "owned_jetton_wallet");
-        if ([REMOVE, COLLECT, COLLECT_TO].includes(op!) && addr(msg.source) === owner && msg.destination)
-          candidates.add(addr(msg.destination)!);
+          await wallet(msg.source, "owned_jetton_wallet", true);
       }
     }
     const inspected = new Set<string>();
@@ -246,42 +198,10 @@ export class LedgerGraphBuilder {
         ) {
           inspected.add(chain.account);
           for (const tx of chain.transactions) {
-            const request = tokenWire(tx.inMessage);
-            const option = request ? optionBuyForward(request.forward) : null;
-            if (
-              option &&
-              option.owner === owner &&
-              request?.owner === configuredOptionFactory
-            )
-              optionIds.add(option.seriesId);
-            if (
-              request?.op === TRANSFER && request.owner &&
-              unresolvedLaunchpadForward(request.forward)
-            ) {
-              launchpadCandidates.add(request.owner);
-              knownLaunchpadControllers.add(request.owner);
-            }
-            if (request?.op === TRANSFER && request.owner &&
-                request.forward.bits.length >= 32 &&
-                request.forward.beginParse().preloadUint(32) === ROUTED_SWAP_INTENT) {
-              const routes = [...marketBindings.values()].filter(binding =>
-                binding.router === request.owner && Boolean(binding.routerCodeHash));
-              if (!routes.length) issues.add("dlmm_router_binding_unresolved");
-              for (const binding of routes) {
-                routedBindings.set(binding.pool, binding);
-                candidates.add(binding.pool);
-              }
-            }
-            if (
-              request?.op === TRANSFER &&
-              request.owner &&
-              protocolForward(request.forward)
-            )
-              candidates.add(request.owner);
             for (const msg of [tx.inMessage, ...tx.outMessages]) {
               if (!msg) continue;
               const wire = tokenWire(msg), privateDelivery=t3Delivery(msg);
-              if ((!wire || ![INTERNAL, SETTLEMENT_INTERNAL].includes(wire.op)) && !(privateDelivery&&this.t3RedemptionBinding&&wallets.get(chain.account)?.master===this.t3RedemptionBinding.hub))
+              if ((!wire || wire.op !== INTERNAL) && !(privateDelivery&&this.options.t3RedemptionBinding&&wallets.get(chain.account)?.master===this.options.t3RedemptionBinding.hub))
                 continue;
               const counterpart =
                 addr(msg.source) === chain.account
@@ -291,286 +211,24 @@ export class LedgerGraphBuilder {
                 counterpart &&
                 counterpart !== wallets.get(chain.account)?.master
               )
-                await wallet(counterpart, "counterparty");
+                await wallet(counterpart, "counterparty", true);
             }
           }
         }
     };
     await inspectOwned();
-    // Empty-payload refunds are discovered from the independently resolved source
-    // wallet owner. Only deployment-qualified model code enables its decoder.
-    if (this.launchpadCodeHashes) {
-      for (const identity of wallets.values())
-        if (identity.owner && identity.owner !== owner)
-          launchpadCandidates.add(identity.owner);
-    }
-    if (launchpadCandidates.size > this.maxAccounts)
-      issues.add("launchpad_discovery_limit_reached");
-    for (const sale of (this.currentLaunchpadBinding?[]:[...launchpadCandidates]).slice(0, this.maxAccounts)) {
-      bindings[`launchpad:${sale}`] = false;
-      if (knownLaunchpadControllers.has(sale)) await load(sale, "counterparty");
-      if (!this.launchpadCodeHashes) continue;
-      try {
-        const current = await source.getAccountState(sale);
-        const saleCodeHash = current?.codeBoc ? Cell.fromBase64(current.codeBoc).hash().toString("hex") : null;
-        const models = (["fixed", "bonding", "auction"] as const).filter(model =>
-          saleCodeHash === this.launchpadCodeHashes![`${model}CodeHash`]);
-        if (!current?.dataBoc || models.length !== 1) {
-          if (knownLaunchpadControllers.has(sale)) issues.add("launchpad_code_unqualified");
-          continue;
-        }
-        knownLaunchpadControllers.add(sale);
-        await load(sale, "counterparty");
-        const model = models[0]!;
-        const state = model === "fixed" ? readFixedSaleState(current.dataBoc)
-          : model === "bonding" ? readBondingSaleState(current.dataBoc) : readAuctionSaleState(current.dataBoc);
-        const routing = state.paymentRouting;
-        if (!routing.tokenRoot || !routing.wallet || !routing.walletCodeBoc ||
-          routing.walletCodeHash !== this.launchpadCodeHashes.walletCodeHash)
-          throw new Error("Unqualified Launchpad payment routing");
-        const paymentWalletCode = Cell.fromBase64(routing.walletCodeBoc);
-        if (perpsWalletAddress(paymentWalletCode, routing.tokenRoot, sale) !== routing.wallet)
-          throw new Error("Launchpad payment wallet derivation mismatch");
-        const identity = await wallet(routing.wallet, "counterparty");
-        if (identity?.owner !== sale || identity.master !== routing.tokenRoot)
-          throw new Error("Launchpad payment wallet identity mismatch");
-        await ownerWallet(routing.tokenRoot);
-        bindings[`launchpad:${sale}`] = true;
-        launchpadSales.set(sale, {
-          model,
-          address: sale, factory: state.registry.factory,
-          paymentRoot: routing.tokenRoot, paymentWallet: routing.wallet,
-          paymentWalletCode, saleCodeHash: saleCodeHash!,
-        });
-      } catch {
-        if (knownLaunchpadControllers.has(sale)) issues.add("launchpad_identity_unresolved");
-      }
-    }
-    await inspectOwned();
     const references = (target: string | null) => Boolean(target && [...chains.values()].some(chain =>
       (chain.role === 'owner' || chain.role === 'owned_jetton_wallet') && chain.transactions.some(tx =>
         [tx.inMessage, ...tx.outMessages].some(message => addr(message?.source) === target || addr(message?.destination) === target ||
           tokenWire(message)?.owner === target))));
-    const optionsRelevant = references(configuredOptionFactory) || references(addr(this.optionVault)) || optionIds.size > 0;
-    if (configuredOptionFactory && this.optionCodeHashes && optionsRelevant) {
-      await load(configuredOptionFactory, "counterparty");
-      if (this.optionVault)
-        await load(canonicalLedgerAddress(this.optionVault), "counterparty");
-      for (const tx of chains.get(configuredOptionFactory)?.transactions ??
-        []) {
-        for (const message of [tx.inMessage, ...tx.outMessages]) {
-          const exercise = optionExercise(message),
-            payout = optionVaultPayout(message);
-          if (
-            exercise &&
-            addr(message?.source) === owner
-          )
-            optionIds.add(exercise.seriesId);
-          if (payout?.recipient === owner) optionIds.add(payout.seriesId);
-          const abort = optionOwnerAbort(message);
-          if (abort && addr(message?.source) === owner)
-            optionIds.add(abort.seriesId);
-        }
-      }
-      // Latest positions are discovery hints only; retirement/refund attribution uses archive boundaries.
-      try {
-        const state = await source.getAccountState(
-          configuredOptionFactory,
-        );
-        if (state.dataBoc)
-          for (const [key, value] of readOptionFactoryConfig(state.dataBoc)
-            .positions) {
-            if (value.beginParse().loadAddress().toRawString() === owner)
-              optionIds.add((key >> 64n).toString());
-          }
-      } catch {
-        /* Exact individual messages still identify lifecycle series. */
-      }
-    }
-    for (const candidate of candidates) {
-      if(this.currentDlmmBinding?.pools.some(p=>p.pool===candidate))continue;
-      bindings[`pool:${candidate}`] = false;
-      const binding = routedBindings.get(candidate);
-      // A configured deployment supplies discovery identity; historical code,
-      // custody, and settlement boundaries still decide qualification.
-      const pool = binding ? { address: binding.pool, tokenT: binding.tokenT,
-        tokenX: binding.tokenX, codeHash: binding.poolCodeHash }
-        : await this.loadPool(candidate, cycle).catch(() => null);
-      if (!pool) {
-        issues.add("protocol_pool_identity_unresolved");
-        continue;
-      }
-      pools.set(candidate, pool);
-      bindings[`pool:${candidate}`] = true;
-      await load(candidate, "pool");
-      for (const root of [pool.tokenT, pool.tokenX]) {
-        const balance = await discoverWallet(root, candidate, "counterparty", "pool_wallet_identity_unresolved");
-        await ownerWallet(root);
-        // A requested recipient identifies a discovery target, never ownership
-        // or proof of payout. Historical code and message receipts qualify it.
-        const recipients = new Set((chains.get(candidate)?.transactions ?? []).flatMap(tx => {
-          if (addr(tx.inMessage?.source) !== owner) return [];
-          const request = withdrawalRequest(tx.inMessage) ?? collectionRequest(tx.inMessage);
-          return request && request.recipient !== owner ? [request.recipient] : [];
-        }));
-        for (const recipient of recipients) {
-          // A zero payout does not deploy a recipient wallet. Follow actual
-          // positive dispatches for this root; historical settlement proof still
-          // decides whether a requested collection executed and fully paid.
-          const dispatched = (chains.get(candidate)?.transactions ?? []).some(tx => tx.success && tx.outMessages.some(message => {
-            if (message.bounced || addr(message.source) !== candidate || addr(message.destination) !== addr(balance.wallet ?? undefined)) return false;
-            const transfer = tokenWire(message);
-            return transfer?.op === TRANSFER && transfer.owner === recipient && BigInt(transfer.amountRaw) > 0n;
-          }));
-          if (!dispatched) continue;
-          const delivered = await discoverWallet(root, recipient, "counterparty", "dlmm_recipient_wallet_unresolved");
-          const identity = delivered.status === 'ok' ? wallets.get(delivered.wallet) : null;
-          if (!identity || identity.owner !== recipient || identity.master !== root) issues.add("dlmm_recipient_wallet_unresolved");
-        }
-      }
-    }
-    await inspectOwned();
-    if (configuredOptionFactory && optionsRelevant && !this.currentOptionsBinding) {
-      bindings[`options:${configuredOptionFactory}`] = false;
-      try {
-        const config = await source.runGetMethod(
-          configuredOptionFactory,
-          "factory_config",
-        );
-        const collateralRoot =
-          config?.exitCode === 0 && config.stack.length === 13
-            ? stackAddress(config.stack[6])
-            : null;
-        if (!collateralRoot || !config)
-          throw new Error("Option factory identity");
-        const factoryState = await source.getAccountState(
-          configuredOptionFactory,
-        );
-        if (factoryState.accountState !== "active" || !factoryState.codeBoc)
-          throw Error("Option factory code unavailable");
-        const factory: LedgerOptionFactory = {
-          address: configuredOptionFactory,
-          collateralRoot,
-          series: new Map(),
-          codeHash: Cell.fromBase64(factoryState.codeBoc)
-            .hash()
-            .toString("hex"),
-        };
-        const q = this.optionCodeHashes,
-          vaultAddress = stackAddress(config.stack[1]),
-          walletCode = config.stack[7];
-        if (q) {
-          if (
-            factory.codeHash !== q.factoryCodeHash ||
-            collateralRoot !== addr(this.t3Root) ||
-            vaultAddress !== addr(this.optionVault) ||
-            !vaultAddress ||
-            walletCode?.type !== "cell" ||
-            walletCode.cell.hash().toString("hex") !== q.walletCodeHash ||
-            config.stack[4]?.type !== "cell" ||
-            config.stack[4].cell.hash().toString("hex") !== q.shoutCodeHash ||
-            config.stack[5]?.type !== "cell" ||
-            config.stack[5].cell.hash().toString("hex") !==
-              q.outperformanceCodeHash
-          )
-            throw Error("Qualified option code/config mismatch");
-          const vaultState = await source.getAccountState(vaultAddress);
-          if (
-            vaultState.accountState !== "active" ||
-            !vaultState.codeBoc ||
-            Cell.fromBase64(vaultState.codeBoc).hash().toString("hex") !==
-              q.vaultCodeHash
-          )
-            throw Error("Qualified option vault mismatch");
-          factory.qualification = q;
-          factory.vault = vaultAddress;
-          factory.walletCode = walletCode.cell;
-          await load(vaultAddress, "counterparty");
-          const parties = new Set([factory.address, vaultAddress, owner]);
-          for (const tx of chains.get(factory.address)?.transactions ?? [])
-            for (const message of tx.outMessages) {
-              const payout = optionVaultPayout(message);
-              if (payout && optionIds.has(payout.seriesId))
-                parties.add(payout.recipient);
-            }
-          for (const party of parties) {
-            const balance = await discoverWallet(collateralRoot, party, party === owner ? "owned_jetton_wallet" : "counterparty", "option_custody_wallet_identity_unresolved");
-            if (balance.status !== 'ok') {
-              issues.add("option_custody_wallet_identity_unresolved");
-              continue;
-            }
-            const identity = await wallet(
-              balance.wallet,
-              party === owner ? "owned_jetton_wallet" : "counterparty",
-            );
-            const state = await source.getAccountState(balance.wallet);
-            if (
-              !identity ||
-              identity.master !== collateralRoot ||
-              identity.owner !== party ||
-              !state.codeBoc ||
-              Cell.fromBase64(state.codeBoc).hash().toString("hex") !==
-                q.walletCodeHash
-            ) {
-              issues.add("option_custody_wallet_identity_unresolved");
-              continue;
-            }
-            if (party === factory.address)
-              factory.factoryWallet = canonicalLedgerAddress(balance.wallet);
-            if (party === vaultAddress)
-              factory.vaultWallet = canonicalLedgerAddress(balance.wallet);
-          }
-        } else issues.add("option_qualified_code_unavailable");
-        await load(configuredOptionFactory, "counterparty");
-        for (const seriesId of optionIds) {
-          const info = await source.runGetMethod(
-            configuredOptionFactory,
-            "series_info",
-            [{ type: "int", value: BigInt(seriesId) }],
-          );
-          if (
-            !info ||
-            info.exitCode !== 0 ||
-            info.stack.length !== 18 ||
-            info.stack[0].type !== "int" ||
-            info.stack[0].value === 0n ||
-            info.stack[2].type !== "int"
-          )
-            continue;
-          const kind = Number(info.stack[2].value),
-            seriesAddress = stackAddress(info.stack[3]),
-            expected = config.stack[kind === 1 ? 4 : 5];
-          if (
-            !seriesAddress ||
-            (kind !== 1 && kind !== 2) ||
-            !expected ||
-            expected.type !== "cell"
-          )
-            continue;
-          const state = await source.getAccountState(seriesAddress);
-          if (
-            state.accountState !== "active" ||
-            !state.codeBoc ||
-            !Cell.fromBase64(state.codeBoc).hash().equals(expected.cell.hash())
-          )
-            continue;
-          factory.series.set(seriesId, { address: seriesAddress, kind });
-          await load(seriesAddress, "counterparty");
-        }
-        optionFactories.set(configuredOptionFactory, factory);
-        bindings[`options:${configuredOptionFactory}`] = !issues.has("option_custody_wallet_identity_unresolved");
-      } catch {
-        issues.add("option_factory_identity_unresolved");
-      }
-    }
-    const t3Address=addr(this.t3Hub), t3Binding=this.t3RedemptionBinding;
+    const t3Address=addr(this.options.t3Hub), t3Binding=this.options.t3RedemptionBinding;
     if(t3Address){
       bindings[`t3:${t3Address}`]=false;
       try {
         if(!t3Binding||t3Binding.hub!==t3Address||t3Binding.root!==t3Address||t3Binding.network!==this.network)throw Error('T3 release binding unavailable');
         const state=await source.getAccountState(t3Address);
         if(state.accountState!=='active'||!state.codeBoc||!state.dataBoc||Cell.fromBase64(state.codeBoc).hash().toString('hex')!==t3Binding.hubCodeHash)throw Error('T3 hub code mismatch');
-        const hubState=readCurrentT3Hub(state.dataBoc);
+        const hubState=readT3Hub(state.dataBoc);
         if(hubState.configHash!==t3Binding.configHash||hubState.walletCodeHash!==t3Binding.walletCodeHash||hubState.proofCodeHash!==t3Binding.proofCodeHash||hubState.governance!==t3Binding.governance)throw Error('T3 immutable config mismatch');
         await load(t3Address,'counterparty');
         await ownerWallet(t3Address);
@@ -588,20 +246,14 @@ export class LedgerGraphBuilder {
       }catch{issues.add('t3_hub_identity_or_reserve_unresolved');}
     }
     const archiveFailures = new Set<string>();
-    const stateAt: ProjectionInput["stateAt"] = async (account, lt, hash) => {
+    const stateAt: ProjectionInput["stateAt"] = async (account, lt, hash, successor) => {
       const canonicalHash = canonicalLedgerHash(hash);
-      const key = archiveBindingKey(account, lt, canonicalHash);
+      const next = lt === '0' ? successor : undefined;
+      const key = archiveBindingKey(account, lt, canonicalHash, next);
       bindings[key] = false;
       try {
-        const existing = (await this.store.pool.query(
-          "SELECT snapshot FROM ledger_account_states WHERE network=$1 AND account=$2 AND lt=$3 AND hash=$4",
-          [this.network, account, lt, canonicalHash])).rows[0];
-        const snapshot = existing && existing.snapshot.seqno <= cycle.boundary.seqno
-          ? existing.snapshot as LedgerStateSnapshot
-          : await findTransactionState(this.source, account, { lt, hash: canonicalHash }, cycle.boundary.seqno, { signal: cycle.signal });
-        if (snapshot && !existing) await this.store.pool.query(
-          `INSERT INTO ledger_account_states(network,account,lt,hash,snapshot) VALUES($1,$2,$3,$4,$5::jsonb) ON CONFLICT DO NOTHING`,
-          [this.network, account, lt, canonicalHash, JSON.stringify(snapshot)]);
+        const snapshot = await readLedgerTransactionState(this.store.pool, this.source, this.network, account,
+          { lt, hash: canonicalHash }, cycle.boundary, { signal: cycle.signal, successor: next });
         if (!snapshot) archiveFailures.add(key);
         // A decoder may already have caught one failed lookup. A later success
         // in this cycle cannot erase that lost input and permit degradation.
@@ -613,8 +265,8 @@ export class LedgerGraphBuilder {
       }
     };
     let currentPerpsBinding: import('./currentPerpsProof').NativePerpsProofBinding | undefined;
-    if (this.currentPerpsBinding && references(this.currentPerpsBinding.perps.engine.toRawString())) {
-      const b=this.currentPerpsBinding,p=b.perps,engine=p.engine.toRawString(),risk=p.riskVault.toRawString(),root=p.t3Root.toRawString(),key=`current-perps:${engine}`;
+    if (this.options.currentPerpsBinding && references(this.options.currentPerpsBinding.perps.engine.toRawString())) {
+      const b=this.options.currentPerpsBinding,p=b.perps,engine=p.engine.toRawString(),risk=p.riskVault.toRawString(),root=p.t3Root.toRawString(),key=`current-perps:${engine}`;
       bindings[key]=false;
       try {
         const active=async(address:string,pin:string)=>{const state=await source.getAccountState(address);if(!state.shardAccountBoc)throw Error('Original current Perps account unavailable');return activeOrderAccount(orderShard(state.shardAccountBoc,address).shard,pin);};
@@ -624,7 +276,7 @@ export class LedgerGraphBuilder {
           const chain=chains.get(account);if(!chain?.historyComplete||!chain.atBoundary)throw Error('Complete frozen history unavailable');
           return Promise.all(chain.transactions.map(async raw=>{
             if(!raw.rawBoc||!raw.prevTransactionLt||!raw.prevTransactionHash)throw Error('Frozen original unavailable');
-            const before=await stateAt(account,raw.prevTransactionLt,raw.prevTransactionHash),after=await stateAt(account,raw.lt,raw.hash);
+            const before=await stateAt(account,raw.prevTransactionLt,raw.prevTransactionHash,raw),after=await stateAt(account,raw.lt,raw.hash);
             if(!before?.state.shardAccountBoc||!after?.state.shardAccountBoc)throw Error('Frozen boundary unavailable');
             return {evidence:{account,transactionBoc:raw.rawBoc,beforeShardAccountBoc:before.state.shardAccountBoc,afterShardAccountBoc:after.state.shardAccountBoc}};
           }));
@@ -646,60 +298,19 @@ export class LedgerGraphBuilder {
           bindings[walletKey]=false;
           if(selected.walletCode.hash().toString('hex')!==p.t3WalletHash||expected&&selected.wallet!==expected)throw Error('Current Perps wallet identity');
           await load(selected.wallet,party===owner?'owned_jetton_wallet':'counterparty');
-          const storage=readCurrentT3Wallet(await pinnedData(selected.wallet,p.t3WalletHash));
+          const walletData=await pinnedData(selected.wallet,p.t3WalletHash);
+          const storage=readCurrentT3Wallet(walletData);
           if(storage.owner!==party||storage.master!==root||storage.proofCodeHash!==b.proofCodeHash)throw Error('Current Perps wallet storage identity');
           wallets.set(selected.wallet,{kind:'jetton',id:`${this.network}:jetton:${root}`,master:root,owner:party,wallet:selected.wallet,decimals:9,symbol:'T3'});bindings[walletKey]=true;
         }
         currentPerpsBinding=b;bindings[key]=true;
       }catch{issues.add('perps_current_discovery_unavailable');}
-    } else if(this.perpsEngine&&references(addr(this.perpsEngine))) {
-      bindings[`current-perps:${this.perpsEngine}`]=false;issues.add('perps_current_release_binding_unconfigured');
-    }
-    // Routed payments settle across the Router, pool, and physical wallets.
-    // Discover these endpoints from exact configured historical contract states,
-    // never from a live getter that could select another Router or code version.
-    for (const binding of routedBindings.values()) {
-      const router = binding.router!;
-      await load(router, "counterparty");
-      const needed = new Set<string>();
-      for (const [account, expectedCode, relevantOps] of [
-        [router, binding.routerCodeHash!, [NOTIFY, 0x4a535543, 0x4a53464b, ROUTER_POOL_COMPLETED]],
-        [binding.pool, binding.poolCodeHash, [ROUTER_POOL_EXECUTE, 0x4a535543, 0x4a53464b, ROUTER_POOL_COMPLETION_ACK]],
-      ] as const) {
-        for (const tx of chains.get(account)?.transactions ?? []) {
-          if (!(relevantOps as readonly number[]).includes(opcode(tx.inMessage) ?? -1)) continue;
-          const notice = tokenWire(tx.inMessage);
-          if (notice?.op === NOTIFY) {
-            if (notice.owner) needed.add(notice.owner);
-            if (notice.senderWallet) needed.add(notice.senderWallet);
-          }
-          try {
-            const archive = await stateAt(account, tx.lt, tx.hash);
-            if (!archive?.state.codeBoc || !archive.state.dataBoc ||
-                Cell.fromBase64(archive.state.codeBoc).hash().toString("hex") !== expectedCode)
-              throw Error("code");
-            const state = account === router ? readDlmmRouterState(archive.state.dataBoc)
-              : readDlmmMarketState(archive.state.dataBoc);
-            if (state.walletCodeHash !== binding.walletCodeHash) throw Error("wallet_code");
-            for (const root of [binding.tokenT, binding.tokenX])
-              needed.add(perpsWalletAddress(state.walletCode, root, account));
-            for (const record of state.settlements.values()) {
-              if (account === router && ![7, 8, 12, 15].includes(record.kind)) continue;
-              needed.add(record.sourceWallet);
-              needed.add(record.destinationWallet);
-              if (record.destinationOwner) needed.add(record.destinationOwner);
-            }
-          } catch { issues.add("dlmm_routed_archive_unavailable"); }
-        }
-      }
-      for (const account of [...needed].sort()) {
-        await load(account, account === owner ? "owner" : "counterparty");
-        await wallet(account, "counterparty");
-      }
+    } else if(this.options.perpsEngine&&references(addr(this.options.perpsEngine))) {
+      bindings[`current-perps:${this.options.perpsEngine}`]=false;issues.add('perps_current_release_binding_unconfigured');
     }
     let currentDlmmBinding: import('./currentDlmmPhysical').CurrentDlmmProofBinding|undefined;
-    if(this.currentDlmmBinding){
-      const configured=this.currentDlmmBinding,qualified:import('./currentDlmmPhysical').CurrentDlmmProofBinding['pools']=[];
+    if(this.options.currentDlmmBinding){
+      const configured=this.options.currentDlmmBinding,qualified:import('./currentDlmmPhysical').CurrentDlmmProofBinding['pools']=[];
       const orderCandidates=new Map<string,ReturnType<typeof currentDlmmOrderCandidate>>(),orderFactory=configured.release.contracts.SpotOrderFactory;
       const requests=(chains.get(owner)?.transactions??[]).flatMap(t=>t.outMessages).filter(m=>!m.bounced&&addr(m.destination)===orderFactory?.address&&opcode(m)===0x4f435254);
       const orderKey=orderFactory?`current-dlmm-orders:${orderFactory.address}`:null;
@@ -707,15 +318,23 @@ export class LedgerGraphBuilder {
         bindings[orderKey!]=false;
         try{
           const current=await source.getAccountState(orderFactory.address);if(!current.shardAccountBoc)throw Error('Original current order factory unavailable');
-          const state=activeOrderAccount(orderShard(current.shardAccountBoc,orderFactory.address).shard,orderFactory.codeHash),{code}=decodeOrderFactoryData(state.data);
+          const state=activeOrderAccount(orderShard(current.shardAccountBoc,orderFactory.address).shard,orderFactory.codeHash),{code,relay}=decodeOrderFactoryData(state.data);
+          if(relay.toRawString()!==configured.release.contracts.FeeRouter?.address)throw Error('Order factory relay differs from the release FeeRouter. 注文ファクトリーのリレーがリリース指定の FeeRouter と一致しません。');
           for(const message of requests){if(!message.body)continue;try{const candidate=currentDlmmOrderCandidate(Cell.fromBase64(message.body),owner,configured,code);orderCandidates.set(candidate.order,candidate);}catch{/* A rejected malformed request supplies no child authority. */}}
-          if(orderCandidates.size>this.maxAccounts)throw Error('Current order discovery bound');
+          if(orderCandidates.size>maxRelatedAccounts)throw Error('Current order discovery bound');
           if(orderCandidates.size){await load(orderFactory.address,'counterparty');for(const candidate of orderCandidates.values())await load(candidate.order,'counterparty');}
           else bindings[orderKey!]=true;
         }catch{issues.add('dlmm_current_order_discovery_unavailable');}
       }
+      // A coordinator route names its second pool only inside the owner's SWP3
+      // continuation; that pool and the coordinator's T3 wallet are route evidence.
+      const coordinator=configured.release.contracts.SwapCoordinator?.address,routePools=new Set<string>();
+      if(coordinator)for(const tx of chains.get(owner)?.transactions??[])for(const message of tx.outMessages){
+        const transfer=tokenWire(message);if(transfer?.op!==TRANSFER)continue;
+        try{const swap=decodeSwap(transfer.forward),route=swap?.recipient.toRawString()===coordinator&&swap.fwdPayload?decodeRouteCont(swap.fwdPayload):null;if(route)routePools.add(route.pool.toRawString());}catch{/* Not a route request. */}
+      }
       for(const pool of configured.pools){
-        if(!references(pool.pool)&&![...orderCandidates.values()].some(c=>c.pool===pool.pool))continue;
+        if(!references(pool.pool)&&!routePools.has(pool.pool)&&![...orderCandidates.values()].some(c=>c.pool===pool.pool))continue;
         const key=`current-dlmm:${pool.pool}`;bindings[key]=false;
         try{
           const account=await source.getAccountState(pool.pool);if(!account.shardAccountBoc)throw Error('Original current pool unavailable');
@@ -731,14 +350,26 @@ export class LedgerGraphBuilder {
             await load(identity.wallet,party===owner?'owned_jetton_wallet':'counterparty');bindings[`wallet:${party}:${token.root}`]=true;
           }
           verifySpotPoolData(active.data,{identity:{...pool,release:configured.release,inSide:0},wallets:{poolPay:selected.find(w=>w.owner===pool.pool&&w.root===pool.t3.root)!,poolReceive:selected.find(w=>w.owner===pool.pool&&w.root===pool.x.root)!}});
-          pools.set(pool.pool,{address:pool.pool,tokenT:pool.t3.root,tokenX:pool.x.root,codeHash:configured.release.templates.DlmmPool});
           qualified.push({...pool,wallets:selected});bindings[key]=true;
         }catch{issues.add('dlmm_current_discovery_unavailable');}
       }
-      currentDlmmBinding={release:configured.release,pools:qualified};
+      let routeWallet:import('./currentDlmmPhysical').CurrentDlmmWallet|undefined;
+      if(coordinator&&routePools.size&&qualified.length){
+        const t3=qualified[0].t3,key=`wallet:${coordinator}:${t3.root}`;bindings[key]=false;
+        try{
+          const identity=await this.identities.reader.identity(t3.root,coordinator,options);
+          if(identity.walletCode.hash().toString('hex')!==t3.walletCodeHash)throw Error('Current DLMM wallet pin');
+          routeWallet={address:identity.wallet,owner:coordinator,root:t3.root,codeHash:t3.walletCodeHash};
+          await load(coordinator,'counterparty');await load(identity.wallet,'counterparty');bindings[key]=true;
+        }catch{issues.add('dlmm_current_discovery_unavailable');}
+      }
+      currentDlmmBinding={release:configured.release,pools:qualified,...(routeWallet?{routeWallet}:{})};
       if(orderFactory&&orderCandidates.size){
         try{
-          const originals:import('../orders/evidence').OrderTransactionEvidence[]=[];
+          // The factory serves every owner. Only its transactions that exchange a
+          // message with this owner or one of its orders belong to this proof, so
+          // the factory's lifetime, and whoever else writes to it, is no bound here.
+          const originals:import('../orders/evidence').OrderTransactionEvidence[]=[],orderParties=new Set([owner,...orderCandidates.keys()]);
           for(const account of [owner,orderFactory.address,...orderCandidates.keys()]){
             const chain=chains.get(account);if(!chain?.atBoundary)throw Error('Order original interval unavailable');
             if(orderCandidates.has(account)&&!chain.historyComplete)throw Error('Complete current order history unavailable');
@@ -746,9 +377,9 @@ export class LedgerGraphBuilder {
               // Only the owner's original factory dispatches authorize child discovery.
               // Unrelated owner history supplies no additional order authority.
               if(account===owner&&!raw.outMessages.some(m=>!m.bounced&&addr(m.destination)===orderFactory.address&&opcode(m)===0x4f435254))continue;
-              if(originals.length>=10000)throw Error('Order original history bound');
+              if(account===orderFactory.address&&!orderParties.has(addr(raw.inMessage?.source)??'')&&!raw.outMessages.some(m=>orderParties.has(addr(m.destination)??'')))continue;
               if(!raw.rawBoc||!raw.prevTransactionLt||!raw.prevTransactionHash)throw Error('Original order transaction unavailable');
-              const before=await stateAt(account,raw.prevTransactionLt,raw.prevTransactionHash),after=await stateAt(account,raw.lt,raw.hash);
+              const before=await stateAt(account,raw.prevTransactionLt,raw.prevTransactionHash,raw),after=await stateAt(account,raw.lt,raw.hash);
               if(!before?.state.shardAccountBoc||!after?.state.shardAccountBoc)throw Error('Original order boundary unavailable');
               originals.push({account,transactionBoc:raw.rawBoc,beforeShardAccountBoc:before.state.shardAccountBoc,afterShardAccountBoc:after.state.shardAccountBoc});
             }
@@ -773,8 +404,8 @@ export class LedgerGraphBuilder {
       }
     }
     let currentOptionsBinding: import('./currentOptionsProof').NativeOptionProofBinding | undefined;
-    if (this.currentOptionsBinding) {
-      const b = this.currentOptionsBinding, o = b.options, key = `current-options:${o.factory.toRawString()}`;
+    if (this.options.currentOptionsBinding) {
+      const b = this.options.currentOptionsBinding, o = b.options, key = `current-options:${o.factory.toRawString()}`;
       bindings[key] = false;
       try {
         const active = async (address: string, pin: string) => {
@@ -786,56 +417,84 @@ export class LedgerGraphBuilder {
         const v = decodeOptionVault((await active(o.vault.toRawString(), o.vaultHash)).data);
         const manager = decodeOptionManager((await active(o.manager.toRawString(), o.managerHash)).data);
         if (!manager.governance.equals(o.governance) || !manager.factory.equals(o.factory)) throw Error('Current Options manager identity mismatch');
-        if (!f.governance.equals(o.governance) || !f.vault.equals(o.vault) || !f.manager?.equals(o.manager)
+        if (!f.governance.equals(o.governance) || !f.vault.equals(o.vault) || !f.manager?.equals(o.manager) || !f.activityRelay.equals(o.activityRelay)
           || f.shoutCode.hash().toString('hex') !== o.shoutHash || f.outperfCode.hash().toString('hex') !== o.outperfHash
           || !v.governance.equals(o.governance) || !v.factory?.equals(o.factory) || !v.feeSink.equals(o.feeSink)
           || !v.treasury.equals(o.treasury) || v.slots.size !== 1 || !v.slots.get(0)?.master.equals(o.t3Root)) throw Error('Current Options peer identity mismatch');
         await load(o.factory.toRawString(), 'counterparty'); await load(o.vault.toRawString(), 'counterparty');
         const vaultWallet = await discoverWallet(o.t3Root.toRawString(), o.vault.toRawString(), 'counterparty', 'option_current_wallet_identity_unresolved');
-        if (!vaultWallet || !v.slots.get(0)?.wallet?.equals(Address.parse(vaultWallet.wallet!))) throw Error('Current Options vault wallet mismatch');
-        await ownerWallet(o.t3Root.toRawString());
+        if (!vaultWallet.wallet || !v.slots.get(0)?.wallet?.equals(Address.parse(vaultWallet.wallet!))) throw Error('Current Options vault wallet mismatch');
+        const ownerToken = await ownerWallet(o.t3Root.toRawString());
+        if (o.debtAccountHash || o.walletRecordHash) {
+          const issuers = [o.vault.toRawString()], tokenWallets = [vaultWallet.wallet, ...(ownerToken.wallet ? [ownerToken.wallet] : [])];
+          for (const issuer of [...issuers, ...tokenWallets]) {
+            const chain = chains.get(issuer);
+            if (!chain) throw Error('Current Options history unavailable');
+            for (const child of recoveryChildrenInHistory(issuer, chain.transactions, issuers, tokenWallets, owner, o.debtAccountHash, o.walletRecordHash))
+              await load(child, 'counterparty');
+          }
+        }
         const ids = new Set<bigint>();
         for (const [id, series] of f.series) if (series.writer.toRawString() === owner || [...series.positions.values()].some(p => p.buyer.toRawString() === owner)) ids.add(id);
         for (const intent of v.book.intents.values()) if (intent.owner.toRawString() === owner) ids.add(intent.seriesId);
-        // Original owner commands also retain closed/purged series relevance.
-        for (const chain of chains.values()) if (chain.account === owner || wallets.get(chain.account)?.owner === owner) for (const tx of chain.transactions) {
-          for (const message of [tx.inMessage, ...tx.outMessages]) {
-            try {
-              const forward = tokenWire(message)?.forward, cell = forward && forward.bits.length >= 32 ? forward : message?.body ? Cell.fromBase64(message.body) : null;
-              if (!cell || cell.bits.length < 32) continue; const s = cell.beginParse(), op = s.loadUint(32);
-              if ([0x4f564259,0x4f564644,0x4f535757,0x4f464558].includes(op)) { s.loadUintBig(64); ids.add(s.loadUintBig(64)); }
-              else if (op === 0x46455843) ids.add(s.loadUintBig(64));
-            } catch { /* Only exact current messages select discovery work. */ }
-          }
+        // The owner's own dispatches also retain closed/purged series relevance. A
+        // series is named only by a command the owner sent to the pinned factory or
+        // vault: directly, or as the payload of a transfer to the vault. Anyone can
+        // send the owner a message of the same shape; it names nothing.
+        const factoryAddress = o.factory.toRawString(), vaultAddress = o.vault.toRawString();
+        for (const tx of chains.get(owner)!.transactions) for (const message of tx.outMessages) {
+          try {
+            if (message.bounced || addr(message.source) !== owner || !message.body) continue;
+            const destination = addr(message.destination), wire = tokenWire(message), funding = wire?.op === TRANSFER && wire.owner === vaultAddress;
+            const cell = funding ? wire.forward : !wire && (destination === factoryAddress || destination === vaultAddress) ? Cell.fromBase64(message.body) : null;
+            if (!cell || cell.bits.length < 32) continue;
+            const s = cell.beginParse(), op = s.loadUint(32);
+            // OvBuy/OvFund fund the vault; WriterWithdraw goes to the vault; exercises go to the factory.
+            if (funding ? [0x4f564259,0x4f564644].includes(op) : destination === vaultAddress ? op === 0x4f535757 : op === 0x4f464558) { s.loadUintBig(64); ids.add(s.loadUintBig(64)); }
+            else if (!funding && destination === factoryAddress && op === 0x46455843) ids.add(s.loadUintBig(64));
+          } catch { /* Only exact current commands select discovery work. */ }
         }
         for (const id of ids) {
+          // A command that names no series of this factory selected nothing on chain.
           const series = f.series.get(id);
-          if (!series || ![1,2].includes(series.kind) || !optionChildAddress(o.factory,id,series.kind===1?f.shoutCode:f.outperfCode,f.activity).equals(series.child)) throw Error('Current Options child identity unavailable');
+          if (!series) continue;
+          if (![1,2].includes(series.kind) || !optionChildAddress(o.factory,id,series.kind===1?f.shoutCode:f.outperfCode).equals(series.child)) throw Error('Current Options child identity unavailable');
           await load(series.child.toRawString(), 'counterparty');
         }
         currentOptionsBinding = b; bindings[key] = true;
       } catch { issues.add('option_current_discovery_unavailable'); }
     }
     let currentLaunchpadBinding:import('./currentLaunchpadProof').CurrentLaunchpadBinding|undefined;
-    if(this.currentLaunchpadBinding){
-      const b=this.currentLaunchpadBinding,m=b.manifest,factory=m.contracts.SaleFactory!,candidates=new Set<string>(),supplies=new Set<string>();
-      const launchOps=new Set<number>([...Object.values(LAUNCH_OP),0x434c4d41,0x4a52434d]);
-      for(const chain of chains.values())if(chain.account===owner||wallets.get(chain.account)?.owner===owner)for(const tx of chain.transactions)for(const message of [tx.inMessage,...tx.outMessages]){
-        if(!message||message.bounced)continue;
+    if(this.options.currentLaunchpadBinding){
+      const b=this.options.currentLaunchpadBinding,m=b.manifest,factory=m.contracts.SaleFactory!,candidates=new Set<string>(),supplies=new Set<string>();
+      const launchOps=new Set<number>([...Object.values(LAUNCH_OP),0x4a52434d]);
+      // Only a command the owner itself dispatched selects a target. A message that
+      // someone else sent to the owner or its wallets, or a rejected transfer naming
+      // a third party, chooses nothing.
+      for(const tx of chains.get(owner)!.transactions)for(const message of tx.outMessages){
+        if(message.bounced||addr(message.source)!==owner)continue;
         try{
           const transfer=tokenWire(message),direct=message.body?Cell.fromBase64(message.body):null,body=transfer?.op===TRANSFER?transfer.forward:direct;
           if(body&&body.bits.length>=32&&launchOps.has(body.beginParse().preloadUint(32))){const target=transfer?.op===TRANSFER?transfer.owner:addr(message.destination);if(target&&target!==factory.address)candidates.add(target);}
           else if(transfer?.op===TRANSFER&&transfer.owner&&transfer.forward.bits.length===0&&transfer.forward.refs.length===0)supplies.add(transfer.owner);
         }catch{/* Only decoded current commands choose dependencies. */}
       }
-      if(supplies.size)try{
-        const found=await discoverCurrentLaunchpadSupplies([...supplies],b,async account=>{const current=await source.getAccountState(account);if(!current.shardAccountBoc)throw Error('Current recipient identity unavailable');return orderShard(current.shardAccountBoc,account).shard;},this.maxAccounts);
-        for(const account of found)candidates.add(account);
-      }catch{issues.add('launchpad_current_discovery_unavailable');}
-      if(candidates.size){const key=`current-launchpad:${factory.address}`;bindings[key]=false;
-        try{
+      // A target is a dependency only once its current account proves it is this
+      // factory's child (pinned code and derived address). A read failure leaves
+      // discovery unavailable; a target that is no child is not Launchpad at all.
+      const probe=(account:string)=>limited(async()=>{const current=await source.getAccountState(account);return current.shardAccountBoc?orderShard(current.shardAccountBoc,account).shard:null;});
+      const children=new Set<string>(),never=this.neverLaunchpadChild;let probed=true;
+      if(never.size>100_000)never.clear();
+      if(candidates.size||supplies.size)try{
+        const commanded=await currentLaunchpadChildren([...candidates],b,probe,maxRelatedAccounts,{never});
+        const supplied=await currentLaunchpadChildren([...supplies].filter(account=>!candidates.has(account)),b,probe,maxRelatedAccounts,{roles:[0,2],never});
+        for(const account of [...commanded.children,...supplied.children])children.add(account);
+        if(commanded.limited||supplied.limited){issues.add('related_account_limit_reached');pendingAccounts.add(factory.address);}
+      }catch{probed=false;issues.add('launchpad_current_discovery_unavailable');}
+      if(children.size||(!probed&&candidates.size)){const key=`current-launchpad:${factory.address}`;bindings[key]=false;
+        if(probed)try{
           const read=async(account:string)=>{await load(account,'counterparty');const current=await source.getAccountState(account);if(!current.shardAccountBoc)throw Error('Original current Launchpad account unavailable');return orderShard(current.shardAccountBoc,account).shard;};
-          const found=await discoverCurrentLaunchpad(owner,[...candidates],b,read,this.maxAccounts);
+          const found=await discoverCurrentLaunchpad(owner,[...children],b,read,maxRelatedAccounts);
           for(const account of found.accounts)await load(account,'counterparty');
           const tokens=new Map<string,{root:string;masterCodeHash:string;walletCodeHash:string;decimals:number;symbol?:string}>();
           for(const root of new Set(found.walletOwners.map(w=>w.root))){const known=m.tokens.find(t=>t.root===root);tokens.set(root,known??await readLaunchpadProjectToken(m,this.source,root,cycle.boundary,cycle.signal));}
@@ -850,7 +509,7 @@ export class LedgerGraphBuilder {
     }
     // Lifecycle observations may follow only owner-connected configured identities.
     // This discovery does not qualify their code, events or physical payments.
-    const protocolAddresses = new Set(this.currentDlmmBinding ? currentProtocolPins(this.currentDlmmBinding.release).keys() : []);
+    const protocolAddresses = new Set(this.options.currentDlmmBinding ? currentProtocolPins(this.options.currentDlmmBinding.release).keys() : []);
     const protocolInspected = new Set<string>();
     const protocolOwned = new Set([owner, ...[...wallets].filter(([, asset]) => asset.owner === owner || asset.controller === owner).map(([wallet]) => wallet),
       ...[...chains.values()].filter(chain => chain.role === 'controlled_contract').map(chain => chain.account)]);
@@ -871,6 +530,15 @@ export class LedgerGraphBuilder {
     // Product discovery catches transport/qualification failures locally. A
     // failed durable history read must still abort the whole projection.
     if (buildFailure) throw buildFailure;
+    // Chains that serve every user: the release's own contracts, the token
+    // wallets those contracts own, and counterparties named only by a message.
+    const releases = [this.options.currentDlmmBinding?.release, this.options.currentLaunchpadBinding?.manifest];
+    const singletons = new Set([...releases.flatMap(release => release ? [...Object.values(release.contracts).map(pin => pin?.address), ...release.spotMarkets.map(market => market.pool)] : []),
+      this.options.t3Hub, this.options.t3Root, this.options.perpsEngine, this.options.optionFactory, this.options.optionVault,
+      ...(currentOptionsBinding ? [currentOptionsBinding.options.factory, currentOptionsBinding.options.vault, currentOptionsBinding.options.manager].map(a => a.toRawString()) : []),
+    ].map(addr).filter((value): value is string => !!value));
+    const sharedAccounts = [...chains.keys()].filter(account => account !== owner && wallets.get(account)?.owner !== owner
+      && (singletons.has(account) || singletons.has(wallets.get(account)?.owner ?? '') || unsolicited.has(account))).sort();
     const checkedTimes = [...chains.values()]
       .map((chain) => chain.checkedAt)
       .filter((value): value is string => Boolean(value))
@@ -878,74 +546,23 @@ export class LedgerGraphBuilder {
     return {
       chains: new Map([...chains].sort(([a], [b]) => a.localeCompare(b))),
       wallets: new Map([...wallets].sort(([a], [b]) => a.localeCompare(b))),
-      pools,
-      marketBindings,
-      optionFactories,
       currentOptionsBinding,
       currentPerpsBinding,
       currentDlmmBinding,
       currentLaunchpadBinding,
-      currentProtocolRelease: this.currentDlmmBinding?.release,
-      launchpadSales,
-      launchpadControllers: [...knownLaunchpadControllers],
+      currentProtocolRelease: this.options.currentDlmmBinding?.release,
+      sharedAccounts,
       optionControllers: [
-        configuredOptionFactory,
-        addr(this.optionVault),
+        addr(this.options.optionFactory),
+        addr(this.options.optionVault),
       ].filter((s): s is string => Boolean(s)),
       t3Hubs,
-      perpsEngines,
       stateAt,
       issues: [...issues],
       checkedAt: checkedTimes[0] ?? null,
       boundary: cycle.boundary,
       pendingAccounts: [...pendingAccounts].sort(),
       bindings,
-    };
-  }
-  private async loadPool(address: string, cycle: OwnerCycle): Promise<LedgerPool | null> {
-    const options = { at: cycle.boundary, signal: cycle.signal };
-    const source = {
-      getAccountState: (account: string) => this.source.getAccountState(account, options),
-      runGetMethod: (account: string, method: string, args: Parameters<ChainSource['runGetMethod']>[2] = []) =>
-        this.source.runGetMethod(account, method, args, options),
-    };
-    if (!this.registry) return null;
-    const state = await source.runGetMethod(address, "pool_state");
-    if (!state || state.exitCode !== 0 || state.stack.length !== 13)
-      return null;
-    const tokenT = stackAddress(state.stack[0]),
-      tokenX = stackAddress(state.stack[1]);
-    if (!tokenT || !tokenX || tokenT === tokenX) return null;
-    const registered = await source.runGetMethod(
-      this.registry,
-      "pool_for",
-      [
-        {
-          type: "slice",
-          cell: beginCell().storeAddress(Address.parse(tokenT)).endCell(),
-        },
-        {
-          type: "slice",
-          cell: beginCell().storeAddress(Address.parse(tokenX)).endCell(),
-        },
-      ],
-    );
-    if (
-      !registered ||
-      registered.exitCode !== 0 ||
-      registered.stack.length !== 6 ||
-      registered.stack[0].type !== "int" ||
-      registered.stack[0].value === 0n ||
-      stackAddress(registered.stack[1]) !== address
-    )
-      return null;
-    const account = await source.getAccountState(address);
-    if (account.accountState !== "active" || !account.codeBoc) return null;
-    return {
-      address,
-      tokenT,
-      tokenX,
-      codeHash: Cell.fromBase64(account.codeBoc).hash().toString("hex"),
     };
   }
 }

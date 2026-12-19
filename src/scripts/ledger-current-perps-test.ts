@@ -3,24 +3,61 @@ import assert from 'node:assert/strict';
 import { currentPerpsProjectionFixture,currentPerpsGraphFixture } from './support/currentPerpsFixture';
 import { projectOwnerLedger } from '../ledger/project';
 import { verifyOrderTransaction } from '../orders/evidence';
-import { Address, beginCell } from '@ton/core';
-import type { NativePerpsProofBinding } from '../ledger/currentPerpsProof';
+import { Address, beginCell, Cell } from '@ton/core';
+import { matchesPerpsSettlementDelivery, type NativePerpsProofBinding } from '../ledger/currentPerpsProof';
+import { decodeNativePerpsTrade, PERPS_OP } from '../ledger/currentPerpsState';
 import { decodeCurrentPerpsOperations } from '../ledger/currentPerps';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
+import { checkNativeRiskRelay } from './current-perps-native-evidence-test';
 export function perpsCaptureBinding(c: any): NativePerpsProofBinding {
  const a=(v:any)=>typeof v==='string'?Address.parse(v):new Address(v.workChain,Buffer.from(v.hash.data));
- const b={...c.binding};for(const key of ['engine','governance','feeSink','treasury','riskVault','t3Root'])b[key]=a(b[key]);
+ const b={...c.binding};for(const key of ['engine','governance','feeSink','treasury','riskVault','t3Root','activityRelay'])if(b[key]!==undefined)b[key]=a(b[key]);
  b.markets=new Map(b.markets.map(([id,v]:[number,unknown])=>[id,a(v)]));
- const m=runtimeManifestFixture();return{perps:b,network:c.request.network,releaseId:c.request.releaseId,manifestHash:c.request.manifestHash,riskVaultHash:m.contracts.RiskVault!.codeHash,proofCodeHash:m.templates.T3RecoveryProof};
+ if(!Array.isArray(b.launchPools))throw Error('Perps capture predates PxPeers.launchPools; capture it again from the current contracts');b.launchPools=b.launchPools.map(a);
+ const m=runtimeManifestFixture();return{perps:b,network:c.request.network,releaseId:c.request.releaseId,manifestHash:c.request.manifestHash,riskVaultHash:b.riskVaultHash ?? m.contracts.RiskVault!.codeHash,proofCodeHash:b.proofCodeHash ?? m.templates.T3RecoveryProof};
 }
+function checkSponsoredSettlementDelivery() {
+  const terms=beginCell().storeUint(0x52565354,32).storeUint(7,64).endCell();
+  const payer=beginCell().storeAddress(Address.parse('0:'+'11'.repeat(32))).endCell();
+  const envelope=(body:Cell, excess:Cell)=>beginCell().storeSlice(body.beginParse()).storeRef(excess).endCell();
+  assert(matchesPerpsSettlementDelivery(envelope(terms,payer), terms, true));
+  const masterchainPayer=beginCell().storeAddress(Address.parse('-1:'+'22'.repeat(32))).endCell();
+  assert(matchesPerpsSettlementDelivery(envelope(terms,masterchainPayer), terms, true));
+  assert(matchesPerpsSettlementDelivery(terms, terms, false));
+  assert(!matchesPerpsSettlementDelivery(terms, terms, true));
+  assert(!matchesPerpsSettlementDelivery(envelope(terms,payer), terms, false));
+  assert(!matchesPerpsSettlementDelivery(envelope(terms,payer), Cell.EMPTY, true));
+  assert(!matchesPerpsSettlementDelivery(envelope(terms,Cell.EMPTY), terms, true));
+  assert(!matchesPerpsSettlementDelivery(envelope(terms,beginCell().storeSlice(payer.beginParse()).storeBit(false).endCell()), terms, true));
+}
+
+function checkOriginalPerpsCommand() {
+  const queryId = (1n << 64n) - 1n;
+  const header = () => beginCell().storeUint(PERPS_OP.close, 32).storeUint(queryId, 64).storeUint(1, 32)
+    .storeUint(1, 64).storeUint(0xffffffff, 32).storeInt(0, 128);
+  // The engine reads the declared number of bytes. These original commands encode the same limit.
+  const canonical = header().storeCoins(1n).endCell();
+  const padded = header().storeUint(2, 4).storeUint(1, 16).endCell();
+  assert(!canonical.equals(padded));
+  assert.deepEqual(decodeNativePerpsTrade(padded), decodeNativePerpsTrade(canonical));
+  for (const invalid of [
+    header().storeUint(2, 4).storeUint(1, 8).endCell(),
+    beginCell().storeSlice(padded.beginParse()).storeBit(false).endCell(),
+    beginCell().storeSlice(padded.beginParse()).storeRef(Cell.EMPTY).endCell(),
+  ]) assert.throws(() => decodeNativePerpsTrade(invalid));
+}
+
 async function main(){
+ checkOriginalPerpsCommand();
+ checkSponsoredSettlementDelivery();
  const dir=process.argv[2];let checks=0;
  const projectedCases=new Set(['open','close','funding','refund','refusal','addMargin','increase','removeMargin','owed-before-claim','owed-paid','retry-paid','profit-riskOwed-paid','profit-riskRetry-paid','profit-settleRetry-close']);
  for(const {file,capture:c} of currentPerpsCaptures(dir)){
   const b=perpsCaptureBinding(c),name=file.replace(/-(default|x6)\.json$/,'');
+  if (file === 'profit-plain-open-default.json') checkNativeRiskRelay(c, b);
   const select=(rows=c.transactions,binding=b)=>decodeCurrentPerpsOperations(c.request.owner,binding,rows).find(o=>o.request.dispatch.hash===c.request.dispatch.hash&&o.request.bodyHash===c.request.bodyHash);
   const op=select();assert(op,file);const e=op.economics;
-  const expected=name.startsWith('incoming-')&&!['incoming-open','incoming-refunded'].includes(name)?'unresolved':name==='refusal'?'rejected':['refund','incoming-refunded'].includes(name)?'refunded':/before-claim|before-mark|marked/.test(name)||['profit-riskOwed-close','profit-riskRetry-close','profit-settleRetry-close'].includes(name)?'accepted':'confirmed';
+  const expected=name.startsWith('incoming-')&&!['incoming-open','incoming-refunded'].includes(name)?'unresolved':name==='refusal'?'rejected':['refund','incoming-refunded'].includes(name)?'refunded':/before-claim|failed/.test(name)||['profit-riskOwed-close','profit-riskRetry-close','profit-settleRetry-close'].includes(name)?'accepted':'confirmed';
   assert.equal(e.outcome,expected,`${file}: ${e.issue}`);
   if(e.kind==='open'&&e.outcome==='confirmed'){assert.equal(e.paidInRaw,'6000000000');assert.equal(e.feeRaw,'15000000');assert.equal(e.positionAfter!.entryNotionalRaw,'5000000000');assert.equal(e.positionAfter!.reservedRaw,'10000000000');assert.equal(e.positionAfter!.remainingEntitlementRaw,'5000000000');assert.equal(e.positionAfter!.marginRaw,'5985000000');}
   if(name==='addMargin'){assert.equal(e.paidInRaw,'1000000000');assert.equal(e.entryNotionalDeltaRaw,'0');assert.equal(e.positionBefore!.remainingEntitlementRaw,e.positionAfter!.remainingEntitlementRaw);}
@@ -38,7 +75,7 @@ async function main(){
    assert.equal(total('in'),e.paidOutRaw,`${file}: physical payout exactly once`);assert.equal(total('out'),e.paidInRaw,`${file}: physical collateral exactly once`);
    assert.equal(event.settlement!.status,e.pendingOutRaw==='0'&&e.outcome!=='unresolved'?'confirmed':'incomplete',`${file}: ${event.issues}`);
    if(event.settlement!.status==='confirmed')assert.deepEqual(event.issues.filter(issue=>['settlement_not_decoded','related_account_coverage_unverified'].includes(issue)),[],`${file}: proven current messages lose generic warnings`);
-   assert(!event.issues.includes('multiple_protocol_operations_grouped'),`${file}: grouped operations`);assert(!event.movements.some(m=>m.asset.kind==='perps_balance'),'Position accounting is not another owner asset');checks++;
+   assert(!event.issues.includes('multiple_protocol_operations_grouped'),`${file}: grouped operations`);assert(event.movements.every(m=>m.asset.kind==='native'||m.asset.kind==='jetton'),'Position accounting is not another owner asset');checks++;
    if(['open','profit-settleRetry-close'].includes(name)){
     const graph=await currentPerpsGraphFixture(input);assert(graph.currentPerpsBinding,`${file}: ${graph.issues}`);assert.equal(graph.bindings[`current-perps:${c.request.engine}`],true);checks++;
     const unavailable=await currentPerpsGraphFixture(input,{missingAccount:c.request.riskVault});assert(!unavailable.currentPerpsBinding);assert(unavailable.issues.includes('perps_current_discovery_unavailable'));checks++;

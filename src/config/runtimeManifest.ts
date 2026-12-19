@@ -1,5 +1,6 @@
 import type { Network } from './index';
 import { createHash } from 'node:crypto';
+import { mainnetServiceUrlProblem } from './mainnetValues';
 
 export const RUNTIME_CONTRACT_ROLES = [
   'Governance', 'USDT', 'USDC', 'KUSD', 'T3Hub', 'Treasury', 'GasVault', 'BuybackExecutor', 'FeeRouter',
@@ -8,7 +9,7 @@ export const RUNTIME_CONTRACT_ROLES = [
   'CoverVault', 'ParisianPolicyManager', 'CoverAutomationUpkeep',
   'GenesisDistributor', 'TSMinter', 'MerkleClaim', 'Remint', 'TestnetFaucet',
 ] as const;
-export const RUNTIME_TEMPLATES = ['T3Wallet', 'T3RecoveryProof', 'JettonV21Wallet', 'DlmmPool', 'SpotOrder', 'ShoutOption', 'OutperformanceOption', 'SaleFixed', 'SaleBonding', 'SaleAuction', 'VestingVault', 'LpVault', 'JettonV21Minter'] as const;
+export const RUNTIME_TEMPLATES = ['T3Wallet', 'T3WalletRecord', 'T3HubRecord', 'T3RecoveryProof', 'JettonOwedAccount', 'JettonV21Wallet', 'DlmmPool', 'SpotOrder', 'ShoutOption', 'OutperformanceOption', 'SaleFixed', 'SaleBonding', 'SaleAuction', 'VestingVault', 'LpVault', 'JettonV21Minter'] as const;
 
 export type RuntimeRole = typeof RUNTIME_CONTRACT_ROLES[number];
 export type RuntimeTemplate = typeof RUNTIME_TEMPLATES[number];
@@ -20,7 +21,7 @@ export type JettonWalletBudget = {
   transferCopies: number; creditProtection: boolean;
 };
 export type RuntimeReleaseManifest = {
-  schema: 'tonswap-release-v1' | 'tonswap-release-v2';
+  schema: 'tonswap-release-v2';
   network: 'ton:mainnet' | 'ton:testnet' | 'ton:localnet';
   globalId: number;
   releaseId: string;
@@ -33,14 +34,24 @@ export type RuntimeReleaseManifest = {
   vendor: { stablecoin: { provenance: ReleaseAsset; minter: ReleaseAsset & { codeHash: string }; wallet: ReleaseAsset & { codeHash: string } } };
   campaign: { id: string; root: string; count: number; total: string; start: number; leaves: ReleaseAsset; proofs: ReleaseAsset };
   supplyBase: string;
-  orderKeeper?: { address: string };
-  execution?: 'transaction-driven';
+  execution: 'transaction-driven';
   spotMarkets: Array<{ symbol: string; pool: string; binSpacing: number; feePips: number; xDecimals: number; walletGasX: number; walletGramX: string; walletBudgetX: JettonWalletBudget }>;
   perpsMarkets: Array<{ marketId: number; symbol: string; pool: string }>;
   options: Array<{ templateId: number; kind: 'shout' | 'outperformance'; symbol: string; comparisonSymbol?: string;
     seriesId?: string; option?: string; expiry?: string }>;
+  sccp?: RuntimeSccpBinding;
   manifestHash: string;
 };
+
+export type RuntimeSccpBinding = {
+  network: string; networkTag: number; domain: number; routeId: string; toriiUrl: string; connectToriiUrl: string | null;
+  tairaNetworkId: string; consensusInstance: string; minter: string; feeLimit: { assetDefinitionId: string; maxAmount: string };
+};
+/** SCCP v1 TON profiles by TON global id; a binding must name its own network's row. */
+export const SCCP_TON_PROFILES: Readonly<Record<number, Readonly<Pick<RuntimeSccpBinding, 'network' | 'networkTag' | 'domain' | 'routeId'>>>> = Object.freeze({
+  [-239]: Object.freeze({ network: 'ton_mainnet', networkTag: 0x44, domain: 4, routeId: 'taira_ton_xor' }),
+  [-3]: Object.freeze({ network: 'ton_testnet', networkTag: 0x45, domain: 6, routeId: 'taira_ton_testnet_xor' }),
+});
 
 export const stableJson = (value: unknown): string => {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
@@ -68,8 +79,42 @@ const isUint = (x: unknown): x is string => typeof x === 'string' && /^(0|[1-9][
 const isInt = (x: unknown, min: number, max: number): x is number => Number.isSafeInteger(x) && (x as number) >= min && (x as number) <= max;
 const isSymbol = (x: unknown): x is string => typeof x === 'string' && /^[A-Z0-9_.$-]{1,32}$/.test(x);
 const sameKeys = (value: unknown, keys: readonly string[]) => isObject(value) && stableJson(Object.keys(value).sort()) === stableJson([...keys].sort());
+const SCCP_KEYS = ['network', 'networkTag', 'domain', 'routeId', 'toriiUrl', 'connectToriiUrl', 'tairaNetworkId',
+  'consensusInstance', 'minter', 'feeLimit'];
+const SCCP_TAIRA_TAG = 0x40;
+/** A same-origin proxy path such as `/api/taira`, without dot segments, query or fragment. */
+const isSamePath = (value: unknown) => typeof value === 'string' && /^(?:\/[A-Za-z0-9._~-]+)+\/?$/.test(value)
+  && !value.split('/').some(segment => segment === '.' || segment === '..');
+const isToriiBase = (value: unknown) => isSamePath(value) || (() => {
+  const url = releaseServiceUrl(value);
+  return !!url && (url.pathname === '/' || isSamePath(url.pathname)) && !(value as string).includes('//', url.protocol.length + 2);
+})();
+const isToriiOrigin = (value: unknown) => { const url = releaseServiceUrl(value); return !!url && value === url.origin; };
+const isDecimal = (value: unknown) => typeof value === 'string' && /^(?:0|[1-9][0-9]{0,28})(?:\.[0-9]{0,8}[1-9])?$/.test(value) && /[1-9]/.test(value);
+/** Shape of an SCCP binding, by the rules of the contracts' deploy/manifestRuntime.ts and the web validator. */
+export function validSccpBinding(value: unknown): value is RuntimeSccpBinding {
+  const v = value as Record<string, any>;
+  return sameKeys(v, SCCP_KEYS)
+    && typeof v.network === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(v.network)
+    && isInt(v.networkTag, 1, 0xff) && v.networkTag !== SCCP_TAIRA_TAG
+    && isInt(v.domain, 1, 0xffffffff)
+    && typeof v.routeId === 'string' && /^[\x21-\x7e]{1,256}$/.test(v.routeId)
+    && isToriiBase(v.toriiUrl)
+    && (v.connectToriiUrl === null || isToriiOrigin(v.connectToriiUrl))
+    && typeof v.tairaNetworkId === 'string' && /^hash:[0-9A-F]{63}[13579BDF]#[0-9A-F]{4}$/.test(v.tairaNetworkId)
+    && isDigest(v.consensusInstance) && /[1-9a-f]/.test(v.consensusInstance)
+    && isAddress(v.minter)
+    && sameKeys(v.feeLimit, ['assetDefinitionId', 'maxAmount'])
+    && typeof v.feeLimit.assetDefinitionId === 'string' && /^[1-9A-HJ-NP-Za-km-z]{20,40}$/.test(v.feeLimit.assetDefinitionId)
+    && isDecimal(v.feeLimit.maxAmount);
+}
+/** Whether a binding names the SCCP profile of the TON network with this global id. */
+export const sccpBindingMatchesNetwork = (binding: unknown, globalId: unknown) => {
+  const profile = typeof globalId === 'number' && Object.hasOwn(SCCP_TON_PROFILES, globalId) ? SCCP_TON_PROFILES[globalId] : null;
+  return !!profile && isObject(binding) && (Object.keys(profile) as (keyof typeof profile)[]).every(key => binding[key] === profile[key]);
+};
 const KEYS = ['schema', 'network', 'globalId', 'releaseId', 'createdAt', 'source', 'services', 'contracts', 'templates', 'tokens',
-  'spotMarkets', 'perpsMarkets', 'options', 'vendor', 'campaign', 'supplyBase', 'manifestHash'];
+  'spotMarkets', 'perpsMarkets', 'options', 'vendor', 'campaign', 'supplyBase', 'execution', 'manifestHash'];
 const GLOBAL_ID: Record<string, number> = { 'ton:mainnet': -239, 'ton:testnet': -3, 'ton:localnet': -3 };
 const isStableIndexer = (value: unknown) => { const url = releaseServiceUrl(value); return !!url && value === `${url.origin}/api/indexer`; };
 export const validReleaseAsset = (a: unknown): a is ReleaseAsset => isObject(a) && isDigest(a.sha256)
@@ -90,10 +135,8 @@ export function validateReleaseManifest(x: unknown): { ok: true; m: RuntimeRelea
     const errors: string[] = [];
     const need = (ok: unknown, label: string) => { if (!ok) errors.push(label); };
     if (!isObject(x)) return { ok: false, errors: ['manifest must be an object'] };
-    const activity = x.schema === 'tonswap-release-v2';
-    const keys = [...KEYS, activity ? 'execution' : 'orderKeeper'];
-    need(stableJson(Object.keys(x).sort()) === stableJson(keys.sort()), 'top-level keys');
-    need(activity || x.schema === 'tonswap-release-v1', 'schema');
+    need(sameKeys(x, 'sccp' in x ? [...KEYS, 'sccp'] : KEYS), 'top-level keys');
+    need(x.schema === 'tonswap-release-v2', 'schema');
     need(typeof x.network === 'string' && Object.hasOwn(GLOBAL_ID, x.network) && x.globalId === GLOBAL_ID[x.network], 'network/globalId');
     need(typeof x.releaseId === 'string' && /^[a-z]+-[A-Za-z0-9._-]+-[0-9a-f]{12}$/.test(x.releaseId)
         && isObject(x.source) && x.releaseId.endsWith(`-${String(x.source.build).slice(0, 12)}`), 'releaseId');
@@ -125,11 +168,11 @@ export function validateReleaseManifest(x: unknown): { ok: true; m: RuntimeRelea
         && isInt(campaign.count, 1, 2 ** 24) && isUint(campaign.total) && BigInt(campaign.total) > 0n && BigInt(campaign.total) < (1n << 120n)
         && isInt(campaign.start, 0, 0xffffffff) && validReleaseAsset(campaign.leaves) && validReleaseAsset(campaign.proofs), 'campaign');
     need(isUint(x.supplyBase) && isUint(campaign?.total) && BigInt(x.supplyBase) <= BigInt(campaign.total), 'supplyBase');
-    if (activity) need(x.execution === 'transaction-driven', 'execution');
-    else {
-        const keeper = x.orderKeeper;
-        need(sameKeys(keeper, ['address']) && isObject(keeper) && isAddress(keeper.address), 'orderKeeper');
-        if (isObject(keeper) && isAddress(keeper.address)) unique(keeper.address, 'orderKeeper');
+    need(x.execution === 'transaction-driven', 'execution');
+
+    if ('sccp' in x) {
+        need(validSccpBinding(x.sccp) && sccpBindingMatchesNetwork(x.sccp, x.globalId), 'sccp');
+        if (isObject(x.sccp) && isAddress(x.sccp.minter)) unique(x.sccp.minter, 'sccp.minter');
     }
 
     const tokens: any[] = Array.isArray(x.tokens) ? x.tokens : [];
@@ -302,12 +345,19 @@ const assertNoDuplicateJsonObjectKeys = (raw: string): void => {
 export function parseRuntimeReleaseManifest(value: unknown, expectedNetwork: Network): RuntimeReleaseManifest {
   const result = validateReleaseManifest(value);
   if (result.ok === false) {
-    if (result.errors.includes('schema')) throw Error('Release manifest schema must be tonswap-release-v1 or tonswap-release-v2');
+    if (result.errors.includes('schema')) throw Error('Release manifest schema must be tonswap-release-v2. リリースマニフェストのスキーマには tonswap-release-v2 を指定してください。');
     if (result.errors.includes('manifestHash')) throw Error('Release manifest manifestHash does not match its canonical contents');
     throw Error(`Release manifest is invalid: ${result.errors.join(', ')}`);
   }
   if (result.m.network !== `ton:${expectedNetwork}`)
-    throw Error(`Release manifest network mismatch: expected ${expectedNetwork}, got ${result.m.network}`);
+    throw Error(`Release manifest network mismatch: TON_NETWORK=${expectedNetwork} but the manifest names ${result.m.network}`);
+  if (result.m.network === 'ton:mainnet') {
+    for (const name of ['indexer', 'tonRpc', 'platform'] as const) {
+      const problem = mainnetServiceUrlProblem(result.m.services[name]);
+      if (problem) throw Error(`Release manifest services.${name} must be an https URL on a public host for ton:mainnet (${result.m.services[name]} ${problem})`);
+    }
+    if (result.m.contracts.TestnetFaucet) throw Error('Release manifest for ton:mainnet must not name a TestnetFaucet contract.');
+  }
   return result.m;
 }
 export function parseRuntimeReleaseManifestText(raw: string, expectedNetwork: Network): RuntimeReleaseManifest {

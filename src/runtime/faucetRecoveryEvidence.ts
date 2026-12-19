@@ -3,7 +3,7 @@ import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainSource } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
 import { createJettonWalletReader } from '../data/jettonWallet';
-import { currentT3ReceiptWitness, SparseT3Tree } from '../ledger/currentT3Receipts';
+import { T3ReceiptTree } from '../ledger/t3ReceiptTree';
 import { t3PathRoot } from '../ledger/currentT3Wire';
 import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { canonicalPhysicalMessage, createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
@@ -34,7 +34,7 @@ const unavailable = () => new ProductEvidenceError(503, 'upstream_unavailable');
 function check(value: unknown): asserts value { if (!value) throw unavailable(); }
 const hex = (n: bigint) => n.toString(16).padStart(64, '0');
 const cell = (c: Cell) => { check(!c.isExotic); return c.beginParse(); };
-const emptyRoot = currentT3ReceiptWitness(new Map(), 0n).root;
+const emptyRoot = T3ReceiptTree.emptyRoot;
 function receipt(c: Cell) {
   const s = cell(c), key = s.loadUintBig(64), item = cell(s.loadRef()); s.endParse();
   const incoming = item.loadBit(), slot = item.loadUint(8), amount = item.loadCoins(), claimed = item.loadBit(), body = item.loadRef(); item.endParse();
@@ -53,7 +53,8 @@ function state(shard: ShardAccount, codeHash: string) {
     const b = cell(budget); b.skip(32 * 8 + 16 * 4 + 8 * 3); const creditProtection = b.loadBit(); b.endParse();
     return { master, wallet, creditProtection };
   } });
-  managed.loadMaybeRef(); const recovery = managed.loadDict(Dictionary.Keys.Uint(8), Dictionary.Values.Cell()); managed.endParse();
+  // The shared jetton ledger's owed totals, next debt id and issuance journal, then the holder recovery dictionary.
+  managed.loadMaybeRef(); managed.loadUintBig(64); managed.loadUintBig(256); const recovery = managed.loadDict(Dictionary.Keys.Uint(8), Dictionary.Values.Cell()); managed.endParse();
   const available = [s.loadCoins(), s.loadCoins(), s.loadCoins()]; s.loadCoins(); const nextWire = s.loadUintBig(65), count = s.loadUint(16);
   const claimers = s.loadDict(Dictionary.Keys.Address(), { serialize() { throw unavailable(); }, parse(p) { return { last: [p.loadUint(32), p.loadUint(32), p.loadUint(32)], wire: [p.loadUintBig(64), p.loadUintBig(64), p.loadUintBig(64)] }; } }); s.endParse();
   check(slots.size === 3 && count === claimers.size && cooldown > 0 && grants.every(n => n > 0n));
@@ -129,7 +130,7 @@ export async function collectFaucetRecoveryEvidence(manifest: RuntimeReleaseMani
     const bounces = history.rows.filter(r => linked(failure, r) && tx(r).tx.inMessage?.info.type === 'internal' && (tx(r).tx.inMessage!.info as { bounced?: boolean }).bounced); const outgoing = tx(failure).tx.outMessages.values().filter(m => m.info.type === 'internal');
     check(bounces.length === 1 && !tx(bounces[0]).succeeded || bounces.length === 0 && outgoing.length === 0);
     const target = bounces[0] ?? failure; add(target);
-    const records = [new Map<bigint, Cell>(), new Map<bigint, Cell>(), new Map<bigint, Cell>()], trees = [new SparseT3Tree(), new SparseT3Tree(), new SparseT3Tree()], lastKeys = [0n, 0n, 0n];
+    const records = [new Map<bigint, Cell>(), new Map<bigint, Cell>(), new Map<bigint, Cell>()], trees = [new T3ReceiptTree(), new T3ReceiptTree(), new T3ReceiptTree()], lastKeys = [0n, 0n, 0n];
     const put = (slot: number, key: bigint, record: Cell) => { records[slot].set(key, record); trees[slot].set(key, record); if (key > lastKeys[slot]) lastKeys[slot] = key; };
     const checkRoots = (s: ReturnType<typeof state>) => {
       check(s.config.equals(now.config));

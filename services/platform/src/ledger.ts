@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { normalizeAddress } from './store.js';
-import { currentDlmmSchema, currentPerpsSchema, currentOptionsSchema, currentLaunchpadSchema, currentT3ReceiptSchema, currentT3RecoverySchema } from './currentLedgerSchemas.js';
+import { currentDlmmSchema, currentPerpsSchema, currentOptionsSchema, currentLaunchpadSchema, currentT3IdentitySchema, currentT3RecoverySchema } from './currentLedgerSchemas.js';
 
 const canonicalAddressSchema = z.string().max(100).refine(value => {
   try { return normalizeAddress(value) === value; } catch { return false; }
@@ -14,7 +14,7 @@ export const ledgerEventSchema = z.object({ id: z.string().min(1).max(256), netw
   account: canonicalAddressSchema, lt: z.string().regex(/^\d+$/), hash: transactionHashSchema, txId: z.string().max(256),
   utime: z.number().int().positive(), status: z.enum(['success', 'failed', 'pending']), kind: z.string().max(40),
   movements: z.array(z.object({ direction: z.enum(['in', 'out', 'fee']), amountRaw: atomicSchema, purpose: z.string().optional(),
-    asset: z.object({ kind: z.enum(['native', 'jetton', 'lp_position', 'option_position', 'perps_balance', 'unknown']), id: z.string(), pool: z.string().optional(),
+    asset: z.object({ kind: z.enum(['native', 'jetton', 'lp_position', 'option_position', 'unknown']), id: z.string(), pool: z.string().optional(),
       owner: canonicalAddressSchema.optional(), factory: canonicalAddressSchema.optional(), series: canonicalAddressSchema.optional(),
       seriesId: atomicSchema.optional(), positionId: atomicSchema.optional(), decimals: z.number().int().optional() }).passthrough(),
     evidence: z.object({ kind: z.string(), bodyHash: z.string().optional(),
@@ -31,7 +31,7 @@ export const ledgerEventSchema = z.object({ id: z.string().min(1).max(256), netw
     t3: z.object({ hub: canonicalAddressSchema, root: canonicalAddressSchema, owner: canonicalAddressSchema, recipient: canonicalAddressSchema,
       queryId: atomicSchema, amountRaw: atomicSchema.nullable(), mintedRaw: atomicSchema.optional(), stage: z.enum(['minted', 'redeemed', 'refunded', 'swapped', 'claimable', 'cancelled', 'unresolved']),
       reserveRoots: z.array(canonicalAddressSchema).max(3),
-      receipt: currentT3ReceiptSchema.optional(), walletRecovery: currentT3RecoverySchema.optional(),
+      identity: currentT3IdentitySchema.optional(), walletRecovery: currentT3RecoverySchema.optional(),
       basketRaw: z.array(atomicSchema).length(3), deliveredRaw: z.array(atomicSchema).length(3), feeBreakdown: z.enum(['verified', 'unavailable']),
       feeAmountsRaw: z.array(atomicSchema).length(3).optional(), localNetworkFees: feeEvidenceSchema,
     }).strict().superRefine((value, ctx) => {
@@ -52,8 +52,8 @@ export const ledgerEventSchema = z.object({ id: z.string().min(1).max(256), netw
     const required = { dlmm: 'currentDlmm', perps: 'currentPerps', options: 'currentOptions', launchpad: 'currentLaunchpad', t3: 't3' } as const;
     const field = required[value.protocol as keyof typeof required];
     if (field && !(value.protocol === 't3' && value.operation === 'transfer') && !value[field]) ctx.addIssue({ code: 'custom', path: [field], message: 'Current product evidence is required' });
-    if (value.t3 && !value.t3.receipt && !value.t3.walletRecovery && value.t3.stage !== 'unresolved')
-      ctx.addIssue({ code: 'custom', path: ['t3'], message: 'Current T3 receipt or recovery evidence is required' });
+    if (value.t3 && !value.t3.identity && !value.t3.walletRecovery && value.t3.stage !== 'unresolved')
+      ctx.addIssue({ code: 'custom', path: ['t3'], message: 'Current T3 identity or recovery evidence is required' });
   }).optional(),
 }).passthrough();
 const ledgerCoverageSchema = z.object({ syncing: z.boolean(), historyComplete: z.boolean(),

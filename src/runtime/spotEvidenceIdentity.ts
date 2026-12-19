@@ -2,9 +2,13 @@ import { Address, TupleReader, beginCell, type Message } from '@ton/core';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainHead, ChainSource } from '../data/dataSource';
 import { SpotEvidenceError } from './spotOperationRequest';
+import { EVIDENCE_ANSWER_BYTES } from './evidenceSize';
 
-export const SPOT_EVIDENCE_LIMITS = Object.freeze({ accounts: 16, historyTransactions: 256, returnedTransactions: 256,
-  newTransactions: 64, messageEdges: 1024, responseBytes: 8 * 1024 * 1024, gaps: 256 });
+/** `historyTransactions` bounds the complete histories of the order and its input wallet, the only
+ * accounts read from the head. Every other transaction is reached by a block-anchored lookup:
+ * `lookups` proven account states per request, `lookupWindow` transaction cells per lookup. */
+export const SPOT_EVIDENCE_LIMITS = Object.freeze({ accounts: 16, historyTransactions: 1024, returnedTransactions: 1024,
+  newTransactions: 64, lookups: 256, lookupWindow: 256, messageEdges: 4096, responseBytes: EVIDENCE_ANSWER_BYTES, gaps: 256 });
 
 const unavailable = () => new SpotEvidenceError(503, 'upstream_unavailable');
 const budgetWidths = [['senderGas', 32], ['walletBounceGas', 32], ['burnWalletGas', 32], ['smallPayloadCells', 16],
@@ -36,7 +40,7 @@ export async function assertPoolIdentity(manifest: RuntimeReleaseManifest, sourc
 // The activity notice carries native gas only. Its separate release proof covers
 // the dispatch. Account trade evidence still follows every asset debit and credit.
 export function isPlatformActivityNotice(manifest: RuntimeReleaseManifest, message: Message, sender: string, sources: readonly string[]) {
-  if (manifest.schema !== 'tonswap-release-v2' || !sources.includes(sender) || message.info.type !== 'internal'
+  if (!sources.includes(sender) || message.info.type !== 'internal'
     || message.info.src.toRawString() !== sender || message.info.dest.toRawString() !== manifest.contracts.FeeRouter?.address
     || message.info.bounced || message.info.bounce || message.info.value.coins <= 0n || message.info.value.other?.size
     || message.init || message.body.isExotic || message.body.bits.length !== 299 || message.body.refs.length) return false;

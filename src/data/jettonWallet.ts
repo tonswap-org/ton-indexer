@@ -44,9 +44,14 @@ export function createJettonWalletReader({ source, tokens }: {
     let root = rootInput;
     try {
       root = Address.parse(root).toRawString();
+      if (!pins.has(root)) return unavailable(root, null, 'root_unqualified');
+      // The wallet address is read at the same head while the root qualifies, one round trip instead of
+      // two. It is used only once the root qualified; otherwise its answer or failure is dropped.
+      const walletAddress = source.runGetMethod(root, 'get_wallet_address', [{ type: 'slice', cell: beginCell().storeAddress(owner).endCell() }], options);
+      walletAddress.catch(() => {});
       const data = await qualify(root, options);
       if (!data) return unavailable(root, null, 'root_unqualified');
-      const result = await source.runGetMethod(root, 'get_wallet_address', [{ type: 'slice', cell: beginCell().storeAddress(owner).endCell() }], options);
+      const result = await walletAddress;
       const address = isSuccessfulGetterResult(result) ? parseCanonicalJettonWalletAddress(result.stack) : null;
       if (!address) return unavailable(root, null, 'root_unqualified');
       return { root, owner, wallet: address.toRawString(), qualified: { code: data.walletCode } };
@@ -89,39 +94,21 @@ export function createJettonWalletReader({ source, tokens }: {
     },
     async wallets(rootInputs: string[], ownerInput: string, options: ReadOptions = {}) {
       const head = options.at ?? await source.head(options), pinned = { ...options, at: head };
-      const owner = Address.parse(ownerInput), ownerRaw = owner.toRawString();
-      const resolved = await Promise.all(rootInputs.map(root => resolve(root, owner, pinned)));
-      const targets = resolved.filter((row): row is Resolved => !('status' in row));
-      let ownerState: AccountStateResponse;
-      let states: Array<AccountStateResponse | Error>;
-      try {
-        const calls = [ownerRaw, ...targets.map(row => row.wallet)].map(address => ({ kind: 'account' as const, address }));
-        const batch = await source.read(calls, pinned);
-        if ((['workchain', 'shard', 'seqno', 'rootHashHex', 'fileHashHex', 'utime'] as const).some(key => batch.head[key] !== head[key])
-          || batch.results.length !== calls.length)
-          throw new ChainReadError('upstream_unavailable');
-        const accounts = batch.results.map((row, index) => {
-          if (row.kind !== 'account' || row.address !== calls[index].address) throw new ChainReadError('upstream_unavailable');
-          return row.state;
-        });
-        [ownerState, ...states] = accounts;
-      } catch {
-        // ChainSource batches are all-or-nothing. On failure isolate the wallet
-        // reads at the same head and signal; never turn an unread wallet into 0.
-        const [account, ...wallets] = await Promise.allSettled([source.getAccountState(ownerRaw, pinned),
-          ...targets.map(row => source.getAccountState(row.wallet, pinned))]);
-        if (account.status === 'rejected') throw account.reason;
-        ownerState = account.value;
-        states = wallets.map(row => row.status === 'fulfilled' ? row.value
-          : row.reason instanceof Error ? row.reason : new ChainReadError('upstream_unavailable'));
-      }
-      let index = 0;
-      const rows = await Promise.all(resolved.map(row => {
-        if ('status' in row) return row;
-        const state = states[index++];
-        return state instanceof Error ? unavailable(row.root, row.wallet, reason(state)) : decode(row, state, pinned);
+      const owner = Address.parse(ownerInput);
+      // Each token runs its own chain at the same head (qualification with wallet address, then the wallet
+      // account, then its getter) beside the owner account: three round trips however many tokens there
+      // are. A failed wallet read stays that token's unavailable row and never becomes 0; a failed owner
+      // read fails the whole answer.
+      const rows = Promise.all(rootInputs.map(async root => {
+        const resolved = await resolve(root, owner, pinned);
+        if ('status' in resolved) return resolved;
+        let state: AccountStateResponse;
+        try { state = await source.getAccountState(resolved.wallet, pinned); }
+        catch (error) { return unavailable(resolved.root, resolved.wallet, reason(error)); }
+        return decode(resolved, state, pinned);
       }));
-      return { head, owner: ownerState, rows };
+      const [ownerState, results] = await Promise.all([source.getAccountState(owner.toRawString(), pinned), rows]);
+      return { head, owner: ownerState, rows: results };
     },
     async metadata(root: string, options: ReadOptions = {}): Promise<JettonMetadata | null> {
       try {

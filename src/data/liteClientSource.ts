@@ -3,37 +3,42 @@ import { decodeOriginalTransaction, assertOriginalTransactionPage } from './tran
 import {
   Address,
   Cell,
-  CellType,
   TupleItem,
-  beginCell,
   loadShardAccount,
   loadTransaction,
   parseTuple,
   serializeTuple,
 } from '@ton/core';
-import { provenShardAccount, provenConfig, proofRoots } from './liteProof';
+import { provenShardAccount, provenConfig, proofRoots, sameProofBlock, type ProofBlockId } from './liteProof';
 import { LiteClient, type LiteEngine } from 'ton-lite-client';
-import { AbortableLitePeer, afterIo, BoundedLiteEngine, BoundedLiteQueryError, UnusableLiteAnswer } from './boundedLiteEngine';
+import { AbortableLitePeer, afterIo, BoundedLiteEngine, BoundedLiteQueryError, LiteServerAnswerError, UnusableLiteAnswer } from './boundedLiteEngine';
 import type { LiteserverPeer } from './liteserverPool';
 import { HeadTracker } from './headTracker';
+import { ChainTrust, SupersededKeyBlockError, type ChainTrustOptions } from './chainTrust';
+import { decodeBlockProof, verifyAncestor, type ProvenBlock, type ProvenChain } from './chainProof';
 import { createLiteClientCache } from './liteAccountCache';
-import { readAccountAnchor, blockHeaderTime } from './accountAnchor';
+import { readAccountAnchor, blockHeaderTime, blockHeaderLtRange, shardContainsAccount } from './accountAnchor';
+import { emptyHistoricalShardAccount } from './accountState';
 import { executeFreshCalls, freshMasterchainBlock,
   FreshReadUnavailableError, type FreshReadCall } from './freshRead';
+import { assertFreshHeadTime } from './freshHead';
+import { serializeFreshBoc } from './freshBocValidation';
 import { errorDiagnostic, type Logger } from '../utils/logger';
-import { Functions } from 'ton-lite-client/dist/schema';
+import { Functions, type liteServer_blockHeader, type liteServer_getBlockProof, type liteServer_masterchainInfoExt } from 'ton-lite-client/dist/schema';
+import type { TLFunction } from 'ton-tl';
 import { Network } from '../models';
 import {
   AccountStateResponse,
   RawTransaction,
   ChainReadError, type ChainSource, type ChainHead, type ReadOptions,
-  TransactionCursor,
+  TransactionCursor, TransactionNotHeldError,
   type RecoveryProofAnchor, type RecoveryProofHistory,
 } from './dataSource';
 import { validateRecoveryProofHistory } from './t3ProofBundle';
+import type { IExecutor } from '@ton/sandbox';
 import {
   MAX_HISTORICAL_REPLAY_TRANSACTIONS, replayHistoricalAccount, replayBlockContext,
-  verifiedReplayBlock, type HistoricalReplayStep,
+  verifiedReplayBlock, replayShardInterval, type HistoricalReplayStep,
 } from './historicalReplay';
 type LiteBlockId = {
   seqno: number;
@@ -66,8 +71,45 @@ const bigintToBuffer = (value: bigint, bytes = 32) => {
 };
 
 export type ChainSourceObserver = { query?(peer: number, ok: boolean, ms: number): void; head?(head: ChainHead): void };
-type SourceOptions = { network: Network; peers: LiteserverPeer[]; logger: Logger; observer?: ChainSourceObserver;
-  engineFactory?: (peer: LiteserverPeer) => LiteEngine };
+/** `trust` is where belief in the chain starts (`loadChainTrust`); every head is proven from it. */
+type SourceOptions = { network: Network; peers: LiteserverPeer[]; trust: ChainTrustOptions; logger: Logger; observer?: ChainSourceObserver;
+  engineFactory?: (peer: LiteserverPeer) => LiteEngine;
+  /** Where historical replay runs its transactions; without one they run on the calling thread. */
+  replayExecutor?: IExecutor };
+/** `liteServer.getBlockProof` with its answer left as bytes: `decodeBlockProof` reads them strictly, including
+ * the signature sets the SDK's schema does not know. */
+const BLOCK_PROOF: TLFunction<liteServer_getBlockProof, Buffer> = {
+  encodeRequest: Functions.liteServer_getBlockProof.encodeRequest, decodeResponse: decoder => Buffer.from(decoder.readObject()),
+};
+/** One answer while catching up may carry 16 links with a full validator set each: 0.7 MB on mainnet, which
+ * took 2 to 30 s to arrive from a public lite server 300 ms away. */
+const CATCH_UP_ANSWER_MS = 30_000;
+/** Claims of the last block tried, each with another peer, before a head read fails. */
+const HEAD_ATTEMPTS = 3;
+/** How long the peer that claimed a block has to prove it: one answer of one or two links. A claim is asked for
+ * only after the walk along the key blocks (`catchUp`), so no honest proof of it is longer. */
+const HEAD_PROOF_MS = 2_000;
+/** The newest trusted key block is the chain's newest for this long after the time of a block proven from it in
+ * one complete answer. Key blocks are hours apart; proofs from one this recent are one or two links. */
+const TRUST_RECENT_SECONDS = 600;
+/** How long the finding that the chain stands still holds before the peers are asked again. */
+const STANDING_CHAIN_MS = 10_000;
+/** A peer whose block proof does not verify is left out this long. */
+const FORGED_PROOF_BENCH_MS = 60_000;
+/** How long an unproven claim counts against its peer. */
+const UNPROVEN_MEMORY_MS = 600_000;
+/** A proven head this old that a peer still calls its last block is checked with another peer: masterchain
+ * blocks come every few seconds. */
+const STANDING_HEAD_SECONDS = 10;
+/** Peers asked, one after another, to name and prove an older masterchain block before the read fails. */
+const ANCESTOR_ATTEMPTS = 3;
+/** An older block is proven from a head this source stood on about this long ago when it has one: a peer a few
+ * blocks behind the newest head can still answer. Never from one older than the second bound, whose state a
+ * peer may no longer keep; with only such a head, a new one is read first. */
+const SETTLED_TIP_SECONDS = 10, STALE_TIP_SECONDS = 60;
+/** Proven masterchain blocks kept by sequence number. */
+const PROVEN_BLOCKS = 4_096;
+const MASTER_SHARD = '-9223372036854775808';
 type Flight = { controller: AbortController; promise: Promise<unknown>; users: number };
 /** `shared` serves everything by default; `fresh` serves only reads that ask for it (`read` with
  * `lane: 'fresh'`, the public current-read route). */
@@ -75,6 +117,33 @@ type LaneName = 'shared' | 'fresh';
 type Lane = { engine: BoundedLiteEngine; client: LiteClient };
 const liteBlock = (head: ChainHead): LiteBlockId => ({ workchain: head.workchain, shard: head.shard, seqno: head.seqno,
   rootHash: Buffer.from(head.rootHashHex, 'hex'), fileHash: Buffer.from(head.fileHashHex, 'hex') });
+
+const boundedFailure = (error: unknown): BoundedLiteQueryError | undefined => {
+  for (let current = error, depth = 0; current && depth < 8; current = (current as { cause?: unknown }).cause, depth++) {
+    if (current instanceof BoundedLiteQueryError) return current;
+  }
+};
+/** The most recent lite-server answer, if any peer answered. */
+const liteAnswer = (failure: BoundedLiteQueryError | undefined): LiteServerAnswerError | undefined => {
+  if (!failure) return;
+  for (let i = failure.attempts.length - 1; i >= 0; i--) {
+    const cause = failure.attempts[i].cause;
+    if (cause instanceof LiteServerAnswerError) return cause;
+  }
+};
+/** One getTransactions answer as original rows: the cursor transaction first, then its linked predecessors. */
+function transactionPage(answer: { ids: readonly { workchain: number }[]; transactions: Buffer }, account: Address, lt: string, hash: string): RawTransaction[] {
+  const cells = Cell.fromBoc(answer.transactions);
+  if (answer.ids.length !== cells.length || answer.ids.some((block) => block.workchain !== account.workChain)) {
+    throw new Error('Transaction evidence block identities do not match the requested account workchain.');
+  }
+  const page = cells.map((cell) => decodeOriginalTransaction(cell, account));
+  if (page.length === 0) return [];
+  return assertOriginalTransactionPage(page, account, { lt: BigInt(lt).toString(), hash: Buffer.from(hash, 'base64').toString('base64') });
+}
+
+/** Bounds public exact reads from their first peer attempt through any absence census. */
+const MAX_CONCURRENT_EXACT_READS = 4;
 
 export function createLiteChainSource(options: SourceOptions): LiteClientDataSource { return new LiteClientDataSource(options); }
 
@@ -84,14 +153,32 @@ export class LiteClientDataSource implements ChainSource {
   /** The lane of the current async call chain. */
   private readonly lane = new AsyncLocalStorage<LaneName>();
   private closed = false;
+  private readonly closing = new AbortController();
   private readonly heads: HeadTracker;
+  private readonly trust: ChainTrust;
+  /** The proven block the tracker stands on. */
+  private tip?: ProvenBlock;
+  /** The heads this source stood on lately, oldest first: the first is about `SETTLED_TIP_SECONDS` older than the tip. */
+  private readonly recentTips: ProvenBlock[] = [];
+  /** Masterchain blocks proven here, by sequence number: heads this source stood on and ancestors proven from them.
+   * Nothing below a proven block changes, so an entry stays true; the bound is for memory only. */
+  private readonly provenBlocks = new Map<number, ProvenBlock>();
+  private catchingUp?: Promise<void>;
+  /** Wall-clock time until which the newest trusted key block is proven to be the chain's newest (`TRUST_RECENT_SECONDS`). */
+  private recentUntil = 0;
+  /** Wall-clock time until which the chain is taken to stand still at the newest trusted key block (`catchUp`). */
+  private standingUntil = 0;
+  /** Claims in a row each peer of each lane made and did not prove. */
+  private readonly unproven = new Map<string, { strikes: number; at: number }>();
   private readonly flights = new Map<string, Flight>();
+  private exactReads = 0;
   private readonly logger: Logger;
   constructor(private readonly options: SourceOptions) {
     if (!options.peers.length) throw new Error('No liteserver endpoints configured');
     this.network = options.network;
     this.logger = options.logger;
-    this.heads = new HeadTracker(this.network, options.observer?.head);
+    this.heads = new HeadTracker(options.observer?.head);
+    this.trust = new ChainTrust(this.network, options.trust, error => this.logger.warn('chain trust state not saved', { error: errorDiagnostic(error) }));
   }
   /** Both lanes open together on first use, so the fresh lane is connected before the first user read.
    * Each lane owns its connections and its peer health: background load, failures and open circuits on
@@ -163,38 +250,297 @@ export class LiteClientDataSource implements ChainSource {
   }
   /** A valid monotonic head remains usable for explicit-block reads even when
    * current reads must wait for a fresh block or a consistent host clock. */
-  async head(options: { signal?: AbortSignal; current?: boolean } = {}): Promise<ChainHead> {
+  async head(options: { signal?: AbortSignal; current?: boolean; minSeqno?: number } = {}): Promise<ChainHead> {
     const current = options.current === true;
     return this.scope(options, async signal => {
       const cached = this.heads.fresh();
-      if (cached && (!current || this.heads.isCurrent(cached))) return cached;
-      return this.shared(current ? 'head:current' : 'head', signal, async signal => {
-        let accepted: ChainHead | undefined;
-        await this.ensure().query(Functions.liteServer_getMasterchainInfoExt, { kind: 'liteServer.getMasterchainInfoExt', mode: 0 }, {
-          signal, awaitSeqno: this.heads.current()?.seqno, validate: candidate => {
-            const head = this.heads.accept(candidate as Parameters<HeadTracker['accept']>[0]);
-            if (current) {
-              try { this.heads.assertCurrent(head); }
-              catch (cause) { throw new UnusableLiteAnswer(cause); }
-            }
-            accepted = head;
-          },
-        });
-        return accepted!;
-      });
+      if (cached && cached.seqno >= (options.minSeqno ?? 0) && (!current || this.heads.isCurrent(cached))) return cached;
+      return this.shared(current ? 'head:current' : 'head', signal, signal => this.provenHead(current, signal));
     });
   }
-  private async lookupMasterchainBlock(seqno: number) {
-    const block = await this.queryLite(() =>
-      this.client.lookupBlockByID({
-        workchain: -1,
-        shard: '-9223372036854775808',
-        seqno,
-      })
-    );
-    if (block.id.seqno !== seqno) throw new Error('Masterchain lookup returned another sequence number.');
-    freshMasterchainBlock(block.id);
-    return block;
+  private blockProofRequest(known: ProofBlockId, target?: ProofBlockId): liteServer_getBlockProof {
+    // Mode 1: a proof of the named block. Mode 2: of whatever the server holds last, for the walk along the key blocks.
+    const id = (block: ProofBlockId) => ({ kind: 'tonNode.blockIdExt' as const, workchain: block.workchain, shard: block.shard,
+      seqno: block.seqno, rootHash: block.rootHash, fileHash: block.fileHash });
+    return { kind: 'liteServer.getBlockProof', mode: target ? 1 : 2, knownBlock: id(known), targetBlock: target ? id(target) : null };
+  }
+  /** The chain's last block. A peer's word for it (`liteServer.getMasterchainInfoExt`) is only a claim. The peer
+   * that made it must prove the claimed block from the newest trusted key block: a chain of links, usually one,
+   * each signed by the validators the previous key block names (`verifyBlockProof`). The tracker moves on
+   * that proof and on nothing else. A claim its peer does not prove moves nothing and benches the peer, and
+   * another peer is asked: a peer that names a block far in the future cannot raise the floor above the
+   * honest peers' heads. */
+  private async provenHead(current: boolean, signal: AbortSignal): Promise<ChainHead> {
+    const engine = this.ensure(), lane = this.lane.getStore() ?? 'shared';
+    let failure: unknown;
+    for (let attempt = 0; attempt < HEAD_ATTEMPTS && !signal.aborted; attempt++) {
+      if (!this.walked()) await this.caughtUp(signal);
+      const known = this.trust.keyBlock(), floor = this.heads.current(), tip = this.tip;
+      let claimant = -1, target: ProofBlockId | undefined, head: ChainHead | undefined, standing: ProvenBlock | undefined;
+      /** Stand on a proven block; a current read needs it fresh, and another peer may hold a fresher one. */
+      const accept = (block: ProvenBlock) => {
+        const accepted = this.heads.accept(block);
+        this.standOn(block);
+        if (current) {
+          try { this.heads.assertCurrent(accepted); }
+          catch (cause) { throw new UnusableLiteAnswer(cause); }
+        }
+        head = accepted;
+      };
+      try {
+        await engine.query(Functions.liteServer_getMasterchainInfoExt, { kind: 'liteServer.getMasterchainInfoExt', mode: 0 }, {
+          signal, awaitSeqno: floor?.seqno, validate: (answer, peer) => {
+            const last = (answer as liteServer_masterchainInfoExt).last;
+            freshMasterchainBlock(last);
+            const claimed: ProofBlockId = { workchain: last.workchain, shard: last.shard, seqno: last.seqno, rootHash: last.rootHash, fileHash: last.fileHash };
+            // Blocks already proven need no second proof; a different block at a proven height is not the chain.
+            const keyBlock = this.trust.provenKeyBlock();
+            const proven = tip && sameProofBlock(claimed, tip.id) ? tip : keyBlock && sameProofBlock(claimed, keyBlock.id) ? keyBlock : undefined;
+            if (proven) {
+              // A peer that stopped at an old block must not hold the service there: another may be ahead. (Older
+              // than a current read allows, the block is refused below and another peer asked for that reason.)
+              const age = Date.now() / 1_000 - proven.utime;
+              if (age > STANDING_HEAD_SECONDS && (!current || age <= 30)) {
+                standing = proven;
+                throw new UnusableLiteAnswer(new Error('This peer has no block after an old one.'));
+              }
+              accept(proven); return;
+            }
+            // The configured key block itself, before any block after it: there is no link to prove, and its time is unknown.
+            if (!floor && sameProofBlock(claimed, known)) throw new UnusableLiteAnswer(new Error('The trusted key block is still the last block.'));
+            if (claimed.seqno <= Math.max(known.seqno, floor?.seqno ?? 0)) throw new Error('Lagging or conflicting masterchain head');
+            // A block its own peer calls old cannot serve a current read: ask the next peer rather than for its proof.
+            if (current) {
+              try { assertFreshHeadTime((answer as liteServer_masterchainInfoExt).lastUtime); }
+              catch (cause) { throw new UnusableLiteAnswer(cause); }
+            }
+            claimant = peer; target = claimed;
+          },
+        });
+      } catch (cause) {
+        // Every peer asked stands at the same old block: the chain itself stands still, and that block is its head.
+        if (!standing || head || target || signal.aborted) throw cause;
+        try { accept(standing); } catch { throw cause; }
+      }
+      if (head) return head;
+      if (!target) continue;
+      const claimed = target;
+      let forged = false, behind = false, proven = false, superseded = false;
+      try {
+        await engine.query(BLOCK_PROOF, this.blockProofRequest(known, claimed), {
+          signal, peer: claimant, awaitSeqno: undefined, archive: false, timeout: HEAD_PROOF_MS, validate: answer => {
+            let chain: ProvenChain;
+            try { chain = this.trust.verify(known, answer as Buffer, claimed); }
+            catch (cause) {
+              // The other lane proved a newer key block while this proof was on its way: ask again from that one.
+              if (cause instanceof SupersededKeyBlockError) { superseded = true; throw new UnusableLiteAnswer(cause); }
+              forged = true; throw cause;
+            }
+            if (!chain.complete || !chain.block) {
+              // Neither the block nor a later key block: no proof at all.
+              if (chain.complete || this.trust.keyBlock().seqno <= known.seqno) { forged = true; throw new Error('Block proof made no progress.'); }
+              // More key blocks in between than one answer holds (a long pause): walk them before the next claim.
+              behind = true; this.recentUntil = this.standingUntil = 0;
+              throw new UnusableLiteAnswer(new Error('The trusted key block is too far behind for one proof.'));
+            }
+            proven = true;
+            this.provenFromNewest(chain.block);
+            accept(chain.block);
+          },
+        });
+        if (head) return head;
+      } catch (cause) {
+        if (signal.aborted) throw cause;
+        failure = cause;
+        if (forged) {
+          engine.bench(claimant, FORGED_PROOF_BENCH_MS);
+          this.logger.warn('lite server sent a block proof that does not verify', { peer: claimant, seqno: claimed.seqno, error: errorDiagnostic(cause) });
+        } else if (!behind && !proven && !superseded) {
+          // No proof in time. The first such claim costs the peer two seconds, repeated ones up to a minute. A proof
+          // in between does not clear the count, only time does: a peer cannot buy a slow answer with each quick one.
+          const key = `${lane}:${claimant}`, last = this.unproven.get(key), at = performance.now();
+          const strikes = (last && at - last.at < UNPROVEN_MEMORY_MS ? last.strikes : 0) + 1;
+          this.unproven.set(key, { strikes, at });
+          engine.bench(claimant, Math.min(FORGED_PROOF_BENCH_MS, 2_000 * 2 ** Math.min(strikes - 1, 5)));
+        }
+      }
+    }
+    throw new ChainReadError(signal.aborted ? 'upstream_timeout' : 'upstream_unavailable', { cause: failure });
+  }
+  /** True while the newest trusted key block is the chain's newest: proven so by a recent block, or with every
+   * connected peer found standing there a moment ago. */
+  private walked(): boolean { return Date.now() < Math.max(this.recentUntil, this.standingUntil); }
+  /** `block` was proven from the newest trusted key block in one complete answer. When it is recent, that key block
+   * is the chain's newest: this is proven, where a server's word that its answer is complete says only where
+   * that server's own chain ends. */
+  private provenFromNewest(block: ProvenBlock): void {
+    this.recentUntil = Math.max(this.recentUntil, (block.utime + TRUST_RECENT_SECONDS) * 1_000);
+  }
+  /** Resolves once the trusted key block is the chain's newest, as far as can be known: proven so by a recent
+   * block, or with no reachable peer leading further (`catchUp`). The walk belongs to the source, not to the
+   * caller: a caller that gives up leaves it running, and the next caller joins it. */
+  private caughtUp(signal: AbortSignal): Promise<void> {
+    const walk = this.catchingUp ??= this.catchUp().finally(() => { this.catchingUp = undefined; });
+    return new Promise<void>((resolve, reject) => {
+      const abort = () => reject(new ChainReadError('upstream_timeout'));
+      signal.addEventListener('abort', abort, { once: true });
+      walk.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+      if (signal.aborted) abort();
+    });
+  }
+  /** After a start from an old anchor the chain of key blocks to the present is long: the server answers 16
+   * links at a time, each verified before the next is asked from the key block it reached.
+   *
+   * The walk is over when an answer proves a recent block. That an answer is complete is its server's word and
+   * ends nothing: a server that stopped at an old block, or one that lies, says so too. Such a peer stands: its
+   * verified answer reaches no later key block and no recent block. Another peer is asked in its place, and when
+   * all that answered stand, each remaining peer is asked alone. Only when every configured peer stands does the
+   * walk return without a recent block: the chain itself stands still (a stopped local network, an outage), and
+   * its last block, old as it is, is the head a peer may then claim and prove; that finding holds for ten
+   * seconds. A configured peer that was not heard (not connected, benched, silent) has agreed to nothing. With
+   * one such the walk decides nothing and the head read fails as unavailable: the peers that are connected
+   * first, or that an attacker leaves reachable, cannot alone have an old block of theirs served as the head.
+   * The public lite-server lists are no reason to ask for less (two agreeing servers, say): their servers are
+   * few operators' and fall behind together. A list with an entry that never connects serves no head while
+   * the chain stands still, until the chain moves or the entry is removed. */
+  private async catchUp(): Promise<void> {
+    const started = Date.now(), from = this.trust.keyBlock().seqno;
+    let answers = 0, failures = 0, undecided: ChainReadError | undefined;
+    while (!this.walked()) {
+      if (this.closed) throw new ChainReadError('upstream_unavailable');
+      // Another thread of the service may have walked further meanwhile.
+      this.trust.adoptSaved();
+      const known = this.trust.keyBlock(), engine = this.ensure(), request = this.blockProofRequest(known);
+      const standing = new Set<number>();
+      /** Returns when the answer led further: to a later key block, or to a recent block and so to the walk's end. */
+      const validate = (answer: unknown, peer: number) => {
+        const refuse = (cause: unknown): never => {
+          engine.bench(peer, FORGED_PROOF_BENCH_MS);
+          this.logger.warn('lite server sent a block proof that does not verify', { peer, seqno: known.seqno, error: errorDiagnostic(cause) });
+          throw cause;
+        };
+        let chain: ProvenChain;
+        try { chain = this.trust.verify(known, answer as Buffer); }
+        catch (cause) {
+          // A head proof still on its way when the walk began reached a newer key block first: go on from it.
+          if (cause instanceof SupersededKeyBlockError) return;
+          return refuse(cause);
+        }
+        if (chain.complete && chain.block) this.provenFromNewest(chain.block);
+        if (this.walked() || this.trust.keyBlock().seqno > known.seqno) return;
+        if (!chain.complete) refuse(new Error('Block proof made no progress.'));
+        standing.add(peer);
+        throw new UnusableLiteAnswer(new Error('This peer has no block after an old one.'));
+      };
+      // Explicit options: this walk must not inherit the deadline or the lane wait of the caller that started it.
+      const options = { signal: this.closing.signal, awaitSeqno: undefined, archive: false, timeout: CATCH_UP_ANSWER_MS, bulk: true, validate };
+      try {
+        try { await engine.query(BLOCK_PROOF, request, options); }
+        catch (cause) {
+          if (!standing.size || this.closed) throw cause;
+          // Every peer that answered stands. The peers not yet heard are asked each alone, all at once; the first
+          // that leads further ends the wait for the others.
+          const stop = new AbortController(), signal = AbortSignal.any([this.closing.signal, stop.signal]);
+          const health = engine.health();
+          let further = false;
+          await Promise.all(health.map(async (row, peer) => {
+            if (standing.has(peer) || !row.ready || row.open) return;
+            try { await engine.query(BLOCK_PROOF, request, { ...options, signal, peer }); further = true; stop.abort(); }
+            catch (failure) {
+              // A peer that lets the whole time for an answer pass is not waited for again soon.
+              if (!standing.has(peer) && !stop.signal.aborted && !this.closed && boundedFailure(failure)?.timedOut) engine.bench(peer, FORGED_PROOF_BENCH_MS);
+            }
+          }));
+          if (this.closed) throw cause;
+          if (!further) {
+            const unheard = health.length - standing.size;
+            if (!unheard) { this.standingUntil = Date.now() + STANDING_CHAIN_MS; return; }
+            undecided = new ChainReadError('upstream_unavailable', { cause: new Error(
+              `The ${standing.size} peers that answered know no recent block and ${unheard} configured peers were not heard.`) });
+            throw undecided;
+          }
+        }
+        failures = 0;
+        if (++answers % 50 === 0) this.logger.info('chain trust catching up', { keyBlock: this.trust.keyBlock().seqno, answers });
+      } catch (cause) {
+        if (this.closed) throw new ChainReadError('upstream_unavailable', { cause });
+        // Asking the same peers again at once decides nothing more: the next head read walks again.
+        if (cause === undecided) throw cause;
+        // Keep what is proven; give the peers a moment and go on from there.
+        if (++failures >= 5) throw new ChainReadError('upstream_unavailable', { cause });
+        await new Promise<void>(resolve => { afterIo(250 * failures, resolve); });
+      }
+    }
+    if (answers > 1) this.logger.info('chain trust caught up', { from, keyBlock: this.trust.keyBlock().seqno, answers, ms: Date.now() - started });
+  }
+  private standOn(block: ProvenBlock): void {
+    this.tip = block;
+    this.remember(block);
+    const tips = this.recentTips;
+    if (tips.at(-1) !== block) tips.push(block);
+    while (tips.length > 1 && (block.utime - tips[0].utime > STALE_TIP_SECONDS || block.utime - tips[1].utime >= SETTLED_TIP_SECONDS)) tips.shift();
+  }
+  private remember(block: ProvenBlock): void {
+    this.provenBlocks.delete(block.id.seqno);
+    this.provenBlocks.set(block.id.seqno, block);
+    if (this.provenBlocks.size > PROVEN_BLOCKS) this.provenBlocks.delete(this.provenBlocks.keys().next().value!);
+  }
+  /** One link backwards from `descendant`, a block proven here, to `target`, verified (`verifyAncestor`). From
+   * `peer` alone when given: the peer that named `target` is the one to prove it. A proof that does not verify
+   * benches its peer. */
+  private async ancestorLink(descendant: ProvenBlock, target: ProofBlockId, peer?: number): Promise<ReturnType<typeof verifyAncestor>> {
+    const engine = this.ensure();
+    let proven: ReturnType<typeof verifyAncestor> | undefined;
+    await engine.query(BLOCK_PROOF, this.blockProofRequest(descendant.id, target), { peer, awaitSeqno: descendant.id.seqno, validate: (answer, from) => {
+      try { proven = verifyAncestor(descendant, decodeBlockProof(answer as Buffer), target); }
+      catch (cause) {
+        engine.bench(from, FORGED_PROOF_BENCH_MS);
+        this.logger.warn('lite server sent a block proof that does not verify', { peer: from, seqno: target.seqno, error: errorDiagnostic(cause) });
+        throw cause;
+      }
+    } });
+    return proven!;
+  }
+  /** The masterchain block of sequence number `seqno`, proven. Which block has a sequence number is a lite
+   * server's word (`liteServer.lookupBlock`) and so only a claim: the peer that made it must prove the named block
+   * an ancestor of a head this source stands on, by one link backwards through that head's state. Until then
+   * nothing reads at the block. A peer that names a block it cannot prove is passed over, and benched if what it
+   * sends as proof does not verify. Blocks proven once are kept: the chain below a proven block does not change. */
+  private async masterchainBlock(seqno: number, signal?: AbortSignal): Promise<ProvenBlock> {
+    if (!Number.isSafeInteger(seqno) || seqno < 1 || seqno > 0xffffffff) throw new Error('Invalid masterchain block sequence number.');
+    const known = this.provenBlocks.get(seqno);
+    if (known) return known;
+    let tip = this.tip;
+    if (!tip || tip.id.seqno < seqno || Date.now() / 1_000 - tip.utime > STALE_TIP_SECONDS) {
+      // A chain that stands still has no newer head to give: the one held then serves.
+      try { await this.head({ signal, minSeqno: seqno }); }
+      catch (cause) { if (!tip || tip.id.seqno < seqno) throw cause; }
+      tip = this.tip;
+    }
+    if (!tip || tip.id.seqno < seqno) throw new ChainReadError('upstream_unavailable', { cause: new Error(`Masterchain block ${seqno} is after the proven head.`) });
+    if (tip.id.seqno === seqno) return tip;
+    const settled = this.recentTips[0], descendant = settled && settled.id.seqno > seqno ? settled : tip;
+    const engine = this.ensure(), tried = new Set<number>();
+    let failure: unknown;
+    for (let attempt = 0; attempt < ANCESTOR_ATTEMPTS && !signal?.aborted; attempt++) {
+      let claimant = -1, claimed: ProofBlockId | undefined;
+      // A lookup no peer can serve (history every peer has pruned) fails as it always did.
+      await engine.query(Functions.liteServer_lookupBlock, { kind: 'liteServer.lookupBlock', mode: 1,
+        id: { kind: 'tonNode.blockId', workchain: -1, shard: MASTER_SHARD, seqno }, lt: null, utime: null }, { validate: (answer, peer) => {
+        if (tried.has(peer)) throw new UnusableLiteAnswer(new Error('This peer did not prove the block it named.'));
+        const id = (answer as liteServer_blockHeader).id;
+        if (id.seqno !== seqno) throw new Error('Masterchain lookup returned another sequence number.');
+        freshMasterchainBlock(id);
+        claimant = peer; claimed = { workchain: id.workchain, shard: id.shard, seqno: id.seqno, rootHash: id.rootHash, fileHash: id.fileHash };
+      } });
+      tried.add(claimant);
+      try {
+        const { block } = await this.ancestorLink(descendant, claimed!, claimant);
+        this.remember(block);
+        return block;
+      } catch (cause) { failure = cause; }
+    }
+    throw new ChainReadError(signal?.aborted ? 'upstream_timeout' : 'upstream_unavailable', { cause: failure });
   }
 
   private async getBlockData(block: {
@@ -217,6 +563,18 @@ export class LiteClientDataSource implements ChainSource {
         },
       })
     );
+  }
+
+  /** One original `liteServer.getAccountState` answer, unparsed. Every caller authenticates these bytes itself
+   * (`provenShardAccount`, `readAccountAnchor`); the SDK's `getAccountStateRaw` additionally parsed the whole
+   * account and shard state for summary fields nothing here reads, about as much CPU as the proof checks. */
+  private async accountStateAnswer(account: Address, block: LiteBlockId) {
+    const res = await this.queryLite(() => this.client.engine.query(Functions.liteServer_getAccountState, {
+      kind: 'liteServer.getAccountState',
+      id: { kind: 'tonNode.blockIdExt', seqno: block.seqno, shard: block.shard, workchain: block.workchain, rootHash: block.rootHash, fileHash: block.fileHash },
+      account: { kind: 'liteServer.accountId', workchain: account.workChain, id: account.hash },
+    }));
+    return { block: res.id, shardBlock: res.shardblk, shardProof: res.shardProof, proof: res.proof, raw: res.state };
   }
 
   private async getMasterchainConfigProof(block: {
@@ -265,9 +623,9 @@ export class LiteClientDataSource implements ChainSource {
     return this.scope(options, async signal => {
       const head = { ...(options.at ?? await this.head({ signal })) };
       const expected = liteBlock(head);
-      // Re-resolve the requested masterchain identity. Caller-supplied labels
-      // alone never authenticate config, including a caller-supplied timestamp.
-      const selected = await this.lookupMasterchainBlock(head.seqno);
+      // The proven block of that sequence number. Caller-supplied labels alone
+      // never authenticate config, including a caller-supplied timestamp.
+      const selected = await this.masterchainBlock(head.seqno, signal);
       assertBlockId(selected.id, expected, 'Config selected masterchain block');
       const config = await this.readConfigAtBlock(expected, signal, head.utime);
       return { head: { ...head }, configBoc: config.toBoc().toString('base64') };
@@ -288,9 +646,9 @@ export class LiteClientDataSource implements ChainSource {
       const head = { ...(options.at ?? await this.head({ signal })) }, parsed = Address.parse(address);
       if (parsed.workChain !== 0) throw new Error('Recovery proofs require a basechain account.');
       return this.ensure().withOptions({ signal, awaitSeqno: head.seqno }, async () => {
-        const selected = await this.lookupMasterchainBlock(head.seqno);
+        const selected = await this.masterchainBlock(head.seqno, signal);
         assertBlockId(selected.id, liteBlock(head), 'Recovery selected masterchain block');
-        const state = await this.call(client => client.getAccountStateRaw(parsed, liteBlock(head)));
+        const state = await this.accountStateAnswer(parsed, liteBlock(head));
         const exact = provenShardAccount(state, head, parsed);
         if (!exact) throw new Error('Recovery account is absent.');
         const id = state.shardBlock;
@@ -307,23 +665,10 @@ export class LiteClientDataSource implements ChainSource {
       const head = { ...(options.at ?? await this.head({ signal })) };
       if (anchor.seqno >= head.seqno) throw new Error('Recovery historical anchor is not earlier than the current head.');
       return this.ensure().withOptions({ signal, awaitSeqno: head.seqno }, async () => {
-        const selected = await this.lookupMasterchainBlock(head.seqno);
+        const selected = await this.masterchainBlock(head.seqno, signal);
         assertBlockId(selected.id, liteBlock(head), 'Recovery current masterchain block');
-        const old = await this.lookupMasterchainBlock(anchor.seqno);
-        assertBlockId(old.id, liteBlock(anchor), 'Recovery historical masterchain block');
-        const response = await this.queryLite(() => this.client.engine.query(Functions.liteServer_getBlockProof, {
-          kind: 'liteServer.getBlockProof', mode: 1,
-          knownBlock: { kind: 'tonNode.blockIdExt', ...liteBlock(head) },
-          targetBlock: { kind: 'tonNode.blockIdExt', ...liteBlock(anchor) },
-        }));
-        assertBlockId(response.from, liteBlock(head), 'Recovery history source');
-        assertBlockId(response.to, liteBlock(anchor), 'Recovery history target');
-        if (!response.complete || response.steps.length !== 1 || response.steps[0].kind !== 'liteServer.blockLinkBack') {
-          throw new Error('Direct original prev_blocks path is unavailable.');
-        }
-        const link = response.steps[0];
-        assertBlockId(link.from, liteBlock(head), 'Recovery history link source');
-        assertBlockId(link.to, liteBlock(anchor), 'Recovery history link target');
+        // The anchor is proven an ancestor of that head by the very link this returns.
+        const { link } = await this.ancestorLink(selected, liteBlock(anchor));
         const [block] = proofRoots(link.proof, 1), [state] = proofRoots(link.stateProof, 1);
         const result = { head, anchor: { ...anchor }, blockBoc: block.toBoc().toString('base64'), stateBoc: state.toBoc().toString('base64') };
         validateRecoveryProofHistory(result);
@@ -354,14 +699,19 @@ export class LiteClientDataSource implements ChainSource {
       return freshMasterchainBlock(block.id).seqno;
     });
   }
+  private async historicalHead(seqno: number): Promise<ChainHead> {
+    if (!Number.isSafeInteger(seqno) || seqno < 1 || seqno > 0xffffffff) throw new Error('Invalid archival block');
+    const block = await this.masterchainBlock(seqno);
+    return { ...freshMasterchainBlock(block.id), utime: block.utime };
+  }
+  async getMasterchainHeadAtSeqno(seqno: number, options: { signal?: AbortSignal } = {}): Promise<ChainHead> {
+    return this.scope({ ...options, archive: true }, signal =>
+      this.ensure().withOptions({ signal, awaitSeqno: seqno }, () => this.historicalHead(seqno)));
+  }
   async getAccountStateAtSeqno(address: string, seqno: number, options: { signal?: AbortSignal } = {}): Promise<AccountStateResponse> {
-    return this.scope({ ...options, archive: true }, async signal => this.ensure().withOptions({ signal, awaitSeqno: seqno }, async () => {
-      if (!Number.isSafeInteger(seqno) || seqno < 1) throw new Error('Invalid archival block');
-      const header = await this.lookupMasterchainBlock(seqno);
-      const proof = Cell.fromBoc(header.headerProof);
-      if (proof.length !== 1 || proof[0].type !== CellType.MerkleProof) throw new Error('Invalid archival header proof');
-      const head = { ...freshMasterchainBlock(header.id), utime: blockHeaderTime(proof[0].refs[0], header.id) };
-      return this.ensure().withOptions({ signal, awaitSeqno: seqno }, () => this.readAccountStateAtBlock(address, header.id, head));
+    return this.scope({ ...options, archive: true }, signal => this.ensure().withOptions({ signal, awaitSeqno: seqno }, async () => {
+      const head = await this.historicalHead(seqno);
+      return this.readAccountStateAtBlock(address, liteBlock(head), head);
     }));
   }
   async getAccountStateAtTransaction(address: string, cursor: TransactionCursor, containingSeqno: number, options: { signal?: AbortSignal } = {}): Promise<AccountStateResponse> {
@@ -373,24 +723,21 @@ export class LiteClientDataSource implements ChainSource {
         !/^[1-9][0-9]*$/.test(cursor.lt)) throw new Error('Invalid exact archival cursor.');
     const parsed = Address.parse(address);
     if (parsed.workChain !== 0) throw new Error('Intermediate replay supports basechain accounts only.');
-    const beforeHeader = await this.lookupMasterchainBlock(containingSeqno - 1);
-    const beforeBlock = beforeHeader.id;
-    const [beforeHeaderRoot] = proofRoots(beforeHeader.headerProof, 1);
-    const beforeHead = { ...freshMasterchainBlock(beforeBlock), utime: blockHeaderTime(beforeHeaderRoot, beforeBlock) };
-    const before = await this.call((client) => client.getAccountStateRaw(parsed, beforeBlock));
+    const beforeProven = await this.masterchainBlock(containingSeqno - 1, signal);
+    const beforeBlock = beforeProven.id;
+    const beforeHead = { ...freshMasterchainBlock(beforeBlock), utime: beforeProven.utime };
+    const before = await this.accountStateAnswer(parsed, beforeBlock);
     const original = provenShardAccount(before, beforeHead, parsed);
     // An absent dictionary entry has no serialized ShardAccount to preserve.
     // Only authenticated absence permits the canonical empty genesis boundary.
-    const predecessor = original ?? beginCell().storeRef(beginCell().storeBit(false).endCell())
-      .storeUint(0, 256).storeUint(0, 64).endCell();
+    const predecessor = original ?? emptyHistoricalShardAccount;
     const beforePointer = loadShardAccount(predecessor.beginParse());
     if (beforePointer.lastTransactionLt >= BigInt(cursor.lt)) {
       throw new Error('Historical predecessor is not before the requested cursor.');
     }
-    const containingHeader = await this.lookupMasterchainBlock(containingSeqno);
-    const [containingRoot] = proofRoots(containingHeader.headerProof, 1);
-    const containingHead = { ...freshMasterchainBlock(containingHeader.id), utime: blockHeaderTime(containingRoot, containingHeader.id) };
-    const containing = await this.call(client => client.getAccountStateRaw(parsed, containingHeader.id));
+    const containingProven = await this.masterchainBlock(containingSeqno, signal);
+    const containingHead = { ...freshMasterchainBlock(containingProven.id), utime: containingProven.utime };
+    const containing = await this.accountStateAnswer(parsed, containingProven.id);
     provenShardAccount(containing, containingHead, parsed);
     const hash = /^[0-9a-f]{64}$/i.test(cursor.hash)
       ? Buffer.from(cursor.hash, 'hex') : Buffer.from(cursor.hash, 'base64');
@@ -405,16 +752,26 @@ export class LiteClientDataSource implements ChainSource {
     let complete = false;
     for (let index = 0; index < roots.length; index++) {
       const tx = loadTransaction(roots[index].beginParse());
-      // Until an explicit shard ancestry proof is available, support only the
-      // block selected by this authenticated masterchain account boundary.
-      // Transaction-page block labels alone are not proof of chain membership.
-      assertBlockId(page.ids[index], containing.shardBlock, 'Historical transaction containing shard block');
+      if (index && page.ids[index].seqno > page.ids[index - 1].seqno) throw Error('Historical shard order mismatch.');
       selected.push({ transaction: roots[index], blockId: page.ids[index] });
       if (tx.prevTransactionLt === beforePointer.lastTransactionLt && tx.prevTransactionHash === beforePointer.lastTransactionHash) {
         complete = true; break;
       }
     }
     if (!complete) throw new Error('Historical transaction replay exceeds its bounded predecessor segment.');
+    const fetchShard = async (id: LiteBlockId) => {
+      if (signal.aborted) throw new ChainReadError('upstream_timeout');
+      const response = await this.getBlockData(id);
+      assertBlockId(response.id, id, 'Historical shard block');
+      return response.data;
+    };
+    const interval = selected.every(item => blockIdsEqual(item.blockId, containing.shardBlock))
+      ? undefined : await replayShardInterval(before.shardBlock, containing.shardBlock, fetchShard);
+    for (const { blockId } of selected) {
+      const expected = interval ? interval.get(blockId.seqno)?.id : containing.shardBlock;
+      if (!expected) throw Error('Historical transaction outside shard interval.');
+      assertBlockId(blockId, expected, 'Historical transaction containing shard block');
+    }
     const contexts = new Map<string, { block: Cell; config: Cell }>();
     const steps: HistoricalReplayStep[] = [];
     for (const item of selected.reverse()) {
@@ -422,9 +779,7 @@ export class LiteClientDataSource implements ChainSource {
       const key = item.blockId.rootHash.toString('hex');
       let context = contexts.get(key);
       if (!context) {
-        const blockResponse = await this.getBlockData(item.blockId);
-        assertBlockId(blockResponse.id, item.blockId, 'Historical shard block');
-        const block = verifiedReplayBlock(blockResponse.data, item.blockId);
+        const block = interval?.get(item.blockId.seqno)?.block ?? verifiedReplayBlock(await fetchShard(item.blockId), item.blockId);
         const { masterRef } = replayBlockContext(block);
         const config = await this.readConfigAtBlock(masterRef, signal);
         context = { block, config };
@@ -432,7 +787,7 @@ export class LiteClientDataSource implements ChainSource {
       }
       steps.push({ transaction: item.transaction, ...context });
     }
-    const state = await replayHistoricalAccount({ address: parsed, cursor, predecessor, steps });
+    const state = await replayHistoricalAccount({ address: parsed, cursor, predecessor, steps }, this.options.replayExecutor);
     const final = selected.at(-1)!;
     const genUtime = blockHeaderTime(steps.at(-1)!.block, final.blockId);
     return Object.freeze({ ...state, sourceMasterchain: Object.freeze({ ...containingHead }), anchor: { shardBlock: { workchain: final.blockId.workchain, shard: final.blockId.shard,
@@ -441,10 +796,14 @@ export class LiteClientDataSource implements ChainSource {
 
   private async readAccountStateAtBlock(address: string, block: LiteBlockId, head: ChainHead): Promise<AccountStateResponse> {
     const parsed = Address.parse(address);
-    const state = await this.call(client => client.getAccountStateRaw(parsed, block));
+    const state = await this.accountStateAnswer(parsed, block);
     assertBlockId(state.block, block, 'Account masterchain block');
-    const anchor = await readAccountAnchor(state, head, shard => this.client.getBlockHeader(shard), address);
-    const exact = provenShardAccount(state, head, parsed);
+    // The block/state proof is parsed once: it proves both the account's time and its state.
+    let proofCells: Cell[] | undefined;
+    try { proofCells = state.proof.length ? Cell.fromBoc(state.proof) : undefined; }
+    catch (cause) { throw new ChainReadError('upstream_unavailable', { cause }); }
+    const anchor = await readAccountAnchor(state, head, shard => this.client.getBlockHeader(shard), address, proofCells);
+    const exact = provenShardAccount(state, head, parsed, proofCells);
     const proven = exact ? loadShardAccount(exact.beginParse()) : null;
     const lastTx = proven ? { lt: proven.lastTransactionLt, hash: proven.lastTransactionHash } : null;
     if (lastTx && (lastTx.lt === 0n) !== (lastTx.hash === 0n)) throw new Error('Invalid proven account transaction pointer.');
@@ -461,22 +820,43 @@ export class LiteClientDataSource implements ChainSource {
     const activeState = storageType === 'active' && storageState ? storageState.state : null;
     const codeCell = activeState?.code ?? null;
     const dataCell = activeState?.data ?? null;
+    let shardAccountBoc: string | undefined;
     return {
       anchor,
       sourceMasterchain: Object.freeze({ ...head }),
       balance: account?.storage.balance.coins.toString() ?? '0',
-      shardAccountBoc: exact?.toBoc().toString('base64'),
+      // Serialized on first use, once: current-read batches return code and data, never the whole ShardAccount,
+      // which is about as large as both together.
+      get shardAccountBoc() { return exact ? shardAccountBoc ??= exact.toBoc().toString('base64') : undefined; },
       ...(exact === null ? { provenAbsent: true as const } : {}),
       lastTxLt: lastTx?.lt?.toString(),
       lastTxHash: lastTx ? bigintToBuffer(lastTx.hash).toString('base64') : undefined,
       accountState,
-      codeBoc: codeCell ? Buffer.from(codeCell.toBoc()).toString('base64') : null,
-      dataBoc: dataCell ? Buffer.from(dataCell.toBoc()).toString('base64') : null
+      codeBoc: codeCell ? serializeFreshBoc(codeCell) : null,
+      codeHash: codeCell ? codeCell.hash().toString('hex') : null,
+      dataBoc: dataCell ? serializeFreshBoc(dataCell) : null
     };
   }
 
-  async getTransactions(address: string, limit: number, lt?: string, hash?: string, options: { signal?: AbortSignal } = {}): Promise<RawTransaction[]> {
-    return this.scope({ ...options, archive: !!lt && !!hash }, signal => this.readTransactions(address, limit, lt, hash, signal));
+  async getTransactions(address: string, limit: number, lt?: string, hash?: string, options: { signal?: AbortSignal; definiteAbsence?: boolean } = {}): Promise<RawTransaction[]> {
+    const censusEligible = options.definiteAbsence === true && !!lt && !!hash;
+    if (censusEligible) {
+      if (this.exactReads >= MAX_CONCURRENT_EXACT_READS) throw new ChainReadError('upstream_unavailable');
+      this.exactReads++;
+    }
+    try {
+      return await this.scope({ ...options, archive: !!lt && !!hash }, signal => {
+        const read = () => this.readTransactions(address, limit, lt, hash, signal);
+        return lt && hash ? this.ensure().withArchivePage(JSON.stringify([address, lt, hash, limit]), read) : read();
+      });
+    } catch (error) {
+      // Only a read that some lite server answered, rather than one no peer could serve, can turn out not held.
+      if (!censusEligible || !liteAnswer(boundedFailure(error))) throw error;
+      const census = await this.transactionCensus(address, limit, lt, hash, options.signal);
+      if (census === 'not_held') throw new TransactionNotHeldError({ lt, hash });
+      if (census) return census;
+      throw error;
+    } finally { if (censusEligible) this.exactReads--; }
   }
   private async readTransactions(address: string, limit: number, lt: string | undefined, hash: string | undefined, signal: AbortSignal): Promise<RawTransaction[]> {
     const parsed = Address.parse(address);
@@ -492,14 +872,74 @@ export class LiteClientDataSource implements ChainSource {
     const txs = await this.call((client) =>
       client.getAccountTransactions(parsed, cursorLt, Buffer.from(cursorHash, 'base64'), limit)
     );
-
-    const cells = Cell.fromBoc(txs.transactions);
-    if (txs.ids.length !== cells.length || txs.ids.some((block) => block.workchain !== parsed.workChain)) {
-      throw new Error('Transaction evidence block identities do not match the requested account workchain.');
-    }
-    const page = cells.map((cell) => decodeOriginalTransaction(cell, parsed));
-    if (page.length === 0) return [];
-    return assertOriginalTransactionPage(page, parsed, { lt: BigInt(cursorLt).toString(), hash: Buffer.from(cursorHash, 'base64').toString('base64') });
+    return transactionPage(txs, parsed, cursorLt, cursorHash);
+  }
+  /** Whether the chain holds the exact transaction `lt`/`hash` of `address`, asked of every configured lite server
+   * after an exact read failed with at least one lite-server answer. Each peer's own answers decide its verdict:
+   * - a page that starts with that transaction: held. The page is returned, whatever the other peers say.
+   * - "transaction hash mismatch": the peer found the account's transaction at exactly `lt` with another hash. An
+   *   account has at most one transaction at a logical time, so this is absent, from an archive peer or any other.
+   * - "cannot locate transaction in block with specified logical time": the block the peer looked in has no
+   *   transaction of the account at `lt`. The peer chooses that block by `lt` without an exact match (the first
+   *   block of the account's shard whose end lt is at least `lt`, ArchiveSlice::get_block_common): a pruned peer
+   *   that restarted chooses its oldest retained block for an older `lt`, and a block that ends exactly at `lt`
+   *   cannot hold it either. So it is absent only when the same peer's lookupBlock by `lt` (the same block search)
+   *   returns a header, bound to its block id, of a block of the account's shard whose range holds `lt`
+   *   (startLt <= lt < endLt). Otherwise it is unknown.
+   * - any other answer ("lt not in db" or "block not found" from a pruned or lagging peer, a timeout answer, a
+   *   malformed or empty page): unknown.
+   * - an unsent probe refused by local admission or left waiting for a wire slot: unknown.
+   * - transport failure, wire timeout, peer not ready or benched: unreachable.
+   * The chain does not hold the id when every peer that answered answered absent and at least two servers (distinct
+   * public keys) did. So one lying server cannot make an id not held, even listed twice, one pruned or lagging peer
+   * keeps it unavailable, and an unreachable peer is left out. A held transaction is answered not held only when every
+   * peer that answered lies and at least two servers do.
+   * Returns the held page, 'not_held', or null (unavailable: the caller keeps its own failure). */
+  private async transactionCensus(address: string, limit: number, lt: string, hash: string, outer?: AbortSignal): Promise<RawTransaction[] | 'not_held' | null> {
+    const engine = this.ensure(), client = this.client;
+    const account = Address.parse(address), target = BigInt(lt), hashBytes = Buffer.from(hash, 'base64');
+    const controller = new AbortController();
+    const cancelTimer = afterIo(3_000, () => controller.abort(new ChainReadError('upstream_timeout')));
+    const signal = AbortSignal.any([controller.signal, ...(outer ? [outer] : [])]);
+    const ask = <T>(peer: number, run: () => Promise<T>) => engine.withOptions({ signal, peer }, run);
+    // getTransactions searches by the account's 64-bit prefix (extract_addr_prefix) and lookupBlock by the shard it is
+    // given; both search shard prefixes of at most 60 bits (shard_prefix), so the account's 60-bit shard, a valid shard
+    // id, makes lookupBlock the same search.
+    const prefix = BigInt.asIntN(64, (account.hash.readBigUInt64BE(0) & ~0xfn) | 0x8n).toString();
+    const verdict = async (peer: number): Promise<RawTransaction[] | 'absent' | 'unknown' | 'unreachable'> => {
+      let answer: Awaited<ReturnType<LiteClient['getAccountTransactions']>>;
+      try { answer = await ask(peer, () => client.getAccountTransactions(account, lt, hashBytes, limit)); }
+      catch (error) {
+        const failure = boundedFailure(error);
+        if (failure?.capacityLimited) return 'unknown';
+        const refusal = liteAnswer(failure);
+        if (!refusal) return 'unreachable';
+        if (refusal.message === 'transaction hash mismatch') return 'absent';
+        if (refusal.message !== 'cannot locate transaction in block with specified logical time') return 'unknown';
+        try {
+          const header = await ask(peer, () => engine.query(Functions.liteServer_lookupBlock, { kind: 'liteServer.lookupBlock', mode: 2,
+            id: { kind: 'tonNode.blockId', workchain: account.workChain, shard: prefix, seqno: 0 }, lt, utime: null }));
+          if (!shardContainsAccount(header.id, account)) return 'unknown';
+          const { startLt, endLt } = blockHeaderLtRange(proofRoots(header.headerProof, 1)[0], header.id);
+          return startLt <= target && target < endLt ? 'absent' : 'unknown';
+        } catch { return 'unknown'; }
+      }
+      try { const page = transactionPage(answer, account, lt, hash); return page.length ? page : 'unknown'; }
+      catch { return 'unknown'; }
+    };
+    try {
+      const verdicts = await Promise.all(this.options.peers.map((_, peer) => verdict(peer)));
+      const held = verdicts.find((entry): entry is RawTransaction[] => Array.isArray(entry));
+      const answered = verdicts.filter(entry => entry !== 'unreachable');
+      // Two configured entries with one public key are one server (its host name and its address, or two ports of one
+      // proxy; the pool removes only exact host:port:key repeats): they are one vote.
+      const servers = new Set(verdicts.flatMap((entry, peer) => entry === 'absent' ? [this.options.peers[peer].publicKey.toString('hex')] : []));
+      const notHeld = !held && servers.size >= 2 && answered.every(entry => entry === 'absent');
+      this.logger.info('exact transaction census', { address: account.toRawString(), lt, held: !!held, notHeld,
+        absent: answered.filter(entry => entry === 'absent').length, unknown: answered.filter(entry => entry === 'unknown').length,
+        unreachable: verdicts.length - answered.length });
+      return held ?? (notHeld ? 'not_held' : null);
+    } finally { cancelTimer(); }
   }
 
   async runGetMethod(address: string, method: string, args: TupleItem[] = [], options: ReadOptions = {}): Promise<{ exitCode: number; stack: TupleItem[] }> {
@@ -507,7 +947,7 @@ export class LiteClientDataSource implements ChainSource {
       return await this.scope(options, async signal => {
         const head = options.at ?? await this.head({ signal }), target = Address.parse(address);
         const encoded = serializeTuple(args).toBoc({ idx: false }).toString('base64');
-        return this.shared(`getter:${head.rootHashHex}:${target.toRawString()}:${method}:${encoded}`, signal, signal =>
+        return this.shared(`getter:${head.seqno}:${head.rootHashHex}:${head.fileHashHex}:${target.toRawString()}:${method}:${encoded}`, signal, signal =>
           this.ensure().withOptions({ signal, awaitSeqno: head.seqno }, () => this.runGetMethodAtBlock(target, method, args, liteBlock(head))));
       });
     } catch (error) {
@@ -557,6 +997,7 @@ export class LiteClientDataSource implements ChainSource {
   }
   async close(): Promise<void> {
     if (this.closed) return; this.closed = true;
+    this.closing.abort(new ChainReadError('upstream_unavailable'));
     for (const flight of this.flights.values()) flight.controller.abort(new ChainReadError('upstream_unavailable'));
     this.flights.clear();
     for (const lane of Object.values(this.lanes ?? {})) lane.engine.close();

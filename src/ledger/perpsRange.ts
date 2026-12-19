@@ -1,14 +1,14 @@
 import { collectCurrentPerpsRange } from './currentPerpsRange';
 import { randomUUID, createHash } from 'node:crypto';
 import type { Network } from '../models';
-import type { ChainSource, RawTransaction, AccountStateResponse } from '../data/dataSource';
+import type { ChainSource, RawTransaction, AccountStateResponse, TransactionCursor } from '../data/dataSource';
 import { transactionPageIsLinkedInclusiveSegment, transactionPageReachesHistoryStart } from '../data/dataSource';
 import type { OpcodeSets } from '../utils/opcodes';
-import { canonicalLedgerHash } from './normalize';
-import { PostgresLedgerStore, LedgerCursorError, validProjectionScope } from './store';
+import { canonicalLedgerHash, ledgerAccountHead } from './normalize';
+import { PostgresLedgerStore, LedgerCursorError, validProjectionScope, isLedgerStorageError } from './store';
 import type { LedgerEvent, LedgerPage, LedgerQuery, LedgerRangeCoverage } from './types';
 import { projectOwnerLedger, type LedgerChain } from './project';
-import { findTransactionState, type LedgerStateSnapshot } from './archive';
+import { readLedgerTransactionState } from './archive';
 import type { Logger } from '../utils/logger';
 
 const PERPS_PROTOCOL_PEER_LIMIT = 32;
@@ -21,34 +21,41 @@ type RangeSnapshot = { schema: 'perps-range-v3'; masterSeqno: number; masterTime
 const digest = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const WORKERS = 2, QUEUE_CAPACITY = 64, ACTIVE_CAPACITY = 128;
+const COLLECTION_TIMEOUT_MS = 120_000;
+type RangeBudget = { pages: number; deadline: number; signal?: AbortSignal };
+function budgetExpired(budget: RangeBudget) {
+  return budget.signal?.aborted || Date.now() >= budget.deadline;
+}
+function checkBudget(budget: RangeBudget) {
+  if (budgetExpired(budget)) throw Error('perps_range_capacity_exceeded');
+}
 const RECOVERY_INTERVAL_MS = 5_000, ACTIVE_LIFETIME_SECONDS = 15 * 60;
 export function ledgerFailureCode(error: unknown): string {
-  if (error && typeof error === 'object' && 'code' in error && /^[0-9A-Z]{5}$/.test(String(error.code)))
-    return 'ledger_storage_unavailable';
+  if (isLedgerStorageError(error)) return 'ledger_storage_unavailable';
   const message = error instanceof Error ? error.message : '';
   return /^perps_range_[a-z_]+$/.test(message) ? message : 'history_source_unavailable';
 }
 /** Capture every linked transaction inside [from,to) at one immutable chain head.
  * The first transaction older than from is retained as the lower-bound witness. */
 export async function capturePerpsRangeChain(source: ChainSource, account: string, state: AccountStateResponse,
-  bounds: Bounds, budget: { pages: number; deadline: number }) {
-  if (Date.now() > budget.deadline) throw Error('perps_range_capacity_exceeded');
-  if (Boolean(state.lastTxLt) !== Boolean(state.lastTxHash)) throw Error('perps_range_head_unavailable');
+  bounds: Bounds, budget: RangeBudget) {
+  checkBudget(budget);
   const transactions: RawTransaction[] = [], headTransactions: RawTransaction[] = [];
   let boundary: RawTransaction | null = null;
-  if (!state.lastTxLt || state.lastTxLt === '0') {
-    if (state.accountState !== 'uninitialized') throw Error('perps_range_head_unavailable');
-    return { transactions, boundary, headTransactions };
-  }
-  let cursor = { lt: state.lastTxLt, hash: canonicalLedgerHash(state.lastTxHash!) };
+  let cursor: TransactionCursor | null;
+  try { cursor = ledgerAccountHead(state); }
+  catch { throw Error('perps_range_head_unavailable'); }
+  if (!cursor) return { transactions, boundary, headTransactions };
   const seen = new Set<string>();
   let newerTime = Infinity;
   while (true) {
-    if (--budget.pages < 0 || Date.now() > budget.deadline) throw Error('perps_range_capacity_exceeded');
+    if (--budget.pages < 0) throw Error('perps_range_capacity_exceeded');
     const key = `${cursor.lt}:${cursor.hash}`;
     if (seen.has(key)) throw Error('perps_range_cursor_stalled');
     seen.add(key);
-    const page = await source.getTransactions(account, 100, cursor.lt, cursor.hash);
+    checkBudget(budget);
+    const page = await source.getTransactions(account, 100, cursor.lt, cursor.hash, { signal: budget.signal });
+    checkBudget(budget);
     if (!page.length || page.length > 100 || !transactionPageIsLinkedInclusiveSegment(page, cursor, page[page.length - 1]))
       throw Error('perps_range_chain_unverified');
     for (const tx of page) {
@@ -75,9 +82,13 @@ export class PerpsRangeService {
   private timer?: NodeJS.Timeout;
   private recovery?: Promise<void>;
   private readonly binding: string;
+  private readonly previousBinding: string;
   constructor(private network: Network, private store: PostgresLedgerStore, private source: ChainSource,
     private opcodes: OpcodeSets, private options: Options, private logger?: Logger) {
-    this.binding = digest({ network, engine: options.perpsEngine, root: options.t3Root, code: options.perpsEngineCodeHash, release: options.currentPerpsBinding?.manifestHash, decoder: 'current-perps-range-v1' });
+    const scope = { network, engine: options.perpsEngine, root: options.t3Root, code: options.perpsEngineCodeHash, release: options.currentPerpsBinding?.manifestHash };
+    this.binding = digest({ ...scope, decoder: 'current-perps-range-v2' });
+    // Previously issued cursors remain bound to their immutable snapshot.
+    this.previousBinding = digest({ ...scope, decoder: 'current-perps-range-v1' });
   }
   /** Resume durable work at startup and without any client continuing to poll. */
   async start(onError: () => void = () => undefined) {
@@ -191,13 +202,13 @@ export class PerpsRangeService {
       try {
         cursor = JSON.parse(Buffer.from(query.cursor, 'base64url').toString('utf8'));
         if (!cursor || Object.keys(cursor).sort().join(',') !== 'account,binding,from,generation,offset,to' ||
-          !UUID.test(cursor.generation) || cursor.binding !== this.binding || cursor.account !== account ||
+          !UUID.test(cursor.generation) || (cursor.binding !== this.binding && cursor.binding !== this.previousBinding) || cursor.account !== account ||
           cursor.from !== from || cursor.to !== to || !Number.isSafeInteger(cursor.offset) || cursor.offset < 0) throw Error();
       } catch { throw new LedgerCursorError('Invalid perps range cursor or changed bounds'); }
     }
     const row = cursor ? (await (this.options.readStore ?? this.store).pool.query(
       `SELECT * FROM ledger_perps_ranges WHERE generation=$1 AND network=$2 AND account=$3 AND binding=$4 AND from_utime=$5 AND to_utime=$6`,
-      [cursor.generation, this.network, account, this.binding, from, to])).rows[0] : await this.admit(account, from!, to!);
+      [cursor.generation, this.network, account, cursor.binding, from, to])).rows[0] : await this.admit(account, from!, to!);
     if (cursor && !row) throw new LedgerCursorError('Perps range cursor snapshot not found');
     if (!row) throw Error('perps_range_admission_busy');
     if (!cursor && ['pending', 'running'].includes(row.status) && (!row.retry_after || row.retry_due === true)) this.schedule(row.generation, 'foreground');
@@ -219,7 +230,7 @@ export class PerpsRangeService {
     const issues = [...new Set(all.flatMap(e => e.issues))];
     if (!range.complete) issues.push(row.error_code ?? 'perps_range_pending');
     return { network: this.network, account, events,
-      nextCursor: offset + limit < all.length ? Buffer.from(JSON.stringify({ generation: row.generation, offset: offset + limit, binding: this.binding, account, from, to })).toString('base64url') : null,
+      nextCursor: offset + limit < all.length ? Buffer.from(JSON.stringify({ generation: row.generation, offset: offset + limit, binding: row.binding, account, from, to })).toString('base64url') : null,
       coverage: { generation: row.generation, range, projectionScope: snapshot?.projection.projectionScope ?? null,
         publishedAt: row.published_at ? new Date(row.published_at).toISOString() : null,
         headObservedAt: snapshot?.observedAt ?? null, checkedAt: snapshot ? new Date(snapshot.masterTimestamp * 1000).toISOString() : null,
@@ -247,54 +258,62 @@ export class PerpsRangeService {
         return;
       }
       if (row.binding !== this.binding || row.retry_due !== true) return;
+      const signal = AbortSignal.timeout(COLLECTION_TIMEOUT_MS);
+      const budget = { pages: 128, deadline: Date.now() + COLLECTION_TIMEOUT_MS, signal };
       try {
         await this.store.pool.query("UPDATE ledger_perps_ranges SET status='running',attempted_at=now(),error_code=NULL,retry_after=NULL WHERE generation=$1", [generation]);
         const bounds = { fromUtime: Number(row.from_utime), toUtime: Number(row.to_utime) };
-        const master = await this.source.head();
+        checkBudget(budget);
+        const master = await this.source.head({ signal });
+        checkBudget(budget);
         if (!Number.isSafeInteger(master.seqno) || master.seqno < 0) throw Error('perps_range_head_unavailable');
         if (master.utime < bounds.toUtime) {
           await this.store.pool.query("UPDATE ledger_perps_ranges SET status='pending',error_code='perps_range_head_not_ready',retry_after=now()+backoff_seconds*interval '1 second',backoff_seconds=LEAST(300,backoff_seconds*2) WHERE generation=$1", [generation]);
           return;
         }
         const binding=this.options.currentPerpsBinding;if(!binding)throw Error('perps_range_binding_unconfigured');
-        const owner=row.account,observedAt=new Date().toISOString(),budget={pages:128,deadline:Date.now()+120_000};
+        const owner=row.account,observedAt=new Date().toISOString();
         // Reuse exact positive boundary reads across before/after proofs, and
         // never move beyond the masterchain head captured for this interval.
         const boundaryReads = new Map<string, Promise<AccountStateResponse>>();
         const archiveSource = {
-          head: () => this.source.head(),
+          head: () => this.source.head({ signal }),
           getAccountStateAtSeqno: (account: string, seqno: number) => {
             const key = `${account}:${seqno}`;
             let read = boundaryReads.get(key);
             if (!read) {
-              read = this.source.getAccountStateAtSeqno(account, seqno);
+              read = this.source.getAccountStateAtSeqno(account, seqno, { signal });
               boundaryReads.set(key, read);
               void read.catch(() => boundaryReads.delete(key));
             }
             return read;
           },
           getAccountStateAtTransaction: this.source.getAccountStateAtTransaction.bind(this.source),
-        } satisfies Pick<ChainSource, 'head' | 'getAccountStateAtSeqno' | 'getAccountStateAtTransaction'>;
-        const stateAt = async (account: string, lt: string, hash: string): Promise<LedgerStateSnapshot | null> => {
-          const h = canonicalLedgerHash(hash), params = [this.network, account, lt, h];
-          const cached = (await this.store.pool.query('SELECT snapshot FROM ledger_account_states WHERE network=$1 AND account=$2 AND lt=$3 AND hash=$4', params)).rows[0];
-          if (cached) return cached.snapshot;
-          const state = await findTransactionState(archiveSource, account, { lt, hash: h }, master.seqno);
-          if (state) await this.store.pool.query('INSERT INTO ledger_account_states(network,account,lt,hash,snapshot) VALUES($1,$2,$3,$4,$5::jsonb) ON CONFLICT DO NOTHING', [...params, JSON.stringify(state)]);
+          getMasterchainSeqnoAtTime: this.source.getMasterchainSeqnoAtTime?.bind(this.source),
+        } satisfies Pick<ChainSource, 'head' | 'getAccountStateAtSeqno' | 'getAccountStateAtTransaction' | 'getMasterchainSeqnoAtTime'>;
+        const stateAt = async (account: string, lt: string, hash: string, successor?: RawTransaction) => {
+          checkBudget(budget);
+          const state = await readLedgerTransactionState(this.store.pool, archiveSource, this.network, account, { lt, hash }, master,
+            { signal, successor: lt === '0' ? successor : undefined });
+          checkBudget(budget);
           return state;
         };
-        const collected=await collectCurrentPerpsRange({network:this.network,owner,generation,source:this.source,head:master,binding,bounds,opcodes:this.opcodes,stateAt,capture:(account,state,bounds)=>capturePerpsRangeChain(this.source,account,state,bounds,budget)});
+        const collected=await collectCurrentPerpsRange({network:this.network,owner,generation,source:this.source,head:master,signal,binding,bounds,opcodes:this.opcodes,stateAt,capture:(account,state,bounds)=>capturePerpsRangeChain(this.source,account,state,bounds,budget)});
         const projection=collected.projection;
         const snapshot:RangeSnapshot={schema:'perps-range-v3',masterSeqno:master.seqno,masterTimestamp:master.utime,observedAt,...collected};
         // Exact chain coverage may still lack archive state needed to decode an
         // operation. Publish that honest snapshot, then permit a new generation
         // after backoff; existing cursors keep the original snapshot unchanged.
         const incomplete = projection.events.some(event => event.settlement?.status === 'incomplete');
-        await this.store.pool.query("UPDATE ledger_perps_ranges SET status='complete',snapshot=$2::jsonb,published_at=now(),retry_after=CASE WHEN $3 THEN now()+backoff_seconds*interval '1 second' ELSE NULL END WHERE generation=$1 AND status='running'", [generation, JSON.stringify(snapshot), incomplete]);
+        const serialized = JSON.stringify(snapshot);
+        checkBudget(budget);
+        await this.store.pool.query("UPDATE ledger_perps_ranges SET status='complete',snapshot=$2::jsonb,published_at=now(),retry_after=CASE WHEN $3 THEN now()+backoff_seconds*interval '1 second' ELSE NULL END WHERE generation=$1 AND status='running'", [generation, serialized, incomplete]);
       } catch (error) {
-        this.logger?.warn('ledger perps range collection failed', { code: ledgerFailureCode(error), generation });
-        await this.store.pool.query("UPDATE ledger_perps_ranges SET status='failed',error_code=$2,retry_after=now()+backoff_seconds*interval '1 second' WHERE generation=$1 AND status IN ('pending','running')", [generation, ledgerFailureCode(error)]);
-        throw error;
+        const failure = budgetExpired(budget) ? Error('perps_range_capacity_exceeded') : error;
+        const code = ledgerFailureCode(failure);
+        this.logger?.warn('ledger perps range collection failed', { code, generation });
+        await this.store.pool.query("UPDATE ledger_perps_ranges SET status='failed',error_code=$2,retry_after=now()+backoff_seconds*interval '1 second' WHERE generation=$1 AND status IN ('pending','running')", [generation, code]);
+        throw failure;
       }
     });
   }

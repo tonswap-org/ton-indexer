@@ -1,9 +1,8 @@
 {
   "schema": "tonswap-order-expired-recovery-fixture-provenance-v1",
-  "producerCommit": "8d90aab389c4964c461e90e1f2bd66ffe293aa87",
-  "originalsSha256": "6344ba030eb6d1c9cebf409f788b7268bf539a5beb7cc2d0d8ffe767a6625d3d",
-  "portableInventorySha256": "a1e496e3b61fe507210eecfff60cc10d8bc9e56ec269bd3eda38482cc4ca46bb",
-  "sourceLockSha256": "118ba2936b82d08d2962ae945238bb9b2bea044c8eec6d8c31f5d31a78380bad",
-  "originalPortablePath": "/Users/mtakemiya/dev/tonswap/tonswap_web/.local/state/order-expired-recovery-native-20261018-v1/run-3/portable",
-  "scope": "Original native sandbox transactions, states and getter answers; synthetic localnet manifest and consensus labels. Both reachable initialization races, sides, default/x6 gas. Full original funding refund with zero execution and no second funding. Complete portable sources/artifacts retained at originalPortablePath; no public-network claim."
+  "producerCommit": "0cf915f7ad9a2dea721224090af1083a78b0d70b",
+  "originalsSha256": "a38d36e1277d25eac4f45e6972263260ba3f950bcd884740eef13914fcaa8eef",
+  "runnerReceiptSha256": "b58c3d21e9d44931a85c3dd0125e21c052038d9ef795dd926d680e72bda0dee1",
+  "sourceLockSha256": "70f65246405a93c37a2da919440b844403d001dcdd6f145ae03de82c9e13da1c",
+  "scope": "Original native sandbox transactions, states and getter answers; synthetic localnet manifest and consensus labels. Both reachable initialization races, sides, default/x6 gas. Full original funding refund with zero execution and no second funding. The producer run (receipt, source lock, log) is retained by the re-capture run directory; no public-network claim."
 }

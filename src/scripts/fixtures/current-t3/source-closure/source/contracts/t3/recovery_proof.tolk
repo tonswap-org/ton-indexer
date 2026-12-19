@@ -144,7 +144,7 @@ fun historicalBlock(bundle: cell, seqno: uint32): int {
 
 struct TransactionLink {
     previousHash: uint256; previousLt: uint64; oldHash: uint256; newHash: uint256;
-    successful: bool; messages: cell; outCount: uint15; hash: uint256; lt: uint64; description: cell
+    successful: bool; messages: cell; outCount: uint15; hash: uint256; lt: uint64; now: uint32; description: cell
 }
 // A nonzero exit code alone is insufficient: COMMIT may preserve a prior state.
 // Canonical aborted transactions retain no compute/action state or outgoing actions.
@@ -212,13 +212,13 @@ fun transactionLink(raw: cell, expectedHash: int, expectedLt: int, owner: addres
     assert (wc == 0 && t.loadUint(256) == id && t.loadUint(64) == expectedLt) throw 891;
     val previousHash = t.loadUint(256); val previousLt = t.loadUint(64);
     assert (previousLt < expectedLt) throw 892;
-    t.skipBits(32); val outCount = t.loadUint(15) as uint15; t.skipBits(2); val active = t.loadUint(2) == 2;
+    val now = t.loadUint(32) as uint32; val outCount = t.loadUint(15) as uint15; t.skipBits(2); val active = t.loadUint(2) == 2;
     val messages = t.loadRef(); t.loadCoins(); t.loadMaybeRef();
     var u = ordinary(t.loadRef()); assert (u.loadUint(8) == 0x72) throw 893;
     val oldHash = u.loadUint(256); val newHash = u.loadUint(256); u.assertEnd();
     val desc = t.loadRef(); t.assertEnd();
     return { previousHash, previousLt, oldHash, newHash, messages, outCount, successful: active && genericSuccess(desc),
-        hash: expectedHash as uint256, lt: expectedLt as uint64, description: desc };
+        hash: expectedHash as uint256, lt: expectedLt as uint64, now, description: desc };
 }
 fun transactionWalk(owner: address, suffix: cell, lastHash: int, lastLt: int): TransactionLink {
     var hash = lastHash; var lt = lastLt; var node = suffix;
@@ -377,17 +377,31 @@ fun sourceEvidence(config: CreditIdentity, source: TransactionLink, states: cell
     assert (beforePrefix == afterPrefix && beforeBalance - amount == afterBalance) throw 913;
     return emitted.hashOfLevel(0);
 }
-fun targetEvidence(config: CreditIdentity, target: TransactionLink, states: cell, messageHash: int): int {
-    var ids = ordinary(config.identities); ids.loadAddress(); val hub = ids.loadAddress(); val master = ids.loadAddress(); ids.assertEnd();
-    var w = ordinary(config.wallets); w.loadAddress(); val targetWallet = w.loadAddress();
-    w.skipBits(64); val amount = w.loadCoins(); w.assertEnd();
-    assert (target.successful) throw 907;
-    val received = transactionMessage(target,-1); assert (received.hashOfLevel(0) == messageHash) throw 910;
+// The hub's reserve wallet received a deposit: an internal transfer of amount from owner, with the credit's query
+// and intent, raised its balance by amount at time receiptAt. The pinned reserve code accepts an internal transfer
+// only from owner's wallet (or the master), and notifies the hub, as its first message, exactly when the forward
+// amount is nonzero. Returns that notification's hash, or 0 when the wallet sent none.
+fun reserveReceiptEvidence(config: CreditIdentity, receipt: TransactionLink, states: cell): int {
+    var ids = ordinary(config.identities); val owner = ids.loadAddress(); val hub = ids.loadAddress(); val master = ids.loadAddress(); ids.assertEnd();
+    var w = ordinary(config.wallets); val wallet = w.loadAddress(); assert (w.loadAddress() == hub) throw 905;
+    val queryId = w.loadUint(64); val amount = w.loadCoins(); val receiptAt = w.loadUint(32); w.assertEnd();
+    assert (receipt.successful && amount > 0 && receipt.now == receiptAt) throw 907;
+    val received = transactionMessage(receipt,-1); val delivery = messageFields(received);
+    assert (delivery.recipient == wallet && delivery.body.hashOfLevel(0) == config.requestHash) throw 908;
+    var body = ordinary(delivery.body);
+    assert (body.loadUint(32) == OP_TEP74_INTERNAL_TRANSFER && body.loadUint(64) == queryId && body.loadCoins() == amount
+        && body.loadAddress() == owner) throw 909;
+    body.loadAddressAny(); val forward = body.loadCoins();
+    assert (t3_payload_intent(body).hash() == config.intent.hash()) throw 909;
     var a = ordinary(states); val before = a.loadRef(); val after = a.loadRef(); a.assertEnd();
-    val (beforeBalance,beforePrefix) = targetOldBalance(before,target.oldHash,targetWallet,config.codeHash,hub,master,received);
-    val (afterBalance,afterPrefix) = reserveBalance(after,target.newHash,targetWallet,config.codeHash,hub,master);
+    val (beforeBalance,beforePrefix) = targetOldBalance(before,receipt.oldHash,wallet,config.codeHash,hub,master,received);
+    val (afterBalance,afterPrefix) = reserveBalance(after,receipt.newHash,wallet,config.codeHash,hub,master);
     assert (beforePrefix == afterPrefix && beforeBalance + amount == afterBalance) throw 913;
-    return messageHash;
+    if (forward == 0) { return 0; }
+    val emitted = transactionMessage(receipt,0); val notification = messageFields(emitted);
+    var n = ordinary(notification.body);
+    assert (notification.sender == wallet && notification.recipient == hub && n.loadUint(32) == OP_TEP74_TRANSFER_NOTIFICATION) throw 911;
+    return emitted.hashOfLevel(0);
 }
 
 fun freshCreditData(data: cell, owner: address, master: address): T3WalletState {
@@ -459,36 +473,71 @@ fun branchCursor(bundle: cell, owner: address, anchor: int): Cursor {
     val (root,key) = accountBranch(mcBlock,mcState,scBlock,scState,owner);
     return { hash: root.hashOfLevel(0) as uint256, key: key as uint256, bits: 256, txLt: 0 };
 }
+// The original body of a root-only rich bounce retains the payer and drops all three proof refs.
+fun onBouncedMessage(in: InMessageBounced) {
+    if (!rich_bounce_is_canonical(in.bouncedBody)) { return; }
+    val rich = RichBounceBody.fromSlice(in.bouncedBody);
+    var (body,exotic) = rich.originalBody.beginParseSpecial();
+    if (exotic || body.remainingRefsCount() != 0 || body.remainingBitsCount() < 32) { return; }
+    val op = body.loadUint(32);
+    val state = StagedProof.fromCell(contract.getData());
+    val (expected,receiver) = state.certificateRoute(op == OP_T3_CREDIT_CERTIFICATE ? 31 : 30);
+    if (in.senderAddress != receiver || op != expected) { return; }
+    if (op != OP_T3_FAILURE_CERTIFICATE) {
+        if (body.remainingBitsCount() < 256 || body.loadUint(256) != state.messageHash) { return; }
+    }
+    if (body.remainingBitsCount() != 267 || body.preloadUint(3) != 4) { return; }
+    val payer = body.loadAddress();
+    createMessage({ bounce: BounceMode.NoBounce, dest: payer, value: 0,
+        body: beginCell().storeUint(OP_TEP74_EXCESSES,32).storeUint(0,64).endCell() })
+        .send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE | SEND_MODE_IGNORE_ERRORS);
+}
+
+fun StagedProof.certificateRoute(self,op: int): (int,address) {
+    var identities = ordinary(self.config.load().credit.load().identities);
+    var receiver = identities.loadAddress();
+    if (op == 31) { receiver = identities.loadAddress(); }
+    val routed = op == 30 && self.evidence == 0 && self.cursor.load().bits == 1;
+    val certificateOp = self.evidence == 1 ? OP_T3_NOTIFICATION_CERTIFICATE : op == 31 ? OP_T3_CREDIT_CERTIFICATE
+        : (routed ? OP_T3_ROUTED_FAILURE_CERTIFICATE : OP_T3_FAILURE_CERTIFICATE);
+    return (certificateOp,receiver);
+}
+
+fun StagedProof.certificateBody(self,certificateOp: int,payload: cell,payer: address): cell {
+    var body = beginCell().storeUint(certificateOp,32).storeRef(self.config).storeRef(payload).storeRef(contract.getCode());
+    if (certificateOp != OP_T3_FAILURE_CERTIFICATE) { body.storeUint(self.messageHash,256); }
+    return body.storeAddress(payer).endCell();
+}
+
+fun StagedProof.certificate(self,op: int,payload: cell,value: coins,payer: address): OutMessage {
+    val (certificateOp,receiver) = self.certificateRoute(op);
+    return createMessage({ bounce: BounceMode.RichBounceOnlyRootCell, dest: receiver, value,
+        body: self.certificateBody(certificateOp,payload,payer) });
+}
 // Bounded proof session. Receivers authenticate the pristine session and current claim.
 fun onInternalMessage(in: InMessage) {
     if (in.body.isEmpty()) { return; }
     var b = in.body; assert (b.loadUint(32) == OP_T3_PROOF_STEP) throw 914; val op = b.loadUint(8);
     if (op == 30 || op == 31) {
-        val state = StagedProof.fromCell(contract.getData());
-        assert (state.phase == (op == 30 ? 7 : 6)) throw 931;
-        assert (op != 31 || state.evidence == 0) throw 931;
+        var state = StagedProof.fromCell(contract.getData());
+        // A failure certificate needs a proven refusal; a credit certificate a reserve receipt the hub never
+        // registered: no notification (phase 6), or the hub's transaction on it aborted (phase 7).
+        assert (op == 30 ? state.phase == 7 && state.evidence != 3 : state.evidence == 3 && (state.phase == 6 || state.phase == 7)) throw 931;
         val payload = b.loadRef(); val value = b.loadCoins(); b.assertEnd();
         assert (value > 0 && in.valueCoins >= calculateGasFee(0,250000)) throw 915;
         setGasLimit(250000);
-        var identities = ordinary(state.config.load().credit.load().identities);
-        var receiver = identities.loadAddress();
-        if (op == 31) { receiver = identities.loadAddress(); }
-        val routed = op == 30 && state.evidence == 0 && state.cursor.load().bits == 1;
-        val certificateOp = state.evidence == 1 ? OP_T3_NOTIFICATION_CERTIFICATE : op == 31 ? OP_T3_CREDIT_CERTIFICATE
-            : (routed ? OP_T3_ROUTED_FAILURE_CERTIFICATE : OP_T3_FAILURE_CERTIFICATE);
-        var body = beginCell().storeUint(certificateOp,32).storeRef(state.config).storeRef(payload).storeRef(contract.getCode());
-        if (op == 31 || routed || state.evidence == 1) { body.storeUint(state.messageHash,256); }
-        val message = createMessage({ bounce: BounceMode.Only256BitsOfBody, dest: receiver, value, body });
+        val message = state.certificate(op,payload,value,in.senderAddress);
         assert (in.valueCoins >= value + calculateGasFee(0,250000)) throw 915;
-        reserveGramsOnBalance(max(contract.getOriginalBalance()-in.valueCoins,0), RESERVE_MODE_EXACT_AMOUNT | RESERVE_MODE_BOUNCE_ON_ACTION_FAIL);
+        // The step's value covers its gas (asserted above), so keeping the prior balance cannot fail.
+        reserveGramsOnBalance(max(contract.getOriginalBalance()-in.valueCoins,0), RESERVE_MODE_EXACT_AMOUNT);
         // Action-phase fee charging avoids a compute walk over the original request graph.
         // Insufficient forwarding funds revert this send; the completed proof stays reusable.
         message.send(SEND_MODE_PAY_FEES_SEPARATELY | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
-        // The certificate is reusable after stale witnesses or receiver rollback.
-        // The receiver's exact current claim is the economic replay protection.
+        // The certificate is reusable after a receiver's refusal or rollback; the receiver's
+        // own state is the replay protection. A refusal's value goes back to this send's payer.
         return;
     }
-    assert ((op >= 10 && op <= 17) || (op >= 20 && op <= 25)) throw 914;
+    assert ((op >= 10 && op <= 18) || (op >= 20 && op <= 25)) throw 914;
     assert (in.valueCoins >= calculateGasFee(0,250000)) throw 915;
     setGasLimit(250000);
     var state = StagedProof.fromCell(contract.getData()); val session = state.config.load();
@@ -517,7 +566,7 @@ fun onInternalMessage(in: InMessage) {
             cursor.key = 0; cursor.bits = 0; state.phase = (base+2) as uint3;
         } else { cursor.hash = next.hashOfLevel(0) as uint256; cursor.key = key as uint256; cursor.bits = bits as uint9; }
         state.cursor = cursor.toCell();
-    } else if (step == 2 || step == 3 || step == 4 || (source && (step == 6 || step == 7))) {
+    } else if (step == 2 || step == 4 || (source && (step == 3 || step >= 6))) {
         assert (state.phase == base+2) throw 916;
         val suffix = b.loadRef(); var cursor = state.cursor.load();
         val link = transactionWalk(proofWallet(config,source),suffix,cursor.hash,cursor.txLt);
@@ -545,12 +594,18 @@ fun onInternalMessage(in: InMessage) {
             assert (state.evidence == 0) throw 916;
             state.messageHash = sourceBounceEvidence(config,link) as uint256;
             state.evidence = 2; state.phase = 3;
+        } else if (step == 8) {
+            // A reserve receipt: complete when the wallet notified nobody, else the hub's abort is proved next.
+            val states = b.loadRef(); b.assertEnd();
+            assert (link.lt == intended.lt && link.hash == intended.hash) throw 926;
+            assert (state.evidence == 0) throw 916;
+            state.messageHash = reserveReceiptEvidence(config,link,states) as uint256;
+            state.evidence = 3; state.phase = state.messageHash == 0 ? 6 : 3;
         } else {
             val states = b.loadRef(); b.assertEnd();
             assert (link.lt == intended.lt && link.hash == intended.hash) throw 926;
             assert (state.evidence == 0) throw 916;
-            state.messageHash = (step == 6 ? notificationEvidence(config,link,states) : source ? sourceEvidence(config,link,states)
-                : targetEvidence(config,link,states,state.messageHash)) as uint256;
+            state.messageHash = (step == 6 ? notificationEvidence(config,link,states) : sourceEvidence(config,link,states)) as uint256;
             state.evidence = step == 6 ? 1 : 0;
             state.phase = (base+3) as uint3;
         }
@@ -560,4 +615,19 @@ fun onInternalMessage(in: InMessage) {
 get fun stage(): (int,int,Cursor) { val st = StagedProof.fromCell(contract.getData()); return (st.phase,st.messageHash,st.cursor.load()); }
 get fun proofConfig(): cell { return StagedProof.fromCell(contract.getData()).config; }
 get fun proofValue(): coins { return calculateGasFee(0,250000); }
+// Clients use this exact cell to quote the receiving contract before funding a send.
+get fun certificateBody(op: int,payload: cell,payer: address): cell {
+    assert (op == 30 || op == 31) throw 914;
+    val state = StagedProof.fromCell(contract.getData());
+    val (certificateOp,_) = state.certificateRoute(op);
+    return state.certificateBody(certificateOp,payload,payer);
+}
+// What a certificate step (op 30 or 31) carrying value to the receiver attaches: the value, the step's gas and
+// the certificate's forwarding, which the session pays separately. Anything above it stays with the session.
+get fun certificateValue(op: int,payload: cell,value: coins): coins {
+    assert (op == 30 || op == 31) throw 914;
+    // Standard internal addresses all occupy 267 bits, including the session's own address.
+    val message = StagedProof.fromCell(contract.getData()).certificate(op,payload,value,contract.getAddress());
+    return value + calculateGasFee(0,250000) + message.estimateFeeWithoutSending(SEND_MODE_PAY_FEES_SEPARATELY);
+}
 

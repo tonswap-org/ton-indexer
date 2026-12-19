@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import Fastify from 'fastify';
@@ -20,13 +20,40 @@ const runtime = runtimeManifestFixture({ services: { indexer: 'https://test.tons
 const metadata: RegistryMetadata = { runtime, releaseId: runtime.releaseId, manifestHash: runtime.manifestHash, registryHash: '' };
 const schema = releaseDatabaseSchema(runtime.manifestHash);
 const route = '/api/indexer/v1/ledger/readiness';
+// The form of a mainnet release (global id -239). The hosts use the documentation .example domain: a shape, never a value.
+const mainnetServices = { indexer: 'https://indexer.mainnet.example/api/indexer', tonRpc: 'https://rpc.mainnet.example/jsonRPC',
+  platform: 'https://indexer.mainnet.example/api/platform' };
+const mainnetRuntime = runtimeManifestFixture({ network: 'ton:mainnet', globalId: -239, releaseId: `mainnet-unit-${'b'.repeat(12)}`,
+  services: mainnetServices });
+const mainnetMetadata: RegistryMetadata = { runtime: mainnetRuntime, releaseId: mainnetRuntime.releaseId,
+  manifestHash: mainnetRuntime.manifestHash, registryHash: '' };
+const mainnetSchema = releaseDatabaseSchema(mainnetRuntime.manifestHash);
+const metadataOf = (manifest: typeof runtime): RegistryMetadata =>
+  ({ runtime: manifest, releaseId: manifest.releaseId, manifestHash: manifest.manifestHash, registryHash: '' });
+
+/** The contracts release tool's own readiness check from the selected checkout. */
+export async function contractsReadinessValidator(
+  contracts = resolve(process.env.TONSWAP_TOLK_DIR ?? join(root, '../tonswap_tolk')),
+  suite = process.env.INDEXER_READINESS_SUITE ?? 'contracts',
+) {
+  if (suite === 'indexer') return undefined;
+  if (suite !== 'contracts') throw Error('INDEXER_READINESS_SUITE must be contracts or indexer. INDEXER_READINESS_SUITE には contracts または indexer を指定してください。');
+  const file = join(contracts, 'deploy/ledgerAdmission.ts');
+  if (!existsSync(file)) throw Error(`Contracts readiness verification requires deploy/ledgerAdmission.ts at ${contracts} (set TONSWAP_TOLK_DIR).`);
+  const module = await import(file) as { validateReadiness(value: unknown, manifest: unknown, build: unknown, now?: number): unknown };
+  assert.equal(typeof module.validateReadiness, 'function', 'The contracts checkout must export validateReadiness.');
+  return module.validateReadiness;
+}
 
 async function main() {
+  const validateReadiness = await contractsReadinessValidator();
   // This is an explicitly disposable, newly owned unit-test fixture. No release
   // candidates, running service, credentials or operational journals are copied.
   const fixture = mkdtempSync(join(tmpdir(), 'ton-indexer-readiness-unit-'));
   const db = new PGlite();
+  const mainnetDb = new PGlite();
   try {
+    await assert.rejects(contractsReadinessValidator(join(fixture, 'absent'), 'contracts'), /deploy\/ledgerAdmission\.ts/);
     cpSync(join(root, 'dist'), join(fixture, 'dist'), { recursive: true });
     mkdirSync(join(fixture, 'sql'));
     writeFileSync(join(fixture, 'sql/ledger.sql'), sql);
@@ -54,7 +81,7 @@ async function main() {
       (SELECT count(*) FROM ledger_watch_accounts) AS watched,(SELECT count(*) FROM ledger_perps_ranges) AS ranges`)).rows;
     const before = await tableCounts();
 
-    const response = async (overrides: { pool?: LedgerSqlPool; metadata?: RegistryMetadata; build?: AuthenticatedLedgerBuild; network?: 'testnet' | 'mainnet' } = {}) => {
+    const response = async (overrides: { pool?: LedgerSqlPool; metadata?: RegistryMetadata; build?: AuthenticatedLedgerBuild; network?: 'testnet' | 'mainnet' | 'localnet' } = {}) => {
       const app = Fastify();
       registerLedgerReadinessRoute(app, { config: { network: overrides.network ?? 'testnet' }, metadata: overrides.metadata ?? metadata,
         pool, build, ...overrides });
@@ -64,6 +91,7 @@ async function main() {
     assert.equal(ok.statusCode, 200);
     assert.equal(ok.headers['cache-control'], 'no-store');
     const body = ok.json();
+    const testnetReceivedAt = Date.now();
     assert.deepEqual({ ...body, checkedAt: undefined }, {
       schema: 'tonswap-native-ledger-readiness-v1', ecosystem: 'ton', network: 'testnet', chainId: 'ton:testnet',
       serviceId: 'test.tonswap.org/api/indexer', publicBaseUrl: runtime.services.indexer,
@@ -87,6 +115,57 @@ async function main() {
     await unavailable({ build: { ...build, assertCurrent() { throw Error('Changed compiled process'); } } });
     await unavailable({ pool: { ...pool, connect: async () => { throw Error('postgres://secret-password@private-db'); } } });
 
+    // Mainnet: the same answer for the network the loaded release names, -239 with mainnet and -3 with testnet.
+    const mainnetQuery = async (statement: string, params?: any[]) => mainnetDb.query(statement, params);
+    const mainnetPool: LedgerSqlPool = { query: mainnetQuery, connect: async () => ({ query: mainnetQuery }), end: async () => undefined };
+    await mainnetDb.exec(`CREATE SCHEMA ${mainnetSchema}; SET search_path TO ${mainnetSchema}; ${RELEASE_IDENTITY_DDL}; ${sql}`);
+    await mainnetDb.query('INSERT INTO release_identity(singleton,manifest_hash) VALUES(true,$1)', [mainnetRuntime.manifestHash]);
+    const mainnetOk = await response({ network: 'mainnet', metadata: mainnetMetadata, pool: mainnetPool });
+    assert.equal(mainnetOk.statusCode, 200, mainnetOk.body);
+    assert.equal(mainnetOk.headers['cache-control'], 'no-store');
+    const mainnetBody = mainnetOk.json();
+    const mainnetReceivedAt = Date.now();
+    assert.deepEqual({ ...mainnetBody, checkedAt: undefined }, {
+      schema: 'tonswap-native-ledger-readiness-v1', ecosystem: 'ton', network: 'mainnet', chainId: 'ton:mainnet',
+      serviceId: 'indexer.mainnet.example/api/indexer', publicBaseUrl: mainnetServices.indexer,
+      release: { releaseId: mainnetRuntime.releaseId, manifestHash: mainnetRuntime.manifestHash },
+      build: { sha256: build.identity.sha256, sqlSha256: build.identity.sqlSha256 },
+      database: { schema: mainnetSchema, manifestHash: mainnetRuntime.manifestHash }, checkedAt: undefined,
+    });
+    // Every other pairing of service network, release network and global id fails closed.
+    await unavailable({ network: 'testnet', metadata: mainnetMetadata, pool: mainnetPool });
+    await unavailable({ network: 'mainnet', metadata, pool });
+    await unavailable({ network: 'mainnet', pool: mainnetPool, metadata: metadataOf(runtimeManifestFixture({ network: 'ton:mainnet', globalId: -3,
+      releaseId: mainnetRuntime.releaseId, services: mainnetServices })) });
+    await unavailable({ network: 'mainnet', pool: mainnetPool, metadata: { ...mainnetMetadata, runtime: { ...mainnetRuntime, globalId: -3 } } });
+    await unavailable({ network: 'localnet', metadata: metadataOf(runtimeManifestFixture({ network: 'ton:localnet', globalId: -3,
+      releaseId: `localnet-unit-${'b'.repeat(12)}` })) });
+    await unavailable({ network: 'mainnet', metadata: { ...mainnetMetadata, releaseId: 'wrong-release' }, pool: mainnetPool });
+    await unavailable({ network: 'mainnet', metadata: mainnetMetadata, pool });
+    await unavailable({ network: 'testnet', metadata, pool: mainnetPool });
+
+    if (validateReadiness) {
+      // The contracts' activate-ledger/publish check accepts exactly these answers and refuses each identity mismatch.
+      const identity = { sha256: build.identity.sha256, sqlSha256: build.identity.sqlSha256 };
+      const refuses = (answer: unknown, manifest: unknown, pin = identity, now = mainnetReceivedAt) =>
+        assert.throws(() => validateReadiness(structuredClone(answer), manifest, pin, now), /release\/build\/database\/URL identity mismatch/);
+      validateReadiness(body, runtime, identity, testnetReceivedAt);
+      validateReadiness(mainnetBody, mainnetRuntime, identity, mainnetReceivedAt);
+      refuses(mainnetBody, runtime);
+      refuses(body, mainnetRuntime, identity, testnetReceivedAt);
+      refuses({ ...mainnetBody, network: 'testnet', chainId: 'ton:testnet' }, mainnetRuntime);
+      refuses(mainnetBody, { ...mainnetRuntime, releaseId: `mainnet-other-${'b'.repeat(12)}` });
+      refuses(mainnetBody, { ...mainnetRuntime, manifestHash: 'e'.repeat(64) });
+      refuses(mainnetBody, mainnetRuntime, { ...identity, sha256: 'e'.repeat(64) });
+      refuses(mainnetBody, mainnetRuntime, { ...identity, sqlSha256: 'e'.repeat(64) });
+      refuses({ ...mainnetBody, database: { ...mainnetBody.database, schema } }, mainnetRuntime);
+      refuses({ ...mainnetBody, database: { ...mainnetBody.database, manifestHash: runtime.manifestHash } }, mainnetRuntime);
+      refuses(mainnetBody, { ...mainnetRuntime, services: { ...mainnetServices, indexer: 'https://other.mainnet.example/api/indexer' } });
+      refuses({ ...mainnetBody, serviceId: 'other.mainnet.example/api/indexer' }, mainnetRuntime);
+      refuses({ ...mainnetBody, checkedAt: new Date(mainnetReceivedAt - 120_000).toISOString() }, mainnetRuntime);
+      console.log('Contracts readiness cross-check passed: testnet and mainnet answers accepted; network, release, build, database, URL and staleness mismatches refused.');
+    }
+
     await db.exec('SET search_path TO public');
     await unavailable();
     await db.exec(`SET search_path TO ${schema}, public`);
@@ -109,11 +188,13 @@ async function main() {
     await rejectsMutation('ALTER TABLE ledger_projection_coverage DROP COLUMN projection_scope');
     await rejectsMutation('ALTER TABLE ledger_projection_coverage ALTER COLUMN projection_scope DROP NOT NULL');
     await rejectsMutation('ALTER TABLE ledger_accounts ALTER COLUMN network SET DEFAULT \'testnet\'');
-    await rejectsMutation('ALTER TABLE ledger_membership DROP CONSTRAINT ledger_membership_generation_fkey');
+    await rejectsMutation('ALTER TABLE ledger_projection_events DROP CONSTRAINT ledger_projection_events_generation_fkey');
     await rejectsMutation(`ALTER TABLE ledger_accounts DROP CONSTRAINT ledger_accounts_network_check;
       ALTER TABLE ledger_accounts ADD CONSTRAINT ledger_accounts_network_check CHECK (network='testnet')`);
     await rejectsMutation('ALTER TABLE ledger_perps_ranges DROP CONSTRAINT ledger_perps_ranges_generation_order_key');
-    await rejectsMutation('ALTER TABLE ledger_membership DISABLE TRIGGER ALL');
+    await rejectsMutation('ALTER TABLE ledger_projection_events DISABLE TRIGGER ALL');
+    await rejectsMutation(`CREATE OR REPLACE FUNCTION invalidate_account_replay() RETURNS trigger
+      LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'`);
     await rejectsMutation('DROP INDEX ledger_projection_page');
     await rejectsMutation(`DROP INDEX ledger_perps_ranges_active; CREATE UNIQUE INDEX ledger_perps_ranges_active
       ON ledger_perps_ranges(network,account,from_utime,to_utime,binding) WHERE status = 'pending'`);
@@ -155,7 +236,8 @@ async function main() {
     console.log('Ledger readiness passed: compiled identity pin, JS/SQL mutations, native route identity, read-only catalog, namespace/full-hash collisions, schema drift, and no enrollment.');
   } finally {
     await db.close();
+    await mainnetDb.close();
     rmSync(fixture, { recursive: true, force: true });
   }
 }
-void main().catch(error => { console.error(error); process.exitCode = 1; });
+if (require.main === module) void main().catch(error => { console.error(error); process.exitCode = 1; });

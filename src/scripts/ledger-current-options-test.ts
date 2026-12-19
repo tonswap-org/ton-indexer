@@ -8,11 +8,13 @@ import { Address } from '@ton/core';
 import { decodeCurrentOptionsOperations } from '../ledger/currentOptions';
 import { verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { readCurrentCaptureManifest, assertCurrentCaptureTargets, currentCaptureSha256 as sha } from './current-capture-build';
+import { assertPhysicalMovementEvidence } from './support/ledgerMovementEvidence';
+import { assertNoFailedOrSkippedTests } from './support/vitestLog';
 async function main() {
     const root = join(__dirname, 'fixtures/current-options-native'), build = join(__dirname, 'fixtures/current-capture-build');
     const indexBytes = readFileSync(join(root, 'index.json')), index = JSON.parse(indexBytes.toString());
-    assert.equal(sha(indexBytes), '278173a1fe01ea68a0fbb34ab0ed3bf9dae022f0a9a7895d4bfa94f74e935cdf');
-    const snapshot = readCurrentCaptureManifest({ nativeRoot: join(build, 'source'), artifactRoot: join(build, 'artifacts'), manifestPath: join(build, 'manifest.json'), expectedManifestSha256: '9d56c4bf5045e35207f01061f34f26eef6253fdc0b3a619d78cc21249bd319f5' });
+    assert.equal(sha(indexBytes), '8cf20cb4efa05cf53e947684ac203a7836eb06cbf71446ff364e59dce6164714');
+    const snapshot = readCurrentCaptureManifest({ nativeRoot: join(build, 'source'), artifactRoot: join(build, 'artifacts'), manifestPath: join(build, 'manifest.json'), expectedManifestSha256: 'cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939' });
     assertCurrentCaptureTargets(snapshot, Object.keys(snapshot.manifest.targets));
     assert.equal(index.schema, 'tonswap-current-options-fixtures-v1');
     assert.equal(index.manifestSha256, snapshot.sha256);
@@ -23,12 +25,17 @@ async function main() {
     assert.equal(receipt.exitCode, 0);
     assert.equal(receipt.completed, true);
     assert.equal(receipt.sourcePrePostEqual, true);
-    assert.equal(receipt.tests, 10);
-    assert.equal(receipt.captureCount, 24);
+    assert.equal(receipt.tests, 14);
+    assert.equal(receipt.captureCount, 26);
     assert.equal(receipt.manifestSha256, snapshot.sha256);
     assert.match(log.toString(), /^ Test Files\s+2 passed \(2\)$/m);
-    assert.match(log.toString(), /^\s+Tests\s+10 passed \(10\)$/m);
-    assert.doesNotMatch(log.toString(), /\b(?:failed|skipped)\b/i);
+    assert.match(log.toString(), /^\s+Tests\s+14 passed \(14\)$/m);
+    assertNoFailedOrSkippedTests(log.toString());
+    // Required cases (a missing one fails): a purchase refused at the buy cutoff (contracts/options/vault.tolk:121,192,194)
+    // whose refund closes by returning the T3 (refund-closed), and one whose forward cannot pay for the return, so the
+    // vault leaves the refund owed to the buyer (refund-owed), each in both fee profiles.
+    const required = ['refund-closed-default.json', 'refund-closed-x6.json', 'refund-owed-default.json', 'refund-owed-x6.json'];
+    for (const name of required) assert.equal(index.files.filter((f: { originalFile: string }) => f.originalFile === name).length, 1, `required Options case ${name}`);
     const roles = { factoryHash: 'OptionFactory', vaultHash: 'OptionVault', managerHash: 'OptionSeriesManager', shoutHash: 'ShoutOption', outperfHash: 'OutperformanceOption', t3MasterHash: 'T3Hub', t3WalletHash: 'T3Wallet' };
     let checks = 0;
     const cases = new Map<string, any>();
@@ -44,13 +51,14 @@ async function main() {
         for (const [key, role] of Object.entries(roles))
             assert.equal(c.binding.options[key], snapshot.manifest.targets[role].codeHash);
         assert.equal(c.binding.proofCodeHash, snapshot.manifest.targets.T3RecoveryProof.codeHash);
-        for (const k of ['factory', 'vault', 'manager', 'governance', 'feeSink', 'treasury', 't3Root'])
+        // The capture's release is transaction-driven, so its binding names the factory's activity relay.
+        for (const k of ['factory', 'vault', 'manager', 'governance', 'feeSink', 'treasury', 't3Root', 'activityRelay'])
             c.binding.options[k] = Address.parse(c.binding.options[k]);
         const op = select(c);
         assert(op, `${f.file}: original owner request must be independently discovered`);
         const e = op.economics;
         const name = f.originalFile.replace(/-(default|x6)\.json$/, '');
-        const outcomes: Record<string, string> = { buy: 'accepted', 'real-pool-buy': 'accepted', fund: 'delivered', withdraw: 'delivered', owed: 'delivered', payout: 'delivered', 'zero-payout': 'delivered', 'exercise-refused': 'rejected', refund: 'refunded', 'retry-before-mark': 'accepted', 'retry-marked': 'accepted', retry: 'delivered' };
+        const outcomes: Record<string, string> = { buy: 'accepted', 'real-pool-buy': 'accepted', fund: 'delivered', withdraw: 'delivered', owed: 'delivered', payout: 'delivered', 'zero-payout': 'delivered', 'exercise-refused': 'rejected', refund: 'refunded', 'refund-closed': 'refunded', 'refund-owed': 'refunded', 'retry-failed-record': 'accepted', retry: 'delivered' };
         const expected = outcomes[name];
         assert(expected);
         assert.equal(e.outcome, expected, f.file);
@@ -72,8 +80,29 @@ async function main() {
             assert.equal(e.rightAcquiredRaw, '0');
             assert.equal(e.cash.length, 2);
         }
+        if (name === 'refund-closed') {
+            // A buy sent at the buy cutoff: the vault sends the same T3 straight back and opens no intent.
+            assert.equal(e.paidInRaw, '40000000');
+            assert.equal(e.paidOutRaw, '40000000');
+            assert.equal(e.pendingOutRaw, '0');
+            assert.equal(e.rightAcquiredRaw, '0');
+            assert.equal(e.cash.length, 2);
+        }
+        if (name === 'refund-owed') {
+            // A buy at the buy cutoff whose forward cannot pay for sending the T3 back: the vault keeps it as the
+            // buyer's owed balance. Nothing returns in this operation and nothing stays pending; the owed claim pays it.
+            assert.equal(e.paidInRaw, '40000000');
+            assert.equal(e.paidOutRaw, '0');
+            assert.equal(e.pendingOutRaw, '0');
+            assert.equal(e.rightAcquiredRaw, '0');
+            assert.equal(e.aggregateOwed, true);
+            assert.equal(e.cash.length, 1);
+        }
         if (name === 'payout') {
-            assert.equal(e.paidOutRaw, '100000000');
+            // The child's own child_intrinsic over its pool's medium price at expiry: the producer moves the
+            // OraclePoolStub base pool to bin -95310 (spacing 1 ppm, price 1.09999975 T3 per X against a strike of 1),
+            // so 1 T3 of notional pays 0.09999975 T3.
+            assert.equal(e.paidOutRaw, '99999750');
             assert.equal(e.rightRetiredRaw, '1000000000');
         }
         if (name === 'zero-payout') {
@@ -91,7 +120,7 @@ async function main() {
             assert.equal(e.cash.length, 1);
             assert.equal(e.paidInRaw, '0');
         }
-        if (name === 'retry-before-mark' || name === 'retry-marked') {
+        if (name === 'retry-failed-record') {
             assert.equal(e.pendingOutRaw, '22500000000');
             assert.equal(e.paidOutRaw, '0');
             assert.equal(e.cash.length, 0);
@@ -118,13 +147,21 @@ async function main() {
         assert(!foreign.some(o => o.request.bodyHash === c.request.bodyHash));
         checks++;
     }
-    for (const sample of [paid, refund, retry, cases.get('owed-default.json')!]) {
+    const closed = ['refund-closed-default.json', 'refund-closed-x6.json'];
+    for (const sample of [paid, refund, retry, cases.get('owed-default.json')!, ...closed.map(name => cases.get(name)!)]) {
         const c = sample.capture, credit = sample.operation.economics.cash.find((x: any) => x.direction === 'in').creditTransaction;
         const missing = select(c, c.completeTransactions.filter((t: OrderTransactionEvidence) => verifyOrderTransaction(t).hash !== credit));
         assert(missing);
         assert.equal(missing.economics.paidOutRaw, '0');
         assert(!missing.economics.cash.some(x => x.direction === 'in'));
         assert(BigInt(missing.economics.pendingOutRaw) > 0n);
+        checks++;
+    }
+    const owedRefunds = ['refund-owed-default.json', 'refund-owed-x6.json'];
+    for (const name of owedRefunds) {
+        const sample = cases.get(name)!, c = sample.capture, kept = (sample.operation.proof as { transactionHash: string }).transactionHash;
+        const missing = select(c, c.completeTransactions.filter((t: OrderTransactionEvidence) => verifyOrderTransaction(t).hash !== kept));
+        assert(!missing || missing.economics.outcome === 'unresolved', `${name}: an owed refund needs the vault credit that kept it`);
         checks++;
     }
     const c = bought.capture;
@@ -134,10 +171,14 @@ async function main() {
     corrupt[0].afterShardAccountBoc = corrupt[1].afterShardAccountBoc;
     assert.throws(() => decodeCurrentOptionsOperations(c.request.owner, c.binding, corrupt));
     checks++;
-    for (const name of ['buy-default.json', 'fund-default.json', 'refund-default.json', 'payout-default.json', 'zero-payout-default.json', 'exercise-refused-default.json', 'retry-before-mark-default.json', 'retry-default.json']) {
+    for (const name of ['buy-default.json', 'fund-default.json', 'refund-default.json', 'payout-default.json', 'zero-payout-default.json', 'exercise-refused-default.json', 'retry-failed-record-default.json', 'retry-default.json', ...closed, ...owedRefunds]) {
         const sample = cases.get(name)!, input = currentOptionsProjectionFixture(sample.capture), projected = await projectOwnerLedger(input);
         const event = projected.events.find(e => e.settlement?.currentOptions?.requestBodyHash === sample.capture.request.bodyHash && e.settlement?.currentOptions?.dispatch.hash === sample.capture.request.dispatch.hash);
         assert(event, `${name}: ordinary ledger must retain the inferred current operation`);
+        // A premium or collateral payment is the owner's T3 debit: it names the
+        // original outgoing transfer, like every other physical token debit.
+        const { t3Debits } = assertPhysicalMovementEvidence(name, input, projected.events);
+        assert(t3Debits >= (sample.operation.economics.paidInRaw === '0' ? 0 : 1), `${name}: the paid premium or collateral is a checked T3 debit`);
         const financial = event.movements.filter(m => m.asset.kind === 'jetton' && m.asset.master === input.currentOptionsBinding!.options.t3Root.toRawString());
         const total = (direction: string) => financial.filter(m => m.direction === direction && m.evidence.kind === 'jetton_internal_transfer').reduce((n, m) => n + BigInt(m.amountRaw ?? '0'), 0n).toString();
         assert.equal(total('in'), sample.operation.economics.paidOutRaw, `${name}: one physical cash credit`);
@@ -172,6 +213,6 @@ async function main() {
     const noArchive = await projectOwnerLedger({ ...graphInput, stateAt: async () => null });
     assert(!noArchive.events.some(e => e.settlement?.protocol === 'options' && e.settlement?.status === 'confirmed'));
     checks++;
-    console.log(`Current Options: ${checks} native original/source/owner inference/economic and refusal checks passed across 24 default/x6 captures; sandbox head and release mocks remain explicit.`);
+    console.log(`Current Options: ${checks} native original/source/owner inference/economic and refusal checks passed across ${index.files.length} default/x6 captures; sandbox head and release mocks remain explicit.`);
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });

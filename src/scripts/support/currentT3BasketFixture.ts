@@ -8,8 +8,8 @@ import { assertCurrentCaptureTargets, readCurrentCaptureManifest } from '../curr
 
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const root = join(__dirname, '../fixtures/current-t3-basket');
-const sourceHash = '31f0f0c0f08033d0456e0fa023d5eeca0bb160bea6303b0218e2daf3449fd2f7';
-const originalsHash = 'd9927f095c6cc8ce51b22d7ba4411f6ccc3b54f902cb043d6affcc70f8bb13b2';
+const sourceHash = '1b2d7b2a0c84d3225c5f57ccd481ee2caed220016e1142118957862db9f20988';
+const originalsHash = 'b4a10da19ee58cf10630a0b2968fbac7dc321ce2f0c50855359147998fc9a6d2';
 
 /** The full immutable producer source, original worker, compiler inputs,
  * artifacts, receipt, log and all eight captures remain in the two archives.
@@ -30,7 +30,7 @@ export function currentT3BasketFixture() {
   assert.equal(receipt.schema, 'current-t3-basket-native-run-v1'); assert.equal(receipt.exitCode, 0);
   assert.deepEqual(receipt.changedSources, []); assert.equal(sha(bytes('source-lock.json')), receipt.sourceLockSha256);
   assert.equal(sha(bytes('native.log')), receipt.logSha256);
-  assert(bytes('native.log').toString().includes('Tests  2 passed (2)'));
+  assert(bytes('native.log').toString().includes('Tests  4 passed (4)'));
   assert.equal(lock.schema, 'current-t3-basket-source-lock-v1');
   const seen = new Set<string>();
   for (const row of lock.files) {
@@ -52,8 +52,7 @@ export function currentT3BasketFixture() {
     const nativeRoot = join(cache, 'source/contracts');
     const snapshot = readCurrentCaptureManifest({ nativeRoot, artifactRoot: join(nativeRoot, 'build'),
       manifestPath: join(nativeRoot, 'build/manifest.json'),
-      expectedManifestSha256: '9d56c4bf5045e35207f01061f34f26eef6253fdc0b3a619d78cc21249bd319f5' });
-    assert.equal(Object.keys(snapshot.manifest.targets).length, 59);
+      expectedManifestSha256: 'cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939' });
     targets = assertCurrentCaptureTargets(snapshot, Object.keys(snapshot.manifest.targets)); buildHash = snapshot.manifest.buildHash;
   } finally { rmSync(cache, { recursive: true, force: true }); }
   const originalBytes = readFileSync(join(root, 'originals.json.gz'));
@@ -71,7 +70,7 @@ export function currentT3BasketFixture() {
     }
     return value;
   };
-  assert.equal(pooled.cases.length, 8); assert.equal(receipt.outputs.length, 8);
+  assert.equal(pooled.cases.length, 16); assert.equal(receipt.outputs.length, 16);
   return { buildHash, targets, *cases() {
     for (const row of pooled.cases) {
       const capture = restore(row.original), original = Buffer.from(JSON.stringify(capture, null, 2) + '\n');

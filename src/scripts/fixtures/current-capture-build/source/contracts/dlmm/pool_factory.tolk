@@ -27,8 +27,13 @@ fun factory_identity_valid(s: PoolFactoryStorage, id: PoolId): bool {
 }
 fun factory_pool(s: PoolFactoryStorage, id: PoolId): AutoDeployAddress {
     val cfg = s.cfg.load();
+    var lockSeed = false;
+    if (s.seedPools != null) {
+        val ids = s.seedPools!.load(); val key = id.toCell().hash();
+        lockSeed = key == ids.usdt || key == ids.usdc;
+    }
     return { stateInit: { code: s.poolCode,
-        data: pool_initial_data(contract.getAddress(), cfg.feeSink, cfg.treasury, s.t3Master, s.t3WalletGas, s.t3WalletGram, s.t3WalletBudget, id) } };
+        data: pool_initial_data(contract.getAddress(), cfg.feeSink, cfg.treasury, s.t3Master, s.t3WalletGas, s.t3WalletGram, s.t3WalletBudget, id, cfg.optionPolicy, lockSeed) } };
 }
 fun onInternalMessage(in: InMessage) {
     if (in.body.remainingBitsCount() < 32) { assert (in.body.isEmpty()) throw ERR_POOL_FACTORY; return; }

@@ -40,6 +40,7 @@ export type TransactionCursor = {
 };
 
 const MAX_UINT64 = 0xffffffffffffffffn;
+const zeroHash = Buffer.alloc(32);
 
 const parseCanonicalLt = (value: unknown): bigint | null => {
   if (typeof value !== 'string' || !/^(0|[1-9][0-9]*)$/.test(value)) return null;
@@ -67,6 +68,15 @@ const parseHash32 = (value: unknown): Buffer | null => {
 
 const sameHash32 = (left: Buffer, right: Buffer) => left.equals(right);
 
+/** Cursor for the next older page after a linked transaction. Genesis has no predecessor to fetch. */
+export function transactionPredecessorCursor(transaction: RawTransaction): TransactionCursor | null {
+  const lt = parseCanonicalLt(transaction.lt);
+  const previous = parseCanonicalLt(transaction.prevTransactionLt);
+  const hash = parseHash32(transaction.prevTransactionHash);
+  if (lt === null || previous === null || previous === 0n || previous >= lt || !hash || hash.equals(zeroHash)) return null;
+  return { lt: previous.toString(), hash: hash.toString('base64') };
+}
+
 type ParsedLinkedTransaction = {
   lt: bigint;
   hash: Buffer;
@@ -91,7 +101,9 @@ const parseLinkedTransactionPage = (
         transaction.lt <= 0n ||
         transaction.hash === null ||
         transaction.prevLt === null ||
-        transaction.prevHash === null
+        transaction.prevHash === null ||
+        transaction.prevLt >= transaction.lt ||
+        (transaction.prevLt === 0n) !== transaction.prevHash.equals(zeroHash)
     )
   ) {
     return null;
@@ -168,7 +180,7 @@ export const transactionPageReachesHistoryStart = (
   );
   if (!parsed) return false;
   const oldest = parsed[parsed.length - 1];
-  return Boolean(oldest && oldest.prevLt === 0n && oldest.prevHash.equals(Buffer.alloc(32)));
+  return Boolean(oldest && oldest.prevLt === 0n && oldest.prevHash.equals(zeroHash));
 };
 
 export type AccountStateResponse = {
@@ -187,6 +199,9 @@ export type AccountStateResponse = {
   lastTxHash?: string;
   accountState?: 'active' | 'uninitialized' | 'frozen' | null;
   codeBoc?: string | null;
+  /** Representation hash (lowercase hex) of the code root `codeBoc` carries, taken from the same proven
+   * account state; null when the account has no code. */
+  codeHash?: string | null;
   dataBoc?: string | null;
   /** Exact final transaction boundary retained by authenticated historical replay. */
   replayBoundary?: Readonly<{
@@ -224,20 +239,28 @@ export class ChainReadError extends Error {
     this.name = 'ChainReadError';
   }
 }
+/** The chain does not hold this exact transaction id. Only `getTransactions` with `definiteAbsence` throws it, after
+ * enough lite servers each located the account's block at that logical time and found no transaction with that hash
+ * (the rule is at `LiteClientDataSource.transactionCensus`). Final for this id; every other failure stays a ChainReadError. */
+export class TransactionNotHeldError extends Error {
+  constructor(readonly cursor: TransactionCursor) { super('The chain does not hold this transaction.'); this.name = 'TransactionNotHeldError'; }
+}
 export interface ChainSource {
   readonly network: Network;
-  head(options?: { signal?: AbortSignal }): Promise<ChainHead>;
+  head(options?: { signal?: AbortSignal; current?: boolean; minSeqno?: number }): Promise<ChainHead>;
   read(calls: import('./freshRead').FreshReadCall[], options?: ReadOptions): Promise<{ head: ChainHead; results: import('./freshRead').FreshReadResult[] }>;
   getConfig(options?: ReadOptions): Promise<{ head: ChainHead; configBoc: string }>;
   getAccountState(address: string, options?: ReadOptions): Promise<AccountStateResponse>;
   getRecoveryProofAnchor?(address: string, options?: ReadOptions): Promise<RecoveryProofAnchor>;
   getRecoveryProofHistory?(anchor: ChainHead, options?: ReadOptions): Promise<RecoveryProofHistory>;
   runGetMethod(address: string, method: string, args?: TupleItem[], options?: ReadOptions): Promise<{ exitCode: number; stack: TupleItem[] }>;
+  getMasterchainHeadAtSeqno(seqno: number, options?: { signal?: AbortSignal }): Promise<ChainHead>;
   getAccountStateAtSeqno(address: string, seqno: number, options?: { signal?: AbortSignal }): Promise<AccountStateResponse>;
   /** Search hint only. Account membership and exact transaction cursors are verified separately. */
   getMasterchainSeqnoAtTime?(utime: number, options?: { signal?: AbortSignal }): Promise<number>;
   getAccountStateAtTransaction(address: string, cursor: TransactionCursor, containingSeqno: number, options?: { signal?: AbortSignal }): Promise<AccountStateResponse>;
-  getTransactions(address: string, limit: number, lt: string, hash: string, options?: { signal?: AbortSignal }): Promise<RawTransaction[]>;
+  /** `definiteAbsence`: where the source can tell, a cursor transaction the chain does not hold is a TransactionNotHeldError. */
+  getTransactions(address: string, limit: number, lt: string, hash: string, options?: { signal?: AbortSignal; definiteAbsence?: boolean }): Promise<RawTransaction[]>;
   sendMessage(boc: Buffer, options?: { signal?: AbortSignal }): Promise<void>;
   health(): { peersConfigured: number; peersReady: number; head: ChainHead | null;
     peers: Array<{ index: number; ready: boolean; open: boolean; failures: number; latencyMs: number | null }> };

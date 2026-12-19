@@ -10,6 +10,7 @@ import { loadConfig } from '../config';
 import { parseCanonicalReleaseManifest } from '../config/releaseManifest';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 import { FakeLiteEngine, masterAnswer, proofBlock } from './support/fakeLiteEngine';
+import { TEST_TRUST } from './support/signedChain';
 import { releaseDatabaseSchema } from '../releaseState';
 import { assertLedgerDatabaseReady, readLedgerCatalog, RELEASE_IDENTITY_DDL } from '../ledger/schemaReadiness';
 import type { LedgerSqlPool } from '../ledger/store';
@@ -58,7 +59,7 @@ async function main() {
   let worker: Awaited<ReturnType<typeof startWorker>> | undefined;
   try {
     const before = performance.now();
-    worker = await startWorker(manifest, { config, logger,
+    worker = await startWorker(manifest, { config, logger, trust: TEST_TRUST,
       onReady() { listened = true; assert.equal(databaseAttempts, 0); assert.equal(fetchCalls, 0); },
       engineFactory() { assert(listened, 'chain socket creation occurs after listen'); return peer; },
       ledger: { catalog, poolFactory: async () => {

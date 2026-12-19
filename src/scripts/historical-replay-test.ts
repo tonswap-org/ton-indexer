@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { Address, Cell, beginCell, loadShardAccount, loadTransaction, storeShardAccount } from '@ton/core';
+import { Address, Cell, beginCell, loadShardAccount, loadTransaction, storeShardAccount, storeShardIdent } from '@ton/core';
 import { Executor, type IExecutor } from '@ton/sandbox';
-import { replayHistoricalAccount, type HistoricalReplayStep } from '../data/historicalReplay';
+import { replayShardInterval, replayHistoricalAccount, type HistoricalReplayStep, type ReplayBlockId } from '../data/historicalReplay';
+import { decodeOriginalTransaction } from '../data/transactionEvidence';
 import { findTransactionState } from '../ledger/archive';
 import { createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore } from '../runtime/physicalEvidence';
 import { decodeNativePerpsState } from '../ledger/currentPerpsState';
@@ -29,6 +30,37 @@ let checks = 0;
 const check = async (name: string, fn: () => void | Promise<void>) => { await fn(); checks++; console.log(`PASS ${name}`); };
 
 async function main() {
+  await check('multi-block shard interval binds both boundaries, hash pairs, topology and LT order', async () => {
+    const base: ReplayBlockId = {workchain:0,shard:'-9223372036854775808',seqno:7,
+      rootHash:Buffer.alloc(32,1),fileHash:Buffer.alloc(32,2)};
+    const blocks = new Map<number,Buffer>();
+    function next(parent:ReplayBlockId, flags=0x80, seqno=parent.seqno+1, end=parent.seqno*100+20) {
+      const ref = beginCell().storeUint(end,64).storeUint(parent.seqno,32)
+        .storeBuffer(parent.rootHash).storeBuffer(parent.fileHash).endCell();
+      const info = beginCell().storeUint(0x9bc7a987,32).storeUint(0,32).storeUint(flags,8).storeUint(0,8)
+        .storeUint(seqno,32).storeUint(0,32).store(storeShardIdent({workchainId:0,shardPrefixBits:0,shardPrefix:0n}))
+        .storeUint(42,32).storeUint(seqno*100,64).storeUint(seqno*100+20,64).storeRef(Cell.EMPTY).storeRef(ref);
+      const block = beginCell().storeUint(0x11ef55aa,32).storeInt(-3,32).storeRef(info).endCell();
+      const bytes = block.toBoc();
+      blocks.set(seqno,bytes);
+      return {...parent,seqno,rootHash:block.hash(),fileHash:createHash('sha256').update(bytes).digest()};
+    }
+    const first=next(base), last=next(first), fetch=async (id:ReplayBlockId)=>blocks.get(id.seqno)!;
+    const interval=await replayShardInterval(base,last,fetch);
+    assert.deepEqual([...interval.keys()],[9,8]);
+    assert.deepEqual(interval.get(8)?.id,first);
+    for (const change of [{rootHash:Buffer.alloc(32)}, {fileHash:Buffer.alloc(32)}, {shard:'1'}]) {
+      await assert.rejects(replayShardInterval({...base,...change},last,fetch));
+      await assert.rejects(replayShardInterval(base,{...last,...change},fetch));
+    }
+    await assert.rejects(replayShardInterval(base,{...last,seqno:16},fetch),/unsupported/);
+    await assert.rejects(replayShardInterval(base,last,async () => blocks.get(9)!),/hash mismatch/);
+    for (const flag of [0,0xc0,0xa0,0x90,0x81]) {
+      await assert.rejects(replayShardInterval(base,next(first,flag),fetch),/topology/);
+    }
+    await assert.rejects(replayShardInterval(base,next(first,0x80,10),fetch),/predecessor/);
+    await assert.rejects(replayShardInterval(base,next(first,0x80,9,810),fetch),/LT mismatch/);
+  });
   const executor = await Executor.create();
   const snapshots = new Map<string, AccountStateResponse>();
   await check('real same-block OPEN and four callbacks reproduce exact transaction and Account commitments', async () => {
@@ -113,6 +145,42 @@ async function main() {
     accountState: 'active', lastTxLt: before.lastTransactionLt.toString(),
     lastTxHash: before.lastTransactionHash.toString(16).padStart(64, '0') };
   snapshots.set(before.lastTransactionLt.toString(), beforeState);
+  await check('cancelled physical reads discard late answers from the source and evidence store', async () => {
+    const account = address.toRawString(), state = snapshots.get(cursor.lt)!, raw = steps[0].transaction;
+    const head = fixtureHead(8102, loadTransaction(raw.beginParse()).now);
+    for (const operation of ['exact', 'history', 'current'] as const) {
+      const controller = new AbortController(), reason = new Error('caller cancelled');
+      const source = fixtureChainSource();
+      source.getAccountState = async () => {
+        controller.abort(reason);
+        return { ...state, anchor: { shardBlock: { ...head, workchain: 0 }, genUtime: head.utime } };
+      };
+      const reader = createPhysicalEvidenceReader(source, {
+        async evidenceBoundary() {
+          controller.abort(reason);
+          return { evidence: { account, ...state.replayBoundary! }, seqno: head.seqno };
+        },
+        async retain() { assert.fail('unexpected write'); },
+      }, head, { signal: controller.signal, newTransactions: 0 });
+      const result = operation === 'exact' ? reader.exact(account, cursor.lt, cursor.hash) :
+        operation === 'history' ? reader.history(account, state, 1, () => true) : reader.current(account);
+      await assert.rejects(result, error => error === reason, operation);
+    }
+  });
+  await check('history cannot retain a transaction later than its pinned chain time', async () => {
+    const account = address.toRawString(), state = snapshots.get(cursor.lt)!, raw = decodeOriginalTransaction(steps[0].transaction, address);
+    const head = fixtureHead(8102, raw.utime - 1);
+    const source = fixtureChainSource({ getTransactions: async () => [raw],
+      getAccountStateAtSeqno: async (_account, seqno) => seqno < head.seqno ? beforeState : state });
+    let writes = 0;
+    const reader = createPhysicalEvidenceReader(source, { evidenceBoundary: async () => null, retain: async () => { writes++; } },
+      head, { newTransactions: 1 });
+    const result = await reader.history(account, state, 1, () => true);
+    assert.equal(result.complete, false);
+    assert.equal(result.rows.length, 0);
+    assert.equal(result.gaps[0]?.code, 'archive_evidence_unavailable');
+    assert.equal(writes, 0);
+  });
   await check('masterchain search uses exact replay only for a skipped intermediate cursor', async () => {
     let replayCalls = 0;
     const source = fixtureChainSource({ head: async () => ({ seqno: 8103 }),
@@ -207,13 +275,11 @@ async function main() {
     for (const state of [beforeState, ...snapshots.values()])
       assert.throws(() => decodeNativePerpsState(Cell.fromBase64(state.dataBoc!)),
         'Authenticated archived storage cannot enter the current PxStorage decoder');
-    // Public identities captured from this immutable archive before retiring its decoder.
-    const decoded = { root: '0:0158b4cf7b5ec1669943ab79d3e521b396883cede549fe1789a7716eb47ad06b', walletCodeHash: '5f84fc5075c0553ce1ed92fed04cc23ffa903acda5c697ecefd36cd05f0e075e' };
-    const asset = (wallet: string, owner: string) => ({ kind: 'jetton' as const, id: `localnet:jetton:${decoded.root}`, master: decoded.root, wallet, owner, decimals: 9 });
-    const projection: ProjectionInput = { network: 'localnet', owner, chains, opcodes: loadOpcodes(), pools: new Map(),
+    // Public identity captured from this immutable archive before retiring its decoder.
+    const root = '0:0158b4cf7b5ec1669943ab79d3e521b396883cede549fe1789a7716eb47ad06b';
+    const asset = (wallet: string, owner: string) => ({ kind: 'jetton' as const, id: `localnet:jetton:${root}`, master: root, wallet, owner, decimals: 9 });
+    const projection: ProjectionInput = { network: 'localnet', owner, chains, opcodes: loadOpcodes(),
       wallets: new Map([[ownerWallet, asset(ownerWallet, owner)], [engineWallet, asset(engineWallet, engine)]]),
-      perpsEngines: new Map([[engine, { address: engine, root: decoded.root, codeHash: active.state.code!.hash().toString('hex'),
-        walletCodeHash: decoded.walletCodeHash, ownerWallet, engineWallet }]]),
       stateAt: async (a, lt, hash) => {
         const state = snapshots.get(lt);
         const h = /^[0-9a-f]{64}$/i.test(hash) ? Buffer.from(hash, 'hex') : Buffer.from(hash, 'base64');
@@ -232,9 +298,9 @@ async function main() {
       assert(retained.movements.some(movement => movement.asset.kind === 'native' && movement.direction === 'fee'),
         'Unsupported business storage does not erase physical native charges');
       assert(result.events.every(event => event.kind !== 'perps_operation'
-        && event.settlement?.protocol !== 'perps' && !event.settlement?.perps && !event.settlement?.currentPerps),
+        && event.settlement?.protocol !== 'perps' && !('perps' in (event.settlement ?? {})) && !event.settlement?.currentPerps),
         'Old code pins and exact replay cannot enroll a retired business decoder');
-      assert(result.events.every(event => event.movements.every(movement => movement.asset.kind !== 'perps_balance')),
+      assert(result.events.every(event => event.movements.every(movement => ['native', 'jetton', 'lp_position', 'option_position', 'unknown'].includes(movement.asset.kind))),
         'Archived position bookkeeping cannot create a current financial balance');
     }
     assert.deepEqual(replayed.events, missing.events,

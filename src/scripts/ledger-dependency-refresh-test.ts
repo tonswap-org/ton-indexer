@@ -100,8 +100,7 @@ export async function cycleHarness(nativeUrl?: string) {
       // Use the production graph's archive accessor against actual SQL, while
       // the domain fixture supplies the already-qualified immutable snapshots.
       const archiveStore = { pool, rawHistory: async () => [] } as unknown as PostgresLedgerStore;
-      const archiveBuilder = new LedgerGraphBuilder('localnet', source, archiveStore, [], undefined,
-        {} as import('../ledger/identities').WalletIdentityStore, async () => { throw new Error('unexpected archive graph dependency'); });
+      const archiveBuilder = new LedgerGraphBuilder('localnet', source, archiveStore, {} as import('../ledger/identities').WalletIdentityStore, async () => { throw new Error('unexpected archive graph dependency'); });
       const archiveGraph = await originalBuild.call(archiveBuilder, account, generation, cycle);
       publicationBindings = Object.assign(archiveGraph.bindings, bindings);
       stateAt = async (address, lt, hash) => {
@@ -114,7 +113,7 @@ export async function cycleHarness(nativeUrl?: string) {
       };
     }
     return { ...f.input, chains, t3Hubs: controls.bindingFailed === 'hub' || controls.skipMint ? new Map() : f.input.t3Hubs, stateAt,
-      optionFactories: new Map(), launchpadSales: new Map(), launchpadControllers: [], optionControllers: [], perpsEngines: new Map(), marketBindings: new Map(),
+      optionControllers: [],
       checkedAt: new Date().toISOString(), boundary: cycle.boundary, pendingAccounts,
       bindings: publicationBindings, issues: pendingAccounts.length ? ['related_account_refresh_pending'] : [] } as Awaited<ReturnType<typeof originalBuild>>;
   };

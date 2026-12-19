@@ -40,8 +40,8 @@ async function sweepAndPrewarm() {
   const source=fixtureChainSource({physicalCurrentReads:true,head:async()=>({seqno:10,utime:now}),getAccountState:async account=>{
     reads.push(account);return {accountState:'uninitialized',balance:'0'};
   }});
-  const singletons=Array.from({length:7},(_,i)=>address(i+201));
-  const service=new LedgerService('localnet',store,source,loadOpcodes(),logger,2,{metrics,t3Hub:singletons[0],t3Root:singletons[1],perpsEngine:singletons[2],optionFactory:singletons[3],optionVault:singletons[4],router:singletons[5],marketBindings:[{pool:singletons[6]} as any]});
+  const singletons=Array.from({length:6},(_,i)=>address(i+201));
+  const service=new LedgerService('localnet',store,source,loadOpcodes(),logger,2,{metrics,t3Hub:singletons[0],t3Root:singletons[1],perpsEngine:singletons[2],optionFactory:singletons[3],optionVault:singletons[4],dependencyPools:[singletons[5]]});
   try{
     service.start();await until(()=>singletons.every(a=>reads.includes(a)));
     await until(()=>!(service as any).scheduled.size);
@@ -53,7 +53,9 @@ async function sweepAndPrewarm() {
     await store.saveOwnerCheck('localnet',unresolved,{checkedAt:new Date().toISOString(),boundary:{seqno:10,utime:now},headVector:[],pendingAccounts:[unresolved],bindings:{},unresolved:true,errorCode:'source_unavailable'});
     const swept:string[]=[];const oldEnqueue=(service as any).enqueue;
     (service as any).enqueue=(account:string,priority:string)=>{assert.equal(priority,'background');swept.push(account);};
-    await (service as any).sweep();assert.deepEqual(swept.sort(),[recent,unresolved].sort());(service as any).enqueue=oldEnqueue;
+    await (service as any).sweep();assert.deepEqual(swept,[recent],'only live watches are swept: an unresolved owner nobody asks for is not retried for ever');(service as any).enqueue=oldEnqueue;
+    assert.deepEqual((await pool.query('SELECT account FROM ledger_watch_accounts')).rows.map((row:{account:string})=>row.account),[recent],'the sweep removes lapsed watches');
+    assert.equal((await store.ownerCheck('localnet',unresolved))?.unresolved,true,'expiry keeps the owner check for the next request');
     await service.stop();
     const measured=new LedgerService('localnet',store,source,loadOpcodes(),logger,2,{metrics});
     try {const value=await measured.runOwnerCycle(address(401));assert.equal(value.status,'published');assert(value.timings.sourceMs>0);assert(value.timings.databaseMs>0);}
@@ -65,6 +67,6 @@ async function main(){
   assert.equal(releasePoolConfig('postgres://127.0.0.1/test','a'.repeat(64),{size:19}).max,19);
   assert.equal(releasePoolConfig('postgres://127.0.0.1/test','a'.repeat(64),{size:10}).max,10);
   assert.throws(()=>releasePoolConfig('postgres://127.0.0.1/test','a'.repeat(64),{size:0}));
-  console.log('Ledger foreground priority, discovery class, recent/unresolved sweep, singleton prewarm, isolated API reads and cycle/scheduler metrics passed.');
+  console.log('Ledger foreground priority, discovery class, live-watch sweep and expiry, singleton prewarm, isolated API reads and cycle/scheduler metrics passed.');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

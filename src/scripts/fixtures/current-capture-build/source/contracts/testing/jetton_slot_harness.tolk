@@ -14,12 +14,11 @@ import "@gen/op/testing"
 struct HarnessConfig {
     admin: address
     peer: address
-    owedCap: uint16
+    owe: bool
     bounceGas: uint32
     claimKeep: coins
     refundForward: coins
     refundPlain: bool
-    ownerOnly: bool
     excessBeneficiary: bool
     outcome: bool
     refundPayload: cell?
@@ -48,7 +47,7 @@ fun HarnessConfig.refund(self, spent: coins): JettonRefund {
     return { forwardGram: self.refundForward, payload: self.refundPayload,
         payloadBits: self.refundPayload == null ? 0 : 8192, payloadCells: self.refundPayload == null ? 0 : 8,
         plain: self.refundPlain, keep: 0, spent, bounceGas: self.bounceGas,
-        tailGas: JETTON_REFUND_TAIL_GAS + (self.outcome ? 5000 : 0), owedCap: self.owedCap };
+        tailGas: JETTON_REFUND_TAIL_GAS + (self.outcome ? 5000 : 0), owe: self.owe };
 }
 
 fun onBouncedMessage(in: InMessageBounced) {
@@ -65,7 +64,7 @@ fun onBouncedMessage(in: InMessageBounced) {
         st.liabilities.set(b.slot, before + b.amount);
         jetton_bounce_excess(b.excessTo, b.queryId, in.valueCoins, 0);
     } else {
-        st.marker = ledger.bounceToOwed(b, cfg.excessBeneficiary ? b.excessTo! : b.destination!, in.valueCoins, cfg.owedCap) as uint8;
+        st.marker = ledger.bounceToOwed(b, cfg.excessBeneficiary ? b.excessTo! : b.destination!, in.valueCoins) as uint8;
     }
     st.ledger = ledger.toCell();
     st.save();
@@ -76,7 +75,7 @@ fun onInternalMessage(in: InMessage) {
     if (body.remainingBitsCount() < 32) { return; }
     val op = body.preloadUint(32);
     if (op == OP_TEP74_EXCESSES) { return; }
-    if (op == OP_DISCOVER_WALLETS || op == OP_CLAIM_OWED || op == OP_CLAIM_ARCHIVED || op == OP_HARNESS_XFER) {
+    if (op == OP_DISCOVER_WALLETS || op == OP_OWED_PAY || op == OP_OWED_FUND || op == OP_HARNESS_XFER) {
         handleHarnessPlain(in.senderAddress, in.valueCoins, body);
         return;
     }
@@ -143,32 +142,21 @@ fun handleHarnessPlain(sender: address, value: coins, body: slice) {
         ledger.discover();
         return;
     }
-    if (op == OP_CLAIM_ARCHIVED) {
-        val msg = ClaimArchived.fromSlice(body);
+    if (op == OP_OWED_FUND) { ledger.owedFund(sender, value, body); return; }
+    if (op == OP_OWED_PAY) {
         if (cfg.claimDrain > 0) {
-            // Test-only fault: an earlier action consumes the funds the claim would reserve.
+            // Test-only fault: an earlier action consumes the funds the payout would reserve.
             createMessage({ bounce: BounceMode.NoBounce, dest: cfg.admin, value: cfg.claimDrain, body: beginCell().endCell() })
                 .send(SEND_MODE_PAY_FEES_SEPARATELY);
         }
-        ledger.claimArchived(msg, sender, value, cfg.ownerOnly, cfg.bounceGas, cfg.claimKeep);
-        st.ledger = ledger.toCell();
-        st.save();
-        return;
-    }
-    if (op == OP_CLAIM_OWED) {
-        val msg = ClaimOwed.fromSlice(body);
-        if (cfg.claimDrain > 0) {
-            // Test-only fault: an earlier action consumes the funds the claim would reserve.
-            createMessage({ bounce: BounceMode.NoBounce, dest: cfg.admin, value: cfg.claimDrain, body: beginCell().endCell() })
-                .send(SEND_MODE_PAY_FEES_SEPARATELY);
-        }
-        ledger.claim(msg.slot, msg.owner, msg.queryId, sender, value, cfg.ownerOnly, cfg.bounceGas, cfg.claimKeep);
+        val (slot, amount) = ledger.owedPay(sender, value, body, cfg.bounceGas, cfg.claimKeep);
+        st.marker = 4;
         st.ledger = ledger.toCell();
         st.save();
         return;
     }
     if (op != OP_HARNESS_XFER) { return; }
-    assert (sender == cfg.admin) throw ERR_JETTON_NOT_OWNER;
+    assert (sender == cfg.admin) throw ERR_JETTON_DEST;
     val msg = HarnessXfer.fromSlice(body);
     var r = msg.request.beginParse();
     if (msg.kind == 2) {
@@ -182,14 +170,10 @@ fun handleHarnessPlain(sender: address, value: coins, body: slice) {
     } else if (msg.kind == 3) {
         val owner = r.loadAddress();
         val amount = r.loadCoins();
+        val forward = r.loadCoins();
+        val payload = r.loadMaybeRef();
         r.assertEnd();
-        val (result, _) = ledger.owedCredit(msg.slot, owner, amount, cfg.owedCap);
-        st.marker = result as uint8;
-    } else if (msg.kind == 4) {
-        val owner = r.loadAddress();
-        r.assertEnd();
-        val amount = ledger.owedTake(msg.slot, owner);
-        st.liabilities.set(msg.slot, st.liability(msg.slot) + amount);
+        st.marker = ledger.owedCredit(msg.slot, owner, amount, msg.queryId, forward, payload, 1, jetton_owed_at_hand(value)) ? 1 : 0;
     } else if (msg.kind == 5) {
         // The test minter is derived by the same helper as product minters.
         val recipient = r.loadAddress();
@@ -222,10 +206,13 @@ fun handleHarnessPlain(sender: address, value: coins, body: slice) {
 }
 
 get fun get_jetton_slots(): map<uint8, JettonSlot> { return HarnessStorage.load().ledger.load().slots; }
-get fun get_owed(slot: uint8, owner: address): coins { return HarnessStorage.load().ledger.load().owedOf(slot, owner); }
-get fun get_owed_book(slot: uint8): (coins, int) {
-    val ledger = HarnessStorage.load().ledger.load();
-    return (ledger.owedTotal(slot), ledger.owedCount(slot));
+get fun get_owed_total(slot: uint8): coins { return HarnessStorage.load().ledger.load().owedTotal(slot); }
+get fun get_owed_next(): int { return HarnessStorage.load().ledger.load().debts; }
+get fun get_owed_journal(): int { return HarnessStorage.load().ledger.load().journal; }
+get fun get_owed_address(id: uint64): address { return jetton_owed_account(id).calculateAddress(); }
+get fun get_owed_claim_value(debt: cell): coins {
+    val st = HarnessStorage.load(); val cfg = st.config.load();
+    return st.ledger.load().owedClaimValue(debt, cfg.bounceGas, cfg.claimKeep);
 }
 get fun get_jetton_liabilities(slot: uint8): coins {
     val st = HarnessStorage.load();
@@ -234,11 +221,6 @@ get fun get_jetton_liabilities(slot: uint8): coins {
 get fun get_unattributed_surplus(slot: uint8, observedBalance: coins): (coins, coins, coins) {
     val liabilities = get_jetton_liabilities(slot);
     return (liabilities, max(observedBalance - liabilities, 0), max(liabilities - observedBalance, 0));
-}
-get fun get_min_claim(slot: uint8): coins {
-    val st = HarnessStorage.load();
-    val cfg = st.config.load();
-    return st.ledger.load().jetton_min_claim(slot, cfg.bounceGas) + cfg.claimKeep;
 }
 get fun get_refund_floor(slot: uint8, prefixGas: int): coins {
     val st = HarnessStorage.load();
@@ -255,9 +237,6 @@ get fun get_burn_value(slot: uint8, hubValue: coins): coins {
     val st = HarnessStorage.load();
     return st.ledger.load().burnValue(slot, hubValue, st.config.load().bounceGas);
 }
-get fun get_constants(): (coins, coins) {
-    return (jetton_recovery_rent(), jetton_notify_value());
-}
 get fun get_minter_address(admin: address, metadata: cell): address { return jetton_v21_minter_address(admin, metadata); }
 get fun get_mint_body(q: uint64, to: address, value: coins, amount: coins, response: address?, forward: coins): cell {
     return jetton_v21_mint_body(q, to, value, amount, response, forward);
@@ -269,7 +248,7 @@ get fun get_harness_minter(): address {
 }
 
 get fun get_quote_gas(): (int, int, int, int) {
-    return (JETTON_CLAIM_GAS, JETTON_REFUND_TAIL_GAS, JETTON_PROVIDE_GAS, JETTON_DSCW_GAS);
+    return (JETTON_OWED_PAY_GAS, JETTON_REFUND_TAIL_GAS, JETTON_PROVIDE_GAS, JETTON_DSCW_GAS);
 }
 
 get fun get_bounce(sender: address, body: slice): JettonBounce {
@@ -278,7 +257,4 @@ get fun get_bounce(sender: address, body: slice): JettonBounce {
 
 get fun get_top_up_body(): cell { return jetton_v21_top_up_body(); }
 
-get fun get_owed_archive(slot: uint8): (uint65, uint256, coins) { return HarnessStorage.load().ledger.load().owedArchive(slot); }
-get fun get_min_archive_claim(slot: uint8): coins { return HarnessStorage.load().ledger.load().jetton_min_archive_claim(slot, HarnessStorage.load().config.load().bounceGas) + HarnessStorage.load().config.load().claimKeep; }
-
-get fun get_owed_storage_bounds(): (int, int) { return HarnessStorage.load().ledger.load().owedStorageBounds(); }
+get fun get_owed_open_value(payloadBits: int, payloadCells: int): coins { return jetton_owed_open_value(payloadBits, payloadCells); }

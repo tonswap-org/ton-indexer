@@ -1,15 +1,17 @@
+import { productRecoveryChild } from '../ledger/currentRecoveryPayments';
 import { collectProductExecutionGraph } from './productExecutionEvidence';
-import { currentPerpsBindingFromManifest, inspectNativePerpsEvidence } from '../ledger/currentPerpsProof';
-import { beginCell, type Cell } from '@ton/core';
+import { consumesNativePerpsAdmission, currentPerpsBindingFromManifest, decodeNativePerpsEvent, inspectNativePerpsEvidence, nativePerpsPendingAdmission, verifyCurrentPerpsTransaction } from '../ledger/currentPerpsProof';
+import { beginCell, type Cell, type Transaction } from '@ton/core';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainSource } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
 import { createJettonWalletReader } from '../data/jettonWallet';
 import { activeOrderAccount, orderShard, verifyOrderTransaction } from '../orders/evidence';
-import { createPhysicalEvidenceReader, type PhysicalEvidenceStore } from './physicalEvidence';
+import { createPhysicalEvidenceReader, PhysicalLookupGap, type PhysicalBoundary, type PhysicalEvidenceStore } from './physicalEvidence';
 import { boundProductResponse, collectProductPhysicalGraph, productAddress, productCell, productDispatch, productUint,
   ProductEvidenceError, PRODUCT_EVIDENCE_LIMITS, requireProduct, type ProductDispatch, type ProductPhysicalGraph } from './productEvidence';
 import { perpsCheck, readCurrentPerpsEngine, readCurrentPerpsRiskVault } from './perpsEvidenceState';
+import { EVIDENCE_ANSWER_BYTES } from './evidenceSize';
 const ops = { open: 0x50584f50, increase: 0x50584d44, addMargin: 0x5058414d, removeMargin: 0x5058524d, close: 0x5058434c, funding: 0x50584643 };
 export type CurrentPerpsEvidenceRequest = { network: string; releaseId: string; manifestHash: string; owner: string; engine: string; riskVault: string;
   kind: keyof typeof ops; marketId: number; queryId: string; gen: string | null; depositRaw: string; sourceWallet: string | null;
@@ -69,7 +71,9 @@ export async function readPerpsEvidenceContext(manifest: RuntimeReleaseManifest,
   return { head, reader, pins, t3, allowFrozenPins: new Set(frozenRisk ? [p.riskVault] : []), wallets: [
     { role: 'engine' as const, owner: p.engine, address: engineWallet.wallet }, { role: 'risk-vault' as const, owner: p.riskVault, address: riskWallet.wallet },
     { role: 'owner' as const, owner: p.owner, address: ownerWallet.wallet }],
-    completeAccounts: [p.engine, p.riskVault, engineWallet.wallet, riskWallet.wallet], includeAccounts: [ownerWallet.wallet] };
+    // A frozen RiskVault's identity is its frozen state commitment, proven over its whole chain (exceptional; O(its lifetime)).
+    historyOnlyAccounts: frozenRisk ? [p.riskVault] : [], products: [p.engine, p.riskVault, engineWallet.wallet, riskWallet.wallet],
+    continuity: [p.engine, p.riskVault], includeAccounts: [ownerWallet.wallet] };
 }
 export function verifyPerpsEvidenceHistory(manifest: RuntimeReleaseManifest, context: Awaited<ReturnType<typeof readPerpsEvidenceContext>>, rows: ProductPhysicalGraph['transactions']) {
   for (const row of rows) if (row.account === manifest.contracts.PerpsEngine?.address || row.account === manifest.contracts.RiskVault?.address) {
@@ -82,17 +86,69 @@ export function verifyPerpsEvidenceHistory(manifest: RuntimeReleaseManifest, con
     }
   }
 }
+/** The engine transaction outside the owner's message graph that consumed the request's pending admission: a keeper's
+ * liquidation (targeted or by the activity sweep) or an activity notice's expiry. Retained engine rows after the intake
+ * are read first; otherwise the engine is read forward from the intake's block for a transaction that logs a refusal of
+ * the request's owner, market and query, and only one whose engine state shows the admission removed is taken (a
+ * refusal anyone can provoke with that query id, a refused liquidation of the same position, is passed over). */
+async function perpsAdmissionSettlement(manifest: RuntimeReleaseManifest, p: CurrentPerpsEvidenceRequest, rows: readonly PhysicalBoundary[],
+  reader: ReturnType<typeof createPhysicalEvidenceReader>): Promise<PhysicalBoundary[]> {
+  const b = currentPerpsBindingFromManifest(manifest), evidence = rows.map(row => row.evidence);
+  if (inspectNativePerpsEvidence(p, b, evidence).status !== 'pending') return [];
+  const admission = nativePerpsPendingAdmission(p, b, evidence); if (!admission) return [];
+  const intake = rows.find(row => row.evidence.account === p.engine && verifyOrderTransaction(row.evidence).hash === admission.intakeHash);
+  if (!intake) return [];
+  const consumes = (row: PhysicalBoundary) => consumesNativePerpsAdmission(verifyCurrentPerpsTransaction(row.evidence), b, admission.key, admission.nonce);
+  const head = orderShard((await reader.current(p.engine)).shardAccountBoc!, p.engine).shard.lastTransactionLt;
+  let lt = admission.intakeLt, hash = admission.intakeHash;
+  for (let page = 0; page < 4 && lt < head; page++) {
+    const next = await reader.retainedAfter(p.engine, lt.toString(), hash, 64);
+    for (const row of next) if (consumes(row)) return [row];
+    if (!next.length) break;
+    const last = verifyOrderTransaction(next.at(-1)!.evidence); lt = last.tx.lt; hash = last.hash;
+  }
+  if (lt >= head) return [];
+  const query = BigInt(p.queryId), refuses = (tx: Transaction) => tx.outMessages.values().some(m => {
+    if (m.info.type !== 'external-out' || m.info.src.toRawString() !== p.engine) return false;
+    try { const e = decodeNativePerpsEvent(m.body); return e.kind === 8 && e.owner.toRawString() === p.owner && e.marketId === p.marketId && e.queryId === query; }
+    catch { return false; }
+  });
+  let after = admission.intakeLt;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    let found: PhysicalBoundary;
+    try { found = await reader.firstAfter(p.engine, intake.seqno - 1, tx => tx.lt > after && refuses(tx)); }
+    catch (error) { if (error instanceof PhysicalLookupGap && error.code === 'original_request_unobserved') return []; throw error; }
+    if (consumes(found)) return [found];
+    after = verifyOrderTransaction(found.evidence).tx.lt;
+  }
+  throw new PhysicalLookupGap('settling_transaction_unobserved', p.engine, after.toString());
+}
 export type CurrentPerpsOperationEvidence = ProductPhysicalGraph & { schema: 'tonswap-perps-operation-evidence-v1'; releaseId: string; manifestHash: string;
   asOf: { masterchainSeqno: number; unixTime: number; blockRootHash: string }; request: { kind: CurrentPerpsEvidenceRequest['kind']; owner: string; bodyHash: string } };
 export async function collectPerpsOperationEvidence(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore,
   parsed: ReturnType<typeof readPerpsOperationRequest>, signal?: AbortSignal): Promise<CurrentPerpsOperationEvidence> {
   const p = parsed.request, c = await readPerpsEvidenceContext(manifest, source, store, parsed, signal);
-  const graph = await collectProductPhysicalGraph(source, store, c.head, { activity: { manifest, sources: [p.engine] }, owner: p.owner, target: p.sourceWallet ?? p.engine, body: parsed.body, dispatch: p.dispatch,
-    pins: c.pins, completeAccounts: c.completeAccounts, includeAccounts: c.includeAccounts, allowFrozenPins: c.allowFrozenPins, reader: c.reader }, signal);
+  const graph = await collectProductPhysicalGraph(source, store, c.head, { answerBytes: EVIDENCE_ANSWER_BYTES, activity: { manifest, sources: [p.engine] }, owner: p.owner, target: p.sourceWallet ?? p.engine, body: parsed.body, dispatch: p.dispatch,
+    pins: c.pins, products: c.products, continuity: c.continuity, includeAccounts: c.includeAccounts, historyOnlyAccounts: c.historyOnlyAccounts,
+    t3WalletCodeHash: c.t3.walletCodeHash, t3WalletRecordHash: manifest.templates.T3WalletRecord,
+    allowFrozenPins: c.allowFrozenPins, reader: c.reader,
+    settledBy: (rows, reader) => perpsAdmissionSettlement(manifest, p, rows, reader),
+    onCausal(row) {
+      const tx = verifyOrderTransaction(row.evidence);
+      if (!tx.succeeded) return;
+      const child = productRecoveryChild(tx.tx.inMessage, [p.engine, p.riskVault], c.wallets.map(w => w.address),
+        manifest.templates.JettonOwedAccount, manifest.templates.T3WalletRecord);
+      if (child && !c.pins.has(child.account)) {
+        activeOrderAccount(tx.after, child.codeHash);
+        c.pins.set(child.account, child.codeHash);
+        c.products.push(child.account);
+      }
+    },
+  }, signal);
   verifyPerpsEvidenceHistory(manifest, c, graph.transactions);
   assertFreshHeadTime(c.head.utime); signal?.throwIfAborted(); return boundProductResponse<CurrentPerpsOperationEvidence>({ schema: 'tonswap-perps-operation-evidence-v1',
     releaseId: manifest.releaseId, manifestHash: manifest.manifestHash, asOf: { masterchainSeqno: c.head.seqno, unixTime: c.head.utime, blockRootHash: c.head.rootHashHex },
-    request: { kind: p.kind, owner: p.owner, bodyHash: p.bodyHash }, ...graph }, p.engine);
+    request: { kind: p.kind, owner: p.owner, bodyHash: p.bodyHash }, ...graph });
 }
 
 export type CurrentPerpsExecutionEvidence = Omit<CurrentPerpsOperationEvidence, 'schema'> & { schema: 'tonswap-perps-execution-evidence-v1' };
@@ -115,7 +171,7 @@ export async function collectPerpsExecutionEvidence(manifest: RuntimeReleaseMani
   }, signal);
   const response = boundProductResponse<CurrentPerpsExecutionEvidence>({ schema: 'tonswap-perps-execution-evidence-v1',
     releaseId: manifest.releaseId, manifestHash: manifest.manifestHash, asOf: { masterchainSeqno: c.head.seqno,
-      unixTime: c.head.utime, blockRootHash: c.head.rootHashHex }, request: { kind: p.kind, owner: p.owner, bodyHash: p.bodyHash }, ...graph }, p.engine);
+      unixTime: c.head.utime, blockRootHash: c.head.rootHashHex }, request: { kind: p.kind, owner: p.owner, bodyHash: p.bodyHash }, ...graph });
   if (!response.coverage.complete) response.transactions = [];
   return response;
 }

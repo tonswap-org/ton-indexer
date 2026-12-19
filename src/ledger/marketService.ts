@@ -3,8 +3,8 @@ import type { ChainSource } from '../data/dataSource';
 import type { Logger } from '../utils/logger';
 import type { LedgerService } from './service';
 import type { CurrentDlmmMarketBinding, CurrentDlmmMarketProjection } from './currentDlmmMarketTypes';
-import { CurrentDlmmMarketGraphBuilder } from './currentDlmmMarketGraph';
-import { projectCurrentDlmmMarket, validateCurrentDlmmMarketBinding } from './currentDlmmMarketProjection';
+import { CurrentDlmmMarketGraphBuilder, MARKET_RETRIES_PER_PASS } from './currentDlmmMarketGraph';
+import { currentMarketId, projectCurrentDlmmMarket, validateCurrentDlmmMarketBinding } from './currentDlmmMarketProjection';
 import { PostgresMarketStore, type MarketQuery } from './marketStore';
 
 /** Configured pools only. Reads schedule durable backfill without wallet actions. */
@@ -19,7 +19,8 @@ export class DlmmMarketService {
   private bindings: Map<string, CurrentDlmmMarketBinding>;
   private graph: CurrentDlmmMarketGraphBuilder;
   constructor(private ledger: LedgerService, private source: ChainSource, readonly store: PostgresMarketStore<CurrentDlmmMarketProjection>,
-    bindings: CurrentDlmmMarketBinding[], private logger: Logger, maxAccounts = 256, private readStore: PostgresMarketStore<CurrentDlmmMarketProjection> = store) {
+    bindings: CurrentDlmmMarketBinding[], private logger: Logger, maxAccounts = 256, private readStore: PostgresMarketStore<CurrentDlmmMarketProjection> = store,
+    private readonly marketRefresh?: (pool: string) => Promise<void>) {
     bindings.forEach(validateCurrentDlmmMarketBinding);
     this.bindings = new Map(bindings.map(binding => [binding.pool, binding]));
     this.graph = new CurrentDlmmMarketGraphBuilder(ledger, source, maxAccounts);
@@ -38,20 +39,30 @@ export class DlmmMarketService {
   private drain() {
     if (this.work || this.stopped || !this.pending.size) return;
     const pool = this.pending.values().next().value!; this.pending.delete(pool); this.attempts.set(pool, Date.now()); this.activePool = pool;
-    this.work = this.sync(pool).then(() => { this.errors.delete(pool); }, () => {
+    const pass: Promise<boolean | void> = this.marketRefresh ? this.marketRefresh(pool) : this.sync(pool);
+    this.work = pass.then(caughtUp => { this.errors.delete(pool); if (caughtUp === false && !this.stopped) { this.attempts.delete(pool); this.pending.add(pool); } }, () => {
       this.errors.add(pool); this.logger.warn('historical market refresh unavailable', { pool });
     }).finally(() => { this.work = undefined; this.activePool = undefined; this.drain(); });
   }
-  async sync(pool: string) {
+  /** One bounded pass: resume from the stored cursor, prove what fits, publish
+   * the difference. Returns false when the pass made progress but did not reach
+   * the pool's head, so the next pass should follow at once. */
+  async sync(pool: string): Promise<boolean> {
     const binding = this.bindings.get(pool); if (!binding) throw new Error('market_binding_unconfigured');
+    let caughtUp = true;
     await this.ledger.store.withAccountLock(binding.network, `market:${pool}`, async () => {
-      const prior = await this.store.current(binding.network, pool), graph = await this.graph.build(binding);
+      const progress = await this.store.progress(binding.network, pool, MARKET_RETRIES_PER_PASS), graph = await this.graph.build(binding, progress);
       if (!graph.dependencies.some(dependency => dependency.account === pool)) throw new Error('market_pool_history_unavailable');
       const projection = projectCurrentDlmmMarket(binding, graph.evidence, graph.wallets, graph.dependencies, graph.executionSeqnos, graph.archives, graph.anchors);
+      // A candidate whose own pool boundary could not be read stays on record until it can be proved.
+      for (const acceptance of graph.unavailable) projection.candidates.push({ id: currentMarketId(binding.network, acceptance), acceptance, status: 'unresolved',
+        issues: ['market_original_boundary_unavailable'], observationId: null, proof: null });
       projection.issues = [...new Set([...projection.issues, ...graph.issues])].sort();
-      if (graph.issues.length) projection.historyComplete = false;
-      await this.store.publish(projection, prior?.generation ?? null);
+      if (graph.issues.length || graph.unavailable.length || !graph.caughtUp) projection.historyComplete = false;
+      await this.store.publish(projection, progress.generation, { cursorLt: graph.cursorLt });
+      caughtUp = graph.caughtUp || graph.cursorLt === progress.cursorLt;
     });
+    return caughtUp;
   }
   async page(pool: string, query: MarketQuery, candidates = false) {
     if (!this.bindings.has(pool)) throw new Error('market_binding_unconfigured');

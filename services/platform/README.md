@@ -20,7 +20,7 @@ The initial migration creates sessions/challenges, preferences, encrypted device
 
 ## Static frontend and deployment
 
-The frontend reads the platform URL from the same canonical release manifest as the API, for example `https://test.tonswap.org/api/platform`. The reviewed reverse proxy strips that exact mount and forwards to `127.0.0.1:18787/`; it must preserve request and response `x-tonswap-release` headers and overwrite forwarded client addresses. The deployment proxy template must be adjusted to that manifest mount before use; no separate frontend platform URL override establishes identity. Run the API with `HOST=127.0.0.1`, `PORT=18787`, `TRUST_LOOPBACK_PROXY=1`. Only the exact IPv4/IPv6 loopback proxy addresses are trusted; direct untrusted peers cannot choose their forwarded identity. `deploy/tonswap-platform.service` is a systemd template; set its user, Node path, checkout path and protected environment file to actual host values before installation.
+The frontend reads the platform URL from the same canonical release manifest as the API, for example `https://test.tonswap.org/api/platform`. The reviewed reverse proxy, `deploy/nginx.conf` (`location /api/platform/`), strips that exact mount and forwards to `127.0.0.1:18787/`; it must preserve request and response `x-tonswap-release` headers and overwrite forwarded client addresses. A release whose manifest names another platform path needs the same change to that `location`; no separate frontend platform URL override establishes identity. Run the API with `HOST=127.0.0.1`, `PORT=18787`, `TRUST_LOOPBACK_PROXY=1`. Only the exact IPv4/IPv6 loopback proxy addresses are trusted; direct untrusted peers cannot choose their forwarded identity. `deploy/tonswap-platform.service` is a systemd template; set its user, Node path, checkout path and protected environment file to actual host values before installation.
 
 Cookies are HttpOnly, Secure, `__Host-` prefixed, path `/`, and SameSite=Lax by default. For a separate HTTPS API origin set `COOKIE_SAME_SITE=none`, `PLATFORM_URL`, and exact `APP_ORIGIN` values; the frontend must send credentials. Third-party-cookie restrictions can still prevent this topology, so the same-origin proxy is preferred. Origins are exact, credentialed CORS is explicit, and every authenticated mutation requires Origin, `X-CSRF-Token`, `X-Wallet-Address` and `X-Wallet-Network`. The wallet headers must equal the cookie session, preventing a delayed request from crossing a wallet/session change.
 
@@ -67,10 +67,12 @@ for this boundary, followed by the ordinary `npm run verify` release gate.
 | Setting | Purpose |
 | --- | --- |
 | `DATABASE_URL` | Dedicated PostgreSQL connection string |
+| `DATABASE_TLS`, `DATABASE_CA_FILE` | `verify` or `off`, as the indexer's `INDEXER_DATABASE_TLS`: `verify` encrypts and verifies the server certificate and host name (against the absolute PEM path `DATABASE_CA_FILE` when set, else the system authorities). Unset, it is `verify` for a database on another host and `off` on this host (loopback or a Unix socket). A URL with its own TLS parameters keeps them and cannot be combined with these. The Compose template sets `off` for its private-network database. |
 | `DATA_ENCRYPTION_KEY` | Base64 32-byte AES-GCM key; generate with `node -e "process.stdout.write(require('crypto').randomBytes(32).toString('base64'))"` |
 | `APP_ORIGIN` | Comma-separated exact allowed frontend origins |
 | `PLATFORM_URL` | Public service URL, including proxy prefix when used |
 | `NETWORKS` | `testnet`, `mainnet`, or both; only enable networks with valid deployment identities |
+| (mainnet) | With `mainnet` in `NETWORKS` nothing that differs between networks has a default: start-up refuses, naming the setting, unless `APP_ORIGIN` lists https origins and `PLATFORM_URL` and `TON_RPC_URL_MAINNET` are https on public hosts without a `test`/`testnet` label, `ALLOW_INSECURE_LOCAL` is unset, `INDEXER_RELEASE_MANIFEST` names the mainnet release and `INDEXER_URL_MAINNET` is that release's indexer. Wallet discovery, DEX and governance reads all send and require the release's `x-tonswap-release`. |
 | `INDEXER_URL_TESTNET`, `INDEXER_URL_MAINNET` | Authoritative indexer base including `/api/indexer/v1` |
 | `INDEXER_API_KEY` | Optional server-to-server bearer credential |
 | `TON_RPC_URL_TESTNET`, `TON_RPC_URL_MAINNET` | Configured JSON-RPC endpoint for unknown wallet code public-key resolution |
@@ -81,7 +83,7 @@ for this boundary, followed by the ordinary `npm run verify` release gate.
 | `ASSET_VALUATION_PATHS_JSON` | Optional listed-asset bindings for the explicit historical-anchor endpoint; ignored for current prices |
 | `SESSION_HOURS` | 168 default, maximum 720 |
 | `POLL_SECONDS`, `PRICE_SECONDS` | Wallet polling 30s default; current DEX price scan 15s default/minimum. Longer explicit intervals let the 30s observation expire between scans. |
-| `WORKER_CONCURRENCY` | 4 leased jobs by default |
+| `WORKER_CONCURRENCY` | Jobs a worker runs at once: 4 by default, 1 to 16. A job is leased as soon as a place is free, so one worker carries about `WORKER_CONCURRENCY × POLL_SECONDS ÷ seconds per wallet poll` wallets (about 1,200 at 0.1 s per poll with the defaults). Beyond that, polls run late in due order and none is skipped; `workerLagSeconds` in health shows how late. The PostgreSQL pool holds `8 + WORKER_CONCURRENCY` connections. |
 | `RETENTION_DAYS` | Inbox retention 90 days by default |
 
 ## Public API
@@ -103,7 +105,7 @@ All amounts/rates are decimal strings; missing observations are null. `status: a
 
 | Endpoint | Response |
 | --- | --- |
-| `GET /v1/health` | DB readiness, worker heartbeat, failed delivery count and configured provider capabilities |
+| `GET /v1/health` | DB readiness, worker heartbeat, `workerLagSeconds` (how long the oldest due job has waited), failed delivery count and configured provider capabilities |
 | `GET /v1/capabilities` | Enabled networks, categories, rule defaults, indexer/governance availability, `taxDataAccepted:false` |
 | `GET /v1/currencies` | `{currencies:[{code,name}],source,stale}` |
 | `GET /v1/assets/search?network=testnet&q=USDT` | Release-bound DEX asset catalogue and explicit quote denomination; no external listings |
@@ -120,7 +122,7 @@ All amounts/rates are decimal strings; missing observations are null. `status: a
 
 FX quote: `{symbol,rate,observedAt,observationDate,requestedDate,source,providers,providerObservations?,stale,status,precision}`. Source is `identity` for dated same-currency conversion, `frankfurter-v2`, `coingecko`, or `unavailable`. Frankfurter v2's aggregate date and the component observations are distinct: `providerObservations` retains each source key, date, rate and exclusion flag; `providers` contains included keys. Earlier observations are explicitly identified. Current daily FX becomes stale after 96 hours; precise trading/intraday FX is not claimed.
 
-Current token prices come only from the manifest-bound TONSwap DEX. `GET /v1/prices?network=testnet&assets=<canonical roots>` returns `currency:'T3'`, the exact `quoteAssetId`, release identity and per-asset decimal prices with `source:'tonswap-dex'`. One current-head native indexer batch verifies release and pool/root code pins, exact `get_pool_info` identity/wallet profile and `oracle_evidence(0)`. Indicative prices use the median of the covered 5-minute, 30-minute and 2-hour TWAPs, scaled as whole T3 per whole token at 1e9 for every token precision. All four current oracle health/coverage flags must be present; the pinned pool enforces depth health during the covered windows. Evidence retains the original PoolId and 648-bit oracle BOCs, exact ratio and head time. The head and query must be at most 30 seconds old. This evidence does not establish completed trades or guaranteed execution amounts. No external current-price requests or old external spot-cache fallback exist.
+Current token prices come only from the manifest-bound TONSwap DEX. `GET /v1/prices?network=testnet&assets=<canonical roots>` returns `currency:'T3'`, the exact `quoteAssetId`, release identity and per-asset decimal prices with `source:'tonswap-dex'`. One current-head native indexer batch verifies release and pool/root code pins (account calls ask for `code: "hash"`, so the indexer returns each proven code root's hash instead of its BOC; the DEX batch shrinks from about 224 KB to about 35 KB), exact `get_pool_info` identity/wallet profile and `oracle_evidence(0)`. Indicative prices use the median of the covered 5-minute, 30-minute and 2-hour TWAPs, scaled as whole T3 per whole token at 1e9 for every token precision. All four current oracle health/coverage flags must be present; the pinned pool enforces depth health during the covered windows. Evidence retains the original PoolId and 648-bit oracle BOCs, exact ratio and head time. The oracle's served time must equal the pool account's authenticated shard-block time at that head (`evidence.poolShard`), which can precede the masterchain head by a few seconds because the getter runs on the pool's shard state. The head, the pool shard block and the query must be at most 30 seconds old. This evidence does not establish completed trades or guaranteed execution amounts. No external current-price requests or old external spot-cache fallback exist.
 
 Startup validates the complete current native manifest: `T3Hub`, each token's
 `masterCodeHash` and `walletCodeHash`, current spot wallet budgets, vendor assets,

@@ -6,7 +6,9 @@ import { PostgresMarketStore, MarketCursorError, MarketPublicationConflict, mark
 import type { CurrentDlmmMarketProjection } from '../ledger/currentDlmmMarketTypes';
 import type { LedgerSqlClient, LedgerSqlPool } from '../ledger/store';
 import { currentDlmmOrderOriginals, currentDlmmMarketOriginals } from './support/currentDlmmFixture';
+import { droppingPool } from './support/droppedConnection';
 import { currentDlmmMarketFixture } from './support/currentDlmmMarketFixture';
+import { MARKET_GENERATION_RETENTION_SECONDS } from '../ledger/marketStore';
 
 type Projection = CurrentDlmmMarketProjection;
 function changed(p:Projection, issue:string) { const q=structuredClone(p); q.issues.push(issue);q.historyComplete=false;return q; }
@@ -59,6 +61,12 @@ export async function runCurrentMarketStoreSuite(pool:LedgerSqlPool,label:string
   assert.equal(marketProjectionFingerprint(p),marketProjectionFingerprint(reversed));
   assert.equal((await store.page(network,address)).coverage,null);
   const first=await store.publish(p,null),same=await store.publish(reversed,null);assert.equal(first.generation,same.generation);assert(same.reused);assert.equal(JSON.stringify(p),before);
+  assert.match(first.fingerprint,/^[a-f0-9]{64}$/);assert.equal(same.fingerprint,first.fingerprint,'the same evidence in any order is one generation');
+  const altered = structuredClone(p);
+  altered.observations[0].proof.transactions[0].afterShardAccountBoc = '!';
+  assert.throws(()=>marketProjectionFingerprint(altered),Error,'fingerprinting must still validate the original evidence');
+  await assert.rejects(()=>store.publish(altered,first.generation),Error,'publication must reject modified original evidence');
+  assert.equal((await store.current(network,address))!.generation,first.generation);
   await assert.rejects(()=>store.publish({schema:'dlmm-market-ledger-v1'} as never,first.generation),/admitted schema/,'current publication rejects v1 before archived validation');
   const admittedMetadata=(await pool.query('SELECT metadata FROM market_generations WHERE generation=$1',[first.generation])).rows[0].metadata;
   const oldSchema={...admittedMetadata,schema:'dlmm-market-ledger-v1',binding:null};
@@ -68,7 +76,7 @@ export async function runCurrentMarketStoreSuite(pool:LedgerSqlPool,label:string
   await assert.rejects(()=>store.candidatesPage(network,address,{generation:first.generation}),/admitted schema/);
   await assert.rejects(()=>store.publish(changed(p,'refuse-namespace-migration'),first.generation),/admitted schema/,'locked prior head prevents migration into a current namespace');
   await pool.query('UPDATE market_generations SET metadata=$2::jsonb WHERE generation=$1',[first.generation,JSON.stringify(admittedMetadata)]);
-  await assert.rejects(()=>new PostgresMarketStore(pool,'dlmm-market-ledger-v1').page(network,address),/admitted schema/,'explicit historical store also cannot reinterpret a current namespace');
+  assert.throws(()=>new PostgresMarketStore(pool,'dlmm-market-ledger-v1' as never),/admitted schema/,'a v1 store cannot be constructed, so it cannot reinterpret a current namespace');
   const firstPage=await store.page(network,address,{limit:1});assert(firstPage.nextCursor);assert.equal(firstPage.coverage!.schema,'dlmm-market-ledger-v2');assert.deepEqual(firstPage.coverage!.candidateCounts,{settled:3,refunded:0,unresolved:0});
   const q=changed(p,'new-original-check'),second=await store.publish(q,first.generation);
   const all=[...firstPage.observations];let cursor:string|null=firstPage.nextCursor;
@@ -77,7 +85,7 @@ export async function runCurrentMarketStoreSuite(pool:LedgerSqlPool,label:string
   const cp=await store.candidatesPage(network,address,{generation:first.generation,limit:1});assert(cp.nextCursor);const candidates=[...cp.candidates];cursor=cp.nextCursor;
   while(cursor){const page=await store.candidatesPage(network,address,{limit:1,cursor});candidates.push(...page.candidates);cursor=page.nextCursor;}
   assert.deepEqual(candidates.sort((a,b)=>a.id.localeCompare(b.id)),[...p.candidates].sort((a,b)=>a.id.localeCompare(b.id)));
-  await store.publish(p,first.generation);assert.equal((await store.current(network,address))!.generation,second.generation,'old idempotent publication never rewinds latest');
+  await assert.rejects(()=>store.publish(p,first.generation),MarketPublicationConflict,'a pass built on a superseded generation is refused');assert.equal((await store.current(network,address))!.generation,second.generation,'and never rewinds latest');
   const t=Math.min(...p.observations.map(o=>o.executionUtime));
   assert.equal((await store.page(network,address,{generation:first.generation,from:t,to:t+1})).observations.length,p.observations.filter(o=>o.executionUtime===t).length);
   const cursorCases:Array<[string,()=>Promise<unknown>]>=[
@@ -99,33 +107,68 @@ export async function runCurrentMarketStoreSuite(pool:LedgerSqlPool,label:string
   assert.equal(race.filter(r=>r.status==='fulfilled').length,1);assert.equal(race.filter(r=>r.status==='rejected'&&r.reason instanceof MarketPublicationConflict).length,1);
   const head=(await store.current(network,address))!,identical=changed(q,'same-race'),dupes=await Promise.all([store.publish(identical,head.generation),store.publish(identical,head.generation)]);
   assert.equal(dupes[0].generation,dupes[1].generation);assert.equal(dupes.filter(x=>x.reused).length,1);
-  let fail=true;const injected:LedgerSqlPool={query:pool.query.bind(pool),end:async()=>{},connect:async()=>{const c=await pool.connect();return{release:()=>c.release?.(),query:async(sql,params)=>{if(fail&&sql.startsWith('INSERT INTO market_observations')){fail=false;throw Error('injected observation failure');}return c.query(sql,params);}};}};
+  let fail=true;const injected:LedgerSqlPool={query:pool.query.bind(pool),end:async()=>{},connect:async()=>{const c=await pool.connect();return{release:()=>c.release?.(),query:async(sql,params)=>{if(fail&&sql.startsWith('INSERT INTO market_generations')){fail=false;throw Error('injected observation failure');}return c.query(sql,params);}};}};
   const count=(await pool.query('SELECT count(*)::int AS n FROM market_generations')).rows[0].n;
   await assert.rejects(()=>new PostgresMarketStore<Projection>(injected, 'dlmm-market-ledger-v2').publish(changed(q,'rollback'),dupes[0].generation),/injected/);
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM market_generations')).rows[0].n,count);assert.equal((await store.current(network,address))!.generation,dupes[0].generation);
+  const dropped = droppingPool(pool);
+  dropped.control.at = /INSERT INTO market_generations/;
+  const disconnected = new PostgresMarketStore<Projection>(dropped.pool, 'dlmm-market-ledger-v2');
+  await assert.rejects(disconnected.publish(changed(q, 'dropped'), dupes[0].generation), error => error === dropped.control.thrown);
+  assert.equal(dropped.control.released.at(-1), true);
+  assert.equal((await store.current(network, address))!.generation, dupes[0].generation);
   const incomplete=changed(p,'missing-original');incomplete.observations=[];for(const c of incomplete.candidates){c.status='unresolved';c.observationId=null;c.proof=null;c.issues=['missing-original'];}
-  const inc=await store.publish(incomplete,dupes[0].generation),empty=await store.page(network,address);assert.equal(empty.observations.length,0);assert.equal(empty.coverage!.historyComplete,false);assert.deepEqual(empty.coverage!.candidateCounts,{settled:0,refunded:0,unresolved:3});
+  // A proved trade is final. A pass that could not prove it again does not retract it.
+  const inc=await store.publish(incomplete,dupes[0].generation),kept=await store.page(network,address);assert.equal(kept.observations.length,3);assert.equal(kept.coverage!.historyComplete,false);assert.deepEqual(kept.coverage!.candidateCounts,{settled:3,refunded:0,unresolved:0});
+  // Every generation so far shares the same three candidate rows, and a pass
+  // that finds nothing new writes no row and makes no generation: only the
+  // pool head the evidence is known through, and the cursor, move forward.
+  const generations=async()=>Number((await pool.query('SELECT count(*)::int AS n FROM market_generations WHERE pool=$1',[address])).rows[0].n),versions=async()=>Number((await pool.query('SELECT count(*)::int AS n FROM market_candidates WHERE pool=$1',[address])).rows[0].n);
+  const g0=await generations(),advanced=structuredClone(incomplete),through=new Date(Date.parse(advanced.dependencies.find(d=>d.account===address)!.checkedThrough)+30_000).toISOString();
+  assert(g0>3);assert.equal(await versions(),3,'generations share candidate rows');
+  for(const d of advanced.dependencies)d.checkedThrough=through;
+  const again=await store.publish(advanced,inc.generation,{cursorLt:'77'});
+  assert(again.reused);assert.equal(again.generation,inc.generation);assert.equal(await generations(),g0,'a pass that finds nothing new makes no generation');assert.equal(await versions(),3);
+  assert.equal((await store.page(network,address)).coverage!.dependencies.find(d=>d.account===address)!.checkedThrough,through);
+  assert.deepEqual(await store.progress(network,address,8),{generation:inc.generation,cursorLt:'77',pending:[]});
+  await store.publish(advanced,inc.generation,{cursorLt:'5'});assert.equal((await store.progress(network,address,8)).cursorLt,'77','the cursor never moves back');
+  const stale=structuredClone(advanced),head0=stale.dependencies.find(d=>d.account===address)!;head0.headLt=String(BigInt(head0.headLt)-1n);stale.candidates=[];
+  await assert.rejects(()=>store.publish(stale,inc.generation),MarketPublicationConflict,'the pool head stored evidence rests on cannot move back');
   const metadata=(await pool.query('SELECT metadata FROM market_generations WHERE generation=$1',[inc.generation])).rows[0].metadata;
   const corrupt=structuredClone(metadata);corrupt.dependencies[0].checkedThrough='not-a-date';
   await pool.query('UPDATE market_generations SET metadata=$2::jsonb WHERE generation=$1',[inc.generation,JSON.stringify(corrupt)]);
   await assert.rejects(()=>store.page(network,address),/Invalid market projection/);
   await pool.query('UPDATE market_generations SET metadata=$2::jsonb WHERE generation=$1',[inc.generation,JSON.stringify(metadata)]);
   const o=p.observations[0],bad=structuredClone(o);bad.outputRaw='1';
-  await pool.query('UPDATE market_observations SET observation=$3::jsonb WHERE generation=$1 AND observation_id=$2',[first.generation,o.id,JSON.stringify(bad)]);
+  await pool.query('UPDATE market_candidates SET observation=$3::jsonb WHERE pool=$1 AND candidate_id=$2',[address,o.id,JSON.stringify(bad)]);
   await assert.rejects(()=>store.page(network,address,{generation:first.generation}),/Current market/);
-  await pool.query('UPDATE market_observations SET observation=$3::jsonb WHERE generation=$1 AND observation_id=$2',[first.generation,o.id,JSON.stringify(o)]);
-  const oldMetadata=(await pool.query('SELECT metadata FROM market_generations WHERE generation=$1',[first.generation])).rows[0].metadata,uncovered=structuredClone(oldMetadata);
-  uncovered.dependencies=uncovered.dependencies.filter((d:{account:string})=>d.account!==o.input.debit.account);
-  await pool.query('UPDATE market_generations SET metadata=$2::jsonb WHERE generation=$1',[first.generation,JSON.stringify(uncovered)]);
+  await pool.query('UPDATE market_candidates SET observation=$3::jsonb WHERE pool=$1 AND candidate_id=$2',[address,o.id,JSON.stringify(o)]);
+  // A row's proof must lie inside the chains recorded with it.
+  const recorded=(await pool.query('SELECT candidate_id,dependencies FROM market_candidates WHERE pool=$1',[address])).rows;
+  for(const row of recorded)await pool.query('UPDATE market_candidates SET dependencies=$3::jsonb WHERE pool=$1 AND candidate_id=$2',[address,row.candidate_id,JSON.stringify(row.dependencies.filter((d:{account:string})=>d.account!==o.input.debit.account))]);
   await assert.rejects(()=>store.page(network,address,{generation:first.generation}),/stored evidence outside dependency coverage/);
-  await pool.query('UPDATE market_generations SET metadata=$2::jsonb WHERE generation=$1',[first.generation,JSON.stringify(oldMetadata)]);
+  for(const row of recorded)await pool.query('UPDATE market_candidates SET dependencies=$3::jsonb WHERE pool=$1 AND candidate_id=$2',[address,row.candidate_id,JSON.stringify(row.dependencies)]);
+  assert.equal((await store.page(network,address,{generation:first.generation})).observations.length,3);
   const refundNative=currentDlmmMarketOriginals().find(c=>c.file==='spot-0-refund-default.json'),refund=currentDlmmMarketFixture(refundNative).projection;
   assert.equal(refund.observations.length,1,'original successful trade preceding the refund remains a separate observation');assert.equal(refund.candidates.filter(c=>c.status==='refunded').length,1);
-  const prior=await store.current(refund.binding.network,refund.binding.pool),r=await store.publish(refund,prior?.generation??null),rp=await store.candidatesPage(refund.binding.network,refund.binding.pool,{generation:r.generation});
-  assert.deepEqual(rp.candidates.sort((a,b)=>a.id.localeCompare(b.id)),[...refund.candidates].sort((a,b)=>a.id.localeCompare(b.id)));const originalRefund=refund.candidates.find(c=>c.status==='refunded')!,rc=structuredClone(originalRefund);rc.proof=null;
-  await pool.query('UPDATE market_candidates SET candidate=$3::jsonb WHERE generation=$1 AND candidate_id=$2',[r.generation,rc.id,JSON.stringify(rc)]);
+  // A later pass over the same pool adds its trades to the stored ones. One that
+  // could not prove them leaves them pending; the next proves them as new row
+  // versions, and a reader pinned to the earlier generation still sees its set.
+  assert.equal(refund.binding.pool,address);const later=(x:Projection)=>{const q=structuredClone(x),dep=q.dependencies.find(d=>d.account===address)!,old=advanced.dependencies.find(d=>d.account===address)!;if(BigInt(old.headLt)>BigInt(dep.headLt)){dep.headLt=old.headLt;dep.headHash=old.headHash;}dep.checkedThrough=through;return q;};
+  const proved=later(refund),unproved=later(refund);unproved.historyComplete=false;unproved.observations=[];for(const c of unproved.candidates){c.status='unresolved';c.observationId=null;c.proof=null;c.issues=['missing-original'];}
+  const waiting=await store.publish(unproved,inc.generation,{cursorLt:'90'}),queue=await store.progress(network,address,8);
+  assert.deepEqual(queue.pending.map(a=>a.hash).sort(),refund.candidates.map(c=>c.acceptance.hash).sort(),'unproved candidates are the next pass\'s retries');assert.equal((await store.progress(network,address,1)).pending.length,1,'a bounded number per pass');
+  assert.deepEqual((await store.page(network,address)).coverage!.candidateCounts,{settled:3,refunded:0,unresolved:2});
+  const r=await store.publish(proved,waiting.generation,{cursorLt:'90'}),rp=await store.candidatesPage(network,address,{generation:r.generation});
+  assert.deepEqual(rp.coverage!.candidateCounts,{settled:4,refunded:1,unresolved:0});assert.equal(rp.coverage!.totalObservations,4);assert.deepEqual((await store.progress(network,address,8)).pending,[]);
+  const refundIds=new Set(refund.candidates.map(c=>c.id));
+  assert.deepEqual(rp.candidates.filter(c=>refundIds.has(c.id)).sort((a,b)=>a.id.localeCompare(b.id)),[...refund.candidates].sort((a,b)=>a.id.localeCompare(b.id)));assert.equal(rp.candidates.length,5);
+  assert.equal(await versions(),7,'two candidates gained a second version; the other three rows are untouched');
+  const pinnedWaiting=await store.candidatesPage(network,address,{generation:waiting.generation});assert.equal(pinnedWaiting.candidates.filter(c=>c.status==='unresolved').length,2);assert.equal((await store.page(network,address,{generation:waiting.generation})).observations.length,3);
+  const originalRefund=refund.candidates.find(c=>c.status==='refunded')!,rc=structuredClone(originalRefund);rc.proof=null;
+  await pool.query('UPDATE market_candidates SET candidate=$3::jsonb WHERE pool=$1 AND candidate_id=$2 AND until IS NULL',[address,rc.id,JSON.stringify(rc)]);
   await assert.rejects(()=>store.candidatesPage(refund.binding.network,refund.binding.pool,{generation:r.generation}),/Current market/);
-  await pool.query('UPDATE market_candidates SET candidate=$3::jsonb WHERE generation=$1 AND candidate_id=$2',[r.generation,originalRefund.id,JSON.stringify(originalRefund)]);
+  await pool.query('UPDATE market_candidates SET candidate=$3::jsonb WHERE pool=$1 AND candidate_id=$2 AND until IS NULL',[address,originalRefund.id,JSON.stringify(originalRefund)]);
   const saved={
     cursorPage:await store.page(network,address,{limit:1,cursor:firstPage.nextCursor!}),
     latestHead:await store.current(network,address),
@@ -137,6 +180,13 @@ export async function runCurrentMarketStoreSuite(pool:LedgerSqlPool,label:string
   assert.deepEqual(await resumed.current(network,address),saved.latestHead,'latest head identity and timestamp survive');
   assert.deepEqual(await resumed.candidatesPage(refund.binding.network,refund.binding.pool,{generation:r.generation}),saved.refundPage,'exact proved refund page survives');
   assert.equal((await resumed.page(network,address,{generation:first.generation})).observations.length,3);
+  // Superseded generations past retention are deleted, with the row versions
+  // that only they could see. The current generation and its rows stay.
+  await pool.query('UPDATE market_generations SET superseded_at=now()-make_interval(secs=>$2) WHERE pool=$1 AND superseded_at IS NOT NULL',[address,MARKET_GENERATION_RETENTION_SECONDS+60]);
+  const afterRetention=await resumed.publish(changed(proved,'after-retention'),r.generation);
+  assert.equal(await generations(),2,'only the current generation and the one it just superseded remain');assert.equal(await versions(),5,'superseded row versions are gone');
+  await assert.rejects(()=>resumed.page(network,address,{generation:first.generation}),MarketCursorError);
+  assert.equal((await resumed.page(network,address,{generation:afterRetention.generation})).observations.length,4);assert.equal((await resumed.page(network,address,{generation:r.generation})).observations.length,4,'a generation inside retention stays readable');
   console.log(`${label}: current v2 market store: 3 original trades plus proved refund; ${malformed.length} admission negatives; ${cursorCases.length} cursor negatives; immutable pagination, original revalidation, missing coverage, concurrency, rollback and ${restart?'owned postmaster restart':'store re-instantiation'} passed.`);
 }
 async function main(){

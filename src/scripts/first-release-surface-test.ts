@@ -38,6 +38,31 @@ const retiredFiles = [
   'src/soraCheckpoint.ts',
   'src/scripts/ledger-sccp-test.ts',
   'src/scripts/sora-checkpoint-test.ts',
+
+  // Pre-native PerpsEngine/RiskVault decoders: nothing invoked them, and the candidate RiskVault
+  // has no payout journal. Current Perps settlement is ledger/currentPerps*.
+  'src/ledger/perps.ts',
+  'src/ledger/perpsCounterparty.ts',
+  'src/ledger/perpsEconomics.ts',
+  'src/ledger/perpsOracle.ts',
+  'src/ledger/perpsAdmission.ts',
+  'src/ledger/perpsState.ts',
+  'src/ledger/perpsRangeWallet.ts',
+  'src/scripts/ledger-native-risk-vault-test.ts',
+  'src/scripts/ledger-perps-test.ts',
+  'src/scripts/ledger-perps-oracle-execution-test.ts',
+  'src/scripts/ledger-perps-owner-graph-test.ts',
+  'src/scripts/ledger-perps-range-wallet-test.ts',
+  'src/scripts/perps-counterparty-economics-test.ts',
+  'src/scripts/perps-direct-fee-state-test.ts',
+  'src/scripts/perps-entitlement-test.ts',
+  'src/scripts/perps-funding-checkpoint-test.ts',
+  'src/scripts/perps-oracle-state-test.ts',
+  'src/scripts/perps-risk-admission-test.ts',
+  'src/scripts/refresh-perps-direct-fee-fixture.ts',
+  'src/scripts/refresh-perps-funding-checkpoint-fixture.ts',
+  'src/scripts/refresh-perps-risk-admission-fixture.ts',
+  'src/scripts/export-perps-browser-evidence.ts',
 ];
 for (const relative of retiredFiles) {
   assert.equal(existsSync(join(root, relative)), false, `${relative} must remain retired`);
@@ -54,7 +79,6 @@ const activeRoots = [
   'README.md',
 ];
 const forbidden = new RegExp([
-  'sc' + 'cp',
   'cross' + 'chain',
   'cross' + '-chain',
   'bridge_' + 'burn',
@@ -121,6 +145,11 @@ async function main() {
     const metadata = runtimeMetadataFixture(config.network);
     const spec = buildOpenApi(config, metadata);
     assert.equal(Object.keys(spec.paths).some((path) => forbidden.test(path)), false);
+    const settlement = (spec.components.schemas as any).LedgerEvent.properties.settlement.properties;
+    assert(settlement.t3 && settlement.currentOptions, 'the ledger event settlement schema is published');
+    assert.equal('perps' in settlement, false, 'no published settlement field that no decoder produces');
+    assert.doesNotMatch(JSON.stringify(spec), /perps-counterparty-payment-v1|perps-funded-admission-v1/,
+      'the API does not advertise RiskVault payout-journal or funded-admission proofs');
 
     const app = fastify({ logger: false });
     registerRoutes(app, config, {} as never, undefined, undefined, undefined, undefined, undefined, metadata);
@@ -137,6 +166,7 @@ async function main() {
       ['GET', '/api/indexer/v1/perps/engine/snapshot'], ['GET', '/api/indexer/v1/options/factory/snapshot'],
       ['GET', '/api/indexer/v1/cover/manager/snapshot'], ['GET', '/api/indexer/v1/vol-index/volIndex/snapshot'],
       ['GET', '/api/indexer/v1/pools/pool/farms'], ['POST', '/api/indexer/v1/defi/snapshot'], ['POST', '/api/indexer/v1/runGetMethods'], ['GET', '/api/indexer/v1/accounts/owner/swaps'],
+      ['POST', '/api/indexer/v1/dlmm/pools/snapshot'],
     ] as const;
     for (const [method, url] of retired) {
       const response = await app.inject({method, url}); assert.equal(response.statusCode, 404, url);
@@ -149,7 +179,6 @@ async function main() {
       ['POST','/api/indexer/v1/readFresh'],['POST','/api/indexer/v1/runGetMethod'],['GET','/api/indexer/v1/accounts/:addr/balances'],
       ['GET','/api/indexer/v1/stream/balances'],['GET','/api/indexer/v1/accounts/:addr/txs'],['GET','/api/indexer/v1/accounts/:addr/state'],
       ['GET','/api/indexer/v1/markets/:market/candles'],['GET','/api/indexer/v1/governance/:voting/snapshot'],
-      ['POST','/api/indexer/v1/dlmm/pools/snapshot'],
       ['GET','/api/indexer/v1/service-info'],['GET','/api/indexer/v1/health'],['POST','/jsonRPC'],['POST','/api/v2/jsonRPC'],
     ] as const) assert(app.hasRoute({method, url}), `${method} ${url} must remain registered`);
     await app.close();

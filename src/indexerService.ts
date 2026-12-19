@@ -1,9 +1,12 @@
-import { MAX_FUTURE_HEAD_SECONDS } from './data/freshHead';
+import { withReadDeadline } from './api/deadline';
+import { assertFreshHeadTime, MAX_FUTURE_HEAD_SECONDS } from './data/freshHead';
+import { hasEmptyAccountHistory } from './data/accountState';
 import { readOriginalTransactionEvidence, originalTransactionToToncenter } from './data/transactionEvidence';
 import { isRetiredPerpsGetter } from './data/currentGetters';
-import { Address, Cell, TupleItem, beginCell, parseTuple, serializeTuple } from '@ton/core';
+import { Address, Cell, TupleItem, parseTuple, serializeTuple } from '@ton/core';
 import { Config } from './config';
-import { MemoryStore } from './store/memoryStore';
+import { MemoryStore, type AddressEntry } from './store/memoryStore';
+import { SHARED_CLIENT } from './store/watchInterest';
 import {
   RawTransaction,
   ChainSource, ChainHead, ChainReadError,
@@ -13,47 +16,22 @@ import {
 import { OpcodeSets } from './utils/opcodes';
 import {
   AccountState,
+  PageCursor,
   HealthStatus,
   IndexedTx,
   Network,
-  SwapExecutionType,
-  TxAction,
   UiTx,
 } from './models';
 import { classifyTransaction } from './utils/txClassifier';
 import { MetricsCollector } from './metricsCollector';
 import { PoolTracker } from './poolTracker';
 import { LRUCache } from 'lru-cache';
-import { resolveDlmmPoolSettlementEvidence } from './utils/dlmmSettlementEvidence';
+import { readDlmmPoolTrade } from './utils/dlmmPoolTrade';
 import { assertFreshReadBatch, FreshReadUnavailableError, type FreshReadCall } from './data/freshRead';
 
-import { createSnapshotReader, type SnapshotReader, type SnapshotReadOptions } from './api/snapshotReader';
+import { createSnapshotReader, type SnapshotReader } from './api/snapshotReader';
 
 type ServiceReadOptions = { signal?: AbortSignal };
-
-// Bound work even if a faulty source ignores its signal. The source still receives
-// the real cancellation signal, and an abandoned operation cannot publish state.
-async function withReadDeadline<T>(options: ServiceReadOptions, ms: number, load: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const controller = new AbortController();
-  const reason = () => options.signal?.reason instanceof ChainReadError ? options.signal.reason
-    : new ChainReadError(options.signal?.reason?.name === 'TimeoutError' ? 'upstream_timeout' : 'upstream_unavailable');
-  const cancel = () => controller.abort(reason());
-  options.signal?.addEventListener('abort', cancel, { once: true });
-  const timer = setTimeout(() => controller.abort(new ChainReadError('upstream_timeout')), Math.max(1, ms));
-  if (options.signal?.aborted) cancel();
-  let onAbort!: () => void;
-  try {
-    controller.signal.throwIfAborted();
-    return await Promise.race([load(controller.signal), new Promise<never>((_, reject) => {
-      onAbort = () => reject(controller.signal.reason);
-      controller.signal.addEventListener('abort', onAbort, { once: true });
-      if (controller.signal.aborted) onAbort();
-    })]);
-  } finally {
-    clearTimeout(timer); options.signal?.removeEventListener('abort', cancel);
-    if (onAbort) controller.signal.removeEventListener('abort', onAbort);
-  }
-}
 
 type ToncenterStackEntry = [string, unknown];
 type ToncenterRunResult = {
@@ -82,41 +60,6 @@ const retainedExactInitialTransactionPage = (
   const retainedIdentities = new Set(retained.map(transactionIdentity));
   return retainedIdentities.size === retained.length &&
     [...rawIdentities].every((identity) => retainedIdentities.has(identity));
-};
-
-const normalizeTokenSymbol = (value?: string | null) => {
-  if (!value) return null;
-  const normalized = value.trim().toUpperCase();
-  return normalized.length > 0 ? normalized : null;
-};
-
-type SwapExecutionStatus = UiTx['status'];
-
-export type AccountSwapExecution = {
-  txId: string;
-  lt: string;
-  hash: string;
-  utime: number;
-  status: SwapExecutionStatus;
-  reason?: string;
-  payToken?: string;
-  receiveToken?: string;
-  /** Original requested wallet debit, distinct from verified consumption. */
-  requestedPayAmount?: string;
-  /** Verified input consumption after any unused-input return. */
-  payAmount?: string;
-  returnedPayAmount?: string;
-  receiveAmount?: string;
-  receiveAmountSource?: 'actual';
-  minimumReceiveAmount?: string;
-  receipt?: { ledgerEventId: string; generation: string; assetId: string };
-  queryId?: string;
-  executionType: SwapExecutionType;
-  twapSlice?: number;
-  twapTotal?: number;
-  querySequence?: number;
-  queryNonce?: number;
-  twapRunId?: string;
 };
 
 export type MarketCandleInterval = '1m' | '5m' | '15m' | '1h' | '4h' | '1d';
@@ -166,39 +109,6 @@ const rawAmountToNumber = (value: string | undefined, decimals: number): number 
   if (raw <= 0n) return null;
   const result = Number(raw) / 10 ** decimals;
   return Number.isFinite(result) && result > 0 ? result : null;
-};
-
-const tupleItemBigInt = (item?: TupleItem): bigint | null => {
-  if (!item) return null;
-  if (item.type === 'int') return item.value;
-  return null;
-};
-
-const tupleItemBigIntString = (item?: TupleItem): string | null => {
-  const value = tupleItemBigInt(item);
-  return value !== null ? value.toString(10) : null;
-};
-
-const tupleItemBool = (item?: TupleItem): boolean => {
-  const value = tupleItemBigInt(item);
-  return value !== null && value !== 0n;
-};
-
-const tupleItemAddress = (item?: TupleItem): string | null => {
-  if (!item || item.type === 'null') return null;
-  if (item.type !== 'cell' && item.type !== 'slice' && item.type !== 'builder') return null;
-  try {
-    const exact = item.cell.beginParse().loadAddress();
-    return exact ? exact.toRawString() : null;
-  } catch {
-    // fall through to maybe-address decoding
-  }
-  try {
-    const maybe = item.cell.beginParse().loadMaybeAddress();
-    return maybe ? maybe.toRawString() : null;
-  } catch {
-    return null;
-  }
 };
 
 // `engine_config` is a canonical, fixed-width getter for the first Perps
@@ -286,48 +196,6 @@ const tupleItemToToncenterStackEntry = (item: TupleItem): ToncenterStackEntry =>
   return ['unknown', null];
 };
 
-const unwrapTupleStack = (stack: TupleItem[]): TupleItem[] => {
-  if (stack.length === 1 && stack[0].type === 'tuple') {
-    return stack[0].items;
-  }
-  return stack;
-};
-
-const buildSliceCell = (addressRaw: string) => beginCell().storeAddress(Address.parse(addressRaw)).endCell();
-
-const DLMM_POOLS_SNAPSHOT_CACHE_TTL_MS = 5_000;
-
-type DlmmPoolsSnapshotRequest = {
-  t3Root: string;
-  dlmmRegistry?: string | null;
-  dlmmFactory?: string | null;
-  tokens: string[];
-};
-
-type DlmmPoolBinReserves = {
-  reserveT: string | null;
-  reserveX: string | null;
-};
-
-type DlmmPoolSnapshotEntry = {
-  token: string;
-  pool: string | null;
-  kind: number | null;
-  status: number | null;
-  activeBinId: number | null;
-  walletCodeHash: string | null;
-  binReserves: DlmmPoolBinReserves | null;
-};
-
-type DlmmPoolsSnapshotResponse = {
-  t3Root: string;
-  registry: string | null;
-  factory: string | null;
-  pools: DlmmPoolSnapshotEntry[];
-  network: Network;
-  updated_at: number;
-};
-
 export class IndexerService {
   private config: Config;
   private store: MemoryStore;
@@ -336,7 +204,11 @@ export class IndexerService {
   private network: Network;
   private lastHead?: ChainHead;
   private readonly snapshotReader: SnapshotReader;
-  private enqueueBackfill?: (address: string) => void;
+  private enqueueBackfill?: (address: string, client: string) => void;
+  private catchUp?: (address: string, signal: AbortSignal) => Promise<void>;
+  /** When the head before the current one arrived. A state read since then is at most one head behind. */
+  private previousHeadAt?: number;
+  private lastHeadAt?: number;
   private metrics?: MetricsCollector;
   private poolTracker?: PoolTracker;
   private txCache: LRUCache<string, { value: any; signature: string }>;
@@ -372,11 +244,20 @@ export class IndexerService {
     });
   }
 
-  setBackfillEnqueue(fn: (address: string) => void) {
+  setBackfillEnqueue(fn: (address: string, client: string) => void) {
     this.enqueueBackfill = fn;
   }
 
+  /** How a request brings a retained history that is no longer followed up to the account's head. */
+  setCatchUp(fn: (address: string, signal: AbortSignal) => Promise<void>) {
+    this.catchUp = fn;
+  }
+
   setMasterchainInfo(head: ChainHead) {
+    if (head.seqno !== this.lastHead?.seqno) {
+      this.previousHeadAt = this.lastHeadAt;
+      this.lastHeadAt = Date.now();
+    }
     this.lastHead = head;
     this.healthCache = undefined;
   }
@@ -406,29 +287,8 @@ export class IndexerService {
     return response;
   }
 
-  private getTxPageSignature(
-    entry: { stats: { txCount: number; historyComplete: boolean; totalPagesMin: number }; pageIndex: { lt: string; hash: string }[] } | undefined,
-    page: number
-  ) {
-    if (!entry) return null;
-    const cursor = entry.pageIndex[page - 1];
-    return [
-      entry.stats.txCount,
-      entry.stats.historyComplete ? '1' : '0',
-      entry.stats.totalPagesMin,
-      cursor?.lt ?? '',
-      cursor?.hash ?? '',
-      page,
-    ].join(':');
-  }
-
-  private getTxCursorSignature(
-    entry: { stats: { txCount: number; historyComplete: boolean } } | undefined,
-    lt: string,
-    hash: string
-  ) {
-    if (!entry) return null;
-    return [entry.stats.txCount, entry.stats.historyComplete ? '1' : '0', lt, hash].join(':');
+  private getTxHistorySignature(entry: AddressEntry | undefined) {
+    return entry ? `${entry.historyRevision}:${entry.stats.historyComplete}` : null;
   }
 
   private getCached<T>(
@@ -453,10 +313,33 @@ export class IndexerService {
     cache.set(key, { value, signature }, { ttl });
   }
 
-  async getAccountAnchor(address: string, options: ServiceReadOptions = {}) {
+  /** Select the block once, before reading any state. A historical read cannot change the process head. */
+  async withRpcBlock<T>(seqno: number | undefined, options: ServiceReadOptions,
+    read: (head: ChainHead, signal: AbortSignal) => Promise<T>) {
+    return withReadDeadline(options, 5_000, async signal => {
+      if (this.source.network !== this.network) throw new ChainReadError('upstream_unavailable');
+      const latest = await this.source.head({ signal, current: seqno === undefined, minSeqno: seqno });
+      if (seqno !== undefined && seqno > latest.seqno) throw new ChainReadError('upstream_unavailable');
+      const head = seqno === undefined || seqno === latest.seqno ? latest : await this.source.getMasterchainHeadAtSeqno(seqno, { signal });
+      if (head.workchain !== -1 || head.shard !== '-9223372036854775808' ||
+        !Number.isSafeInteger(head.seqno) || head.seqno < 1 || head.seqno > 0xffffffff ||
+        (seqno !== undefined && seqno !== head.seqno) || !Number.isSafeInteger(head.utime) || head.utime <= 0 ||
+        ![head.rootHashHex, head.fileHashHex].every(hash => /^[a-f0-9]{64}$/.test(hash) && !/^0+$/.test(hash)))
+        throw new ChainReadError('upstream_unavailable');
+      signal.throwIfAborted();
+      const result = await read(head, signal);
+      signal.throwIfAborted();
+      if (seqno === undefined) {
+        try { assertFreshHeadTime(head.utime); } catch (cause) { throw new ChainReadError('upstream_unavailable', { cause }); }
+      }
+      return { head, result };
+    });
+  }
+
+  async getAccountAnchor(address: string, options: ServiceReadOptions & { at?: ChainHead } = {}) {
     address = normalizeAddress(address);
     return withReadDeadline(options, 5_000, async signal => {
-      const head = await this.source.head({ signal });
+      const head = options.at ?? await this.source.head({ signal });
       const state = await this.source.getAccountState(address, { at: head, signal });
       signal.throwIfAborted();
       const anchor = state.anchor;
@@ -465,6 +348,10 @@ export class IndexerService {
         /^-?\d+$/.test(block.shard) && [block.rootHashHex, block.fileHashHex].every(hash => /^[a-f0-9]{64}$/i.test(hash) && !/^0+$/.test(hash));
       if (!anchor || !validBlock(head) || !validBlock(anchor.shardBlock) ||
         !Number.isSafeInteger(head.utime) || head.utime <= 0 || !Number.isSafeInteger(anchor.genUtime) || anchor.genUtime <= 0)
+        throw new ChainReadError('upstream_unavailable');
+      const sourceHead = state.sourceMasterchain;
+      if (options.at && (anchor.genUtime > head.utime || !sourceHead ||
+        (['workchain', 'shard', 'seqno', 'rootHashHex', 'fileHashHex', 'utime'] as const).some(key => sourceHead[key] !== head[key])))
         throw new ChainReadError('upstream_unavailable');
       return { state, head, anchor };
     });
@@ -493,10 +380,20 @@ export class IndexerService {
     const read = await withReadDeadline(options, 18_000, signal => this.source.read(captured, { signal, lane: 'fresh' }));
     const batch = { network: this.source.network, readContext: { source: 'lite' as const, head: read.head, queriedAt: startedAt }, results: read.results };
     assertFreshReadBatch(batch, captured, this.network, startedAt);
-    return { network: batch.network, readContext: batch.readContext, results: batch.results.map(result => {
+    return { network: batch.network, readContext: batch.readContext, results: batch.results.map((result, index) => {
       if (result.kind === 'getter') return { kind: result.kind, address: result.address,
         stack: result.stack.map(tupleItemToToncenterStackEntry), exit_code: result.exitCode, gas_used: null };
-      const state = result.state;
+      const state = result.state, call = captured[index];
+      const hashOnly = call.kind === 'account' && call.code === 'hash';
+      // The source hashes the code root of the same proven state it serialized into codeBoc. Without that
+      // hash, or with one that does not match the presence of code, the read is refused, never recomputed.
+      const codeHash = state.codeHash;
+      if (hashOnly && (state.codeBoc ? typeof codeHash !== 'string' || !/^[0-9a-f]{64}$/.test(codeHash) : codeHash !== null))
+        throw new FreshReadUnavailableError();
+      if (hashOnly) return { kind: result.kind, address: result.address, balance_raw: state.balance,
+        account_state: state.accountState, code_hash: codeHash ?? null, data_boc: state.dataBoc ?? null,
+        last_tx_lt: state.lastTxLt ?? null, last_tx_hash: state.lastTxHash ?? null,
+        shard_block: state.anchor?.shardBlock ?? null, shard_utime: state.anchor?.genUtime ?? null };
       return { kind: result.kind, address: result.address, balance_raw: state.balance,
         account_state: state.accountState, code_boc: state.codeBoc ?? null, data_boc: state.dataBoc ?? null,
         last_tx_lt: state.lastTxLt ?? null, last_tx_hash: state.lastTxHash ?? null,
@@ -507,7 +404,7 @@ export class IndexerService {
   async runGetMethod(
     address: string,
     method: string,
-    args: TupleItem[] = [], options: ServiceReadOptions = {}
+    args: TupleItem[] = [], options: ServiceReadOptions & { at?: ChainHead } = {}
   ): Promise<ToncenterRunResult> {
     if (isRetiredPerpsGetter(method)) throw new Error('Retired Perps getter is unsupported.');
     const result = await this.runGetMethodSource(normalizeAddress(address), method, args, options);
@@ -518,177 +415,12 @@ export class IndexerService {
     };
   }
 
-  private async runGetMethodSource(address: string, method: string, args: TupleItem[] = [], options: ServiceReadOptions = {}) {
+  private async runGetMethodSource(address: string, method: string, args: TupleItem[] = [], options: ServiceReadOptions & { at?: ChainHead } = {}) {
     const encoded = serializeTuple(args);
     const key = JSON.stringify(['getter', address, method, encoded.toBoc({idx: false, crc32: false}).toString('base64')]);
-    const result = await this.snapshotReader.read({ key, deadlineMs: 5_000, signal: options.signal,
+    const result = await this.snapshotReader.read({ key, at: options.at, deadlineMs: 5_000, signal: options.signal,
       load: ({head, signal}) => this.source.runGetMethod(address, method, parseTuple(encoded), {at: head, signal}) });
     return { exitCode: result.exitCode, stack: result.stack };
-  }
-
-  private async readSnapshot<T extends object>(options: SnapshotReadOptions<T>): Promise<T> {
-    const {asOfSeqno: _asOfSeqno, ...value} = await this.snapshotReader.read(options);
-    // The reader keeps the execution identity internally; public snapshot bodies
-    // retain their existing contract, including the original cached updated_at.
-    return value as T;
-  }
-
-  private pinnedGetter(head: ChainHead, signal: AbortSignal) {
-    return async (address: string, method: string, args: TupleItem[] = []) => {
-      const result = await this.source.read([{kind: 'getter', address, method, args}], {at: head, signal});
-      const row = result.results[0];
-      if (result.head.seqno !== head.seqno || result.head.rootHashHex !== head.rootHashHex ||
-        result.head.fileHashHex !== head.fileHashHex || result.results.length !== 1 || row?.kind !== 'getter' || row.address !== address)
-        throw new ChainReadError('upstream_unavailable');
-      return {exitCode: row.exitCode, stack: row.stack};
-    };
-  }
-
-  async getDlmmPoolsSnapshot(request: DlmmPoolsSnapshotRequest, readOptions: ServiceReadOptions = {}): Promise<DlmmPoolsSnapshotResponse> {
-    const normalizeValidAddress = (value?: string | null) => {
-      if (!value) return null;
-      const trimmed = value.trim();
-      if (!trimmed) return null;
-      try {
-        return Address.parse(trimmed).toRawString();
-      } catch {
-        return null;
-      }
-    };
-
-    const t3Root = normalizeValidAddress(request.t3Root);
-    if (!t3Root) {
-      throw new Error('Invalid t3Root address.');
-    }
-    const registry = normalizeValidAddress(request.dlmmRegistry ?? null);
-    const factory = normalizeValidAddress(request.dlmmFactory ?? null);
-    const tokens = Array.from(
-      new Set((Array.isArray(request.tokens) ? request.tokens : []).map((token) => normalizeValidAddress(token)).filter((token): token is string => Boolean(token)))
-    ).sort((a, b) => a.localeCompare(b));
-
-    const cacheKey = [t3Root, registry ?? '', factory ?? '', tokens.join(',')].join('|');
-    return this.readSnapshot({ key: 'getDlmmPoolsSnapshot|' + cacheKey, deadlineMs: 10_000, signal: readOptions.signal,
-      reuse: { maxAgeMs: DLMM_POOLS_SNAPSHOT_CACHE_TTL_MS }, load: async ({head, signal}) => {
-      const getter = this.pinnedGetter(head, signal);
-      const decodeRecord = (res: { exitCode: number; stack: TupleItem[] } | null) => {
-        if (!res || res.exitCode !== 0) return null;
-        const stack = unwrapTupleStack(res.stack);
-        const exists = tupleItemBool(stack[0]);
-        if (!exists) {
-          return { exists: false, pool: null as string | null, kind: null as number | null, status: null as number | null };
-        }
-        const pool = tupleItemAddress(stack[1]);
-        const kindRaw = tupleItemBigInt(stack[2]);
-        const statusRaw = tupleItemBigInt(stack[3]);
-        const kind = kindRaw !== null ? Number(kindRaw) : null;
-        const status = statusRaw !== null ? Number(statusRaw) : null;
-        return {
-          exists: true,
-          pool,
-          kind: Number.isFinite(kind ?? NaN) ? kind : null,
-          status: Number.isFinite(status ?? NaN) ? status : null
-        };
-      };
-
-      const poolEntries: DlmmPoolSnapshotEntry[] = [];
-
-      await Promise.all(
-        tokens.map(async (token) => {
-          const [registryRes, factoryRes] = await Promise.all([
-            registry
-              ? getter(registry, 'pool_for', [
-                  { type: 'slice', cell: buildSliceCell(t3Root) },
-                  { type: 'slice', cell: buildSliceCell(token) }
-                ])
-              : Promise.resolve(null),
-            factory
-              ? getter(factory, 'pool_record', [
-                  { type: 'slice', cell: buildSliceCell(t3Root) },
-                  { type: 'slice', cell: buildSliceCell(token) }
-                ])
-              : Promise.resolve(null)
-          ]);
-
-          const registryRecord = decodeRecord(registryRes);
-          const factoryRecord = decodeRecord(factoryRes);
-
-          const registryPool =
-            registryRecord?.exists && (registryRecord.status === null || registryRecord.status === 0)
-              ? registryRecord.pool
-              : null;
-          const factoryPool =
-            factoryRecord?.exists && (factoryRecord.status === null || factoryRecord.status === 0)
-              ? factoryRecord.pool
-              : null;
-
-          const pool = registryPool ?? factoryPool ?? null;
-          const kind = registryPool ? registryRecord?.kind ?? null : factoryPool ? factoryRecord?.kind ?? null : null;
-          const status = registryPool ? registryRecord?.status ?? null : factoryPool ? factoryRecord?.status ?? null : null;
-
-          let resolvedPool: string | null = pool;
-          let activeBinId: number | null = null;
-          let walletCodeHash: string | null = null;
-          let binReserves: DlmmPoolBinReserves | null = null;
-
-          if (resolvedPool) {
-            const activeRes = await getter(resolvedPool, 'active_price_q64', []);
-            if (!activeRes || activeRes.exitCode !== 0) {
-              // Pool address can be deterministic but not actually deployed. Hide it.
-              resolvedPool = null;
-            } else {
-              const stack = unwrapTupleStack(activeRes.stack);
-              const binRaw = tupleItemBigInt(stack[0]);
-              if (binRaw !== null) {
-                const asNumber = Number(binRaw);
-                activeBinId = Number.isFinite(asNumber) ? Math.trunc(asNumber) : null;
-              }
-              if (activeBinId !== null) {
-                const binRes = await getter(resolvedPool, 'bin_state', [
-                  { type: 'int', value: BigInt(activeBinId) }
-                ]);
-                if (binRes && binRes.exitCode === 0) {
-                  const binStack = unwrapTupleStack(binRes.stack);
-                  binReserves = {
-                    reserveT: tupleItemBigIntString(binStack[0]),
-                    reserveX: tupleItemBigIntString(binStack[1])
-                  };
-                }
-              }
-              const walletCodeHashRes = await getter(
-                resolvedPool,
-                'wallet_code_hash',
-                []
-              );
-              if (walletCodeHashRes && walletCodeHashRes.exitCode === 0) {
-                const walletCodeHashStack = unwrapTupleStack(walletCodeHashRes.stack);
-                walletCodeHash = tupleItemBigIntString(walletCodeHashStack[0]);
-              }
-            }
-          }
-
-          poolEntries.push({
-            token,
-            pool: resolvedPool,
-            kind,
-            status,
-            activeBinId,
-            walletCodeHash,
-            binReserves
-          });
-        })
-      );
-
-      poolEntries.sort((a, b) => a.token.localeCompare(b.token));
-
-      return {
-        t3Root,
-        registry,
-        factory,
-        pools: poolEntries,
-        network: this.network,
-        updated_at: Math.floor(Date.now() / 1000)
-      };
-    }});
   }
 
   async getTransactionEvidence(address: string, limit: number, lt?: string, hash?: string, options: ServiceReadOptions = {}) {
@@ -698,20 +430,25 @@ export class IndexerService {
     return page.map(originalTransactionToToncenter);
   }
 
-  async getTransactions(address: string, page: number, options: ServiceReadOptions = {}) {
-    address = normalizeAddress(address);
-    this.store.touch(address);
-    await this.ensureInitialTransactions(address, options);
+  /** `client` is the visitor the history is read for. Its budgets bound what the request may cost;
+   * only the service's own reads leave it out. */
+  async getTransactions(address: string, page: number, options: ServiceReadOptions = {}, client: string = SHARED_CLIENT) {
+    return this.readAccountHistory(address, options, client, account => this.getHistoryPage(account, page, undefined, client));
+  }
 
-    const entry = this.store.get(address);
-    const signature = this.getTxPageSignature(entry, page);
-    const cacheKey = `${address}:page:${page}`;
+  async getTransactionsByCursor(address: string, lt: string, hash: string, options: ServiceReadOptions = {}, client: string = SHARED_CLIENT) {
+    return this.readAccountHistory(address, options, client, account => this.getHistoryPage(account, 1, { lt, hash }, client));
+  }
+
+  private getHistoryPage(address: string, page: number, cursor: PageCursor | undefined, client: string) {
+    const signature = this.getTxHistorySignature(this.store.get(address));
+    const cacheKey = cursor ? `${address}:cursor:${cursor.lt}:${cursor.hash}` : `${address}:page:${page}`;
     if (this.config.responseCacheEnabled && signature) {
       const cachedValue = this.getCached(this.txCache, cacheKey, signature);
       if (cachedValue) return cachedValue;
     }
 
-    const result = this.store.getPage(address, page);
+    const result = cursor ? this.store.getPageByCursor(address, cursor) : this.store.getPage(address, page);
     this.metrics?.recordTxCache(Boolean(result));
     if (!result) {
       return {
@@ -726,62 +463,19 @@ export class IndexerService {
       };
     }
 
-    if (!result.historyComplete && this.enqueueBackfill) {
+    if (!cursor && !result.historyComplete && this.enqueueBackfill) {
       const maxPages = Math.min(
         this.config.backfillMaxPagesPerAddress,
-        this.config.maxPagesPerAddress
+        this.store.maxPagesPerAddress
       );
       const backfillCapped = result.totalTxs >= this.config.pageSize * maxPages;
       if (!backfillCapped && page >= result.totalPagesMin) {
-        this.enqueueBackfill(address);
+        this.enqueueBackfill(address, client);
       }
     }
 
     const txs = result.txs.map(this.toApiTx);
 
-    const response = {
-      page: result.page,
-      page_size: result.pageSize,
-      total_txs: result.totalTxs,
-      total_pages: result.totalPages,
-      total_pages_min: result.totalPagesMin,
-      history_complete: result.historyComplete,
-      txs,
-      network: this.network,
-    };
-    this.setCached(this.txCache, cacheKey, response, signature, this.config.txCacheTtlMs);
-    return response;
-  }
-
-  async getTransactionsByCursor(address: string, lt: string, hash: string, options: ServiceReadOptions = {}) {
-    address = normalizeAddress(address);
-    this.store.touch(address);
-    await this.ensureInitialTransactions(address, options);
-
-    const entry = this.store.get(address);
-    const signature = this.getTxCursorSignature(entry, lt, hash);
-    const cacheKey = `${address}:cursor:${lt}:${hash}`;
-    if (this.config.responseCacheEnabled && signature) {
-      const cachedValue = this.getCached(this.txCache, cacheKey, signature);
-      if (cachedValue) return cachedValue;
-    }
-
-    const result = this.store.getPageByCursor(address, { lt, hash });
-    this.metrics?.recordTxCache(Boolean(result));
-    if (!result) {
-      return {
-        page: 1,
-        page_size: this.config.pageSize,
-        total_txs: 0,
-        total_pages: null,
-        total_pages_min: 0,
-        history_complete: false,
-        txs: [],
-        network: this.network,
-      };
-    }
-
-    const txs = result.txs.map(this.toApiTx);
     const response = {
       page: result.page,
       page_size: result.pageSize,
@@ -800,15 +494,13 @@ export class IndexerService {
     marketKey: string,
     marketAddress: string,
     options: {
-      assetSymbol: string;
-      quoteSymbol: string;
       assetDecimals?: number;
       quoteDecimals?: number;
       interval?: MarketCandleInterval;
       fromUtime?: number;
       toUtime?: number;
       limit?: number;
-    }, readOptions: ServiceReadOptions = {}
+    }, readOptions: ServiceReadOptions = {}, client: string = SHARED_CLIENT
   ): Promise<MarketCandlesResponse> {
     marketAddress = normalizeAddress(marketAddress);
     const syncedAt = Math.trunc(Date.now() / 1000);
@@ -832,11 +524,6 @@ export class IndexerService {
       typeof options.limit === 'number' && Number.isFinite(options.limit)
         ? Math.max(1, Math.min(1_000, Math.trunc(options.limit)))
         : 320;
-    const assetSymbol = normalizeTokenSymbol(options.assetSymbol);
-    const quoteSymbol = normalizeTokenSymbol(options.quoteSymbol);
-    if (!assetSymbol || !quoteSymbol || assetSymbol === quoteSymbol) {
-      throw new Error('assetSymbol and quoteSymbol must be distinct non-empty symbols');
-    }
     const assetDecimals =
       typeof options.assetDecimals === 'number' && Number.isFinite(options.assetDecimals)
         ? Math.max(0, Math.min(30, Math.trunc(options.assetDecimals)))
@@ -846,10 +533,7 @@ export class IndexerService {
         ? Math.max(0, Math.min(30, Math.trunc(options.quoteDecimals)))
         : 9;
 
-    this.store.touch(marketAddress);
-    await this.ensureInitialTransactions(marketAddress, readOptions);
-
-    const entry = this.store.get(marketAddress);
+    const entry = await this.readAccountHistory(marketAddress, readOptions, client, account => this.store.get(account));
     if (!entry) {
       return {
         market_key: marketKey,
@@ -873,48 +557,22 @@ export class IndexerService {
       base: number;
       quote: number;
     }> = [];
-    const poolSettlementEvidence = resolveDlmmPoolSettlementEvidence(marketAddress, entry.txs);
+    // Every candle market is a DLMM pool quoted in T3 (side 0). Trades are the
+    // pool's own executed swaps, so a hop of a route prints at its own pool.
     for (const tx of entry.txs) {
-      const swap = this.toSwapExecution(tx);
-      if (!swap || swap.status !== 'success') continue;
-      const receiveAmount =
-        swap.receiveAmountSource === 'actual'
-          ? swap.receiveAmount
-          : poolSettlementEvidence.get(swap.txId)?.amountOutRaw;
-      if (receiveAmount === undefined) continue;
-      if (fromUtime !== null && swap.utime < fromUtime) continue;
-      if (toUtime !== null && swap.utime > toUtime) continue;
-
-      const paySymbolRaw = normalizeTokenSymbol(swap.payToken);
-      const receiveSymbolRaw = normalizeTokenSymbol(swap.receiveToken);
-      const paySymbol: string | null = paySymbolRaw === 'X' ? assetSymbol : paySymbolRaw;
-      const receiveSymbol: string | null = receiveSymbolRaw === 'X' ? assetSymbol : receiveSymbolRaw;
-
-      let baseRaw: string | undefined;
-      let quoteRaw: string | undefined;
-      if (paySymbol === assetSymbol && receiveSymbol === quoteSymbol) {
-        baseRaw = swap.payAmount;
-        quoteRaw = receiveAmount;
-      } else if (paySymbol === quoteSymbol && receiveSymbol === assetSymbol) {
-        baseRaw = receiveAmount;
-        quoteRaw = swap.payAmount;
-      } else {
-        continue;
-      }
-
+      const trade = readDlmmPoolTrade(marketAddress, tx);
+      if (!trade) continue;
+      if (fromUtime !== null && tx.utime < fromUtime) continue;
+      if (toUtime !== null && tx.utime > toUtime) continue;
+      const [baseRaw, quoteRaw] = trade.inSide === 0
+        ? [trade.amountOutRaw, trade.amountInRaw]
+        : [trade.amountInRaw, trade.amountOutRaw];
       const base = rawAmountToNumber(baseRaw, assetDecimals);
       const quote = rawAmountToNumber(quoteRaw, quoteDecimals);
       if (base === null || quote === null) continue;
       const price = quote / base;
       if (!Number.isFinite(price) || price <= 0) continue;
-      trades.push({
-        utime: swap.utime,
-        lt: BigInt(swap.lt),
-        txId: swap.txId,
-        price,
-        base,
-        quote,
-      });
+      trades.push({ utime: tx.utime, lt: BigInt(tx.lt), txId: tx.ui.txId, price, base, quote });
     }
 
     trades.sort((left, right) => {
@@ -975,7 +633,7 @@ export class IndexerService {
     expectedWorkflowGeneration?: number
   ) {
     address = normalizeAddress(address);
-    return this.store.withAddressLock(
+    await this.store.withAddressLock(
       address,
       () => this.refreshAccountStateUnlocked(address, options),
       expectedWorkflowGeneration
@@ -988,7 +646,7 @@ export class IndexerService {
     options: ServiceReadOptions = {}
   ) {
     address = normalizeAddress(address);
-    return this.refreshAccountStateUnlocked(address, options);
+    await this.refreshAccountStateUnlocked(address, options);
   }
 
   private async refreshAccountStateUnlocked(address: string, options: ServiceReadOptions = {}) {
@@ -1005,42 +663,61 @@ export class IndexerService {
       updatedAt: Date.now(),
     };
     this.storeAccountState(address, accountState);
+    return accountState;
   }
 
   /** Caller must hold MemoryStore's lock for this normalized address. */
   private storeAccountState(address: string, accountState: AccountState) {
     this.store.setBalance(address, accountState);
     const retainedHead = this.store.get(address)?.txs[0];
-    const hasHeadLt = typeof accountState.lastTxLt === 'string' && accountState.lastTxLt.length > 0;
-    const hasHeadHash = typeof accountState.lastTxHash === 'string' && accountState.lastTxHash.length > 0;
-    const retainedHeadMatches =
-      hasHeadLt &&
-      hasHeadHash &&
-      retainedHead?.lt === accountState.lastTxLt &&
-      retainedHead?.hash === accountState.lastTxHash;
-    if (
-      hasHeadLt !== hasHeadHash ||
-      (hasHeadLt && hasHeadHash && !retainedHeadMatches) ||
-      (!hasHeadLt && !hasHeadHash && retainedHead)
-    ) {
+    if (!retainedHead && hasEmptyAccountHistory(accountState)) {
+      this.store.markHistoryComplete(address);
+      return;
+    }
+    if (!retainedHead || retainedHead.lt !== accountState.lastTxLt || retainedHead.hash !== accountState.lastTxHash) {
       this.store.markHistoryIncomplete(address);
     }
   }
 
-  async ensureInitialTransactions(address: string, options: ServiceReadOptions = {}) {
+  async ensureInitialTransactions(address: string, options: ServiceReadOptions = {}, client: string = SHARED_CLIENT) {
+    await this.readAccountHistory(address, options, client, () => undefined);
+  }
+
+  private readAccountHistory<T>(address: string, options: ServiceReadOptions, client: string, read: (account: string) => T) {
     address = normalizeAddress(address);
     return withReadDeadline(options, this.config.initialHistoryTimeoutMs, signal =>
-      this.store.withAddressLock(address, () => this.ensureInitialTransactionsUnlocked(address, {signal}))
+      this.store.withAddressLock(address, async () => {
+        signal.throwIfAborted();
+        const retained = this.store.get(address);
+        // A history is current while the follower re-reads it. One that is retained but no longer
+        // followed, or that the head budget passed over, is brought up to date by the request itself.
+        const behind = Boolean(this.catchUp && retained?.balance && retained.txs.length > 0
+          && this.previousHeadAt !== undefined && retained.balance.updatedAt < this.previousHeadAt);
+        // Reading the chain for an address is what a visitor can make the service do: it is budgeted
+        // per client and for all clients before anything is retained, followed or read.
+        if (behind || !retained?.balance || retained.txs.length === 0) this.store.interest.spend(client);
+        this.store.touch(address, client);
+        await this.ensureInitialTransactionsUnlocked(address, { signal }, client);
+        if (behind && this.store.get(address)?.balance === retained!.balance) {
+          await this.catchUp!(address, signal);
+          const current = this.store.get(address);
+          if (current && !current.stats.historyComplete
+            && current.stats.txCount < this.config.pageSize * Math.min(this.config.backfillMaxPagesPerAddress, this.store.maxPagesPerAddress))
+            this.enqueueBackfill?.(address, client);
+        }
+        // Releasing the lock may immediately evict this account under capacity pressure.
+        return read(address);
+      })
     );
   }
 
-  private async ensureInitialTransactionsUnlocked(address: string, options: ServiceReadOptions) {
+  private async ensureInitialTransactionsUnlocked(address: string, options: ServiceReadOptions, client: string) {
     options.signal?.throwIfAborted();
     const entry = this.store.get(address);
     let replaceRetainedHistory = false;
     const maxPages = Math.min(
       this.config.backfillMaxPagesPerAddress,
-      this.config.maxPagesPerAddress
+      this.store.maxPagesPerAddress
     );
     const maxTransactions = this.config.pageSize * maxPages;
     if (entry && entry.txs.length > 0) {
@@ -1088,7 +765,7 @@ export class IndexerService {
           entry.stats.txCount < maxTransactions &&
           this.enqueueBackfill
         ) {
-          this.enqueueBackfill(address);
+          this.enqueueBackfill(address, client);
         }
         return;
       }
@@ -1098,62 +775,46 @@ export class IndexerService {
       this.config.pageSize * this.config.backfillPageBatch,
       maxTransactions
     );
-    const head = await withReadDeadline(options, this.config.initialHistoryTimeoutMs, signal => this.source.getAccountState(address, {signal}));
-    options.signal?.throwIfAborted();
-    const receivedRaw = ((!head.lastTxLt && !head.lastTxHash && head.accountState === 'uninitialized') || head.lastTxLt === '0') ? [] :
-      head.lastTxLt && head.lastTxHash ? await withReadDeadline(options, this.config.initialHistoryTimeoutMs, signal => this.source.getTransactions(address, limit, head.lastTxLt!, head.lastTxHash!, {signal})) :
-      (() => { throw new ChainReadError('upstream_unavailable'); })();
-    options.signal?.throwIfAborted();
-    const initialResponseTruncated = receivedRaw.length > limit;
-    const raw = receivedRaw.slice(0, limit);
-    if (raw.length === 0) {
-      await this.refreshAccountStateUnlocked(address, options);
-      const balance = this.store.get(address)?.balance;
-      const hasHeadLt = typeof balance?.lastTxLt === 'string' && balance.lastTxLt.length > 0;
-      const hasHeadHash = typeof balance?.lastTxHash === 'string' && balance.lastTxHash.length > 0;
-      this.store.setLastBackfillLt(address, undefined);
-      if (!hasHeadLt && !hasHeadHash) {
+    let head = await withReadDeadline(options, this.config.initialHistoryTimeoutMs, signal =>
+      this.source.getAccountState(address, { signal }));
+    let raw: RawTransaction[] = [];
+    let initialResponseTruncated = false;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      options.signal?.throwIfAborted();
+      const { lastTxLt, lastTxHash } = head;
+      let received: RawTransaction[] = [];
+      if (!hasEmptyAccountHistory(head)) {
+        if (!lastTxLt || lastTxLt === '0' || !lastTxHash) throw new ChainReadError('upstream_unavailable');
+        received = await withReadDeadline(options, this.config.initialHistoryTimeoutMs, signal =>
+          this.source.getTransactions(address, limit, lastTxLt, lastTxHash, { signal }));
+      }
+      options.signal?.throwIfAborted();
+      const observed = await this.refreshAccountStateUnlocked(address, options);
+      if (hasEmptyAccountHistory(observed)) {
         if (replaceRetainedHistory) this.store.replaceTransactions(address, []);
+        this.store.setLastBackfillLt(address, undefined);
         this.store.markHistoryComplete(address);
         return;
       }
-      this.store.markHistoryIncomplete(address);
-      if (this.enqueueBackfill) this.enqueueBackfill(address);
-      return;
-    }
+      // Retry from the newly observed cursor once, within the original request deadline.
+      const changed = lastTxLt !== observed.lastTxLt || lastTxHash !== observed.lastTxHash;
+      const hasObservedCursor = Boolean(observed.lastTxLt && observed.lastTxLt !== '0' && observed.lastTxHash);
+      if (changed && attempt === 0 && hasObservedCursor) {
+        head = observed;
+        continue;
+      }
 
-    this.store.markHistoryIncomplete(address);
-    const firstRaw = raw[0];
-    const lastRaw = raw[raw.length - 1];
-    if (
-      !firstRaw ||
-      !lastRaw ||
-      !transactionPageIsLinkedInclusiveSegment(
-        raw,
-        { lt: firstRaw.lt, hash: firstRaw.hash },
-        { lt: lastRaw.lt, hash: lastRaw.hash }
-      )
-    ) {
-      this.store.setLastBackfillLt(address, undefined);
-      await this.refreshAccountStateUnlocked(address, options);
-      const current = this.store.get(address)?.balance;
-      if (current?.lastTxLt && current.lastTxHash && this.enqueueBackfill) {
-        this.enqueueBackfill(address);
+      raw = received.slice(0, limit);
+      initialResponseTruncated = received.length > limit;
+      const oldest = raw[raw.length - 1];
+      if (changed || !lastTxLt || !lastTxHash || !oldest ||
+          !transactionPageIsLinkedInclusiveSegment(raw, { lt: lastTxLt, hash: lastTxHash }, oldest)) {
+        this.store.setLastBackfillLt(address, undefined);
+        this.store.markHistoryIncomplete(address);
+        if (hasObservedCursor) this.enqueueBackfill?.(address, client);
+        return;
       }
-      return;
-    }
-    await this.refreshAccountStateUnlocked(address, options);
-    const observedHead = this.store.get(address)?.balance;
-    if (
-      observedHead?.lastTxLt !== firstRaw.lt ||
-      observedHead?.lastTxHash !== firstRaw.hash
-    ) {
-      this.store.setLastBackfillLt(address, undefined);
-      this.store.markHistoryIncomplete(address);
-      if (observedHead?.lastTxLt && observedHead.lastTxHash && this.enqueueBackfill) {
-        this.enqueueBackfill(address);
-      }
-      return;
+      break;
     }
     const reachesHistoryStart = transactionPageReachesHistoryStart(raw);
 
@@ -1196,7 +857,7 @@ export class IndexerService {
     // canonical history-start marker, the page remains incomplete.
     this.store.markHistoryIncomplete(address);
     if (updated.stats.txCount < maxTransactions && this.enqueueBackfill) {
-      this.enqueueBackfill(address);
+      this.enqueueBackfill(address, client);
     }
   }
 
@@ -1213,58 +874,13 @@ export class IndexerService {
     return raw.map((tx) => classifyTransaction(address, tx, this.opcodes));
   }
 
-  private toSwapExecution(tx: IndexedTx): AccountSwapExecution | null {
-    const detail = tx.ui.detail.kind === 'swap' ? tx.ui.detail : null;
-    const swapAction = tx.actions.find((action): action is Extract<TxAction, { kind: 'swap' }> => action.kind === 'swap');
-    if (!detail && !swapAction) return null;
-
-    const actionPayToken =
-      swapAction?.tokenIn?.kind === 'jetton'
-        ? swapAction.tokenIn.symbol
-        : swapAction?.tokenIn?.kind === 'ton'
-          ? 'GRAM'
-          : undefined;
-    const actionReceiveToken =
-      swapAction?.tokenOut?.kind === 'jetton'
-        ? swapAction.tokenOut.symbol
-        : swapAction?.tokenOut?.kind === 'ton'
-          ? 'GRAM'
-          : undefined;
-    const executionType = detail?.executionType ?? swapAction?.executionType ?? 'unknown';
-    const querySequence = detail?.querySequence ?? swapAction?.querySequence;
-    const queryNonce = detail?.queryNonce ?? swapAction?.queryNonce;
-    const twapRunId = executionType === 'twap' && querySequence !== undefined ? `seq:${querySequence}` : undefined;
-
-    const actualReceiveAmount = tx.ui.status === 'success' ? swapAction?.amountOut : undefined;
-
-    return {
-      txId: tx.ui.txId,
-      lt: tx.lt,
-      hash: tx.hash,
-      utime: tx.ui.utime,
-      status: tx.ui.status,
-      reason: tx.ui.reason,
-      payToken: detail?.payToken ?? actionPayToken,
-      receiveToken: detail?.receiveToken ?? actionReceiveToken,
-      payAmount: detail?.payAmount ?? swapAction?.amountIn,
-      receiveAmount: actualReceiveAmount,
-      receiveAmountSource: actualReceiveAmount !== undefined ? 'actual' : undefined,
-      minimumReceiveAmount: swapAction?.minOut,
-      queryId: detail?.queryId ?? swapAction?.queryId,
-      executionType,
-      twapSlice: detail?.twapSlice ?? swapAction?.twapSlice,
-      twapTotal: detail?.twapTotal ?? swapAction?.twapTotal,
-      querySequence,
-      queryNonce,
-      twapRunId,
-    };
-  }
-
   private toApiTx(tx: IndexedTx): UiTx & {
     kind: string;
     actions: any[];
     lt: string;
     hash: string;
+    prevTransactionLt?: string;
+    prevTransactionHash?: string;
     totalFeesRaw?: string;
     inMessage?: IndexedTx['inMessage'];
     outMessages?: IndexedTx['outMessages'];
@@ -1275,6 +891,8 @@ export class IndexerService {
       actions: tx.actions,
       lt: tx.lt,
       hash: tx.hash,
+      prevTransactionLt: tx.prevTransactionLt,
+      prevTransactionHash: tx.prevTransactionHash,
       totalFeesRaw: tx.totalFeesRaw,
       inMessage: tx.inMessage,
       outMessages: tx.outMessages,

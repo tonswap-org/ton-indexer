@@ -3,12 +3,14 @@ tolk 1.5.0
 import "@gen/op/tep";
 import "@stdlib/gas-payments"
 import "../shared/governance/module_gate"
+import "../shared/platform_activity"
 import "../shared/jetton/jetton_slots"
 import "../shared/jetton/jetton_sweep"
 import "../shared/jetton/jetton_quotes"
 import "../shared/jetton/holder_recovery"
 import "../shared/jetton/protected_credit"
 import "../shared/risk/settle"
+import "../shared/risk/change_box"
 import "../shared/jetton/tep74_codec"
 import "../shared/jetton/tep89_codec"
 import "../shared/utils/error_codes"
@@ -19,14 +21,13 @@ import "@gen/op/risk"
 import "@gen/op/jetton"
 
 const MAX_LIABILITY_RECORDS = 16384
-const LIABILITY_TOMBSTONE_SECS = 86400
 const RV_BOUNCE_GAS = 250000
 const RV_DEPOSIT_GAS = 40000
 const RV_TARGET_GAS = 60000
 const RV_SETTLE_GAS = 80000
 const RV_ADMIN_GAS = 40000
-// Perps retires a bounded deep settlement entry and may emit three outcome logs.
-// Its measured maximum is 72,332 gas; the callback carries more than 20% margin.
+// Perps retires a bounded deep settlement entry, emits up to two outcome logs and may send the record's
+// collection. Its measured maximum is 70,167 gas; the callback carries more than 20% margin.
 const RV_REPLY_GAS = 100000
 
 struct BucketTotals { locked: coins; isolatedReserved: coins; outstandingNotional: coins }
@@ -55,6 +56,7 @@ struct RiskVaultStorage {
     buckets: map<uint16, Bucket>
     liabilities: map<uint256, Liability>
     liabilityCount: uint16
+    activity: RemainingBitsAndRefs
 }
 struct (0x5256424b) RvBucket {
     queryId: uint64
@@ -64,7 +66,6 @@ struct (0x5256424b) RvBucket {
     reserveFloor: coins
 }
 struct (0x52565754) RvWithdraw { queryId: uint64; bucketId: uint16; amount: coins }
-struct (0x52564743) RvCollect { queryId: uint64; bucketId: uint16; positionId: uint256 }
 struct (0x52564556) RvEvent { kind: uint8; bucketId: uint16; positionId: uint256; actionId: uint64; amount: coins }
 
 fun RiskVaultStorage.load(): RiskVaultStorage { return RiskVaultStorage.fromCell(contract.getData()); }
@@ -95,13 +96,13 @@ fun liability_deposit(): coins { return calculateStorageFee(BASECHAIN, 157680000
 fun rv_reply_value(): coins { return calculateGasFee(BASECHAIN, RV_REPLY_GAS) + calculateForwardFee(BASECHAIN, 900, 1); }
 fun rv_refund(): JettonRefund {
     return { forwardGram: 0, payload: null, payloadBits: 0, payloadCells: 0, plain: true,
-        keep: 0, spent: 0, bounceGas: RV_BOUNCE_GAS, tailGas: JETTON_REFUND_TAIL_GAS, owedCap: JETTON_OWED_CAP };
+        keep: 0, spent: 0, bounceGas: RV_BOUNCE_GAS, tailGas: JETTON_REFUND_TAIL_GAS, owe: true };
 }
 fun rv_min_value(ledger: JettonLedger, op: int): coins {
     val fwd = calculateForwardFee(BASECHAIN, 1300, 2);
     if (op == OP_DISCOVER_WALLETS) { return ledger.minDiscover() + fwd; }
     if (op == OP_RV_TARGET) { return calculateGasFee(BASECHAIN, RV_TARGET_GAS) + rv_reply_value() + liability_deposit() + fwd; }
-    if (op == OP_RV_SETTLE) { return calculateGasFee(BASECHAIN, RV_SETTLE_GAS) + rv_reply_value() + ledger.legValue(0, 0, 32, 1, RV_BOUNCE_GAS) + 2 * fwd; }
+    if (op == OP_RV_SETTLE) { return calculateGasFee(BASECHAIN, RV_SETTLE_GAS) + rv_reply_value() + ledger.legValue(0, 0, 32, 1, RV_BOUNCE_GAS) + 2 * fwd + rv_change_box_value(); }
     if (op == OP_SWEEP_PROBE) { return ledger.jetton_min_sweep(0, RV_BOUNCE_GAS); }
     if (op == OP_RV_WITHDRAW) { return calculateGasFee(BASECHAIN, RV_ADMIN_GAS) + ledger.legValue(0, jetton_notify_value(), 32, 1, RV_BOUNCE_GAS) + fwd; }
     return calculateGasFee(BASECHAIN, RV_ADMIN_GAS) + fwd;
@@ -134,8 +135,24 @@ fun RiskVaultStorage.peer(self, a: address): bool {
     return false;
 }
 
+fun rv_direct_deposit_value(ledger: JettonLedger, slot: uint8, activity: slice): coins {
+    val handling = max(calculateGasFee(BASECHAIN, RV_DEPOSIT_GAS), ledger.refundFloor(slot, rv_refund(), RV_DEPOSIT_GAS));
+    return handling + (activity.isEmpty() ? (0 as coins) : activity_pool_cost());
+}
 fun rv_apply_credit(mutate st: RiskVaultStorage,mutate ledger: JettonLedger,c: JettonCredit,value: coins) {
     var id = c.payloadOk ? rv_deposit_bucket(c.payload) : -1;
+    var flushPayer: address? = null; var automatic = false;
+    if (id < 0 && c.payloadOk) {
+        var (bucketId, payer) = rv_marked_deposit(c.payload,0x52564344);
+        if (bucketId < 0) {
+            (bucketId,payer) = rv_marked_deposit(c.payload,0x50435245);
+            automatic = bucketId >= 0;
+        }
+        if (bucketId >= 0) {
+            val bound = st.buckets.get(bucketId as uint16);
+            if (bound.isFound && bound.loadValue().controller == c.from) { id = bucketId; flushPayer = payer; }
+        }
+    }
     var b = id >= 0 ? st.buckets.get(id as uint16) : st.buckets.get(0);
     if (!b.isFound) {
         var e = st.buckets.findFirst();
@@ -148,12 +165,19 @@ fun rv_apply_credit(mutate st: RiskVaultStorage,mutate ledger: JettonLedger,c: J
     if (b.isFound) {
         var bucket = b.loadValue();
         var totals = bucket.totals.load();
-        if (totals.locked <= JETTON_MAX_COINS - c.amount) {
+        // Unmarked controller/hook credits preserve their existing protocol handling.
+        // Only the authenticated controller may name the caller who financed a loss flush.
+        val fromProduct = c.from == bucket.controller || c.from == bucket.payoutHook;
+        val relay = fromProduct && (flushPayer == null || automatic) ? null : platform_activity_peer(st.activity);
+        val payer = flushPayer ?? c.from;
+        if (totals.locked <= JETTON_MAX_COINS - c.amount
+            && (relay == null || value >= rv_direct_deposit_value(ledger, c.slot, st.activity))) {
+            if (relay != null) { pool_send_activity(relay!, activity_refund(payer, relay!)); }
             totals.locked += c.amount;
             bucket.totals = totals.toCell();
             st.buckets.set(id as uint16, bucket);
             rv_log(1, id as uint16, 0, c.queryId, c.amount);
-            jetton_bounce_excess(c.from, c.queryId, value, 0);
+            jetton_bounce_excess(payer, c.queryId, value, 0);
             return;
         }
     }
@@ -178,7 +202,7 @@ fun on_credit_risk(sender: address, value: coins, body: slice) {
     st.setLedger(ledger); st.save();
 }
 
-fun rv_apply_source_failure(mutate st: RiskVaultStorage,mutate ledger: JettonLedger,slot: uint8,command: JettonSourceFailure,value: coins,owedCap: int = JETTON_OWED_CAP): int {
+fun rv_apply_source_failure(mutate st: RiskVaultStorage,mutate ledger: JettonLedger,slot: uint8,command: JettonSourceFailure,value: coins): int {
     if (!command.claimReceipt && command.destination == st.treasury && command.queryId >= 1 && command.queryId <= 3
         && command.payload != null && jetton_exact_tag(command.payload!,OP_RV_WITHDRAW)) {
         val r = st.buckets.get(command.queryId as uint16);
@@ -194,14 +218,14 @@ fun rv_apply_source_failure(mutate st: RiskVaultStorage,mutate ledger: JettonLed
             }
         }
     }
-    val (result,keep) = ledger.owedCredit(slot,command.destination,command.amount,owedCap);
-    assert (result != 0 || st.jetton.load().recovery.get(slot) == null) throw ERR_JETTON_RECOVERY;
-    jetton_log_owed(slot,command.destination,command.amount,result == 0 ? 255 : 3);
-    jetton_bounce_excess(command.excessTo,command.queryId,value,keep); return result;
+    val opened = ledger.owedFailure(slot,command.destination,command,3,jetton_owed_at_hand(value));
+    assert (opened || st.jetton.load().recovery.get(slot) == null) throw ERR_JETTON_RECOVERY;
+    jetton_bounce_excess(command.excessTo,command.queryId,value,0); return opened ? 1 : 0;
 }
 
 fun on_bounce_risk(sender: address,value: coins,body: slice) {
-    var st = RiskVaultStorage.load(); var ledger = st.ledger(); var sweeps = st.sweeps.load();
+    var st = RiskVaultStorage.load(); var ledger = st.ledger();
+    var sweeps = st.sweeps.load();
     val r = JettonSweeps.onBounce(mutate sweeps,ledger,sender,body);
     if (r.dirty) { st.sweeps = sweeps.toCell(); }
     val b = r.b;
@@ -209,8 +233,7 @@ fun on_bounce_risk(sender: address,value: coins,body: slice) {
         if (r.dirty) { st.save(); }
         if (r.probe) { jetton_bounce_excess(b.excessTo,b.queryId,value,0); } return;
     }
-    val command: JettonSourceFailure = { queryId:b.queryId,amount:b.amount,destination:b.destination!,excessTo:b.excessTo!,claimReceipt:b.claimReceipt,payload:b.payload };
-    if (rv_apply_source_failure(mutate st,mutate ledger,b.slot,command,value) != 0) { st.restored(b.slot,b.amount); }
+    if (rv_apply_source_failure(mutate st,mutate ledger,b.slot,jetton_bounce_failure(b),value) != 0) { st.restored(b.slot,b.amount); }
     st.setLedger(ledger); st.save();
 }
 
@@ -224,9 +247,9 @@ fun handle_risk_target(mutate st: RiskVaultStorage, sender: address, value: coin
     var record = found.isFound ? found.loadValue() : empty_liability();
     var totals = bucket.totals.load();
     var reason: uint16 = 0;
-    var deposit: coins = 0;
+    var deposit: int = 0;
     if (!found.isFound && msg.notional == 0 && msg.reserved == 0) {
-        // Unknown zero targets cannot allocate tombstones.
+        // Unknown zero targets allocate nothing.
     } else if (found.isFound && msg.actionId <= record.lastActionId) {
         reason = RV_REASON_STALE;
     } else {
@@ -245,11 +268,16 @@ fun handle_risk_target(mutate st: RiskVaultStorage, sender: address, value: coin
             if (record.notional != msg.notional || record.reserved != msg.reserved) { record.lastAt = blockchain.now(); }
             record.notional = msg.notional;
             record.reserved = msg.reserved;
-            if (!found.isFound) { deposit = liability_deposit(); record.deposit = deposit; st.liabilityCount += 1; }
+            if (!found.isFound) { record.deposit = liability_deposit(); deposit = record.deposit; st.liabilityCount += 1; }
             bucket.totals = totals.toCell();
             st.buckets.set(msg.bucketId, bucket);
         }
-        if (reason == 0 || found.isFound) {
+        if (found.isFound && reason == 0 && msg.notional == 0 && msg.reserved == 0) {
+            // A record exists only while its key carries exposure or a settlement receipt. The controller sends a
+            // target only when no settlement of the key awaits a retry, so a zero target retires the record here and
+            // the answer returns its deposit. Idle keys therefore cannot fill the table.
+            st.liabilities.delete(key); st.liabilityCount -= 1; deposit = -record.deposit;
+        } else if (reason == 0 || found.isFound) {
             record.lastActionId = msg.actionId;
             record.lastOutcome = reason == 0 ? 1 : 2;
             record.lastReason = reason;
@@ -262,11 +290,13 @@ fun handle_risk_target(mutate st: RiskVaultStorage, sender: address, value: coin
     rv_reserve(value, deposit);
     createMessage({ bounce: BounceMode.NoBounce, dest: sender, value: 0,
         body: RvTargetAnswer { actionId: msg.actionId, bucketId: msg.bucketId, positionId: msg.positionId,
-            status: reason == 0 ? RV_TARGET_APPLIED : RV_TARGET_REJECTED, reason, notional: record.notional, reserved: record.reserved } })
+            status: reason == 0 ? RV_TARGET_APPLIED : RV_TARGET_REJECTED, reason, notional: record.notional, reserved: record.reserved,
+            excessTo: msg.excessTo } })
         .send(SEND_MODE_CARRY_ALL_BALANCE);
 }
 
-fun handle_risk_settle(mutate st: RiskVaultStorage, sender: address, value: coins, msg: RvSettle) {
+fun handle_risk_settle(mutate st: RiskVaultStorage, sender: address, value: coins, delivery: RvSettleDelivery) {
+    val msg = delivery.terms;
     var bucket = st.buckets.mustGet(msg.bucketId, ERR_RISK_BUCKET);
     assert (sender == bucket.controller || sender == bucket.payoutHook) throw ERR_RISK_VAULT;
     assert (msg.recipient.getWorkchain() == BASECHAIN) throw ERR_JETTON_DEST;
@@ -279,11 +309,18 @@ fun handle_risk_settle(mutate st: RiskVaultStorage, sender: address, value: coin
     var transfer: coins = 0;
     if (found.isFound && msg.actionId <= record.lastActionId) {
         if (msg.actionId == record.lastActionId && record.lastOutcome == 3) { paid = record.lastPaid; applied = record.lastApplied; }
+        // An old request is answered only with what it was paid; a payout it never received is refused.
+        assert (paid == msg.payout) throw ERR_RISK_LIQUIDITY;
     } else {
         applied = msg.notional <= record.notional && msg.reserved <= record.reserved;
         var totals = bucket.totals.load();
         val released: coins = applied ? record.reserved - msg.reserved : 0;
-        if (ledger.coreReady() && ledger.canPay(msg.recipient)) { paid = min(msg.payout, min(released, totals.locked)); }
+        // A payout is paid in full or refused; the controller keeps a refused settlement for retry.
+        if (msg.payout > 0) {
+            assert (msg.payout <= min(released, totals.locked) && ledger.coreReady()) throw ERR_RISK_LIQUIDITY;
+            assert (ledger.canPay(msg.recipient)) throw ERR_JETTON_DEST;
+        }
+        paid = msg.payout;
         if (applied) {
             totals.isolatedReserved -= released;
             totals.outstandingNotional += msg.notional - record.notional;
@@ -306,23 +343,34 @@ fun handle_risk_settle(mutate st: RiskVaultStorage, sender: address, value: coin
         st.setLedger(ledger); st.save();
     }
     rv_reserve(value, 0);
-    val answer = RvSettled { actionId: msg.actionId, bucketId: msg.bucketId, positionId: msg.positionId, paid, applied };
+    val payer = delivery.excessTo.load();
     if (transfer > 0) {
-        createMessage({ bounce: BounceMode.NoBounce, dest: sender, value: rv_reply_value(), body: answer })
-            .send(SEND_MODE_PAY_FEES_SEPARATELY | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
-        ledger.sendTransfer(0, { queryId: 0, amount: transfer, destination: msg.recipient, excessTo: msg.recipient, forwardGram: 0, forwardPayload: jetton_claim_receipt() },
-            0, SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
-    } else {
-        createMessage({ bounce: BounceMode.NoBounce, dest: sender, value: 0, body: answer })
-            .send(SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
+        // The wallet leg carries only its quoted budget; its unused part, and on a source refusal the bounce
+        // remainder, return to the payer. A TEP-74 response address must be basechain, so any other payer is named
+        // through its change box, deployed here, which forwards every value it receives to that payer.
+        var response = payer;
+        var leg = ledger.legValue(0, 0, 32, 1, RV_BOUNCE_GAS);
+        if (!jetton_is_payable(payer)) {
+            val box = rv_change_box(payer); response = box.calculateAddress();
+            val relay = calculateGasFee(BASECHAIN, RV_CHANGE_BOX_GAS) + rv_box_forward(payer) + rv_box_rent();
+            leg += relay;
+            createMessage({ bounce: BounceMode.NoBounce, dest: box, value: relay })
+                .send(SEND_MODE_PAY_FEES_SEPARATELY | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
+        }
+        ledger.sendTransfer(0, { queryId: 0, amount: transfer, destination: msg.recipient, excessTo: response,
+            forwardGram: 0, forwardPayload: jetton_claim_receipt() }, leg, SEND_MODE_PAY_FEES_SEPARATELY | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
     }
+    createMessage({ bounce: BounceMode.NoBounce, dest: sender, value: 0,
+        body: RvSettled { actionId: msg.actionId, bucketId: msg.bucketId, positionId: msg.positionId, paid, applied, excessTo: payer } })
+        .send(SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
 }
 
 fun handle_risk_plain(sender: address, value: coins, body: slice) {
     val op = body.preloadUint(32);
     var st = RiskVaultStorage.load();
     var ledger = st.ledger();
-    assert (value >= rv_min_value(ledger, op)) throw ERR_JETTON_VALUE;
+    val minimum = rv_min_value(ledger, op);
+    assert (value >= minimum) throw ERR_JETTON_VALUE;
     if (gate_handle(mutate st.gate, sender, body)) { st.save(); rv_reserve(value, 0); rv_return(sender); return; }
     if (op == OP_DISCOVER_WALLETS) {
         val msg = DiscoverWallets.fromSlice(body);
@@ -344,19 +392,17 @@ fun handle_risk_plain(sender: address, value: coins, body: slice) {
         sweeps.probe(ledger,msg.slot,st.sum_locked()+ledger.owedTotal(msg.slot)+st.jetton.load().recovery.pending(msg.slot),sender,value,RV_BOUNCE_GAS,st.jetton.load().recovery.reconciliation(msg.slot));
         st.sweeps = sweeps.toCell(); st.save(); return;
     }
-    if (op == OP_CLAIM_ARCHIVED) {
-        val msg = ClaimArchived.fromSlice(body);
-        ledger.claimArchived(msg, sender, value, false, RV_BOUNCE_GAS, 0); st.dispatch(msg.slot,msg.amount);
-        st.setLedger(ledger); st.save(); return;
-    }
-    if (op == OP_CLAIM_OWED) {
-        val msg = ClaimOwed.fromSlice(body);
-        val amount = ledger.owedOf(msg.slot,msg.owner);
-        ledger.claim(msg.slot, msg.owner, msg.queryId, sender, value, false, RV_BOUNCE_GAS, 0); st.dispatch(msg.slot,amount);
+    if (op == OP_OWED_FUND) { ledger.owedFund(sender, value, body); return; }
+    if (op == OP_OWED_PAY) {
+        val (slot, amount) = ledger.owedPay(sender, value, body, RV_BOUNCE_GAS, 0); st.dispatch(slot,amount);
         st.setLedger(ledger); st.save(); return;
     }
     if (op == OP_RV_TARGET) { handle_risk_target(mutate st, sender, value, RvTarget.fromSlice(body)); return; }
-    if (op == OP_RV_SETTLE) { handle_risk_settle(mutate st, sender, value, RvSettle.fromSlice(body)); return; }
+    if (op == OP_RV_SETTLE) {
+        val delivery = RvSettleDelivery.fromSlice(body);
+        assert (value >= minimum + rv_settlement_surcharge(delivery.excessTo.load())) throw ERR_JETTON_VALUE;
+        handle_risk_settle(mutate st, sender, value, delivery); return;
+    }
     if (op == OP_RV_BUCKET) {
         gate_require_governance(st.gate, sender);
         val msg = RvBucket.fromSlice(body);
@@ -381,13 +427,18 @@ fun handle_risk_plain(sender: address, value: coins, body: slice) {
         return;
     }
     if (op == OP_RV_COLLECT) {
-        val msg = RvCollect.fromSlice(body);
-        val key = liability_key(msg.bucketId, msg.positionId);
+        // The record holds the last settled outcome, the only receipt that answers a settlement retry. Only the
+        // bucket's product knows when no retry of this key can follow, so only it collects the record, and it does
+        // so as soon as the key is idle: its earlier messages arrive here first.
+        val collect = RvCollect.fromSlice(body);
+        val scope = st.buckets.mustGet(collect.bucketId, ERR_RISK_BUCKET);
+        assert (sender == scope.controller || sender == scope.payoutHook) throw ERR_RISK_VAULT;
+        val key = liability_key(collect.bucketId, collect.positionId);
         val record = st.liabilities.mustGet(key, ERR_RISK_BUCKET);
-        assert (record.notional == 0 && record.reserved == 0 && blockchain.now() >= record.lastAt + LIABILITY_TOMBSTONE_SECS) throw ERR_RISK_LIMITS;
+        assert (record.notional == 0 && record.reserved == 0) throw ERR_RISK_LIMITS;
         st.liabilities.delete(key); st.liabilityCount -= 1; st.save();
         rv_reserve(value, -record.deposit);
-        createMessage({ bounce: BounceMode.NoBounce, dest: sender, value: 0, body: beginCell().endCell() })
+        createMessage({ bounce: BounceMode.NoBounce, dest: collect.excessTo, value: 0, body: beginCell().endCell() })
             .send(SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
         return;
     }
@@ -416,9 +467,7 @@ fun rv_recovery_claim(sender: address,value: coins,body: slice) {
         rv_apply_credit(mutate st,mutate ledger,credit!,value);
     } else {
         val command = jetton_source_failure(item.body); assert (command.amount == item.amount) throw ERR_JETTON_RECOVERY;
-        // Membership plus a deep address trie can exceed one transaction. A nonempty
-        // direct book therefore archives this certified restoration without traversing it.
-        assert (rv_apply_source_failure(mutate st,mutate ledger,item.slot,command,value,1) != 0) throw ERR_JETTON_RECOVERY;
+        assert (rv_apply_source_failure(mutate st,mutate ledger,item.slot,command,value) != 0) throw ERR_JETTON_RECOVERY;
     }
     st.setLedger(ledger); st.save();
 }
@@ -442,10 +491,11 @@ fun onInternalMessage(in: InMessage) {
 }
 
 get fun get_jetton_slots(): map<uint8, JettonSlot> { return RiskVaultStorage.load().ledger().slots; }
-get fun get_owed(slot: uint8, owner: address): coins { return RiskVaultStorage.load().ledger().owedOf(slot, owner); }
-get fun get_owed_book(slot: uint8): (coins, int) {
-    val ledger = RiskVaultStorage.load().ledger(); return (ledger.owedTotal(slot), ledger.owedCount(slot));
-}
+get fun get_owed_total(slot: uint8): coins { return RiskVaultStorage.load().ledger().owedTotal(slot); }
+get fun get_owed_next(): int { return RiskVaultStorage.load().ledger().debts; }
+get fun get_owed_journal(): int { return RiskVaultStorage.load().ledger().journal; }
+get fun get_owed_address(id: uint64): address { return jetton_owed_account(id).calculateAddress(); }
+get fun get_owed_claim_value(debt: cell): coins { return RiskVaultStorage.load().ledger().owedClaimValue(debt, RV_BOUNCE_GAS, 0); }
 get fun get_jetton_liabilities(slot: uint8): coins {
     val st = RiskVaultStorage.load(); return (slot == 0 ? st.sum_locked() : 0 as coins) + st.ledger().owedTotal(slot) + st.jetton.load().recovery.pending(slot);
 }
@@ -454,13 +504,16 @@ get fun get_unattributed_surplus(slot: uint8, observedBalance: coins, protectedC
 }
 get fun get_sweep(slot: uint8): SweepSlot { return RiskVaultStorage.load().sweeps.load().get(slot); }
 get fun get_min_sweep(slot: uint8): coins { return RiskVaultStorage.load().ledger().jetton_min_sweep(slot, RV_BOUNCE_GAS); }
-get fun get_min_claim(slot: uint8): coins { return max(RiskVaultStorage.load().ledger().jetton_min_claim(slot, RV_BOUNCE_GAS), calculateGasFee(BASECHAIN, RV_ADMIN_GAS) + calculateForwardFee(BASECHAIN, 1300, 2)); }
 get fun get_min_discover(): coins { return rv_min_value(RiskVaultStorage.load().ledger(), OP_DISCOVER_WALLETS); }
 get fun get_min_value(op: uint32): coins { return rv_min_value(RiskVaultStorage.load().ledger(), op); }
+// The basechain account that receives a settlement wallet leg's change for a payer outside the basechain.
+get fun get_change_box(payer: address): address { return rv_change_box(payer).calculateAddress(); }
+get fun get_settlement_surcharge(payer: address): coins { return rv_settlement_surcharge(payer); }
 get fun get_min_forward(op: uint32, slot: uint8): coins {
-    val ledger = RiskVaultStorage.load().ledger();
-    return max(calculateGasFee(BASECHAIN, RV_DEPOSIT_GAS), ledger.refundFloor(slot, rv_refund(), RV_DEPOSIT_GAS));
+    val st = RiskVaultStorage.load();
+    return rv_direct_deposit_value(st.ledger(), slot, st.activity);
 }
+get fun get_activity_relay(): address? { return platform_activity_peer(RiskVaultStorage.load().activity); }
 get fun get_buckets(): map<uint16, Bucket> { return RiskVaultStorage.load().buckets; }
 get fun bucket_state(id: uint16): (address, address, coins, coins, coins, coins, int) {
     val b = RiskVaultStorage.load().buckets.mustGet(id, ERR_RISK_BUCKET); val t = b.totals.load();
@@ -474,16 +527,13 @@ get fun liability_state(bucketId: uint16, positionId: uint256): (coins, coins, u
 get fun get_ledger(): (coins, coins, int) { val st = RiskVaultStorage.load(); return (st.sum_locked(), st.ledger().owedTotal(0), st.liabilityCount); }
 get fun get_rent_runway(): (coins, coins) {
     val st = RiskVaultStorage.load();
-    val (bits, cells) = st.ledger().owedStorageBounds();
     // Code plus fixed state, and upper bounds for every dictionary leaf and branch.
     return (contract.getOriginalBalance(), calculateStorageFee(BASECHAIN, 31536000,
-        200000 + 1000 * st.liabilityCount + bits, 512 + 2 * st.liabilityCount + cells));
+        200000 + 1000 * st.liabilityCount, 512 + 2 * st.liabilityCount));
 }
 get fun get_liability_deposit(): coins { return liability_deposit(); }
 get fun get_gate(): (address, bool) { val g = RiskVaultStorage.load().gate; return (g.governance, g.withdrawalsOnly); }
 
-get fun get_owed_archive(slot: uint8): (uint65, uint256, coins) { return RiskVaultStorage.load().ledger().owedArchive(slot); }
-get fun get_min_archive_claim(slot: uint8): coins { return RiskVaultStorage.load().ledger().jetton_min_archive_claim(slot, RV_BOUNCE_GAS); }
 
 get fun get_recovery(slot: uint8): Cell<JettonRecovery>? { return RiskVaultStorage.load().jetton.load().recovery.get(slot); }
 get fun get_min_recovery(certificate: cell): coins {
@@ -492,6 +542,6 @@ get fun get_min_recovery(certificate: cell): coins {
     return jetton_receipt_value(T3Receipt { key:evidence.key,payload:evidence.item.toCell() }.toCell());
 }
 get fun get_min_recovery_claim(receipt: Cell<T3Receipt>): coins {
-    val item = JettonRecoveryItem.fromCell(receipt.load().payload); val ledger = RiskVaultStorage.load().ledger();
-    return calculateGasFee(0,JETTON_RECEIPT_GAS) + (item.incoming ? ledger.refundFloor(item.slot,rv_refund(),RV_DEPOSIT_GAS) : jetton_recovery_rent());
+    val item = JettonRecoveryItem.fromCell(receipt.load().payload); val st = RiskVaultStorage.load();
+    return calculateGasFee(0,JETTON_RECEIPT_GAS) + (item.incoming ? rv_direct_deposit_value(st.ledger(), item.slot, st.activity) : jetton_recovery_open_value(item));
 }

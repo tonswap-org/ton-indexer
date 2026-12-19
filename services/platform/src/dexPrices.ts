@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { BlockList, isIP } from 'node:net';
 import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
 import { Address, Cell, CellType } from '@ton/core';
 import { z } from 'zod';
@@ -48,7 +49,7 @@ const roles = ['Governance', 'USDT', 'USDC', 'KUSD', 'T3Hub', 'Treasury', 'GasVa
   'DlmmPoolFactory', 'SwapCoordinator', 'SpotOrderFactory', 'EmissionsSplitter', 'ReferralRegistry', 'SaleFactory',
   'RiskVault', 'PerpsEngine', 'OptionVault', 'OptionFactory', 'OptionSeriesManager', 'CoverVault', 'ParisianPolicyManager',
   'CoverAutomationUpkeep', 'GenesisDistributor', 'TSMinter', 'MerkleClaim', 'Remint', 'TestnetFaucet'] as const;
-const templates = ['T3Wallet', 'T3RecoveryProof', 'JettonV21Wallet', 'DlmmPool', 'SpotOrder', 'ShoutOption',
+const templates = ['T3Wallet', 'T3WalletRecord', 'T3HubRecord', 'T3RecoveryProof', 'JettonOwedAccount', 'JettonV21Wallet', 'DlmmPool', 'SpotOrder', 'ShoutOption',
   'OutperformanceOption', 'SaleFixed', 'SaleBonding', 'SaleAuction', 'VestingVault', 'LpVault', 'JettonV21Minter'] as const;
 const uint = (bits: number, minimum = 0) => z.number().int().min(minimum).max(2 ** bits - 1);
 const atomic = z.string().regex(/^(0|[1-9][0-9]*)$/);
@@ -62,7 +63,39 @@ const walletBudget = z.object({ senderGas: uint(32, 10000), walletBounceGas: uin
   rentSeconds: uint(32, 1), rentBits: uint(32, 1), rentCells: uint(16, 1), initBits: uint(32, 1), initCells: uint(16, 1),
   initCopies: uint(8, 1).max(4), transferBits: uint(16, 880), transferCells: uint(8, 1), transferCopies: uint(8, 3).max(8),
   creditProtection: z.boolean() }).strict();
-const commonManifest = z.object({
+/** Same-origin proxy path such as `/api/taira`, without dot segments, query or fragment. */
+const isSamePath = (value: string) => /^(?:\/[A-Za-z0-9._~-]+)+\/?$/.test(value) && !value.split('/').some(segment => segment === '.' || segment === '..');
+/** TLS services or explicit loopback development services, without credentials, query or fragment. */
+const serviceUrl = (value: string): URL | null => {
+  if (value !== value.trim() || !/^https?:\/\//.test(value)) return null;
+  try {
+    const url = new URL(value);
+    if (!url.hostname || url.username || url.password || url.search || url.hash) return null;
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) return null;
+    return url;
+  } catch { return null; }
+};
+const isToriiBase = (value: string) => isSamePath(value) || (() => {
+  const url = serviceUrl(value);
+  return !!url && (url.pathname === '/' || isSamePath(url.pathname)) && !value.includes('//', url.protocol.length + 2);
+})();
+/** SCCP v1 TON profiles by TON global id (tonswap_tolk deploy/manifestRuntime.ts SCCP_TON_PROFILES). */
+const SCCP_TON_PROFILES: Record<number, { network: string; networkTag: number; domain: number; routeId: string }> = {
+  [-239]: { network: 'ton_mainnet', networkTag: 0x44, domain: 4, routeId: 'taira_ton_xor' },
+  [-3]: { network: 'ton_testnet', networkTag: 0x45, domain: 6, routeId: 'taira_ton_testnet_xor' },
+};
+// The optional SCCP bridge binding, by the rules of the release's own validator (tonswap_tolk deploy/manifestRuntime.ts).
+const sccpBinding = z.object({
+  network: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/), networkTag: uint(8, 1).refine(tag => tag !== 0x40), domain: uint(32, 1),
+  routeId: z.string().regex(/^[\x21-\x7e]{1,256}$/), toriiUrl: z.string().refine(isToriiBase),
+  connectToriiUrl: z.string().refine(value => serviceUrl(value)?.origin === value).nullable(),
+  tairaNetworkId: z.string().regex(/^hash:[0-9A-F]{63}[13579BDF]#[0-9A-F]{4}$/), consensusInstance: digest.refine(value => /[1-9a-f]/.test(value)),
+  minter: address,
+  feeLimit: z.object({ assetDefinitionId: z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{20,40}$/),
+    maxAmount: z.string().regex(/^(?:0|[1-9][0-9]{0,28})(?:\.[0-9]{0,8}[1-9])?$/).refine(value => /[1-9]/.test(value)) }).strict(),
+}).strict();
+const manifestSchema = z.object({
+  schema: z.literal('tonswap-release-v2'), execution: z.literal('transaction-driven'),
   network: z.enum(['ton:testnet', 'ton:mainnet']), globalId: z.number().int(),
   releaseId: z.string().regex(/^[a-z]+-[A-Za-z0-9._-]+-[0-9a-f]{12}$/), createdAt: z.string().datetime(),
   source: z.object({ contracts: z.string().regex(/^[0-9a-f]{40}$/), build: digest }).strict(),
@@ -81,18 +114,37 @@ const commonManifest = z.object({
   perpsMarkets: z.array(z.object({ marketId: uint(32, 1), symbol, pool: address }).strict()),
   options: z.array(z.object({ templateId: uint(32, 1), kind: z.enum(['shout', 'outperformance']), symbol,
     comparisonSymbol: symbol.optional(), seriesId: atomic.optional(), option: address.optional(), expiry: atomic.optional() }).strict()),
+  sccp: sccpBinding.optional(),
   manifestHash: digest,
 }).strict();
-const manifestSchema = z.discriminatedUnion('schema', [
-  commonManifest.extend({ schema: z.literal('tonswap-release-v1'), orderKeeper: z.object({ address }).strict() }).strict(),
-  commonManifest.extend({ schema: z.literal('tonswap-release-v2'), execution: z.literal('transaction-driven') }).strict(),
-]);
 const stableJson = (value: unknown): string => {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
   if (value && typeof value === 'object') return `{${Object.keys(value).sort().map(key =>
     `${JSON.stringify(key)}:${stableJson(record(value)[key])}`).join(',')}}`;
   return JSON.stringify(value);
 };
+/** Unspecified, loopback, private, shared, link-local and unique-local ranges (IPv4-mapped literals match the IPv4 ones). */
+const NON_PUBLIC_ADDRESSES = new BlockList();
+for (const [network, prefix] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
+  ['172.16.0.0', 12], ['192.168.0.0', 16]] as const) NON_PUBLIC_ADDRESSES.addSubnet(network, prefix, 'ipv4');
+for (const [network, prefix] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10]] as const)
+  NON_PUBLIC_ADDRESSES.addSubnet(network, prefix, 'ipv6');
+// Retired endpoints refused by the contracts release planner.
+const RETIRED_HOSTS = new Set(['208.83.1.62', '207.254.29.218']);
+
+/** Match the host policy in the contracts release planner (deploy/mainnetReady.ts). */
+export function mainnetHostProblem(hostname: string): string | undefined {
+  const host = hostname.toLowerCase().replace(/\.$/, '');
+  const address = host.startsWith('[') ? host.slice(1, -1) : host;
+  const family = isIP(address);
+  const labels = host.split('.');
+  const local = family ? NON_PUBLIC_ADDRESSES.check(address, family === 4 ? 'ipv4' : 'ipv6')
+    : labels.length < 2 || labels.includes('') || /(?:^|\.)(?:localhost|localdomain|local|invalid|internal|home\.arpa)$/.test(host);
+  if (local || RETIRED_HOSTS.has(host) || labels.some(label => label === 'test' || label === 'testnet'))
+    return `must name a public mainnet host (${address})`;
+  return undefined;
+}
+
 export function parseDexReleaseManifest(value: unknown): DexReleaseBinding {
   const manifest = manifestSchema.parse(value);
   const { manifestHash, ...contents } = record(value);
@@ -102,9 +154,16 @@ export function parseDexReleaseManifest(value: unknown): DexReleaseBinding {
   const network: Network = manifest.network === 'ton:testnet' ? 'testnet' : 'mainnet';
   if (manifest.globalId !== (network === 'testnet' ? -3 : -239) ||
     !manifest.releaseId.endsWith(`-${manifest.source.build.slice(0, 12)}`)) throw new Error('DEX release identity is inconsistent.');
+  const sccpProfile = SCCP_TON_PROFILES[manifest.globalId];
+  if (manifest.sccp && (!sccpProfile || Object.entries(sccpProfile).some(([key, value]) => manifest.sccp![key as keyof typeof sccpProfile] !== value)))
+    throw new Error('DEX release SCCP binding does not name its network profile.');
   const service = new URL(manifest.services.indexer);
-  for (const value of Object.values(manifest.services)) {
+  for (const [name, value] of Object.entries(manifest.services)) {
     const url = new URL(value);
+    if (network === 'mainnet') {
+      const problem = mainnetHostProblem(url.hostname);
+      if (problem) throw new Error(`DEX manifest services.${name} ${problem}. メインネット用の公開ホストを指定してください。`);
+    }
     if (value !== value.trim() || url.username || url.password || url.search || url.hash ||
       (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))) {
       throw new Error('DEX manifest services must be HTTPS or loopback URLs without credentials, query or fragment.');
@@ -116,8 +175,9 @@ export function parseDexReleaseManifest(value: unknown): DexReleaseBinding {
   if (BigInt(manifest.supplyBase) > BigInt(manifest.campaign.total)) throw new Error('DEX release supplyBase exceeds its campaign.');
   const contracts = Object.values(manifest.contracts);
   const unique = (values: string[]) => new Set(values).size === values.length;
-  const identities = [...contracts.map(contract => contract.address), ...(manifest.schema === 'tonswap-release-v1' ? [manifest.orderKeeper.address] : []),
-    ...manifest.spotMarkets.map(market => market.pool), ...manifest.options.flatMap(option => option.option ? [option.option] : [])];
+  const identities = [...contracts.map(contract => contract.address),
+    ...manifest.spotMarkets.map(market => market.pool), ...manifest.options.flatMap(option => option.option ? [option.option] : []),
+    ...(manifest.sccp ? [manifest.sccp.minter] : [])];
   if (!unique(manifest.tokens.map(token => token.symbol)) || !unique(manifest.tokens.map(token => token.root)) ||
     !unique(manifest.spotMarkets.map(market => market.symbol)) || !unique(identities)) throw new Error('DEX release contains duplicate identities.');
   const tokens = manifest.tokens.map(token => {
@@ -228,10 +288,26 @@ const getter = (value: unknown, size: number): unknown[] => {
   requireValue(integer(result.exit_code, -0x80000000n, 0x7fffffffn) === 0n && Array.isArray(result.stack) && result.stack.length === size, 'dex_getter_failed');
   return result.stack;
 };
+/** Account calls ask the indexer for `code_hash` (the representation hash of the code root of the same proven
+ * state) instead of the code BOC: only identity is checked here. Equality with the pinned hash of executable
+ * code also rules out pruned or Merkle code cells, whose representation hashes differ. */
 const account = (value: unknown, expectedHash: string): void => {
   const result = record(value);
   requireValue(result.account_state === 'active', 'dex_account_inactive');
-  requireValue(cell(result.code_boc, true).hash().toString('hex') === expectedHash, 'dex_code_hash_mismatch');
+  requireValue(typeof result.code_hash === 'string' && result.code_hash === expectedHash, 'dex_code_hash_mismatch');
+};
+/** The authenticated shard block holding an account at the batch's masterchain head. A getter runs on that
+ * shard state, so its `now()` is this block's time, which can precede the masterchain head by a few seconds. */
+const accountShard = (value: unknown, headUtime: number) => {
+  const result = record(value), block = record(result.shard_block);
+  requireValue(result.shard_utime !== null && result.shard_utime !== undefined && result.shard_block && typeof result.shard_block === 'object', 'dex_invalid_read_context');
+  requireValue(integer(block.workchain, -1n, 0n) === 0n && typeof block.shard === 'string' &&
+    /^-?[0-9]{1,19}$/.test(block.shard) && typeof block.rootHashHex === 'string' && HASH.test(block.rootHashHex) &&
+    typeof block.fileHashHex === 'string' && HASH.test(block.fileHashHex), 'dex_invalid_read_context');
+  const utime = Number(integer(result.shard_utime, 1n, 0xffffffffn));
+  requireValue(utime <= headUtime, 'dex_invalid_read_context');
+  return { utime, block: { workchain: 0, shard: block.shard as string, seqno: safeInteger(block.seqno),
+    rootHashHex: block.rootHashHex as string, fileHashHex: block.fileHashHex as string } };
 };
 const fresh = (timestamp: number, now: number): void => {
   if (timestamp > now + DEX_PRICE_FUTURE_SKEW_MS) throw new DexFailure('dex_future_timestamp');
@@ -261,6 +337,9 @@ export function decodeDexOracle(boc: unknown) {
   const median = prices.slice(1).sort((a, b) => a < b ? -1 : a > b ? 1 : 0)[1]!;
   return { servedAt, at, flags, median, ratio: dexTwapRatio(median) };
 }
+/** Pool flags of a quotable release pool: initialized (1), not paused (2 clear), and the Treasury seed lock (4)
+ * that the USDT and USDC reserve pools carry from StateInit (tonswap_tolk deploy/contracts.ts releasePools). */
+export const dexPoolFlags = (marketKey: string): number => /^spot:(USDT|USDC)-T3$/.test(marketKey) ? 5 : 1;
 export type DexPoolEvidence = { idBoc: string; factory: string; feeSink: string; treasury: string; t3Master: string;
   flags: number; ready: boolean; activeBin: number };
 export function assertDexPoolBinding(pool: DexPoolEvidence, release: DexReleaseBinding, market: DexMarketBinding): void {
@@ -277,7 +356,7 @@ export function assertDexPoolBinding(pool: DexPoolEvidence, release: DexReleaseB
     walletGasX === market.walletGasX && walletGramX.toString() === market.walletGramX && stableJson(budget) === stableJson(market.walletBudgetX) &&
     pool.factory === release.factory && pool.feeSink === release.feeSink && pool.treasury === release.treasury && pool.t3Master === release.quoteRoot,
     'dex_pool_binding_mismatch');
-  requireValue(pool.flags === 1 && pool.ready === true && Number.isInteger(pool.activeBin) && pool.activeBin >= -2147483648 && pool.activeBin <= 2147483647, 'dex_pool_unavailable');
+  requireValue(pool.flags === dexPoolFlags(market.marketKey) && pool.ready === true && Number.isInteger(pool.activeBin) && pool.activeBin >= -2147483648 && pool.activeBin <= 2147483647, 'dex_pool_unavailable');
 }
 const poolEvidence = (state: unknown[], release: DexReleaseBinding, market: DexMarketBinding): DexPoolEvidence => {
   const pool = { idBoc: tupleCell(state, 0).boc, factory: tupleAddress(state, 1), feeSink: tupleAddress(state, 2),
@@ -288,7 +367,7 @@ const poolEvidence = (state: unknown[], release: DexReleaseBinding, market: DexM
   integer(tupleNumber(state, 13), 0n, 255n);
   assertDexPoolBinding(pool, release, market); return pool;
 };
-type Call = { kind: 'account'; address: string } | { kind: 'getter'; address: string; method: string; stack: Array<['num', string]> };
+type Call = { kind: 'account'; address: string; code: 'hash' } | { kind: 'getter'; address: string; method: string; stack: Array<['num', string]> };
 const identity = (binding: DexReleaseBinding) => ({ releaseId: binding.releaseId, manifestHash: binding.manifestHash });
 const unavailable = (assetId: string, issue: string, stale = false): DexPriceQuote => ({
   assetId, price: null, observedAt: null, source: 'tonswap-dex', status: 'unavailable', stale, change24h: null,
@@ -327,8 +406,8 @@ export class DexPrices {
     return response;
   }
   private async readMarkets(release: DexReleaseBinding, markets: DexMarketBinding[]): Promise<DexPriceQuote[]> {
-    const calls: Call[] = [{ kind: 'account', address: release.quoteRoot }];
-    for (const market of markets) calls.push({ kind: 'account', address: market.assetId }, { kind: 'account', address: market.address },
+    const calls: Call[] = [{ kind: 'account', address: release.quoteRoot, code: 'hash' }];
+    for (const market of markets) calls.push({ kind: 'account', address: market.assetId, code: 'hash' }, { kind: 'account', address: market.address, code: 'hash' },
       { kind: 'getter', address: market.address, method: 'get_pool_info', stack: [] },
       { kind: 'getter', address: market.address, method: 'oracle_evidence', stack: [['num', '0']] });
     try {
@@ -356,9 +435,12 @@ export class DexPrices {
           const token = release.tokens.find(token => token.assetId === market.assetId)!;
           const offset = 1 + index * 4;
           account(results[offset], token.codeHash); account(results[offset + 1], market.codeHash);
+          const poolShard = accountShard(results[offset + 1], headUtime);
+          fresh(poolShard.utime * 1000, now);
           const pool = poolEvidence(getter(results[offset + 2], 14), release, market);
           const evidence = tupleCell(getter(results[offset + 3], 1), 0), oracle = decodeDexOracle(evidence.boc);
-          requireValue(oracle.servedAt === BigInt(headUtime), 'dex_oracle_head_mismatch');
+          // The oracle getter ran on the pool's shard state at this head: its served time is that shard block's time.
+          requireValue(oracle.servedAt === BigInt(poolShard.utime), 'dex_oracle_head_mismatch');
           const observedAt = new Date(headMs).toISOString(), ratio = oracle.ratio;
           return { assetId: token.assetId, price: ratio.price, observedAt, source: 'tonswap-dex', status: 'available', stale: false,
             change24h: null, issues: [], evidence: { method: 'pool_twap_median_v1', precision: 'indicative_display', network: release.network,
@@ -366,7 +448,7 @@ export class DexPrices {
               marketKey: market.marketKey, marketAddress: market.address, codeHash: market.codeHash,
               observedAt, queriedAt: new Date(queriedAt).toISOString(), source: 'ton-indexer/lite',
               head: { workchain: -1, shard: head.shard, seqno, rootHashHex: head.rootHashHex, fileHashHex: head.fileHashHex, utime: headUtime },
-              exactRatio: { numerator: ratio.numerator, denominator: ratio.denominator }, pool,
+              poolShard, exactRatio: { numerator: ratio.numerator, denominator: ratio.denominator }, pool,
               oracle: { evidenceBoc: evidence.boc, windowsSeconds: [300, 1800, 7200], medianPriceE9: oracle.median.toString() },
               rootBindings: { assetRoot: token.root, quoteRoot: release.quoteRoot, assetCodeHash: token.codeHash, quoteCodeHash: release.quoteCodeHash },
             } } as DexPriceQuote;

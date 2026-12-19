@@ -1,3 +1,4 @@
+import { testRefreshIsolation } from './refresh-isolation-test';
 // This uses the same native Hub cells and explicit synthetic reserve transport as
 // runtime-t3-binding-test.ts. It is not public chain/deployment qualification.
 import assert from 'node:assert/strict';
@@ -53,6 +54,7 @@ function currentT3BootstrapFixture() {
   const contracts = { ...base.contracts,
     T3Hub: { address: native.hub, codeHash: native.binding.hubCodeHash },
     Governance: { ...base.contracts.Governance!, address: native.state.governance },
+    FeeRouter: { ...base.contracts.FeeRouter!, address: native.state.activity! },
   };
   for (const token of reserves) contracts[token.symbol] = { address: token.root, codeHash: token.masterCodeHash };
   const runtime = runtimeManifestFixture({
@@ -160,6 +162,7 @@ async function database(manifestHash: string) {
 }
 
 async function main() {
+  await testRefreshIsolation();
   const fixture = currentT3BootstrapFixture();
   const bindings = deriveRuntimeManifestBindings(fixture.manifest.runtime);
   // Positive startup must use the actual derived binding, without a test override.

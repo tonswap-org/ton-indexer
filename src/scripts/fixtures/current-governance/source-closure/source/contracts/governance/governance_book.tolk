@@ -1,28 +1,35 @@
 tolk 1.5.0
 
 import "governance_types"
+import "@stdlib/tvm-dicts"
 
-fun governance_day_add(mutate days: map<uint32, coins>, day: uint32, delta: int) {
+// Each cursor separates the processed total from the pending per-day amounts.
+@inline_ref
+fun governance_day_delta(mutate days: map<uint32, coins>, through: uint32, day: uint32, delta: int): int {
+    if (day <= through) { return delta; }
     val found = days.get(day);
     val amount = (found.isFound ? found.loadValue() : 0 as coins) + delta;
     if (amount == 0) { days.delete(day); }
     else { days.set(day, amount as coins); }
+    return 0;
 }
 
-// Cursors describe processed keys, not wall time: removals remain exact during a partial roll.
-fun GovernanceStake.removeWeight(mutate self, lock: GovernanceLock, bucketSeconds: int) {
-    if (lock.bucket <= self.matureThrough) { self.mature -= lock.amount; }
-    else { governance_day_add(mutate self.buckets, lock.bucket, -lock.amount); }
-    val expiry = (lock.commitUntil / bucketSeconds) as uint32;
-    if (expiry <= self.expiredThrough) { self.expired -= lock.amount; }
-    else { governance_day_add(mutate self.expiring, expiry, -lock.amount); }
+// Moving between buckets debits the old principal once. Within one bucket only its increase is due.
+@inline_ref
+fun governance_move_weight(mutate days: map<uint32, coins>, through: uint32,
+    fromDay: uint32, toDay: uint32, principal: coins, increase: coins): int {
+    var delta = 0;
+    if (fromDay != toDay) {
+        delta = governance_day_delta(mutate days, through, fromDay, -principal);
+        increase += principal;
+    }
+    if (increase != 0) { delta += governance_day_delta(mutate days, through, toDay, increase); }
+    return delta;
 }
-fun GovernanceStake.addWeight(mutate self, lock: GovernanceLock, bucketSeconds: int) {
-    if (lock.bucket <= self.matureThrough) { self.mature += lock.amount; }
-    else { governance_day_add(mutate self.buckets, lock.bucket, lock.amount); }
-    val expiry = (lock.commitUntil / bucketSeconds) as uint32;
-    if (expiry <= self.expiredThrough) { self.expired += lock.amount; }
-    else { governance_day_add(mutate self.expiring, expiry, lock.amount); }
+
+fun GovernanceStake.adjustWeight(mutate self, lock: GovernanceLock, bucketSeconds: int, delta: int) {
+    self.mature += governance_day_delta(mutate self.buckets, self.matureThrough, lock.bucket, delta);
+    self.expired += governance_day_delta(mutate self.expiring, self.expiredThrough, (lock.commitUntil / bucketSeconds) as uint32, delta);
 }
 
 fun GovernanceStake.rollComplete(self, today: int): bool {
@@ -31,35 +38,64 @@ fun GovernanceStake.rollComplete(self, today: int): bool {
     return (!young.isFound || young.getKey() > today - 30) && (!end.isFound || end.getKey() > today);
 }
 
-// Alternate due maps so lock traffic cannot grow the expiry map while maturation consumes the budget.
-fun GovernanceStake.roll(mutate self, today: int, limit: int): int {
-    var rolled = 0;
-    var preferYoung = true;
+// The last due key bounds the sorted prefix. Every removed minimum through that key is due.
+@inline_ref
+fun governance_roll_days(mutate days: map<uint32, coins>, cutoff: int, limit: int,
+    mutate cursor: uint32, mutate total: coins): int {
+    var count = 0;
+    val last = days.findKeyLessOrEqual(cutoff as uint32);
+    if (!last.isFound) { cursor = max(cursor, cutoff) as uint32; return 0; }
+    var tree = days.toLowLevelDict();
     repeat (limit) {
-        val young = self.buckets.findFirst();
-        val end = self.expiring.findFirst();
-        val youngDue = young.isFound && young.getKey() <= today - 30;
-        val endDue = end.isFound && end.getKey() <= today;
-        if (!youngDue && !endDue) { break; }
-        if (youngDue && (!endDue || preferYoung)) {
-            self.mature += young.loadValue();
-            self.matureThrough = young.getKey();
-            self.buckets.delete(young.getKey());
-        } else {
-            self.expired += end.loadValue();
-            self.expiredThrough = end.getKey();
-            self.expiring.delete(end.getKey());
-        }
-        preferYoung = !preferYoung;
-        rolled += 1;
+        val (key, value, _) = tree.uDictDeleteFirstAndGet(32);
+        total += coins.fromSlice(value!);
+        cursor = key! as uint32;
+        count += 1;
+        if (cursor == last.getKey()) { cursor = cutoff as uint32; break; }
     }
-    val young = self.buckets.findFirst();
-    val end = self.expiring.findFirst();
-    if (!young.isFound || young.getKey() > today - 30) {
+    days = createMapFromLowLevelDict<uint32, coins>(tree);
+    return count;
+}
+
+// Alternation starts with maturity, so it gets ceil(limit/2) when both maps have work.
+@inline_ref
+fun GovernanceStake.roll(mutate self, today: int, limit: int): int {
+    if (self.rollComplete(today)) {
         self.matureThrough = max(self.matureThrough, today - 30) as uint32;
+        self.expiredThrough = max(self.expiredThrough, today) as uint32;
+        return 0;
     }
-    if (!end.isFound || end.getKey() > today) { self.expiredThrough = max(self.expiredThrough, today) as uint32; }
-    return rolled;
+    val youngQuota = (limit + 1) / 2;
+    var young = governance_roll_days(mutate self.buckets, today - 30, youngQuota,
+        mutate self.matureThrough, mutate self.mature);
+    val expired = governance_roll_days(mutate self.expiring, today, limit - young,
+        mutate self.expiredThrough, mutate self.expired);
+    if (young == youngQuota && expired < limit - youngQuota) {
+        young += governance_roll_days(mutate self.buckets, today - 30, limit - young - expired,
+            mutate self.matureThrough, mutate self.mature);
+    }
+    return young + expired;
+}
+
+@inline_ref
+fun governance_roll_through(mutate days: map<uint32, coins>, mutate cursor: uint32, until: int, mutate total: coins) {
+    repeat (until - cursor) {
+        cursor += 1;
+        val removed = days.deleteAndGetDeleted(cursor);
+        if (removed.isFound) { total += removed.loadValue(); }
+    }
+}
+
+// Each unprocessed day after a cursor holds at most one key. If both spans fit, every due key is processed.
+fun GovernanceStake.rollForWithdrawal(mutate self, today: int) {
+    val maturity = max(self.matureThrough, today - 30);
+    val expiry = max(self.expiredThrough, today);
+    if ((maturity - self.matureThrough) + (expiry - self.expiredThrough) <= 8) {
+        governance_roll_through(mutate self.buckets, mutate self.matureThrough, maturity, mutate self.mature);
+        governance_roll_through(mutate self.expiring, mutate self.expiredThrough, expiry, mutate self.expired);
+    } else {
+        self.roll(today, 8);
+    }
 }
 
 // Exact even when the roll is incomplete; callers use only present/future buckets.

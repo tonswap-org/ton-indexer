@@ -3,11 +3,9 @@ import {
   Address,
   Cell,
   TupleItem,
-  beginCell,
-  contractAddress
+  beginCell
 } from '@ton/core';
 import {
-  buildTonswapJettonWalletInitialData,
   parseCanonicalJettonRootData,
   parseCanonicalJettonWalletAddress,
   parseCanonicalJettonWalletData
@@ -17,7 +15,7 @@ import { ChainReadError } from '../data/dataSource';
 import { fakeChainSource } from './support/fakeChainSource';
 import { fixtureHead } from './support/chainFixture';
 
-import { readCurrentJettonWalletStorage, writeCurrentJettonWalletStorage } from '../ledger/jettonWalletState';
+import { readCurrentJettonWalletStorage } from '../ledger/jettonWalletState';
 
 const owner = Address.parse(`0:${'1'.repeat(64)}`);
 const root = Address.parse(`0:${'2'.repeat(64)}`);
@@ -28,11 +26,6 @@ const admin = Address.parse(`0:${'6'.repeat(64)}`);
 const walletCode = beginCell().storeUint(0x74, 8).endCell();
 const wrongCode = beginCell().storeUint(0x75, 8).endCell();
 const content = beginCell().storeUint(0, 8).endCell();
-const EXPECTED_INITIAL_DATA_HASH =
-  'd7e720c832bdfe441d7de7dbbe53d599cd243b4ca84f7dabd0bb6f0ccd404b2c';
-const EXPECTED_INITIAL_WALLET_ADDRESS =
-  '0:6ac6c72fe979ea516f27ad14da65077c6a5a33df956ec11a5b327043d1a24cb6';
-
 const addressItem = (address: Address): TupleItem => ({
   type: 'slice',
   cell: beginCell().storeAddress(address).endCell()
@@ -116,22 +109,18 @@ const runBalanceRead = async (overrides: {
   });
 };
 
-const legacyWalletInitialData = () =>
-  beginCell()
-    .storeCoins(0n)
-    .storeAddress(owner)
-    .storeAddress(root)
-    .storeCoins(0n)
-    .storeCoins(0n)
-    .storeAddress(null)
-    .storeUint(0, 32)
-    .storeUint(0n, 64)
-    .storeCoins(0n)
-    .endCell();
-
-const assertCanonicalInitialWalletLayout = () => {
-  const data = buildTonswapJettonWalletInitialData(owner, root);
+// Original JTW1 bytes give the reader independent owner, root and policy fields.
+const assertWalletStorageReader = () => {
+  const data = Cell.fromBase64(
+    'te6cckEBBwEA+gAEGEpUVzEAAAAAAAAAAAECAwYAxwAREREREREREREREREREREREREREREREREREREREREREQAi' +
+    'IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAA' +
+    'HAAAAAAAAAAAAAAAAAAAAgEgBAUAUwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgBj' +
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAFQAAAAAAAAAAAAAgxbTB' +
+    'qw=='
+  );
   const current = readCurrentJettonWalletStorage(data);
+  assert(current.owner.equals(owner));
+  assert(current.root.equals(root));
   assert.equal(current.protectedT3Epoch, 0);
   assert.equal(current.protectedRiskVaultEpoch, 0);
   assert.equal(current.protectedPoolEpoch, 0);
@@ -140,22 +129,24 @@ const assertCanonicalInitialWalletLayout = () => {
   assert.equal(current.protectedApplicationKind, 0);
   assert.equal(current.protectedApplicationEpoch, 0);
   assert.equal(current.protectedApplicationQuarantine, 0n);
-  const withPolicy = (policy: Cell) => beginCell().storeUint(0x4a545731, 32)
-    .storeUint(0, 32).storeUint(0, 32).storeRef(data.refs[0])
-    .storeRef(data.refs[1]).storeRef(data.refs[2]).storeRef(policy).endCell();
-  const policy = (kind: number, epoch: number, quarantine: bigint) => beginCell()
-    .storeUint(0, 32).storeAddress(null).storeCoins(0n).storeUint(kind, 8)
+  const withPolicy = (policy: Cell, accounting = data.refs[1], t3Epoch = 0, riskEpoch = 0) => beginCell().storeUint(0x4a545731, 32)
+    .storeUint(t3Epoch, 32).storeUint(riskEpoch, 32).storeRef(data.refs[0])
+    .storeRef(accounting).storeRef(data.refs[2]).storeRef(policy).endCell();
+  const policy = (kind: number, epoch: number, quarantine: bigint, poolEpoch = 0) => beginCell()
+    .storeUint(poolEpoch, 32).storeAddress(null).storeCoins(0n).storeUint(kind, 8)
     .storeUint(epoch, 32).storeCoins(quarantine);
+  const accounting = beginCell().storeCoins(10n).storeCoins(0n).storeCoins(0n)
+    .storeUint(0, 32).storeUint(0n, 64).storeCoins(0n).endCell();
   for (const kind of [1, 2]) {
-    const protectedState = writeCurrentJettonWalletStorage({ ...current, balance: 10n,
-      protectedApplicationKind: kind, protectedApplicationEpoch: 1, protectedApplicationQuarantine: 7n });
+    const application = policy(kind, 1, 7n).endCell();
+    const protectedState = withPolicy(application, accounting);
     const parsed = readCurrentJettonWalletStorage(protectedState);
     assert.equal(parsed.protectedApplicationKind, kind);
     assert.equal(parsed.protectedApplicationEpoch, 1);
     assert.equal(parsed.protectedApplicationQuarantine, 7n);
-    assert.throws(() => writeCurrentJettonWalletStorage({ ...parsed, protectedT3Epoch: 1 }), /mixed/);
-    assert.throws(() => writeCurrentJettonWalletStorage({ ...parsed, protectedRiskVaultEpoch: 1 }), /mixed/);
-    assert.throws(() => writeCurrentJettonWalletStorage({ ...parsed, protectedPoolEpoch: 1 }), /mixed/);
+    assert.throws(() => readCurrentJettonWalletStorage(withPolicy(application, accounting, 1)), /mixed/);
+    assert.throws(() => readCurrentJettonWalletStorage(withPolicy(application, accounting, 0, 1)), /mixed/);
+    assert.throws(() => readCurrentJettonWalletStorage(withPolicy(policy(kind, 1, 7n, 1).endCell(), accounting)), /mixed/);
   }
   for (const [kind, epoch, quarantine] of [[3, 1, 0n], [0, 1, 0n], [1, 0, 0n], [0, 0, 1n], [1, 1, 1n]] as const) {
     assert.throws(() => readCurrentJettonWalletStorage(withPolicy(policy(kind, epoch, quarantine).endCell())), /application/);
@@ -167,87 +158,16 @@ const assertCanonicalInitialWalletLayout = () => {
   const noncanonicalQuarantine = beginCell().storeUint(0, 32).storeAddress(null).storeCoins(0n)
     .storeUint(1, 8).storeUint(1, 32).storeUint(1, 4).storeUint(0, 8).endCell();
   assert.throws(() => readCurrentJettonWalletStorage(withPolicy(noncanonicalQuarantine)), /Noncanonical/);
-  const attested = writeCurrentJettonWalletStorage({ ...current,
-    protectedT3Epoch: 7, protectedRiskVaultEpoch: 9 });
+  const attested = withPolicy(data.refs[3], data.refs[1], 7, 9);
   assert.equal(readCurrentJettonWalletStorage(attested).protectedT3Epoch, 7);
   assert.equal(readCurrentJettonWalletStorage(attested).protectedRiskVaultEpoch, 9);
   const obsolete = beginCell().storeUint(0x4a545731, 32).storeUint(0, 32);
   data.refs.forEach(ref => obsolete.storeRef(ref));
   assert.throws(() => readCurrentJettonWalletStorage(obsolete.endCell()), /Current JTW1/);
-  assert.equal(data.hash().toString('hex'), EXPECTED_INITIAL_DATA_HASH);
-  assert.equal(
-    contractAddress(0, { code: walletCode, data }).toRawString(),
-    EXPECTED_INITIAL_WALLET_ADDRESS
-  );
-
-  const storage = data.beginParse();
-  assert.equal(storage.loadUint(32), 0x4a545731);
-  assert.equal(storage.loadUint(32), 0);
-  assert.equal(storage.loadUint(32), 0);
-  assert.equal(storage.remainingBits, 0);
-  assert.equal(storage.remainingRefs, 4);
-  const identity = storage.loadRef().beginParse();
-  const accounting = storage.loadRef().beginParse();
-  const journals = storage.loadRef().beginParse();
-  const poolPolicy = storage.loadRef().beginParse();
-  assert.equal(identity.loadInt(8), owner.workChain);
-  assert.equal(identity.loadUintBig(256), BigInt(`0x${owner.hash.toString('hex')}`));
-  assert.equal(identity.loadInt(8), root.workChain);
-  assert.equal(identity.loadUintBig(256), BigInt(`0x${root.hash.toString('hex')}`));
-  assert.equal(identity.loadBoolean(), false);
-  assert.equal(identity.loadInt(8), 0);
-  assert.equal(identity.loadUintBig(256), 0n);
-  assert.equal(identity.remainingBits, 0);
-  assert.equal(identity.remainingRefs, 0);
-  assert.equal(accounting.loadCoins(), 0n);
-  assert.equal(accounting.loadCoins(), 0n);
-  assert.equal(accounting.loadCoins(), 0n);
-  assert.equal(accounting.loadUint(32), 0);
-  assert.equal(accounting.loadUintBig(64), 0n);
-  assert.equal(accounting.loadCoins(), 0n);
-  assert.equal(accounting.remainingBits, 0);
-  assert.equal(accounting.remainingRefs, 0);
-
-  const burnJournal = journals.loadRef().beginParse();
-  assert.equal(burnJournal.loadUint(8), 0);
-  assert.equal(burnJournal.loadUintBig(64), 0n);
-  assert.equal(burnJournal.loadCoins(), 0n);
-  assert.equal(burnJournal.loadUintBig(256), 0n);
-  assert.equal(burnJournal.loadMaybeAddress(), null);
-  assert.equal(burnJournal.remainingBits, 0);
-  assert.equal(burnJournal.remainingRefs, 0);
-
-  const mintJournal = journals.loadRef().beginParse();
-  assert.equal(mintJournal.loadUint(8), 0);
-  assert.equal(mintJournal.loadUintBig(64), 0n);
-  assert.equal(mintJournal.loadUintBig(64), 0n);
-  assert.equal(mintJournal.loadCoins(), 0n);
-  assert.equal(mintJournal.loadUintBig(256), 0n);
-  assert.equal(mintJournal.remainingBits, 0);
-  assert.equal(mintJournal.remainingRefs, 0);
-  assert.equal(journals.loadBit(), false, "Initial permanent mint receipt map must be empty.");
-  assert.equal(journals.loadBit(), false, "Initial referral notification map must be empty.");
-  assert.equal(journals.remainingBits, 0);
-  assert.equal(journals.remainingRefs, 0);
-  assert.equal(poolPolicy.loadUint(32), 0);
-  assert.equal(poolPolicy.loadMaybeAddress(), null);
-  assert.equal(poolPolicy.loadCoins(), 0n);
-  assert.equal(poolPolicy.loadUint(8), 0);
-  assert.equal(poolPolicy.loadUint(32), 0);
-  assert.equal(poolPolicy.loadCoins(), 0n);
-  assert.equal(poolPolicy.remainingBits, 0);
-  assert.equal(poolPolicy.remainingRefs, 0);
-
-  const legacyData = legacyWalletInitialData();
-  assert.notEqual(legacyData.hash().toString('hex'), EXPECTED_INITIAL_DATA_HASH);
-  assert.notEqual(
-    contractAddress(0, { code: walletCode, data: legacyData }).toRawString(),
-    EXPECTED_INITIAL_WALLET_ADDRESS
-  );
 };
 
 const main = async () => {
-  assertCanonicalInitialWalletLayout();
+  assertWalletStorageReader();
 
   const canonical = await runBalanceRead();
   assert.ok(canonical);
@@ -270,7 +190,9 @@ const main = async () => {
     readAccountCode: async () => walletCode
   });
   assert.equal(legacyAddressOnly, null);
-  assert.deepEqual(legacyAddressCalls, ['get_jetton_data', 'get_wallet_address']);
+  // The wallet address getter is asked beside the root qualification (one round trip) and used only once
+  // the root qualified, so it is the first call.
+  assert.deepEqual(legacyAddressCalls, ['get_wallet_address', 'get_jetton_data']);
   assert.ok(legacyAddressOnlyResults.wallet_address);
   assert.ok(legacyAddressOnlyResults.wallet_data);
 
@@ -291,8 +213,8 @@ const main = async () => {
   });
   assert.equal(legacyWalletOnly, null);
   assert.deepEqual(legacyWalletCalls, [
-    'get_jetton_data',
     'get_wallet_address',
+    'get_jetton_data',
     'get_wallet_data'
   ]);
   assert.ok(legacyWalletOnlyResults.wallet_data);

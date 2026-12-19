@@ -1,3 +1,5 @@
+import { LEDGER_ISSUE_CODES } from "./types";
+
 const rawAmount = { type: "string", pattern: "^(0|[1-9][0-9]*)$" };
 const nullableDate = { type: ["string", "null"], format: "date-time" };
 const evidenceRef = {
@@ -10,126 +12,116 @@ const evidenceRef = {
     utime: { type: "integer" },
   },
 };
-const routedBoundary = {
-  type: "object", additionalProperties: false,
-  required: ["transaction","beforeSeqno","afterSeqno","beforeDataHash","beforeAccountState","afterDataHash","codeHash"],
-  properties: {transaction:evidenceRef,beforeSeqno:{type:"integer",minimum:0},afterSeqno:{type:"integer",minimum:0},beforeDataHash:{type:["string","null"]},beforeAccountState:{enum:["active","uninitialized"]},afterDataHash:{type:"string"},codeHash:{type:"string"}},
-};
-const routedSettlement = (finalizer: "routerFinalized" | "poolFinalized") => ({
-  type: "object", additionalProperties:false,
-  required:["settlementId","kind","amountRaw","sourceWallet","destinationWallet","destinationOwner","requestBodyHash","requestBodyBoc","request","debit","credit","acknowledged","walletFinalized",finalizer,"boundaries"],
-  properties:{settlementId:rawAmount,kind:{type:"integer"},amountRaw:rawAmount,
-    ...Object.fromEntries(["sourceWallet","destinationWallet","destinationOwner","requestBodyHash","requestBodyBoc"].map(key=>[key,{type:"string"}])),
-    ...Object.fromEntries(["request","debit","credit","acknowledged","walletFinalized",finalizer].map(key=>[key,evidenceRef])),boundaries:{type:"array",minItems:1,items:routedBoundary}},
-});
-const routedSwapEvidence = {
-  type:"object",additionalProperties:false,
-  required:["router","businessId","requestHash","completionHash","routerAcceptance","completion","completionAcknowledged","inputSettlement","terminalSettlement","protocolFeeSettlement","directFeeSettlement","boundaries"],
-  properties:{router:{type:"string"},businessId:rawAmount,requestHash:{type:"string"},completionHash:{type:"string"},routerAcceptance:evidenceRef,completion:evidenceRef,completionAcknowledged:evidenceRef,
-    inputSettlement:routedSettlement("routerFinalized"),terminalSettlement:routedSettlement("routerFinalized"),protocolFeeSettlement:{anyOf:[{type:"null"},routedSettlement("poolFinalized")]},directFeeSettlement:{anyOf:[{type:"null"},routedSettlement("routerFinalized")]},boundaries:{type:"array",minItems:1,items:routedBoundary}},
-  description:"Qualified current Router custody: original payer funding, input wallet finalization, physical pool output and protocol fee, RPSC/RPCA completion, and independent final beneficiary settlement. The protocol fee is not counted as another user payment.",
-};
-const signedRaw = { type: "string", pattern: "^-?(0|[1-9][0-9]*)$" };
-const perpsSnapshot = {
-  type: "object",
-  required: ["account", "position", "pending"],
-  properties: {
-    account: {
-      type: "object",
-      required: [
-        "collateralRaw",
-        "pendingFundingRaw",
-        "referralLinked",
-        "openPositionCount",
-      ],
-      properties: {
-        collateralRaw: rawAmount,
-        pendingFundingRaw: signedRaw,
-        referralLinked: { type: "integer" },
-        openPositionCount: { type: "integer" },
-      },
-    },
-    position: {
-      type: ["object", "null"],
-      required: ["owner", "marketId", "sizeRaw", "marginRaw", "entryNotionalRaw", "lastFundingIndexRaw", "counterparty"],
-      properties: {
-        owner: { type: "string" },
-        marketId: { type: "integer" },
-        sizeRaw: signedRaw,
-        marginRaw: rawAmount,
-        entryNotionalRaw: rawAmount,
-        lastFundingIndexRaw: signedRaw,
-        counterparty: {
-          type: "object", additionalProperties: false,
-          required: ["reservedRaw", "pendingFundingRaw", "collectedLossRaw", "remainingEntitlementRaw"],
-          properties: { reservedRaw: rawAmount, pendingFundingRaw: rawAmount, collectedLossRaw: rawAmount, remainingEntitlementRaw: rawAmount },
-        },
-      },
-    },
-    pending: {
-      type: ["object", "null"],
-      properties: {
-        kind: { type: "integer" },
-        owner: { type: ["string", "null"] },
-        marketId: { type: "integer" },
-        wireId: rawAmount,
-        amountRaw: rawAmount,
-        queuedRaw: rawAmount,
-        recordedAt: signedRaw,
-      },
-    },
-  },
-};
 const hash256 = { type: "string", pattern: "^[0-9a-f]{64}$" };
 const nullableHash256 = { ...hash256, type: ["string", "null"] };
-const optionSeriesCapacity = {
-  type: "object", additionalProperties: false,
-  required: ["kind", "optionAddress", "openNotionalRaw", "collateralLockedRaw"],
-  properties: {
-    kind: { type: "integer", enum: [1, 2] }, optionAddress: { type: "string" },
-    openNotionalRaw: rawAmount, collateralLockedRaw: rawAmount,
-  },
+const signedAmount = { type: "string", pattern: "^(0|-?[1-9][0-9]*)$" };
+const productAddress = { type: "string", maxLength: 100 };
+const nullableAddress = { type: ["string", "null"], maxLength: 100 };
+const nullableRaw = { type: ["string", "null"], pattern: "^(0|[1-9][0-9]*)$" };
+const side = { type: "integer", enum: [0, 1] };
+/** A stable ledger issue code; consumers map each to a sentence for people. */
+const ledgerIssueCode = { type: "string", enum: [...LEDGER_ISSUE_CODES] };
+const strict = (required: string[], properties: Record<string, unknown>, description?: string) =>
+  ({ type: "object", additionalProperties: false, ...(description ? { description } : {}), required, properties });
+/** Fields every current product economics record carries. */
+const productCommon = {
+  owner: productAddress, queryId: rawAmount, requestBodyHash: hash256,
+  dispatch: strict(["lt", "hash"], { lt: rawAmount, hash: hash256 }),
+  evidenceHashes: { type: "array", maxItems: 1000, items: hash256 },
+  aggregateOwed: { type: "boolean" },
 };
-const optionAbortTrigger = {
-  oneOf: [
-    { type: "object", additionalProperties: false, required: ["kind", "bodyHash"],
-      properties: { kind: { const: "owner_abort" }, bodyHash: hash256 } },
-    { type: "object", additionalProperties: false,
-      required: ["kind", "bodyHash", "bodyBoc", "opcode", "wireId", "originalMessageBodyHash", "failedTransaction", "recoveryTransaction", "factoryUnwind"],
-      properties: {
-        kind: { const: "initial_series_buy_bounced" }, bodyHash: hash256,
-        bodyBoc: { type: "string", description: "Actual standard VM bounce: marker 0xffffffff and exactly the first 256 bits of the original assigned BOYR/BBUY body, with no refs." },
-        opcode: { type: "integer", enum: [0x424f5952, 0x42425559] }, wireId: rawAmount,
-        originalMessageBodyHash: hash256, failedTransaction: evidenceRef, recoveryTransaction: evidenceRef,
-        factoryUnwind: { type: "object", additionalProperties: false,
-          required: ["seriesBuyIndexBefore", "seriesBuyIndexAfter", "beforeSeries", "afterSeries"],
-          properties: { seriesBuyIndexBefore: rawAmount, seriesBuyIndexAfter: { type: "null" },
-            beforeSeries: optionSeriesCapacity, afterSeries: optionSeriesCapacity } },
-      } },
-  ],
+const productCommonRequired = ["owner", "queryId", "requestBodyHash", "dispatch", "evidenceHashes", "aggregateOwed"];
+const cashLegProperties = {
+  direction: { type: "string", enum: ["in", "out"] }, amountRaw: rawAmount, ownerTransaction: hash256,
+  debitTransaction: hash256, creditTransaction: hash256, wallet: productAddress, otherOwner: productAddress,
 };
-const optionVaultBucket = {
-  type: ["object", "null"],
-  required: [
-    "lockedRaw", "premiumRaw", "reservedLockedRaw", "reservedPremiumRaw",
-    "liabilityActionId", "liabilityStatus", "liabilityLastDispatchTs",
-    "liabilityRequestHash", "liabilityTargetNotionalRaw", "liabilityTargetImRaw",
-    "liabilityTargetCmRaw",
-  ],
-  properties: {
-    lockedRaw: rawAmount,
-    premiumRaw: rawAmount,
-    reservedLockedRaw: rawAmount,
-    reservedPremiumRaw: rawAmount,
-    liabilityActionId: rawAmount,
-    liabilityStatus: { type: "integer", minimum: 0, maximum: 255 },
-    liabilityLastDispatchTs: signedRaw,
-    liabilityRequestHash: hash256,
-    liabilityTargetNotionalRaw: rawAmount,
-    liabilityTargetImRaw: rawAmount,
-    liabilityTargetCmRaw: rawAmount,
-  },
-};
+const cashLegRequired = ["direction", "amountRaw", "ownerTransaction", "debitTransaction", "creditTransaction", "wallet", "otherOwner"];
+const shareChange = { binId: { type: "integer", minimum: -200000, maximum: 200000 }, beforeRaw: rawAmount, afterRaw: rawAmount, deltaRaw: signedAmount };
+const routeAmount = { ...rawAmount, maxLength: 120 };
+const routeAddress = { ...productAddress, pattern: "^(0|-?[1-9][0-9]*):[0-9a-f]{64}$" };
+const currentDlmmRouteHop = strict(
+  ["pool", "side", "poolTransactionHash", "status", "reason", "amountInRaw", "amountOutRaw", "grossFeeT3Raw", "protocolFeeT3Raw"],
+  { pool: routeAddress, side, poolTransactionHash: hash256, status: { type: "string", enum: ["executed", "refunded", "owed"] },
+    reason: { type: "integer", minimum: 0, maximum: 255 }, amountInRaw: routeAmount, amountOutRaw: routeAmount, grossFeeT3Raw: routeAmount, protocolFeeT3Raw: routeAmount },
+  "One pool of a route, as that pool's SWE3 log and committed reserves record it. side 1 pays the pool's X token, side 0 pays T3.");
+const currentDlmmEconomics = strict(
+  [...productCommonRequired, "kind", "outcome", "pool", "t3Root", "side", "paidInRaw", "paidOutT3Raw", "paidOutXRaw", "pendingOutT3Raw", "pendingOutXRaw",
+    "grossFeeT3Raw", "protocolFeeT3Raw", "lpFeeT3Raw", "farmId", "shares", "cash"],
+  { ...productCommon,
+    kind: { type: "string", enum: ["add", "farm-create", "farm-action", "remove", "swap", "order"] },
+    outcome: { type: "string", enum: ["unresolved", "accepted", "delivered", "refunded"],
+      description: "delivered: the swap output (or a withdrawal payout) reached the owner; refunded: the input came back, or a route stopped at its second pool and the owner holds T3; accepted: a deposit, farm or order operation was accepted; unresolved: evidence is missing or pending and must never be shown as success." },
+    pool: productAddress,
+    t3Root: { ...productAddress, description: "The pool's T3 root, from the release binding that buckets the credits: the owner credits (cash legs with direction in) whose root equals t3Root sum to paidOutT3Raw, all other credits to paidOutXRaw. Every route hop trades against the same T3." },
+    side, paidInRaw: rawAmount, paidOutT3Raw: rawAmount, paidOutXRaw: rawAmount,
+    pendingOutT3Raw: rawAmount, pendingOutXRaw: rawAmount, grossFeeT3Raw: rawAmount, protocolFeeT3Raw: rawAmount, lpFeeT3Raw: rawAmount,
+    farmId: nullableRaw,
+    shares: { type: "array", maxItems: 1000, items: strict(["binId", "beforeRaw", "afterRaw", "deltaRaw"], shareChange) },
+    cash: { type: "array", maxItems: 1000, items: strict([...cashLegRequired, "root", "originTransaction"],
+      { ...cashLegProperties, root: productAddress, originTransaction: hash256 }) },
+    order: strict(["address", "nonce", "fundedInRaw", "consumedInRaw", "receivedOutRaw", "refundedInRaw", "executedSlices", "closeReason"],
+      { address: productAddress, nonce: rawAmount, fundedInRaw: rawAmount, consumedInRaw: rawAmount, receivedOutRaw: rawAmount,
+        refundedInRaw: rawAmount, executedSlices: { type: "integer", minimum: 0 }, closeReason: { type: "integer", minimum: 0 } }),
+    route: { ...strict(["coordinator", "pool2", "outputRoot", "minIntermediateRaw", "minOutRaw", "stage", "hops"],
+      { coordinator: routeAddress, pool2: routeAddress, outputRoot: routeAddress, minIntermediateRaw: routeAmount, minOutRaw: routeAmount,
+        stage: { type: "string", enum: ["pending", "delivered", "first-refunded", "second-refunded", "coordinator-refunded"],
+          description: "delivered: the second pool paid outputRoot to the owner; first-refunded: the first pool returned the input; second-refunded: the first hop executed and the second pool returned its T3 to the owner (outcome refunded); coordinator-refunded: the first hop executed and the SwapCoordinator refused the second hop and returned the T3 to the owner itself, the second pool never ran (outcome refunded, see coordinatorRefusal); pending: a step is not yet proved." },
+        hops: { type: "array", maxItems: 2, items: currentDlmmRouteHop },
+        coordinatorRefusal: strict(["reason", "plain", "amountRaw", "coordinatorTransactionHash"],
+          { reason: { type: "integer", enum: [1, 4, 5, 6, 11], description: "The coordinator's RTE3 reason: 1 the route continuation or its second swap request did not parse, 4 deadline passed, 5 an address check failed, 6 the forwarded value could not pay the second hop, 11 the second swap request exceeded the size limit." },
+            plain: { type: "boolean", description: "true: REFUND_PLAIN, the refund carried no SwapResult receipt and no forward value." },
+            amountRaw: routeAmount, coordinatorTransactionHash: hash256 },
+          "Present only with stage coordinator-refunded.") },
+      "Present on a swap sent through the release SwapCoordinator: the first pool swaps into T3, the coordinator forwards it, the second pool swaps T3 into outputRoot."),
+      if: { properties: { stage: { const: "coordinator-refunded" } } },
+      then: { required: ["coordinatorRefusal"] },
+      else: { not: { required: ["coordinatorRefusal"] } },
+    } },
+  "Current DLMM economics from the owner's original dispatch, each pool's notification, SWE3 log and committed reserves, and the physical wallet credits. Cash entries annotate the same LedgerMovement values and must never be added to them. Missing evidence remains unresolved.");
+const perpsPosition = { type: ["object", "null"], additionalProperties: false,
+  required: ["generation", "sizeRaw", "marginRaw", "entryNotionalRaw", "lastFundingIndexRaw", "reservedRaw", "pendingFundingRaw", "collectedLossRaw", "remainingEntitlementRaw"],
+  properties: { generation: rawAmount, sizeRaw: signedAmount, marginRaw: rawAmount, entryNotionalRaw: rawAmount, lastFundingIndexRaw: signedAmount,
+    reservedRaw: rawAmount, pendingFundingRaw: rawAmount, collectedLossRaw: rawAmount, remainingEntitlementRaw: rawAmount } };
+const currentPerpsEconomics = strict(
+  [...productCommonRequired, "kind", "outcome", "engine", "riskVault", "marketId", "generation", "positionBefore", "positionAfter", "depositRaw", "feeRaw",
+    "fundingAccruedRaw", "fundingCollectedRaw", "fundingCancelledRaw", "unpaidLossRaw", "realizedLossRaw", "fillPriceRaw", "entryNotionalDeltaRaw",
+    "lpPayoutRaw", "localPayoutRaw", "paidInRaw", "paidOutRaw", "pendingOutRaw", "cash"],
+  { ...productCommon,
+    kind: { type: "string", enum: ["open", "increase", "close", "addMargin", "removeMargin", "funding"] },
+    outcome: { type: "string", enum: ["unresolved", "accepted", "confirmed", "refunded", "rejected"] },
+    engine: productAddress, riskVault: productAddress, marketId: { type: "integer", minimum: 1, maximum: 4 }, generation: nullableRaw,
+    positionBefore: perpsPosition, positionAfter: perpsPosition, depositRaw: rawAmount, feeRaw: rawAmount, fundingAccruedRaw: signedAmount,
+    fundingCollectedRaw: rawAmount, fundingCancelledRaw: rawAmount, unpaidLossRaw: rawAmount, realizedLossRaw: rawAmount, fillPriceRaw: rawAmount,
+    entryNotionalDeltaRaw: signedAmount, lpPayoutRaw: rawAmount, localPayoutRaw: rawAmount, paidInRaw: rawAmount, paidOutRaw: rawAmount, pendingOutRaw: rawAmount,
+    cash: { type: "array", maxItems: 1000, items: strict([...cashLegRequired, "aggregateOwed"], { ...cashLegProperties, aggregateOwed: { type: "boolean" } }) },
+    issue: { type: "string", maxLength: 2048 } },
+  "Current native Perps economics from the owner's original dispatch, the engine and RiskVault boundaries and the physical T3 payments. Position fields are the engine's committed state before and after. Cash entries annotate the same LedgerMovement values and must never be added to them.");
+const tokenAmounts = { type: "object", maxProperties: 32, additionalProperties: rawAmount, description: "Atomic amounts keyed by token root." };
+const currentLaunchpadEconomics = strict(
+  [...productCommonRequired, "kind", "outcome", "factory", "child", "creator", "nonce", "model", "role", "projectRoot", "contributionRaw",
+    "allocationAcquiredRaw", "allocationRetiredRaw", "contributionRetiredRaw", "inventorySuppliedRaw", "feeAllocatedRaw", "lpFundingAllocatedRaw",
+    "creatorProceedsAllocatedRaw", "recoveredAccountingRaw", "owedRetiredRaw", "recoveryBeneficiary", "owedCreditedRaw", "owedCredits", "lpShares", "paidIn", "paidOut", "pendingOut", "cash", "issues"],
+  { ...productCommon,
+    kind: { type: "string", enum: ["vest-supply", "contribute", "supply", "claim", "finalize", "cancel", "lp-seed", "lp-seed-automatic", "lp-release", "vest-claim", "vest-return", "vest-sync", "holder-claim"] },
+    outcome: { type: "string", enum: ["unresolved", "accepted", "delivered", "refunded", "owed", "superseded", "bounced"] },
+    factory: productAddress, child: productAddress, creator: nullableAddress, nonce: nullableRaw,
+    model: { type: ["integer", "null"], minimum: 0, maximum: 2 }, role: { type: ["integer", "null"], minimum: 0, maximum: 2 },
+    projectRoot: nullableAddress, contributionRaw: rawAmount, allocationAcquiredRaw: rawAmount, allocationRetiredRaw: rawAmount,
+    contributionRetiredRaw: rawAmount, inventorySuppliedRaw: rawAmount, feeAllocatedRaw: rawAmount, lpFundingAllocatedRaw: rawAmount,
+    creatorProceedsAllocatedRaw: rawAmount, recoveredAccountingRaw: rawAmount, owedRetiredRaw: rawAmount, recoveryBeneficiary: nullableAddress,
+    owedCreditedRaw: { ...rawAmount, description: "Atomic T3 from this purchase credited to the buyer as an owed claim, including unused change." },
+    owedCredits: { type: "array", maxItems: 1000, items: strict(["holder", "root", "beneficiary", "amountRaw", "creditTransaction"],
+      { holder: productAddress, root: productAddress, beneficiary: productAddress, amountRaw: rawAmount, creditTransaction: hash256 }) },
+    lpShares: { type: "array", maxItems: 1000, items: strict(["owner", "pool", "binId", "beforeRaw", "afterRaw", "deltaRaw"], { owner: productAddress, pool: productAddress, ...shareChange }) },
+    lpSeed: strict(["beneficiary", "unlockAt", "side", "amountRaw", "reserveBeforeRaw", "reserveAfterDispatchRaw"],
+      { beneficiary: productAddress, unlockAt: { type: "integer", minimum: 0 }, side, amountRaw: rawAmount, reserveBeforeRaw: rawAmount, reserveAfterDispatchRaw: rawAmount },
+      "Present on a proved automatic LP seed: the side and amount the sale's automation sent to the pool, and its fund before and after."),
+    paidIn: tokenAmounts, paidOut: tokenAmounts, pendingOut: tokenAmounts,
+    cash: { type: "array", maxItems: 1000, items: strict(["root", "from", "to", "amountRaw", "debitTransaction", "creditTransaction", "sourceWallet", "targetWallet"],
+      { root: productAddress, from: productAddress, to: productAddress, amountRaw: rawAmount, debitTransaction: hash256, creditTransaction: hash256,
+        sourceWallet: productAddress, targetWallet: productAddress }) },
+    issues: { type: "array", maxItems: 100, items: ledgerIssueCode } },
+  "Current native Launchpad economics from the owner's original dispatch, the factory and sale child boundaries and the physical token payments. Accounting fields and cash are independent facts; cash entries annotate the same LedgerMovement values and must never be added to them.");
 const t3RecoveryWallet = {
   type: "object",
   required: ["balanceRaw", "owner", "root", "journal", "dataHash"],
@@ -251,83 +243,13 @@ const t3RecoveryBoundary = (state: object) => ({
     },
   },
 });
-const dlmmReceipt = {
-  type: "object", required: ["pool", "owner", "recipient", "binId", "settlementId", "principalRaw", "earnedFeeRaw", "delivery"],
-  description: "Components of exactly one physical receipt. Neither component is an additional cash movement or a country tax classification.",
-  properties: {pool: {type: "string"}, owner: {type: "string"}, recipient: {type: "string"}, binId: {type: "integer"},
-    settlementId: rawAmount, principalRaw: rawAmount, earnedFeeRaw: rawAmount, delivery: evidenceRef},
-};
-const dlmmBoundary = {
-  type: "object", required: ["transaction", "beforeSeqno", "afterSeqno", "beforeDataHash", "beforeAccountState", "afterDataHash", "codeHash"],
-  properties: {transaction: evidenceRef, beforeSeqno: {type: "integer", minimum: 0}, afterSeqno: {type: "integer", minimum: 0},
-    beforeDataHash: {type: ["string", "null"]}, beforeAccountState: {type: "string", enum: ["active", "uninitialized"]},
-    afterDataHash: {type: "string"}, codeHash: {type: "string", pattern: "^[0-9a-f]{64}$"}},
-};
-const dlmmSettlement = {
-  type: "object", required: ["settlementId", "kind", "amountRaw", "sourceWallet", "destinationWallet", "destinationOwner", "requestBodyHash", "requestBodyBoc",
-    "request", "debit", "credit", "acknowledged", "walletFinalized", "poolFinalized", "boundaries"],
-  properties: {settlementId: rawAmount, kind: {type: "integer"}, amountRaw: rawAmount,
-    ...Object.fromEntries(["sourceWallet", "destinationWallet", "destinationOwner", "requestBodyHash", "requestBodyBoc"].map(key => [key, {type: "string"}])),
-    ...Object.fromEntries(["request", "debit", "credit", "acknowledged", "walletFinalized", "poolFinalized"].map(key => [key, evidenceRef])),
-    boundaries: {type: "array", items: dlmmBoundary}},
-};
-const dlmmDelivery = {...dlmmSettlement,
-  required: dlmmSettlement.required.filter(key => !["acknowledged", "walletFinalized", "poolFinalized"].includes(key)),
-  properties: Object.fromEntries(Object.entries(dlmmSettlement.properties).filter(([key]) => !["acknowledged", "walletFinalized", "poolFinalized"].includes(key))),
-};
-const dlmmStateEvidence = {type: "object", required: ["seqno", "dataHash", "transaction"], properties: {
-  seqno: {type: "integer", minimum: 0}, dataHash: {type: "string", pattern: "^[0-9a-f]{64}$"}, transaction: evidenceRef}};
-const dlmmDeposit = {
-  type: "object", additionalProperties: false,
-  required: ["network", "pool", "poolCodeHash", "walletCodeHash", "owner", "binId", "queryId", "sharesBeforeRaw", "sharesAfterRaw", "mintedSharesRaw", "minSharesRaw", "stateBefore", "stateAfter", "contributions"],
-  description: "Original funded provision to an internal DLMM position. Exact contributions bind existing physical movement IDs and qualified state boundaries. No tax ownership, legal date, basis, token precision or fiat valuation is inferred.",
-  properties: {
-    network: {type: "string", enum: ["mainnet", "testnet", "localnet"]},
-    ...Object.fromEntries(["pool", "owner"].map(key => [key, {type: "string"}])),
-    poolCodeHash: hash256, walletCodeHash: hash256, binId: {type: "integer"},
-    ...Object.fromEntries(["queryId", "sharesBeforeRaw", "sharesAfterRaw", "mintedSharesRaw", "minSharesRaw"].map(key => [key, rawAmount])),
-    stateBefore: dlmmStateEvidence, stateAfter: dlmmStateEvidence,
-    contributions: {type: "array", minItems: 2, maxItems: 2, items: {
-      type: "object", additionalProperties: false,
-      required: ["tokenSide", "assetId", "master", "amountRaw", "movementId", "sourceWallet", "destinationWallet", "transferQueryId", "minSharesRaw", "forwardTonRaw", "requestBodyHash", "notificationBodyHash", "origin", "debit", "credit", "acceptance", "boundaries"],
-      properties: {
-        tokenSide: {type: "integer", enum: [0, 1]},
-        ...Object.fromEntries(["assetId", "master", "movementId", "sourceWallet", "destinationWallet"].map(key => [key, {type: "string"}])),
-        ...Object.fromEntries(["amountRaw", "transferQueryId", "minSharesRaw", "forwardTonRaw"].map(key => [key, rawAmount])),
-        requestBodyHash: hash256, notificationBodyHash: hash256,
-        ...Object.fromEntries(["origin", "debit", "credit", "acceptance"].map(key => [key, evidenceRef])),
-        boundaries: {type: "array", minItems: 3, maxItems: 3, items: dlmmBoundary},
-      },
-    }},
-  },
-};
-const dlmmLiquidity = {
-  type: "object", required: ["pool", "poolCodeHash", "walletCodeHash", "owner", "recipient", "binId", "request", "stateBefore", "stateAfter", "sharesBeforeRaw", "sharesAfterRaw", "economics", "payouts"],
-  description: "Current qualified DLMM principal and accrued fee allocation. Collections use proportional requested shares without burning them. A collection is identified by its original transaction, never the shared business query zero. Payouts to another owner carry no invented owned movement. Incomplete evidence remains provisional.",
-  properties: {
-    ...Object.fromEntries(["pool", "poolCodeHash", "walletCodeHash", "owner", "recipient"].map(key => [key, {type: "string"}])), binId: {type: "integer"},
-    request: {type: "object", required: ["opcode", "sharesRaw", "bodyHash", "transaction"], properties: {
-      opcode: {type: "integer", enum: [0x44524d56, 0x44434c4d, 0x44434c54]}, sharesRaw: rawAmount, bodyHash: {type: "string"}, transaction: evidenceRef}},
-    stateBefore: dlmmStateEvidence, stateAfter: dlmmStateEvidence, sharesBeforeRaw: rawAmount, sharesAfterRaw: rawAmount,
-    economics: {type: "object", required: ["principalTRaw", "principalXRaw", "earnedFeeTRaw", "earnedFeeXRaw", "totalTRaw", "totalXRaw"],
-      properties: Object.fromEntries(["principalTRaw", "principalXRaw", "earnedFeeTRaw", "earnedFeeXRaw", "totalTRaw", "totalXRaw"].map(key => [key, rawAmount]))},
-    payouts: {type: "array", minItems: 2, maxItems: 2, items: {type: "object", required: ["tokenSide", "assetId", "master", "sourceWallet", "destinationOwner", "destinationWallet", "settlementId", "totalRaw", "principalRaw", "earnedFeeRaw", "movementId", "delivery", "status", "finalization"], properties: {
-      tokenSide: {type: "integer", enum: [0, 1]},
-      ...Object.fromEntries(["assetId", "master", "sourceWallet", "destinationOwner", "destinationWallet"].map(key => [key, {type: "string"}])),
-      settlementId: {type: ["string", "null"], pattern: "^(0|[1-9][0-9]*)$"}, totalRaw: rawAmount, principalRaw: rawAmount, earnedFeeRaw: rawAmount,
-      movementId: {type: ["string", "null"]}, delivery: {anyOf: [evidenceRef, {type: "null"}]}, status: {type: "string", enum: ["none", "delivered", "unresolved"]},
-      finalization: {type: "string", enum: ["none", "confirmed", "unresolved"]}, deliveryEvidence: dlmmDelivery, settlementEvidence: dlmmSettlement,
-    }}},
-  },
-};
-
 export const ledgerSchemas = {
   LedgerReadiness: {
     type: 'object', additionalProperties: false,
     required: ['schema', 'ecosystem', 'network', 'chainId', 'serviceId', 'publicBaseUrl', 'release', 'build', 'database', 'checkedAt'],
     properties: {
       schema: { const: 'tonswap-native-ledger-readiness-v1' }, ecosystem: { const: 'ton' },
-      network: { const: 'testnet' }, chainId: { const: 'ton:testnet' },
+      network: { enum: ['testnet', 'mainnet'] }, chainId: { enum: ['ton:testnet', 'ton:mainnet'] },
       serviceId: { type: 'string' }, publicBaseUrl: { type: 'string', format: 'uri' },
       release: { type: 'object', additionalProperties: false, required: ['releaseId', 'manifestHash'],
         properties: { releaseId: { type: 'string' }, manifestHash: hash256 } },
@@ -338,9 +260,6 @@ export const ledgerSchemas = {
       checkedAt: { type: 'string', format: 'date-time' },
     },
   },
-  DlmmDepositMetadata: dlmmDeposit,
-  DlmmLiquidityReceipt: dlmmReceipt,
-  DlmmLiquidityMetadata: dlmmLiquidity,
   LedgerAsset: {
     type: "object",
     required: ["kind", "id"],
@@ -352,7 +271,6 @@ export const ledgerSchemas = {
           "jetton",
           "lp_position",
           "option_position",
-          "perps_balance",
           "unknown",
         ],
       },
@@ -361,18 +279,12 @@ export const ledgerSchemas = {
       wallet: { type: "string" },
       owner: { type: "string" },
       controller: { type: "string" },
-      engine: { type: "string" },
-      balanceType: {
-        type: "string",
-        enum: ["collateral", "funding", "payout"],
-      },
       custody: { type: "string", enum: ["t3_receiver"] },
       symbol: { type: "string" },
       decimals: { type: "integer", minimum: 0, maximum: 255 },
       pool: { type: "string" },
       binId: { type: "integer" },
       factory: { type: "string" },
-      series: { type: "string" },
       seriesId: rawAmount,
       positionId: rawAmount,
     },
@@ -388,8 +300,6 @@ export const ledgerSchemas = {
         enum: [
           "option_premium",
           "option_collateral",
-          "protocol_fee",
-          "option_excess",
           "option_payout",
           "option_refund",
           "option_right_retired",
@@ -399,9 +309,10 @@ export const ledgerSchemas = {
           "t3_payout",
           "t3_refund",
           "perps_collateral",
-          "perps_funding",
           "perps_payout",
           "perps_counterparty_profit",
+          "launchpad_refund",
+          "launchpad_participation",
         ],
       },
       asset: { $ref: "#/components/schemas/LedgerAsset" },
@@ -428,84 +339,23 @@ export const ledgerSchemas = {
               "jetton_internal_transfer",
               "jetton_transfer",
               "lp_position_delta",
-              "option_activation",
               "option_position_delta",
-              "option_payout",
-              "option_refund",
               "t3_mint",
               "t3_burn",
               "t3_payout",
               "t3_refund",
-              "perps_account_delta",
-              "perps_payout",
             ],
           },
-          dlmmReceipt: { $ref: "#/components/schemas/DlmmLiquidityReceipt" },
-          dlmmDeposit: { $ref: "#/components/schemas/DlmmDepositMetadata" },
-          messageIndex: { type: "integer" },
+          messageIndex: { type: "integer", minimum: -1, description: "Message that carries the movement, counted among the outgoing messages of the transaction that sent it; -1 is the transaction's own incoming message. A token debit, including every T3 transfer and burn, names the debiting wallet transaction's outgoing message that carries the transfer or burn. A token credit that knows the sending transfer repeats the sender's index; an unmatched token receipt is -1; other credits omit it, since a receiving wallet transaction has one incoming message. A native movement names its own message." },
           opcode: { type: "integer" },
           bodyHash: { type: "string" },
           requestBodyHash: { type: "string", pattern: "^[0-9a-f]{64}$" },
           queryId: { type: "string", pattern: "^(0|[1-9][0-9]*)$" },
-          transactions: { type: "array", items: evidenceRef },
+          transactions: { type: "array", uniqueItems: true, items: evidenceRef, description: "Original physical transactions behind the movement, each named once. A token credit names exactly one transaction at the credited wallet, the one that received it; a T3 transfer credit also names the sender's original and retry transactions at the sending wallet. A T3 send to oneself leaves and reaches the same wallet in two transactions: the debit names the dispatching one and the credit only the receiving one." },
           stateBeforeHash: { type: "string" },
           stateAfterHash: { type: "string" },
           beforeSeqno: { type: "integer" },
           afterSeqno: { type: "integer" },
-          optionPosition: {
-            type: "object",
-            required: [
-              "factory",
-              "factoryCodeHash",
-              "seriesId",
-              "positionId",
-              "owner",
-              "sourceWallet",
-              "notionalRaw",
-              "premiumRaw",
-              "collateralRaw",
-              "seriesWireId",
-              "custodyWireId",
-              "protocolFeeRaw",
-              "excessRaw",
-              "beforeBuyStateRaw",
-              "buyStateRaw",
-            ],
-            properties: {
-              factory: { type: "string" },
-              factoryCodeHash: { type: "string", pattern: "^[0-9a-f]{64}$" },
-              seriesId: rawAmount,
-              positionId: rawAmount,
-              owner: { type: "string" },
-              sourceWallet: { type: "string" },
-              notionalRaw: rawAmount,
-              premiumRaw: rawAmount,
-              collateralRaw: rawAmount,
-              seriesWireId: rawAmount,
-              custodyWireId: rawAmount,
-              protocolFeeRaw: rawAmount,
-              excessRaw: rawAmount,
-              beforeBuyStateRaw: rawAmount,
-              buyStateRaw: rawAmount,
-            },
-            description:
-              "Original owner/amount/wire identity from exact historical factory state at the first activation ACK. Outer evidence binds both data hashes, code hash, block boundaries and causal transactions. A current mutable position getter is not historical proof.",
-          },
-          getter: {
-            type: "object",
-            required: ["account", "method", "args", "result", "observedAt"],
-            properties: {
-              account: { type: "string" },
-              method: {
-                type: "string",
-                enum: ["redemption_identity", "vault_payout_identity", "refund_queue_item", "vault_payout_state"],
-              },
-              args: { type: "array", items: { type: "string" } },
-              result: { type: "array", items: { type: "string" } },
-              observedAt: { type: "string", format: "date-time" },
-            },
-            description: "Authenticated current getter observation.",
-          },
         },
       },
     },
@@ -540,7 +390,7 @@ export const ledgerSchemas = {
       totalFeesRaw: {
         type: ["string", "null"],
         description:
-          "Sum of native transaction fees across grouped owned accounts, also represented by transaction_fee movements. Never sum both. Outgoing message forwarding/IHR fees are separate fee movements.",
+          "Sum of native transaction fees across grouped owned accounts, also represented by transaction_fee movements. Never sum both. Outgoing message forwarding fees are separate fee movements. TVM12 extraFlagsRaw is message metadata with no cash value. 保有アカウントの取引手数料の合計です。同じ手数料は transaction_fee にも記録されるため、二重に加算しないでください。送信メッセージの転送手数料は別に計上します。TVM12 の extraFlagsRaw は金額を表しません。",
       },
       movements: {
         type: "array",
@@ -552,7 +402,17 @@ export const ledgerSchemas = {
         description:
           "Classifier hints; these do not certify downstream settlement.",
       },
-      issues: { type: "array", items: { type: "string" } },
+      issues: { type: "array", items: ledgerIssueCode,
+        description: "Stable codes for what is missing or unverified. An incomplete current DLMM operation names one, in this order of precedence: dlmm_cash_debit_message_unresolved (a cash debit cannot be tied to exactly one outgoing message of its original wallet transaction; it is not published as DLMM cash and its amount stays in settlement.currentDlmm.cash), dlmm_physical_payout_pending (pendingOutT3Raw or pendingOutXRaw is not zero), dlmm_current_evidence_incomplete (other original or related evidence is missing)." },
+      protocolObservations: { type: "array",
+        items: strict(["schema", "role", "source", "name", "opcode", "fields", "bodyHash", "codeHash", "transaction", "evidence"], {
+          schema: { type: "string", const: "tonswap-contract-observation-v1" },
+          role: { type: "string", description: "The release contract role (or DlmmPool) whose pinned code produced the observation." },
+          source: { type: "string", enum: ["external-log", "successful-call"] },
+          name: { type: "string" }, opcode: { type: "string", pattern: "^0x[0-9a-f]{8}$" },
+          fields: { type: "object", additionalProperties: { type: ["string", "number", "boolean", "null"] } },
+          bodyHash: hash256, codeHash: hash256, transaction: evidenceRef, evidence: { type: "array", items: evidenceRef } }),
+        description: "Authenticated partial lifecycle facts from release contracts connected to the owner's transactions; never proof of target execution or physical cash, and they create no movements." },
       settlement: {
         type: "object",
         required: ["status", "protocol", "operation", "evidence"],
@@ -560,7 +420,7 @@ export const ledgerSchemas = {
           status: { type: "string", enum: ["confirmed", "incomplete"] },
           protocol: {
             type: "string",
-            enum: ["dlmm", "jetton", "options", "t3", "perps"],
+            enum: ["dlmm", "jetton", "options", "t3", "perps", "launchpad"],
           },
           operation: {
             type: "string",
@@ -568,37 +428,24 @@ export const ledgerSchemas = {
               "swap",
               "lp_deposit",
               "lp_withdraw",
-              "lp_fee_collect",
               "transfer",
               "option_operation",
-              "option_buy",
-              "option_exercise",
-              "option_refund",
               "t3_mint",
               "t3_redeem",
               "perps_operation",
+              "dlmm_operation",
+              "launchpad_operation",
             ],
           },
-          dlmmSwap: {
-            type: "object", additionalProperties: false,
-            required: ["poolCodeHash", "paidInputRaw", "consumedInputRaw", "returnedInputRaw", "outputRaw", "inputMovementId", "outputMovementId", "refundMovementId", "acceptance", "finalizations"],
-            properties: {
-              poolCodeHash: {type: "string", pattern: "^[a-f0-9]{64}$", description: "Pool code cell hash authenticated at the exact execution and settlement state boundaries."},
-              paidInputRaw: rawAmount, consumedInputRaw: rawAmount, returnedInputRaw: rawAmount, outputRaw: rawAmount,
-              inputMovementId: {type: "string"}, outputMovementId: {type: ["string", "null"]}, refundMovementId: {type: ["string", "null"]},
-              acceptance: {$ref: "#/components/schemas/LedgerEvidenceRef"},
-              routing: routedSwapEvidence,
-              finalizations: {type: "array", minItems: 1, maxItems: 2, items: {$ref: "#/components/schemas/LedgerEvidenceRef"}},
-            },
-            description: "Exact historical swap conservation and independent physical finalization: paid input equals consumed plus returned input. Zero output is a fully returned request, not a trade.",
-          },
-          dlmmLiquidity: { $ref: "#/components/schemas/DlmmLiquidityMetadata" },
+          currentDlmm: currentDlmmEconomics,
+          currentPerps: currentPerpsEconomics,
+          currentLaunchpad: currentLaunchpadEconomics,
           currentOptions: {
             type: "object", additionalProperties: false,
-            description: "Current native Options economics from original authenticated owner dispatch and factory/vault/child boundaries. Right retirement, protocol accounting and physical T3 delivery are independent facts. Cash entries annotate the same LedgerMovement values and must never be added to them. aggregateOwed identifies a combined claim without inventing its original economic source. Missing evidence or the bounded proof limit remains incomplete.",
+            description: "Current native Options economics from original authenticated owner dispatch and factory/vault/child boundaries. Right retirement, protocol accounting and physical T3 delivery are independent facts. Cash entries annotate the same LedgerMovement values and must never be added to them. aggregateOwed identifies a combined claim without inventing its original economic source; on a refunded buy or fund with paidOutRaw 0 it means the vault kept the refund as the owner's owed balance, which a later owed claim pays. Missing evidence or the bounded proof limit remains incomplete.",
             required: ["kind","outcome","factory","vault","owner","seriesId","positionId","queryId","requestBodyHash","dispatch","amountRequestedRaw","premiumNetRaw","protocolFeeRaw","writerBackingRaw","writerPremiumRaw","rightAcquiredRaw","rightRetiredRaw","paidInRaw","paidOutRaw","pendingOutRaw","aggregateOwed","cash","evidenceHashes"],
             properties: {
-              kind: {type:"string",enum:["buy","fund","withdraw","payout","owed"]},
+              kind: {type:"string",enum:["buy","fund","withdraw","payout"]},
               outcome: {type:"string",enum:["unresolved","rejected","accepted","delivered","refunded"]},
               factory: {type:"string"}, vault: {type:"string"}, owner: {type:"string"},
               seriesId: rawAmount, positionId: {type:["string","null"],pattern:"^[0-9]+$"},queryId:rawAmount,
@@ -608,459 +455,6 @@ export const ledgerSchemas = {
               rightAcquiredRaw:rawAmount,rightRetiredRaw:rawAmount,paidInRaw:rawAmount,paidOutRaw:rawAmount,pendingOutRaw:rawAmount,aggregateOwed:{type:"boolean"},
               cash:{type:"array",items:{type:"object",additionalProperties:false,required:["direction","amountRaw","ownerTransaction","debitTransaction","creditTransaction","wallet","otherOwner"],properties:{direction:{type:"string",enum:["in","out"]},amountRaw:rawAmount,ownerTransaction:{type:"string"},debitTransaction:{type:"string"},creditTransaction:{type:"string"},wallet:{type:"string"},otherOwner:{type:"string"}}}},
               evidenceHashes:{type:"array",uniqueItems:true,items:{type:"string",pattern:"^[0-9a-f]{64}$"}},
-            },
-          },
-          optionLifecycle: {
-            type: "object",
-            required: [
-              "factory",
-              "factoryCodeHash",
-              "root",
-              "owner",
-              "recipient",
-              "outcome",
-              "payout",
-              "protocolAccounting",
-              "localNetworkFees",
-            ],
-            description:
-              "Historical qualified option lifecycle. A confirmed exercise retires the original holder right; payout completion is separate. Liability/premium release is accounting only, never another cash movement. Lifecycle exercise bodies have no user query ID. Refund completion is one ingress/excess claim, not a complete aborted-position unwind.",
-            properties: {
-              factory: { type: "string" },
-              factoryCodeHash: { type: "string", pattern: "^[0-9a-f]{64}$" },
-              vault: { type: "string" },
-              vaultCodeHash: { type: "string", pattern: "^[0-9a-f]{64}$" },
-              root: { type: "string" },
-              series: { type: "string" },
-              productCodeHash: { type: "string", pattern: "^[0-9a-f]{64}$" },
-              optionKind: { type: "integer", enum: [1, 2] },
-              seriesId: rawAmount,
-              positionId: rawAmount,
-              owner: { type: "string" },
-              recipient: { type: "string" },
-              originalRequestBodyHash: {
-                type: "string",
-                pattern: "^[0-9a-f]{64}$",
-              },
-              requestedPayoutRaw: rawAmount,
-              requestedPremiumBurnRaw: rawAmount,
-              outcome: {
-                type: "string",
-                enum: ["exercised", "refunded", "pending"],
-              },
-              beforePosition: {
-                type: ["object", "null"],
-                additionalProperties: true,
-                description:
-                  "Original factory position, exact atomic strings and dataHash.",
-              },
-              afterPosition: {
-                type: ["object", "null"],
-                additionalProperties: true,
-                description:
-                  "Terminal factory position; no latest getter substitution.",
-              },
-              productBefore: { type: "object", additionalProperties: true },
-              productAfter: { type: "object", additionalProperties: true },
-              requestEvidence: { type: "object", additionalProperties: true },
-              productEvidence: { type: "object", additionalProperties: true },
-              positionEvidence: { type: "object", additionalProperties: true },
-              collateralLiabilityReleasedRaw: rawAmount,
-              premiumAccountingReleasedRaw: rawAmount,
-              payout: {
-                type: "object",
-                required: ["status", "amountRaw", "evidence"],
-                properties: {
-                  status: {
-                    type: "string",
-                    enum: ["none", "pending", "completed"],
-                  },
-                  amountRaw: {
-                    type: ["string", "null"],
-                    description:
-                      "Null until the qualified product/factory position transition proves the actual amount. Caller requested payout is separate intent.",
-                  },
-                  issue: { type: "string" },
-                  wireId: rawAmount,
-                  sourceWallet: { type: "string" },
-                  destinationWallet: { type: "string" },
-                  requestHash: { type: "string", pattern: "^[0-9a-f]{64}$" },
-                  journalKey: { type: "string", pattern: "^[0-9a-f]{64}$" },
-                  beforeJournal: { type: "object", additionalProperties: true },
-                  afterJournal: { type: "object", additionalProperties: true },
-                  evidence: { type: "array", items: evidenceRef },
-                },
-              },
-              protocolAccounting: {
-                type: "object",
-                required: ["status"],
-                properties: {
-                  status: {
-                    type: "string",
-                    enum: ["not_required", "unverified", "confirmed"],
-                  },
-                  riskClaimId: rawAmount,
-                  riskRequestHash: { type: "string" },
-                  riskDeliveredRaw: rawAmount,
-                },
-                description:
-                  "A reported risk status/delivery amount is retained metadata. Risk reimbursement cash requires independent custody evidence and remains unverified in this decoder.",
-              },
-              refund: {
-                type: "object",
-                required: ["kind", "scope"],
-                properties: {
-                  kind: {
-                    type: "string",
-                    enum: ["ingress", "excess", "aborted_buy"],
-                  },
-                  scope: {
-                    type: "string",
-                    enum: ["individual_claim", "position_unwind"],
-                  },
-                  claimId: rawAmount,
-                  identityHash: { type: "string" },
-                  logicalIdentityHash: { type: "string" },
-                  notificationCreatedLt: rawAmount,
-                  notificationBodyHash: { type: "string" },
-                  sourceWallet: { type: "string" },
-                  queryId: rawAmount,
-                  payloadHash: { type: "string" },
-                  beforeClaim: { type: "object", additionalProperties: true },
-                  unwind: {
-                    type: "object",
-                    required: [
-                      "funding",
-                      "trigger",
-                      "beforeAbortBuyStateRaw",
-                      "reservationStatus",
-                      "reservationEvidence",
-                      "reservationStateEvidence",
-                      "custody",
-                      "cancellation",
-                      "factoryReturn",
-                      "vaultReturn",
-                    ],
-                    description:
-                      "A required trigger identifies owner OBAR or a qualified failed initial BOYR/BBUY with its actual VM bounce and exact factory unwind. Original funding and historical allocation remain separate from cancellation and actual factory/vault cash returns. A completed aggregate payout means the independently proven returns sum to original funding; never add another cash movement from this metadata.",
-                    properties: {
-                      funding: {
-                        type: "object",
-                        required: [
-                          "queryId",
-                          "amountRaw",
-                          "ownerWallet",
-                          "factoryWallet",
-                          "requestBodyHash",
-                          "payloadHash",
-                          "evidence",
-                          "stateEvidence",
-                        ],
-                        properties: {
-                          queryId: rawAmount,
-                          amountRaw: rawAmount,
-                          ownerWallet: { type: "string" },
-                          factoryWallet: { type: "string" },
-                          requestBodyHash: {
-                            type: "string",
-                            pattern: "^[0-9a-f]{64}$",
-                          },
-                          payloadHash: {
-                            type: "string",
-                            pattern: "^[0-9a-f]{64}$",
-                          },
-                          evidence: { type: "array", items: evidenceRef },
-                          stateEvidence: {
-                            type: "object",
-                            additionalProperties: true,
-                          },
-                        },
-                      },
-                      trigger: optionAbortTrigger,
-                      beforeAbortBuyStateRaw: rawAmount,
-                      reservationStatus: {
-                        type: "string",
-                        enum: ["reserved", "failed"],
-                      },
-                      reservationEvidence: {
-                        type: "array",
-                        items: evidenceRef,
-                      },
-                      reservationStateEvidence: {
-                        type: "object",
-                        additionalProperties: true,
-                      },
-                      custody: { type: "object", additionalProperties: true },
-                      commit: { type: "object", additionalProperties: true },
-                      cancellation: {
-                        type: "object",
-                        additionalProperties: true,
-                      },
-                      vaultAbort: {
-                        type: "object",
-                        description: "Exact historical OBAB boundary. A null receiptBeforeHash proves no prior deposit receipt; omitted fields never prove orphan custody. Committed deposits release their bucket with unchanged tracked balance. Orphan custody adds the exact principal with unchanged buckets and aggregate locked/premium totals.",
-                        required: [
-                          "receiptHash", "abortHash", "receiptBeforeHash",
-                          "receiptAfterHash", "trackedBalanceBeforeRaw",
-                          "trackedBalanceAfterRaw", "requestHash", "journalKey",
-                          "evidence", "stateEvidence", "beforeBucket", "afterBucket",
-                        ],
-                        properties: {
-                          receiptHash: hash256,
-                          abortHash: hash256,
-                          receiptBeforeHash: nullableHash256,
-                          receiptAfterHash: hash256,
-                          trackedBalanceBeforeRaw: rawAmount,
-                          trackedBalanceAfterRaw: rawAmount,
-                          requestHash: hash256,
-                          journalKey: hash256,
-                          evidence: { type: "array", minItems: 1, maxItems: 1, items: evidenceRef },
-                          stateEvidence: { type: "object", additionalProperties: true },
-                          beforeBucket: optionVaultBucket,
-                          afterBucket: optionVaultBucket,
-                        },
-                      },
-                      factoryReturn: {
-                        type: "object",
-                        additionalProperties: true,
-                      },
-                      vaultReturn: {
-                        type: "object",
-                        additionalProperties: true,
-                      },
-                    },
-                  },
-                },
-              },
-              localNetworkFees: {
-                type: "array",
-                items: {
-                  type: "object",
-                  required: [
-                    "transaction",
-                    "amountRaw",
-                    "includedInOwnerFeeMovements",
-                  ],
-                  properties: {
-                    transaction: evidenceRef,
-                    amountRaw: { type: ["string", "null"] },
-                    includedInOwnerFeeMovements: { type: "boolean" },
-                  },
-                },
-              },
-            },
-          },
-          perps: {
-            type: "object",
-            required: [
-              "engine",
-              "engineCodeHash",
-              "root",
-              "owner",
-              "ownerWallet",
-              "engineWallet",
-              "marketId",
-              "positionKey",
-              "queryId",
-              "request",
-              "outcome",
-              "depositRaw",
-              "payout",
-              "counterpartyPayout",
-              "localNetworkFees",
-            ],
-            properties: {
-              engine: { type: "string" },
-              engineCodeHash: { type: "string", pattern: "^[0-9a-f]{64}$" },
-              root: { type: "string" },
-              owner: { type: "string" },
-              ownerWallet: { type: "string" },
-              engineWallet: { type: "string" },
-              marketId: { type: "integer", minimum: 0 },
-              positionKey: { type: "string", pattern: "^[0-9a-f]{64}$" },
-              queryId: rawAmount,
-              fundingQueryId: rawAmount,
-              depositRaw: rawAmount,
-              oracleExecution: {
-                type: "object",
-                description: "The exact deferred OPEN/CLOS continuation. The original transaction queues the request; only the separate completed transaction proves admission or rejection. State evidence and booked balance movements use that completed transaction's timestamp.",
-                required: ["status", "wireQueryId", "requestHash", "nativeBudgetRaw", "requestedPool", "reason", "queued", "pool", "completed", "intakeEvidence", "intake"],
-                properties: {
-                  status: { type: "string", enum: ["pending", "accepted", "rejected"] },
-                  wireQueryId: rawAmount, requestHash: hash256, nativeBudgetRaw: rawAmount,
-                  requestedPool: { type: "string" },
-                  reason: { type: "integer", enum: [0, 1, 2, 3, 5, 6, 7, 8] },
-                  queued: evidenceRef, pool: { anyOf: [evidenceRef, { type: "null" }] }, completed: { anyOf: [evidenceRef, { type: "null" }] },
-                  intakeEvidence: { type: "object", additionalProperties: true },
-                  intake: perpsSnapshot,
-                  admission: {
-                    type: "object", additionalProperties: false,
-                    description: "Exact funded admission continuation. Accepted OPEN and exposure-increasing MODIFY require both the RiskVault reservation and RiskController policy exchanges; CLOSE is price-only.",
-                    required: ["version", "vault", "controller", "reservation", "vaultResponse", "policyRequest", "policyResponse"],
-                    properties: {
-                      version: { type: "string", const: "perps-funded-admission-v1" },
-                      vault: { type: "string" }, controller: { type: "string" },
-                      reservation: evidenceRef, vaultResponse: evidenceRef,
-                      policyRequest: { anyOf: [evidenceRef, { type: "null" }] },
-                      policyResponse: { anyOf: [evidenceRef, { type: "null" }] },
-                    },
-                  },
-                },
-              },
-              outcome: {
-                type: "string",
-                enum: ["accepted", "rejected", "retry", "unresolved"],
-              },
-              request: {
-                type: "object",
-                required: ["opcode", "operation", "queryId", "marketId"],
-                properties: {
-                  opcode: { type: "integer" },
-                  operation: {
-                    type: "string",
-                    enum: [
-                      "open",
-                      "modify",
-                      "close",
-                      "add_margin",
-                      "remove_margin",
-                      "claim",
-                      "liquidation",
-                      "adl",
-                    ],
-                  },
-                  queryId: rawAmount,
-                  marketId: { type: "integer" },
-                  owner: { type: "string" },
-                  sizeRaw: { type: "string" },
-                  marginRaw: { type: "string" },
-                  limitPriceRaw: rawAmount,
-                  leverageBps: { type: "integer" },
-                  referrer: { type: ["string", "null"] },
-                },
-              },
-              before: perpsSnapshot,
-              after: perpsSnapshot,
-              economics: {
-                type: "object",
-                required: [
-                  "outcome",
-                  "fundingRaw",
-                  "realizedPnlRaw",
-                  "tradeFeeRaw",
-                  "depositCollateralRaw",
-                  "excessRaw",
-                  "payoutContributionRaw",
-                  "adlAbsorbedRaw",
-                  "badDebtRaw",
-                  "tradedNotionalRaw",
-                  "executedSizeRaw",
-                  "counterpartyProfitRaw",
-                  "counterpartyLossRaw",
-                  "uncollectedLossRaw",
-                  "counterpartySettlement",
-                ],
-                properties: {
-                  outcome: {
-                    type: "string",
-                    enum: ["accepted", "rejected", "retry"],
-                  },
-                  fundingRaw: signedRaw,
-                  realizedPnlRaw: signedRaw,
-                  tradeFeeRaw: rawAmount,
-                  depositCollateralRaw: rawAmount,
-                  excessRaw: rawAmount,
-                  payoutContributionRaw: rawAmount,
-                  adlAbsorbedRaw: rawAmount,
-                  badDebtRaw: rawAmount,
-                  tradedNotionalRaw: rawAmount,
-                  executedSizeRaw: signedRaw,
-                  counterpartyProfitRaw: { ...rawAmount, description: "Profit authorized against this position's exact funded LP reserve. This is a claim, not physical payout evidence." },
-                  counterpartyLossRaw: { ...rawAmount, description: "Actual trader collateral debited and queued for the LP loss deposit journal; separate deposit completion evidence is required." },
-                  uncollectedLossRaw: rawAmount,
-                  counterpartySettlement: {
-                    type: ["object", "null"], additionalProperties: false,
-                    required: ["actionId", "requestHash", "beneficiary", "amountRaw"],
-                    properties: { actionId: rawAmount, requestHash: hash256, beneficiary: { type: "string" }, amountRaw: rawAmount },
-                  },
-                },
-              },
-              stateEvidence: {
-                type: "object",
-                required: [
-                  "kind",
-                  "stateBeforeHash",
-                  "stateAfterHash",
-                  "beforeSeqno",
-                  "afterSeqno",
-                  "transactions",
-                ],
-                properties: {
-                  kind: { type: "string", enum: ["perps_account_delta"] },
-                  stateBeforeHash: { type: "string" },
-                  stateAfterHash: { type: "string" },
-                  beforeSeqno: { type: "integer" },
-                  afterSeqno: { type: "integer" },
-                  transactions: { type: "array", items: evidenceRef },
-                },
-              },
-              payout: {
-                type: "object",
-                required: ["status", "amountRaw", "evidence"],
-                properties: {
-                  status: {
-                    type: "string",
-                    enum: [
-                      "none",
-                      "pending",
-                      "completed",
-                      "aggregate_unresolved",
-                    ],
-                  },
-                  amountRaw: rawAmount,
-                  wireId: rawAmount,
-                  evidence: { type: "array", items: evidenceRef },
-                },
-              },
-              counterpartyPayout: {
-                type: "object", additionalProperties: false,
-                description: "Separate LP-funded profit payment. A reservation or authorized RVPS claim remains pending until exact token-wallet delivery, RiskVault finality and the authenticated engine RVPH hook are all proven.",
-                required: ["status", "amountRaw", "evidence"],
-                properties: {
-                  status: { type: "string", enum: ["none", "pending", "completed"] },
-                  amountRaw: rawAmount, evidence: { type: "array", items: evidenceRef },
-                  proof: {
-                    type: "object", additionalProperties: false,
-                    required: ["version", "vault", "vaultCodeHash", "rvWallet", "beneficiaryOwner", "beneficiaryWallet", "payoutWireQueryId", "actionId", "bucketId", "positionId", "priorActionId", "priorRequestHash", "requestHash", "amountRaw", "reservation", "dispatch", "delivery", "walletFinality", "hook"],
-                    properties: {
-                      version: { type: "string", const: "perps-counterparty-payment-v1" },
-                      vault: { type: "string" }, vaultCodeHash: hash256, rvWallet: { type: "string" },
-                      beneficiaryOwner: { type: "string" }, beneficiaryWallet: { type: "string" },
-                      payoutWireQueryId: rawAmount, actionId: rawAmount,
-                      bucketId: { type: "integer", minimum: 1, maximum: 65535 }, positionId: hash256,
-                      priorActionId: rawAmount, priorRequestHash: hash256, requestHash: hash256, amountRaw: rawAmount,
-                      reservation: evidenceRef, dispatch: evidenceRef, delivery: evidenceRef,
-                      walletFinality: evidenceRef, hook: evidenceRef,
-                    },
-                  },
-                },
-              },
-              localNetworkFees: {
-                type: "array",
-                items: {
-                  type: "object",
-                  required: [
-                    "transaction",
-                    "amountRaw",
-                    "includedInOwnerFeeMovements",
-                  ],
-                  properties: {
-                    transaction: evidenceRef,
-                    amountRaw: { type: ["string", "null"] },
-                    includedInOwnerFeeMovements: { type: "boolean" },
-                  },
-                },
-              },
             },
           },
           t3: {
@@ -1089,9 +483,8 @@ export const ledgerSchemas = {
               amountRaw: { type: ["string", "null"] },
               mintedRaw: rawAmount,
               stage: { type: "string", enum: ["minted","redeemed","refunded","swapped","cancelled","claimable","unresolved"] },
-              receipt: { type: "object", required: ["slot","key","hash","recordBoc","root","phase","committed","request"], properties: {
-                slot: {type:"integer",minimum:0,maximum:3}, key:rawAmount, hash:hash256, recordBoc:{type:"string"}, root:hash256,
-                phase:{type:["integer","null"],minimum:0,maximum:4}, committed:{const:true}, request:{type:"object",required:["sourceWallet","bodyHash","owner","queryId","amountRaw","intentHash"],properties:{sourceWallet:{type:["string","null"]},bodyHash:{type:["string","null"]},owner:{type:"string"},queryId:rawAmount,amountRaw:rawAmount,intentHash:{type:["string","null"]}} } } },
+              identity: { type: "object", required: ["slot","key","request"], properties: {
+                slot: {type:"integer",minimum:0,maximum:3}, key:rawAmount, request:{type:"object",required:["sourceWallet","bodyHash","owner","queryId","amountRaw","intentHash"],properties:{sourceWallet:{type:["string","null"]},bodyHash:{type:["string","null"]},owner:{type:"string"},queryId:rawAmount,amountRaw:rawAmount,intentHash:{type:["string","null"]}} } } },
               reserveRoots: {
                 type: "array",
                 minItems: 3,
@@ -1139,7 +532,7 @@ export const ledgerSchemas = {
                   transactions: { type: "array", items: evidenceRef },
                 },
               },
-              walletRecovery: {type:"object",required:["wallet","id","attempt","originLt","recordHash","rootBefore","rootAfter","status","restoredRaw","requestBodyHash","recoveryBodyHash"],properties:{wallet:{type:"string"},id:rawAmount,attempt:rawAmount,originLt:rawAmount,recordHash:hash256,rootBefore:hash256,rootAfter:hash256,status:{const:"cancelled"},restoredRaw:rawAmount,requestBodyHash:{type:["string","null"]},recoveryBodyHash:hash256}},
+              walletRecovery: {type:"object",required:["wallet","record","id","originLt","status","restoredRaw","requestBodyHash","recoveryBodyHash"],properties:{wallet:{type:"string"},record:{type:"string"},id:rawAmount,originLt:rawAmount,status:{const:"cancelled"},restoredRaw:rawAmount,requestBodyHash:{type:["string","null"]},recoveryBodyHash:hash256}},
               localNetworkFees: {
                 type: "array",
                 items: {
@@ -1160,15 +553,8 @@ export const ledgerSchemas = {
           },
           pool: { type: "string" },
           factory: { type: "string" },
-          series: { type: "string" },
           seriesId: rawAmount,
           positionId: rawAmount,
-          wireId: rawAmount,
-          positionHash: { type: "string", pattern: "^[0-9a-f]{64}$" },
-          notionalRaw: rawAmount,
-          premiumRaw: rawAmount,
-          collateralRaw: rawAmount,
-          protocolFeeRaw: rawAmount,
           queryId: rawAmount,
           evidence: { type: "array", items: evidenceRef },
         },
@@ -1257,7 +643,7 @@ export const ledgerSchemas = {
             ...nullableDate,
             description: "Generation publication time, equal to publishedAt.",
           },
-          issues: { type: "array", items: { type: "string" } },
+          issues: { type: "array", items: ledgerIssueCode, description: "Stable codes for what this owner's coverage is missing." },
           discoveryScope: {
             type: "string",
             enum: ["configured_roots_and_observed_wallets"],
@@ -1294,7 +680,7 @@ export const ledgerSchemas = {
 export const ledgerPaths = {
   '/api/indexer/v1/ledger/readiness': {
     get: {
-      summary: 'Native testnet durable-ledger deployment readiness',
+      summary: 'Native durable-ledger deployment readiness for the loaded testnet or mainnet release',
       description: 'Authenticates the pinned running compiled JavaScript and SQL and reads the exact current release namespace, full manifest identity, canonical catalog and table access in one read-only snapshot. Does not enroll accounts or collect history. Response is never cached.',
       responses: {
         200: { description: 'Authenticated compiled build and current canonical PostgreSQL namespace',

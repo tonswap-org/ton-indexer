@@ -1,6 +1,7 @@
 {
   "schema": "tonswap-opcodes-retired-v1",
   "retired": {
+    "0x4a4f5755": "OP_OWED_UNOPENED",
     "0x42424346": "OP_CONFIGURE_BUYBACK",
     "0x42424558": "OP_EXECUTE_BUYBACK",
     "0x424b4346": "OP_CONFIGURE_BUCKET",
@@ -453,6 +454,15 @@
     "0x54335052": "OP_T3_RECEIVER_PREPARE",
     "0x54335252": "OP_T3_RECEIVER_PROBE",
     "0x54335744": "OP_T3_RECEIVER_WITHDRAW",
+    "0x5433574b": "t3_wallet_mark",
+    "0x54335758": "t3_wallet_cancel",
+    "0x54335759": "t3_wallet_retry",
+    "0x54334841": "t3_hub_accept",
+    "0x54334842": "t3_hub_pair_bind",
+    "0x54334846": "t3_hub_refund",
+    "0x5433484c": "t3_hub_receipt",
+    "0x5433484d": "t3_hub_mint_retry",
+    "0x54334852": "t3_hub_payout_retry",
     "0x54435044": "OP_T3_CANCEL_PENDING",
     "0x56505259": "OP_T3_VAULT_PAYOUT_RETRY",
     "0x43504f4c": "contracts/dex/router.tolk",
@@ -759,6 +769,9 @@
     "0x53574150": "OP_SWAP_FORWARD",
     "0x444c4144": "OP_ADD_LIQUIDITY_FORWARD",
     "0x44464352": "OP_DLMM_FARM_CREATE",
-    "0x434e5246": "OP_NATIVE_REFUND"
+    "0x434e5246": "OP_NATIVE_REFUND",
+    "0x434c4d4a": "OP_CLAIM_OWED",
+    "0x434c4d41": "OP_CLAIM_ARCHIVED",
+    "0x4a415243": "OP_OWED_ARCHIVED"
   }
 }

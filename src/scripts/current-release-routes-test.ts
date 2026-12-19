@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { packEvidenceCells } from '../runtime/evidenceCells';
 import Fastify from 'fastify';
 import { beginCell, Dictionary } from '@ton/core';
 import { ChainReadError, type ChainHead, type ChainSource } from '../data/dataSource';
@@ -12,6 +13,7 @@ import { operationRequestFixture } from './current-t3-operation-request-test';
 import { directSpotOperationRequestFixture, routeSpotOperationRequestFixture, orderCreateSpotOperationRequestFixture, orderSettlementSpotOperationRequestFixture } from './current-spot-operation-request-test';
 import { SpotEvidenceError } from '../runtime/spotOperationRequest';
 import { T3EvidenceError } from '../runtime/t3OperationRequest';
+import { EvidenceBusyError } from '../runtime/operationEvidenceGate';
 
 // Synthetic TL-B prices exercise the HTTP/parser contract only. Authentication
 // of original masterchain configuration proofs is tested by the lite source.
@@ -35,7 +37,7 @@ async function main() {
   const manifest = runtimeManifestFixture(), bundle = buildRuntimeManifestBundle(manifest);
   const head: ChainHead = { workchain: -1, shard: '-9223372036854775808', seqno: 100, rootHashHex: '1'.repeat(64), fileHashHex: '2'.repeat(64), utime: Math.floor(Date.now() / 1000) };
   let configReads = 0, headReads = 0, orderReads = 0, t3Reads = 0, walletClaimReads = 0, walletClaimUnavailable = false,
-    orderClaimReads = 0, orderClaimUnavailable = false, spotReads = 0, spotUnavailable = false, mode: 'ok' | 'wrongHead' | 'invalid' | 'timeout' = 'ok';
+    orderClaimReads = 0, orderClaimUnavailable = false, walletClaimBusy: EvidenceBusyError | undefined, evidenceClients: Array<string | undefined> = [], spotReads = 0, spotUnavailable = false, mode: 'ok' | 'wrongHead' | 'invalid' | 'timeout' = 'ok';
   const source = { async head() { headReads++; return head; }, async getConfig(options: { at: ChainHead }) {
     configReads++; assert.deepEqual(options.at, head);
     if (mode === 'timeout') throw new ChainReadError('upstream_timeout');
@@ -45,7 +47,7 @@ async function main() {
     orderReads++;
     if (query.cursor === 'expired') throw new OrderPageError(409, 'cursor_mismatch');
     if (query.cursor === 'missing') throw new OrderPageError(503, 'upstream_unavailable');
-    assert.deepEqual(query, { cursor: undefined, limit: 100 });
+    assert.deepEqual(query, query.owner === undefined ? { cursor: undefined, limit: 100 } : { cursor: undefined, limit: 100, owner: `0:${'1'.repeat(64)}` });
     return { headers: { 'x-tonswap-release': manifest.manifestHash, 'cache-control': 'no-store' },
       body: { schema: 'tonswap-open-orders-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
         asOf: { masterchainSeqno: 100, unixTime: head.utime, blockRootHash: head.rootHashHex }, coverage: { complete: false }, orders: [], nextCursor: null } } as any;
@@ -55,22 +57,24 @@ async function main() {
       asOf: { masterchainSeqno: head.seqno, unixTime: head.utime, blockRootHash: head.rootHashHex },
       request: { kind: request.kind, owner: request.owner, bodyHash: request.bodyHash },
       coverage: { complete: false, gaps: [{ code: 'hub_history_incomplete', account: request.hub }] },
-      hub: { address: request.hub, codeBoc: '', dataBoc: '' }, receipts: [], transactions: [] };
-  }, async walletClaimEvidence({ request }, signal) {
-    walletClaimReads++; assert(signal); if (walletClaimUnavailable) throw new T3EvidenceError(503, 'upstream_unavailable');
-    return { schema: 'tonswap-t3-wallet-claim-evidence-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
+      hub: { address: request.hub, codeBoc: '', dataBoc: '' }, transactions: [] };
+  }, async walletClaimEvidence({ request }, signal, client) {
+    walletClaimReads++; assert(signal); evidenceClients.push(client);
+    if (walletClaimBusy) throw walletClaimBusy;
+    if (walletClaimUnavailable) throw new T3EvidenceError(503, 'upstream_unavailable');
+    return { schema: 'tonswap-t3-wallet-record-evidence-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
       asOf: { masterchainSeqno: head.seqno, unixTime: head.utime, blockRootHash: head.rootHashHex },
       request: { kind: 'redeem', owner: request.owner, wallet: request.wallet, bodyHash: request.bodyHash },
       coverage: { complete: false, gaps: [{ code: 'wallet_history_incomplete', account: request.wallet }] },
-      wallet: { address: request.wallet, codeBoc: '', dataBoc: '' }, claims: { root: '0'.repeat(64), count: '0', records: [], failureRoot: '0'.repeat(64), failureCount: '0', failures: [] } };
+      wallet: { address: request.wallet, codeBoc: '', dataBoc: '' }, record: null, transactions: [] };
   }, async orderWalletClaimEvidence({ request }, signal) {
     orderClaimReads++; assert(signal); if (orderClaimUnavailable) throw new SpotEvidenceError(503, 'upstream_unavailable');
-    return { schema: 'tonswap-order-wallet-claim-evidence-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
+    return { schema: 'tonswap-order-wallet-record-evidence-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
       asOf: { masterchainSeqno: head.seqno, unixTime: head.utime, blockRootHash: head.rootHashHex },
       request: { kind: 'order-settlement', owner: request.owner, order: request.order, nonce: request.nonce, termsHash: request.termsHash, fundingBodyHash: request.funding?.bodyHash ?? null },
       coverage: { complete: false, gaps: [{ code: 'wallet_history_incomplete', account: request.order }] },
       order: { address: request.order, codeBoc: '', dataBoc: '' }, wallet: { address: request.order, codeBoc: '', dataBoc: '' },
-      claims: { root: '0'.repeat(64), count: '0', records: [], failureRoot: '0'.repeat(64), failureCount: '0', failures: [] } };
+      claims: { accounts: [] } };
   }, async spotOperationEvidence({ request }, signal) {
     spotReads++; assert(signal); if (spotUnavailable) throw new SpotEvidenceError(503, 'upstream_unavailable');
     const common = { schema: 'tonswap-spot-operation-evidence-v1' as const, releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
@@ -85,11 +89,12 @@ async function main() {
         wallets: { pay: request.sourceWallet, receive: request.owner, pool1Pay: request.pool, pool1T3: request.pool,
           coordinatorT3: request.coordinator, pool2T3: request.pool2, pool2Receive: request.pool2, refundT3: request.owner } };
     }
-    return request.kind === 'direct' ? { ...common, request: { kind: 'direct' as const, owner: request.owner, bodyHash: request.bodyHash },
+    const packed = { ...common, ...packEvidenceCells([]) };
+    return request.kind === 'direct' ? { ...packed, request: { kind: 'direct' as const, owner: request.owner, bodyHash: request.bodyHash },
       wallets: { pay: request.sourceWallet, receive: request.owner, poolPay: request.pool, poolReceive: request.pool } }
-      : request.kind === 'order-create' ? { ...common, request: { kind: 'order-create' as const, owner: request.owner, nonce: request.nonce, termsHash: request.termsHash },
+      : request.kind === 'order-create' ? { ...packed, request: { kind: 'order-create' as const, owner: request.owner, nonce: request.nonce, termsHash: request.termsHash },
         factory: { address: request.factory, codeBoc: '', dataBoc: '' }, order: { address: request.order, codeBoc: '', dataBoc: '' } }
-      : { ...common, request: { kind: 'order-settlement' as const, owner: request.owner, nonce: request.nonce, termsHash: request.termsHash, fundingBodyHash: request.funding?.bodyHash ?? null },
+      : { ...packed, request: { kind: 'order-settlement' as const, owner: request.owner, nonce: request.nonce, termsHash: request.termsHash, fundingBodyHash: request.funding?.bodyHash ?? null },
         factory: { address: request.factory, codeBoc: '', dataBoc: '' }, order: { address: request.order, codeBoc: '', dataBoc: '' }, absentAccounts: [],
         wallets: { ownerPay: request.owner, ownerReceive: request.owner, orderPay: request.order, poolPay: request.pool, poolReceive: request.pool } };
   } };
@@ -139,9 +144,10 @@ async function main() {
     check(await app.inject(withPrices), 503, 'upstream_unavailable');
     check(await app.inject(path), 503, 'upstream_unavailable'); assert.equal(configReads, reads); head.utime += 31;
     check(await app.inject('/api/indexer/v1/orders/open?limit=100'), 200);
-    for (const query of ['?cursor=', '?limit=0', '?limit=101', '?limit=01', '?limit=100&limit=100', '?other=1'])
+    check(await app.inject(`/api/indexer/v1/orders/open?limit=100&owner=0:${'1'.repeat(64)}`), 200);
+    for (const query of ['?cursor=', '?limit=0', '?limit=101', '?limit=01', '?limit=100&limit=100', '?other=1', `?owner=0:${'A'.repeat(64)}`, '?owner=', `?owner=0:${'1'.repeat(64)}&owner=0:${'1'.repeat(64)}`])
       check(await app.inject('/api/indexer/v1/orders/open' + query), 400, 'invalid_cursor');
-    assert.equal(orderReads, 1, 'invalid pagination cannot run the order reader');
+    assert.equal(orderReads, 2, 'invalid pagination cannot run the order reader');
     check(await app.inject('/api/indexer/v1/orders/open?cursor=expired'), 409, 'cursor_mismatch');
     check(await app.inject('/api/indexer/v1/orders/open?cursor=missing'), 503, 'upstream_unavailable');
     const t3 = operationRequestFixture().request, t3Path = '/api/indexer/v1/t3/operation-evidence';
@@ -165,6 +171,14 @@ async function main() {
     assert.equal(walletClaimReads, 1, 'invalid, mint and mismatched wallet claim requests cannot collect evidence');
     check(await app.inject({ method: 'POST', url: claimPath, payload: claim }), 200); assert.equal(walletClaimReads, 2, 'wallet proofs must never reuse completed responses');
     walletClaimUnavailable = true; check(await app.inject({ method: 'POST', url: claimPath, payload: claim }), 503, 'upstream_unavailable');
+    // A full evidence gate answers with its own retry time: the client's share is 429, the shared queue 503.
+    for (const [refusal, status, code] of [[new EvidenceBusyError('client', 7), 429, 'rate_limited'], [new EvidenceBusyError('service', 3), 503, 'upstream_unavailable']] as const) {
+      walletClaimBusy = refusal;
+      const refused = await app.inject({ method: 'POST', url: claimPath, payload: claim }); check(refused, status, code);
+      assert.equal(refused.headers['retry-after'], String(refusal.retryAfterSeconds)); assert.deepEqual(Object.keys(refused.json()).sort(), ['code', 'error']);
+    }
+    walletClaimBusy = undefined;
+    assert(evidenceClients.length >= 5 && evidenceClients.every(client => client === '127.0.0.1'), 'every collection is accounted to the requesting client');
     const orderClaim = orderSettlementSpotOperationRequestFixture().request, orderClaimPath = '/api/indexer/v1/spot/order-wallet-claim-evidence';
     const orderClaimed = await app.inject({ method: 'POST', url: orderClaimPath, payload: orderClaim }); check(orderClaimed, 200);
     assert.equal(orderClaimed.json().request.order, orderClaim.order); assert.equal(orderClaimed.json().request.fundingBodyHash, orderClaim.funding!.bodyHash);

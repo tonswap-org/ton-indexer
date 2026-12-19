@@ -1,3 +1,5 @@
+import { productRecoveryChild } from '../ledger/currentRecoveryPayments';
+import type { PhysicalBoundary } from './physicalEvidence';
 import { Address, Dictionary, TupleReader, beginCell, type Cell, type Slice } from '@ton/core';
 import { validJettonWalletProfile, type JettonWalletBudget, type RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainHead, ChainSource } from '../data/dataSource';
@@ -12,9 +14,10 @@ import { collectProductExecutionGraph } from './productExecutionEvidence';
 import type { PhysicalEvidenceStore } from './physicalEvidence';
 import { ProductEvidenceError, requireProduct, productUint, productAddress, productCell, productDispatch,
   collectProductPhysicalGraph, isProvenAbsentWallet, boundProductResponse, type ProductDispatch, type ProductPhysicalGraph } from './productEvidence';
+import { EVIDENCE_ANSWER_BYTES } from './evidenceSize';
 
 export type CurrentPoolEvidenceRequest = {
-  network: ChainSource['network']; releaseId: string; manifestHash: string; kind: 'add'|'farm-create'|'farm-action'|'remove'|'owed';
+  network: ChainSource['network']; releaseId: string; manifestHash: string; kind: 'add'|'farm-create'|'farm-action'|'remove';
   owner: string; pool: string; side: 0|1; queryId: string; amountRaw: string; binId: number|null; farmId: string|null;
   action: number|null; sourceWallet: string|null; bodyBoc: string; bodyHash: string; valueNano: string; createdAt: number; dispatch: ProductDispatch;
 };
@@ -25,11 +28,11 @@ export function readPoolOperationRequest(value: unknown, manifest: RuntimeReleas
   try {
     requireProduct(value && typeof value === 'object' && !Array.isArray(value)); const x = value as Record<string, unknown>;
     requireProduct(Object.keys(x).sort().join() === ['network','releaseId','manifestHash','kind','owner','pool','side','queryId','amountRaw','binId','farmId','action','sourceWallet','bodyBoc','bodyHash','valueNano','createdAt','dispatch'].sort().join());
-    requireProduct(['add','farm-create','farm-action','remove','owed'].includes(String(x.kind)) && [0,1].includes(x.side as number));
+    requireProduct(['add','farm-create','farm-action','remove'].includes(String(x.kind)) && [0,1].includes(x.side as number));
     if (x.network !== manifest.network.slice(4) || x.releaseId !== manifest.releaseId || x.manifestHash !== manifest.manifestHash) throw new ProductEvidenceError(409, 'release_mismatch');
     productAddress(x.owner); productAddress(x.pool);
     const market = manifest.spotMarkets.find(m => m.pool === x.pool) ?? null;
-    const query = productUint(x.queryId,64), amount = productUint(x.amountRaw,120, ['add','farm-create','owed'].includes(String(x.kind))), valueNano = productUint(x.valueNano,120,true), dispatch = productDispatch(x.dispatch);
+    const query = productUint(x.queryId,64), amount = productUint(x.amountRaw,120, ['add','farm-create'].includes(String(x.kind))), valueNano = productUint(x.valueNano,120,true), dispatch = productDispatch(x.dispatch);
     requireProduct(BigInt(dispatch.valueNano) <= valueNano && Number.isSafeInteger(x.createdAt) && Number(x.createdAt) > 0);
     const body = productCell(x.bodyBoc,x.bodyHash), s = body.beginParse(); let target: string;
     if (x.kind === 'add' || x.kind === 'farm-create') {
@@ -48,8 +51,6 @@ export function readPoolOperationRequest(value: unknown, manifest: RuntimeReleas
       if (x.kind === 'farm-action') {
         bin(x.binId); requireProduct(amount === 0n); const farmId = productUint(x.farmId,64,true); requireProduct(Number.isInteger(x.action) && Number(x.action) >= 1 && Number(x.action) <= 5);
         requireProduct(s.loadUint(32) === 0x464d4133 && s.loadUintBig(64) === query && s.loadUint(8) === x.action && s.loadUintBig(64) === farmId && wireAddress(s) === x.owner);
-      } else if (x.kind === 'owed') {
-        requireProduct(x.binId === null && x.farmId === null && x.action === null && s.loadUint(32) === 0x434c4d4a && s.loadUintBig(64) === query && s.loadUint(8) === x.side && wireAddress(s) === x.owner);
       } else {
         requireProduct(x.binId === null && x.farmId === null && x.action === null && amount === 0n && s.loadUint(32) === 0x4c515233 && s.loadUintBig(64) === query && wireAddress(s) === x.owner);
         s.loadUint(32); s.loadCoins(); s.loadCoins(); const count = s.loadUint(3); requireProduct(count >= 1 && count <= 2);
@@ -120,7 +121,8 @@ export async function readPoolEvidenceContext(manifest: RuntimeReleaseManifest, 
     const s=await source.getAccountState(w.wallet,{at:head,signal});
     if(isProvenAbsentWallet(s,head))absent.add(w.wallet);
   }));
-  return {head,market,identityManifest,t3:tokens[0]!,x:tokens[1]!,poolWallets,ownerWallet,ownerWallets,absent,pins:new Map([[request.pool,manifest.templates.DlmmPool]]),completeAccounts:[request.pool,...poolWallets.map(w=>w.wallet).filter(w=>!absent.has(w)),...(request.sourceWallet?[request.sourceWallet]:[])]};
+  return {head,market,identityManifest,t3:tokens[0]!,x:tokens[1]!,poolWallets,ownerWallet,ownerWallets,absent,pins:new Map([[request.pool,manifest.templates.DlmmPool]]),products:[request.pool,...poolWallets.map(w=>w.wallet)],
+    includeAccounts:ownerWallets.map(w=>w.wallet).filter(w=>!absent.has(w))};
 }
 function verifyHistoricalPoolIdentity(graph: ProductPhysicalGraph, manifest: RuntimeReleaseManifest, context: Awaited<ReturnType<typeof readPoolEvidenceContext>>) {
   const pool = context.market.pool;
@@ -137,6 +139,23 @@ function verifyHistoricalPoolIdentity(graph: ProductPhysicalGraph, manifest: Run
     graph.coverage.complete = false;
     graph.coverage.gaps.push({ code: 'pool_release_config_mismatch', account: pool });
   }
+}
+
+function poolRecoveryAccounts(manifest: RuntimeReleaseManifest, context: Awaited<ReturnType<typeof readPoolEvidenceContext>>) {
+  const wallets = [...context.ownerWallets, ...context.poolWallets].filter(w=>w.root===context.t3.root).map(w=>w.wallet);
+  return {
+    t3WalletCodeHash: context.t3.walletCodeHash,
+    t3WalletRecordHash: manifest.templates.T3WalletRecord,
+    onCausal(row: PhysicalBoundary) {
+      const tx = verifyOrderTransaction(row.evidence);
+      if (!tx.succeeded) return;
+      const child = productRecoveryChild(tx.tx.inMessage, [], wallets, undefined, manifest.templates.T3WalletRecord);
+      if (!child || context.pins.has(child.account)) return;
+      activeOrderAccount(tx.after,child.codeHash);
+      context.pins.set(child.account,child.codeHash);
+      context.products.push(child.account);
+    },
+  };
 }
 
 export type CurrentPoolExecutionEvidence = Omit<CurrentPoolOperationEvidence, 'schema'> & { schema: 'tonswap-pool-execution-evidence-v1' };
@@ -161,14 +180,13 @@ export async function collectPoolExecutionEvidence(manifest: RuntimeReleaseManif
   return boundProductResponse<CurrentPoolExecutionEvidence>({ schema: 'tonswap-pool-execution-evidence-v1',
     releaseId: manifest.releaseId, manifestHash: manifest.manifestHash,
     asOf: { masterchainSeqno: head.seqno, unixTime: head.utime, blockRootHash: head.rootHashHex },
-    request: { kind: request.kind, owner: request.owner, bodyHash: request.bodyHash }, ...graph }, request.pool);
+    request: { kind: request.kind, owner: request.owner, bodyHash: request.bodyHash }, ...graph });
 }
 
 export async function collectPoolOperationEvidence(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore, parsed: ReturnType<typeof readPoolOperationRequest>, signal?: AbortSignal): Promise<CurrentPoolOperationEvidence> {
-  const {request}=parsed,context=await readPoolEvidenceContext(manifest,source,parsed,signal),{head,pins,completeAccounts}=context;
-  const graph=await collectProductPhysicalGraph(source,store,head,{activity:{manifest,sources:[request.pool]},owner:request.owner,target:parsed.target,body:parsed.body,dispatch:request.dispatch,pins,completeAccounts,
-    includeAccounts:context.ownerWallets.map(w=>w.wallet).filter(w=>!context.absent.has(w))},signal);
+  const {request}=parsed,context=await readPoolEvidenceContext(manifest,source,parsed,signal),{head,pins,products,includeAccounts}=context;
+  const graph=await collectProductPhysicalGraph(source,store,head,{answerBytes:EVIDENCE_ANSWER_BYTES,activity:{manifest,sources:[request.pool]},owner:request.owner,target:parsed.target,body:parsed.body,dispatch:request.dispatch,pins,products,includeAccounts,...poolRecoveryAccounts(manifest,context)},signal);
   verifyHistoricalPoolIdentity(graph, manifest, context);
   signal?.throwIfAborted();assertFreshHeadTime(head.utime);
-  return boundProductResponse<CurrentPoolOperationEvidence>({schema:'tonswap-pool-operation-evidence-v1',releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,asOf:{masterchainSeqno:head.seqno,unixTime:head.utime,blockRootHash:head.rootHashHex},request:{kind:request.kind,owner:request.owner,bodyHash:request.bodyHash},...graph},request.pool);
+  return boundProductResponse<CurrentPoolOperationEvidence>({schema:'tonswap-pool-operation-evidence-v1',releaseId:manifest.releaseId,manifestHash:manifest.manifestHash,asOf:{masterchainSeqno:head.seqno,unixTime:head.utime,blockRootHash:head.rootHashHex},request:{kind:request.kind,owner:request.owner,bodyHash:request.bodyHash},...graph});
 }

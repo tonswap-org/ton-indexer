@@ -1,4 +1,4 @@
-import { readOwedRequest, readOwedOperationRequest } from '../runtime/owedEvidence';
+import { readOwedJournalRequest, readOwedRequest, readOwedOperationRequest } from '../runtime/owedEvidence';
 import { Address, Cell } from '@ton/core';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -8,11 +8,13 @@ import {
 } from '../indexerService';
 import type { RegistryMetadata } from '../config/releaseManifest';
 import type { Network } from '../config';
+import { historyActionAmounts, historyDetailAmounts, type MessageSummary, type UiTx } from '../models';
 import { PUBLIC_RPC_ZERO_STATES } from './rpcNetwork';
 import { MetricsService } from '../metrics';
 import { SnapshotService } from '../snapshotService';
 import { DebugService } from '../debugService';
 import { RateLimiter, rateLimitKey } from './rateLimit';
+import { SHARED_CLIENT } from '../store/watchInterest';
 import { isValidAddress, isValidHashBase64, isValidLt, parsePositiveInt } from './validation';
 import {
   addressParamsSchema,
@@ -28,7 +30,7 @@ import { buildDocsHtml } from './docsHtml';
 import { publicIndexerPath } from './publicMount';
 import { installErrorHandlers, sendError, sendFailure } from './errors';
 import { requestDeadline, ROUTE_DEADLINE_MS } from './deadline';
-import { ChainReadError, type ChainSource, type ChainHead, type TonBlockIdExt } from '../data/dataSource';
+import { ChainReadError, TransactionNotHeldError, type ChainSource, type ChainHead, type TonBlockIdExt } from '../data/dataSource';
 import type { BalanceService } from '../balances/balanceService';
 import { BalanceStreamCapacityError, type BalanceStreamHub } from '../balances/balanceStream';
 import { BalanceStreamAdmission, BalanceStreamWriter } from './balanceStreamTransport';
@@ -38,25 +40,21 @@ import type { FreshReadCall } from '../data/freshRead';
 import { currentNativeRuntime, resolveServiceMetadata, installReleaseIdentity } from './serviceMetadata';
 import { errorDiagnostic, type Logger } from '../utils/logger';
 import { OrderPageError, type CurrentOrdersRuntime } from '../runtime/ordersRuntime';
+import { EvidenceBusyError } from '../runtime/operationEvidenceGate';
 import { readT3OperationRequest, T3EvidenceError } from '../runtime/t3OperationRequest';
-import { readT3WalletClaimRequest } from '../runtime/t3WalletClaimEvidence';
+import { readT3WalletClaimRequest } from '../runtime/t3RecordBurnEvidence';
 import { readAccountStorage } from '../runtime/accountStorage';
 import { readPoolOperationRequest } from '../runtime/poolOperationEvidence';
-import { readPoolWalletClaimRequest } from '../runtime/poolWalletClaimEvidence';
-import { readLaunchpadWalletClaimRequest } from '../runtime/launchpadWalletClaimEvidence';
-import { readLaunchpadOwedArchiveRequest } from '../runtime/launchpadOwedArchiveEvidence';
 import { readLaunchpadHolderRecoveryRequest } from '../runtime/launchpadHolderRecoveryEvidence';
 import { readLaunchpadHolderProofSessionRequest } from '../runtime/launchpadHolderProofSession';
 import { readLaunchpadSalesRequest } from '../runtime/launchpadSalesEvidence';
 import { readPerpsOperationRequest } from '../runtime/perpsOperationEvidence';
-import { readPerpsWalletClaimRequest } from '../runtime/perpsWalletClaimEvidence';
 import { readWalletTransferEvidenceRequest } from '../runtime/walletTransferEvidence';
 import { readLaunchpadTokenRequest } from '../runtime/launchpadTokenEvidence';
 import { readLaunchpadOperationRequest } from '../runtime/launchpadOperationEvidence';
 import { readOptionsOperationRequest } from '../runtime/optionsOperationEvidence';
 import { readFaucetProofSessionRequest } from '../runtime/t3ProofSession';
 import { readFaucetRecoveryRequest } from '../runtime/faucetRecoveryEvidence';
-import { readOptionsWalletClaimRequest } from '../runtime/optionsWalletClaimEvidence';
 import { readFaucetOperationRequest } from '../runtime/faucetOperationEvidence';
 import { ProductEvidenceError } from '../runtime/productEvidence';
 import { readOrderWalletClaimRequest } from '../runtime/orderWalletClaimEvidence';
@@ -64,6 +62,7 @@ import { readSpotOperationRequest, SpotEvidenceError } from '../runtime/spotOper
 import { createGovernanceSnapshotReader } from '../runtime/governanceSnapshot';
 import { currentJettonConfigPrices } from '../data/configPrices';
 import { assertFreshHeadTime } from '../data/freshHead';
+import { registerServerTiming, serverTiming } from './serverTiming';
 
 const BALANCE_STREAM_MAX_ADDRESSES = 8;
 const GET_METHOD_MAX_STACK_ITEMS = 16;
@@ -79,6 +78,24 @@ type RoutesConfig = {
   edgeKey?: string;
   adminToken?: string;
 };
+
+type HistoryEntry = UiTx & { inMessage?: MessageSummary; outMessages?: MessageSummary[] };
+
+function historySummary(value: object, amountFields: readonly string[]) {
+  return Object.fromEntries(Object.entries(value)
+    .filter(([key]) => key !== 'twapSlice' && key !== 'twapTotal')
+    .map(([key, field]) => [amountFields.includes(key) ? key + 'Raw' : key, field]));
+}
+
+function historyMessage({ value, ...message }: MessageSummary) {
+  return { ...message, valueRaw: value };
+}
+
+function historyEntry({ inValue, inMessage, outMessages, detail, actions, ...tx }: HistoryEntry) {
+  return { ...tx, inValueRaw: inValue, inMessage: inMessage && historyMessage(inMessage),
+    outMessages: outMessages?.map(historyMessage), detail: historySummary(detail, historyDetailAmounts),
+    actions: actions.map(action => historySummary(action, historyActionAmounts)) };
+}
 
 const decodeCanonicalBase64 = (input: string): Buffer | null => {
   if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(input)) return null;
@@ -299,14 +316,27 @@ export const registerRoutes = (
   rateLimiter?: RateLimiter,
   contracts?: Record<string, string>,
   registryMetadata?: RegistryMetadata,
-  runtime: { source?: ChainSource; orders?: Pick<CurrentOrdersRuntime, 'page'> & Partial<Pick<CurrentOrdersRuntime, 'operationEvidence' | 'walletClaimEvidence' | 'orderWalletClaimEvidence' | 'spotOperationEvidence' | 'optionsOperationEvidence' | 'faucetOperationEvidence' | 'optionsWalletClaimEvidence' | 'faucetRecoveryEvidence' | 'faucetProofSession' | 'launchpadOperationEvidence' | 'launchpadWalletClaimEvidence' | 'owedEvidence' | 'owedOperationEvidence' | 'owedWalletClaimEvidence' | 'launchpadOwedArchiveEvidence' | 'launchpadHolderRecoveryEvidence' | 'launchpadHolderProofSession' | 'launchpadSales' | 'perpsExecutionEvidence' | 'perpsOperationEvidence' | 'perpsWalletClaimEvidence' | 'walletTransferEvidence' | 'launchpadTokenEvidence' | 'poolExecutionEvidence' | 'poolOperationEvidence' | 'poolWalletClaimEvidence'>>; balances?: Pick<BalanceService, 'read'>; streams?: Pick<BalanceStreamHub, 'subscribe'>; metrics?: RuntimeMetrics; logger?: Logger } = {}
+  runtime: { source?: ChainSource; orders?: Pick<CurrentOrdersRuntime, 'page'> & Partial<Pick<CurrentOrdersRuntime, 'operationEvidence' | 'walletClaimEvidence' | 'orderWalletClaimEvidence' | 'spotOperationEvidence' | 'optionsOperationEvidence' | 'faucetOperationEvidence' | 'faucetRecoveryEvidence' | 'faucetProofSession' | 'launchpadOperationEvidence' | 'owedEvidence' | 'owedOperationEvidence' | 'owedJournal' | 'launchpadHolderRecoveryEvidence' | 'launchpadHolderProofSession' | 'launchpadSales' | 'perpsExecutionEvidence' | 'perpsOperationEvidence' | 'walletTransferEvidence' | 'launchpadTokenEvidence' | 'poolExecutionEvidence' | 'poolOperationEvidence'>>; balances?: Pick<BalanceService, 'read'>; streams?: Pick<BalanceStreamHub, 'subscribe'>; metrics?: RuntimeMetrics; logger?: Logger } = {}
 ) => {
   installErrorHandlers(app);
   installReleaseIdentity(app, config.network, registryMetadata);
+  registerServerTiming(app);
   const network = config.network;
   if (network !== 'mainnet' && network !== 'testnet' && network !== 'localnet') {
     throw new Error('Routes require an explicit mainnet, testnet, or localnet network.');
   }
+  // One authenticated identity per request: the rate limiter, stream admission and the
+  // evidence gate all account the same client.
+  const identities = new WeakMap<FastifyRequest['raw'], ReturnType<typeof rateLimitKey>>();
+  const identify = (request: FastifyRequest) => {
+    let identity = identities.get(request.raw);
+    if (!identity) identities.set(request.raw, identity = rateLimitKey(request.raw, config.edgeKey));
+    return identity;
+  };
+  const visitor = (request: FastifyRequest) => identify(request).key;
+  /** The evidence gate had no room: the client's own share is 429, the shared queue 503, both with the gate's retry time. */
+  const sendEvidenceBusy = (reply: FastifyReply, error: EvidenceBusyError) => sendError(reply, error.status,
+    error.status === 429 ? 'rate_limited' : 'upstream_unavailable', error.message, { retryAfterSeconds: error.retryAfterSeconds });
   const activeBalanceStreams = new Set<() => void>();
   const balanceStreamAdmission = new BalanceStreamAdmission();
   let closing = false;
@@ -348,6 +378,7 @@ export const registerRoutes = (
   };
   const { serviceId, publicBaseUrl, freshReads } = resolveServiceMetadata(config, registryMetadata);
   const nativeRuntime = currentNativeRuntime(config.network, registryMetadata);
+  const faucetRoutes = network !== 'mainnet';
   let governanceSnapshot: ReturnType<typeof createGovernanceSnapshotReader> | undefined;
   const indexer = nativeRuntime?.services.indexer;
   const serviceIdentity = {
@@ -392,26 +423,21 @@ export const registerRoutes = (
       ...(freshReads && runtime.orders?.spotOperationEvidence ? { spotOperationEvidence: '/api/indexer/v1/spot/operation-evidence' } : {}),
       ...(freshReads && runtime.orders?.poolExecutionEvidence ? { poolExecutionEvidence: '/api/indexer/v1/pools/execution-evidence' } : {}),
       ...(freshReads && runtime.orders?.poolOperationEvidence ? { poolOperationEvidence: '/api/indexer/v1/pools/operation-evidence' } : {}),
-      ...(freshReads && runtime.orders?.poolWalletClaimEvidence ? { poolWalletClaimEvidence: '/api/indexer/v1/pools/wallet-claim-evidence' } : {}),
       ...(freshReads && runtime.orders?.launchpadTokenEvidence ? { launchpadTokenEvidence: '/api/indexer/v1/launchpad/token-evidence' } : {}),
       ...(freshReads && runtime.orders?.perpsExecutionEvidence ? { perpsExecutionEvidence: '/api/indexer/v1/perps/execution-evidence' } : {}),
       ...(freshReads && runtime.orders?.perpsOperationEvidence ? { perpsOperationEvidence: '/api/indexer/v1/perps/operation-evidence' } : {}),
-      ...(freshReads && runtime.orders?.perpsWalletClaimEvidence ? { perpsWalletClaimEvidence: '/api/indexer/v1/perps/wallet-claim-evidence' } : {}),
       ...(freshReads && runtime.orders?.walletTransferEvidence ? { walletTransferEvidence: '/api/indexer/v1/wallet/transfers/evidence' } : {}),
-      ...(freshReads && runtime.orders?.launchpadWalletClaimEvidence ? { launchpadWalletClaimEvidence: '/api/indexer/v1/launchpad/wallet-claim-evidence' } : {}),
       ...(freshReads && runtime.orders?.owedEvidence ? { owedEvidence: '/api/indexer/v1/owed/evidence' } : {}),
       ...(freshReads && runtime.orders?.owedOperationEvidence ? { owedOperationEvidence: '/api/indexer/v1/owed/operation-evidence' } : {}),
-      ...(freshReads && runtime.orders?.owedWalletClaimEvidence ? { owedWalletClaimEvidence: '/api/indexer/v1/owed/wallet-claim-evidence' } : {}),
-      ...(freshReads && runtime.orders?.launchpadOwedArchiveEvidence ? { launchpadOwedArchiveEvidence: '/api/indexer/v1/launchpad/owed-archive-evidence' } : {}),
+      ...(freshReads && runtime.orders?.owedJournal ? { owedJournal: '/api/indexer/v1/owed/journal' } : {}),
       ...(freshReads && runtime.orders?.launchpadHolderRecoveryEvidence ? { launchpadHolderRecoveryEvidence: '/api/indexer/v1/launchpad/holder-recovery-evidence' } : {}),
       ...(freshReads && runtime.orders?.launchpadHolderProofSession ? { launchpadHolderProofSession: '/api/indexer/v1/launchpad/holder-proof-session' } : {}),
       ...(freshReads && runtime.orders?.launchpadSales ? { launchpadSales: '/api/indexer/v1/launchpad/sales' } : {}),
       ...(freshReads && runtime.orders?.launchpadOperationEvidence ? { launchpadOperationEvidence: '/api/indexer/v1/launchpad/operation-evidence' } : {}),
       ...(freshReads && runtime.orders?.optionsOperationEvidence ? { optionsOperationEvidence: '/api/indexer/v1/options/operation-evidence' } : {}),
-      ...(freshReads && runtime.orders?.optionsWalletClaimEvidence ? { optionsWalletClaimEvidence: '/api/indexer/v1/options/wallet-claim-evidence' } : {}),
-      ...(freshReads && runtime.orders?.faucetProofSession ? { faucetProofSession: '/api/indexer/v1/t3/faucet-proof-session' } : {}),
-      ...(freshReads && runtime.orders?.faucetRecoveryEvidence ? { faucetRecoveryEvidence: '/api/indexer/v1/faucet/recovery-evidence' } : {}),
-      ...(freshReads && runtime.orders?.faucetOperationEvidence ? { faucetOperationEvidence: '/api/indexer/v1/faucet/operation-evidence' } : {}),
+      ...(faucetRoutes && freshReads && runtime.orders?.faucetProofSession ? { faucetProofSession: '/api/indexer/v1/t3/faucet-proof-session' } : {}),
+      ...(faucetRoutes && freshReads && runtime.orders?.faucetRecoveryEvidence ? { faucetRecoveryEvidence: '/api/indexer/v1/faucet/recovery-evidence' } : {}),
+      ...(faucetRoutes && freshReads && runtime.orders?.faucetOperationEvidence ? { faucetOperationEvidence: '/api/indexer/v1/faucet/operation-evidence' } : {}),
       marketCandles: '/api/indexer/v1/markets/{market}/candles'
     }).map(([name, route]) => [name, publicIndexerPath(indexer, route)])),
     release: {
@@ -423,11 +449,11 @@ export const registerRoutes = (
   app.addHook('onRequest', async (request, reply) => {
       if (request.method === 'OPTIONS') return;
       const url = request.url ?? '';
-      const visitor = rateLimitKey(request.raw, config.edgeKey);
-      runtime.metrics?.count('http_requests_total', 1, { identity: visitor.identity });
+      const client = identify(request);
+      runtime.metrics?.count('http_requests_total', 1, { identity: client.identity });
       if (!rateLimiter?.isEnabled()) return;
       const bucket = classifyRateLimitBucket(url);
-      const result = rateLimiter.check(visitor.key, bucket);
+      const result = rateLimiter.check(client.key, bucket);
       reply.header('x-ratelimit-bucket', bucket);
       reply.header('x-ratelimit-limit', result.limit);
       reply.header('x-ratelimit-remaining', result.remaining);
@@ -473,22 +499,9 @@ export const registerRoutes = (
       const parsed = readPoolOperationRequest(request.body, nativeRuntime);
       if (method === 'poolExecutionEvidence' && parsed.request.kind !== 'add' && parsed.request.kind !== 'remove')
         return sendError(reply, 400, 'bad_request', 'Execution evidence requires an add or remove request.');
-      return await runtime.orders[method](parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
+      return await runtime.orders[method](parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
     } catch (error) {
-      if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
-      runtime.logger?.warn('current Pool evidence unavailable', { error: errorDiagnostic(error) });
-      if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current Pool evidence is unavailable.' });
-      return sendError(reply, 503, 'upstream_unavailable', 'Current Pool evidence is unavailable.');
-    }
-  });
-  app.post('/api/indexer/v1/pools/wallet-claim-evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {
-    reply.header('cache-control', 'no-store');
-    if (!nativeRuntime || !runtime.orders?.poolWalletClaimEvidence) return sendError(reply, 503, 'upstream_unavailable', 'Current Pool evidence is unavailable.');
-    try {
-      if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
-      const parsed = readPoolWalletClaimRequest(request.body, nativeRuntime);
-      return await runtime.orders.poolWalletClaimEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
-    } catch (error) {
+      if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);
       if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
       runtime.logger?.warn('current Pool evidence unavailable', { error: errorDiagnostic(error) });
       if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current Pool evidence is unavailable.' });
@@ -500,8 +513,12 @@ export const registerRoutes = (
     if (!nativeRuntime || !runtime.orders?.launchpadSales) return sendError(reply, 503, 'upstream_unavailable', 'Current Launchpad discovery is unavailable.');
     try {
       const parsed = readLaunchpadSalesRequest(request.query, nativeRuntime);
-      return await runtime.orders.launchpadSales(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
+      const started = performance.now();
+      const evidence = await runtime.orders.launchpadSales(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
+      serverTiming(reply, 'evidence', performance.now() - started);
+      return evidence;
     } catch (error) {
+      if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);
       if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
       runtime.logger?.warn('current Launchpad discovery unavailable', { error: errorDiagnostic(error) });
       if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current Launchpad discovery is unavailable.' });
@@ -514,8 +531,9 @@ export const registerRoutes = (
     try {
       if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
       const parsed = readPerpsOperationRequest(request.body, nativeRuntime);
-      return await runtime.orders.perpsExecutionEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
+      return await runtime.orders.perpsExecutionEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
     } catch (error) {
+      if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);
       if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
       runtime.logger?.warn('current Perps execution evidence unavailable', { error: errorDiagnostic(error) });
       if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current Perps execution evidence is unavailable.' });
@@ -528,26 +546,13 @@ export const registerRoutes = (
     try {
       if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
       const parsed = readPerpsOperationRequest(request.body, nativeRuntime);
-      return await runtime.orders.perpsOperationEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
+      return await runtime.orders.perpsOperationEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
     } catch (error) {
+      if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);
       if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
       runtime.logger?.warn('current Perps operation evidence unavailable', { error: errorDiagnostic(error) });
       if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current Perps operation evidence is unavailable.' });
       return sendError(reply, 503, 'upstream_unavailable', 'Current Perps operation evidence is unavailable.');
-    }
-  });
-  app.post('/api/indexer/v1/perps/wallet-claim-evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {
-    reply.header('cache-control', 'no-store');
-    if (!nativeRuntime || !runtime.orders?.perpsWalletClaimEvidence) return sendError(reply, 503, 'upstream_unavailable', 'Current Perps wallet-claim evidence is unavailable.');
-    try {
-      if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
-      const parsed = readPerpsWalletClaimRequest(request.body, nativeRuntime);
-      return await runtime.orders.perpsWalletClaimEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
-    } catch (error) {
-      if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
-      runtime.logger?.warn('current Perps wallet-claim evidence unavailable', { error: errorDiagnostic(error) });
-      if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current Perps wallet-claim evidence is unavailable.' });
-      return sendError(reply, 503, 'upstream_unavailable', 'Current Perps wallet-claim evidence is unavailable.');
     }
   });
   app.post('/api/indexer/v1/wallet/transfers/evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {
@@ -556,8 +561,9 @@ export const registerRoutes = (
     try {
       if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
       const parsed = readWalletTransferEvidenceRequest(request.body, nativeRuntime);
-      return await runtime.orders.walletTransferEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
+      return await runtime.orders.walletTransferEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
     } catch (error) {
+      if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);
       if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
       runtime.logger?.warn('current wallet transfer evidence unavailable', { error: errorDiagnostic(error) });
       if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current wallet transfer evidence is unavailable.' });
@@ -570,8 +576,9 @@ export const registerRoutes = (
     try {
       if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
       const parsed = readLaunchpadTokenRequest(request.body, nativeRuntime);
-      return await runtime.orders.launchpadTokenEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
+      return await runtime.orders.launchpadTokenEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
     } catch (error) {
+      if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);
       if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
       runtime.logger?.warn('current creator-token evidence unavailable', { error: errorDiagnostic(error) });
       if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current creator-token evidence is unavailable.' });
@@ -584,26 +591,13 @@ export const registerRoutes = (
     try {
       if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
       const parsed = readLaunchpadOperationRequest(request.body, nativeRuntime);
-      return await runtime.orders.launchpadOperationEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
+      return await runtime.orders.launchpadOperationEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
     } catch (error) {
+      if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);
       if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
       runtime.logger?.warn('current Launchpad evidence unavailable', { error: errorDiagnostic(error) });
       if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current Launchpad evidence is unavailable.' });
       return sendError(reply, 503, 'upstream_unavailable', 'Current Launchpad evidence is unavailable.');
-    }
-  });
-  app.post('/api/indexer/v1/launchpad/wallet-claim-evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {
-    reply.header('cache-control', 'no-store');
-    if (!nativeRuntime || !runtime.orders?.launchpadWalletClaimEvidence) return sendError(reply, 503, 'upstream_unavailable', 'Current Launchpad wallet-claim evidence is unavailable.');
-    try {
-      if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
-      const parsed = readLaunchpadWalletClaimRequest(request.body, nativeRuntime);
-      return await runtime.orders.launchpadWalletClaimEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
-    } catch (error) {
-      if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
-      runtime.logger?.warn('current Launchpad wallet-claim evidence unavailable', { error: errorDiagnostic(error) });
-      if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current Launchpad wallet-claim evidence is unavailable.' });
-      return sendError(reply, 503, 'upstream_unavailable', 'Current Launchpad wallet-claim evidence is unavailable.');
     }
   });
   app.post('/api/indexer/v1/launchpad/holder-proof-session', { bodyLimit: 192 * 1024 }, async (request, reply) => {
@@ -612,8 +606,9 @@ export const registerRoutes = (
     try {
       if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
       const parsed = readLaunchpadHolderProofSessionRequest(request.body, nativeRuntime);
-      return await runtime.orders.launchpadHolderProofSession(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
+      return await runtime.orders.launchpadHolderProofSession(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
     } catch (error) {
+      if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);
       if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
       runtime.logger?.warn('current Launchpad holder proof session evidence unavailable', { error: errorDiagnostic(error) });
       if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current Launchpad holder proof session evidence is unavailable.' });
@@ -626,8 +621,9 @@ export const registerRoutes = (
     try {
       if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
       const parsed = readLaunchpadHolderRecoveryRequest(request.body, nativeRuntime);
-      return await runtime.orders.launchpadHolderRecoveryEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
+      return await runtime.orders.launchpadHolderRecoveryEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
     } catch (error) {
+      if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);
       if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
       runtime.logger?.warn('current Launchpad holder recovery evidence unavailable', { error: errorDiagnostic(error) });
       if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current Launchpad holder recovery evidence is unavailable.' });
@@ -640,12 +636,28 @@ export const registerRoutes = (
     try {
       if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
       const parsed = readOwedRequest(request.body, nativeRuntime);
-      return await runtime.orders.owedEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
+      return await runtime.orders.owedEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
     } catch (error) {
+      if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);
       if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
       runtime.logger?.warn('current owed-token evidence unavailable', { error: errorDiagnostic(error) });
       if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current owed-token evidence is unavailable.' });
       return sendError(reply, 503, 'upstream_unavailable', 'Current owed-token evidence is unavailable.');
+    }
+  });
+  app.post('/api/indexer/v1/owed/journal', { bodyLimit: 16 * 1024 }, async (request, reply) => {
+    reply.header('cache-control', 'no-store');
+    if (!nativeRuntime || !runtime.orders?.owedJournal) return sendError(reply, 503, 'upstream_unavailable', 'Current owed-token journal is unavailable.');
+    try {
+      if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The journal endpoint has no query parameters.');
+      const parsed = readOwedJournalRequest(request.body, nativeRuntime);
+      return await runtime.orders.owedJournal(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
+    } catch (error) {
+      if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);
+      if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
+      runtime.logger?.warn('current owed-token journal unavailable', { error: errorDiagnostic(error) });
+      if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current owed-token journal is unavailable.' });
+      return sendError(reply, 503, 'upstream_unavailable', 'Current owed-token journal is unavailable.');
     }
   });
   app.post('/api/indexer/v1/owed/operation-evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {
@@ -654,40 +666,13 @@ export const registerRoutes = (
     try {
       if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
       const parsed = readOwedOperationRequest(request.body, nativeRuntime);
-      return await runtime.orders.owedOperationEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
+      return await runtime.orders.owedOperationEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
     } catch (error) {
+      if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);
       if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
       runtime.logger?.warn('current owed-token evidence unavailable', { error: errorDiagnostic(error) });
       if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current owed-token evidence is unavailable.' });
       return sendError(reply, 503, 'upstream_unavailable', 'Current owed-token evidence is unavailable.');
-    }
-  });
-  app.post('/api/indexer/v1/owed/wallet-claim-evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {
-    reply.header('cache-control', 'no-store');
-    if (!nativeRuntime || !runtime.orders?.owedWalletClaimEvidence) return sendError(reply, 503, 'upstream_unavailable', 'Current owed-token evidence is unavailable.');
-    try {
-      if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
-      const parsed = readOwedOperationRequest(request.body, nativeRuntime);
-      return await runtime.orders.owedWalletClaimEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
-    } catch (error) {
-      if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
-      runtime.logger?.warn('current owed-token evidence unavailable', { error: errorDiagnostic(error) });
-      if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current owed-token evidence is unavailable.' });
-      return sendError(reply, 503, 'upstream_unavailable', 'Current owed-token evidence is unavailable.');
-    }
-  });
-  app.post('/api/indexer/v1/launchpad/owed-archive-evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {
-    reply.header('cache-control', 'no-store');
-    if (!nativeRuntime || !runtime.orders?.launchpadOwedArchiveEvidence) return sendError(reply, 503, 'upstream_unavailable', 'Current Launchpad owed-archive evidence is unavailable.');
-    try {
-      if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
-      const parsed = readLaunchpadOwedArchiveRequest(request.body, nativeRuntime);
-      return await runtime.orders.launchpadOwedArchiveEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
-    } catch (error) {
-      if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
-      runtime.logger?.warn('current Launchpad owed-archive evidence unavailable', { error: errorDiagnostic(error) });
-      if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current Launchpad owed-archive evidence is unavailable.' });
-      return sendError(reply, 503, 'upstream_unavailable', 'Current Launchpad owed-archive evidence is unavailable.');
     }
   });
   app.post('/api/indexer/v1/options/operation-evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {
@@ -696,78 +681,72 @@ export const registerRoutes = (
     try {
       if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
       const parsed = readOptionsOperationRequest(request.body, nativeRuntime);
-      return await runtime.orders.optionsOperationEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
+      return await runtime.orders.optionsOperationEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
     } catch (error) {
+      if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);
       if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
       runtime.logger?.warn('current options evidence unavailable', { error: errorDiagnostic(error) });
       if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current options evidence is unavailable.' });
       return sendError(reply, 503, 'upstream_unavailable', 'Current options evidence is unavailable.');
     }
   });
-  app.post('/api/indexer/v1/faucet/operation-evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {
-    reply.header('cache-control', 'no-store');
-    if (!nativeRuntime || !runtime.orders?.faucetOperationEvidence) return sendError(reply, 503, 'upstream_unavailable', 'Current faucet evidence is unavailable.');
-    try {
-      if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
-      const parsed = readFaucetOperationRequest(request.body, nativeRuntime);
-      return await runtime.orders.faucetOperationEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
-    } catch (error) {
-      if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
-      runtime.logger?.warn('current faucet evidence unavailable', { error: errorDiagnostic(error) });
-      if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current faucet evidence is unavailable.' });
-      return sendError(reply, 503, 'upstream_unavailable', 'Current faucet evidence is unavailable.');
-    }
-  });
-  app.post('/api/indexer/v1/faucet/recovery-evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {
-    reply.header('cache-control', 'no-store');
-    if (!nativeRuntime || !runtime.orders?.faucetRecoveryEvidence) return sendError(reply, 503, 'upstream_unavailable', 'Current faucet recovery evidence is unavailable.');
-    try {
-      if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
-      const parsed = readFaucetRecoveryRequest(request.body, nativeRuntime);
-      return await runtime.orders.faucetRecoveryEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
-    } catch (error) {
-      if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
-      runtime.logger?.warn('current faucet recovery evidence unavailable', { error: errorDiagnostic(error) });
-      if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current faucet recovery evidence is unavailable.' });
-      return sendError(reply, 503, 'upstream_unavailable', 'Current faucet recovery evidence is unavailable.');
-    }
-  });
-  app.post('/api/indexer/v1/t3/faucet-proof-session', { bodyLimit: 192 * 1024 }, async (request, reply) => {
-    reply.header('cache-control', 'no-store');
-    if (!nativeRuntime || !runtime.orders?.faucetProofSession) return sendError(reply, 503, 'upstream_unavailable', 'Current faucet proof session is unavailable.');
-    try {
-      if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
-      const parsed = readFaucetProofSessionRequest(request.body, nativeRuntime);
-      return await runtime.orders.faucetProofSession(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
-    } catch (error) {
-      if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
-      runtime.logger?.warn('current faucet proof session unavailable', { error: errorDiagnostic(error) });
-      if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current faucet proof session is unavailable.' });
-      return sendError(reply, 503, 'upstream_unavailable', 'Current faucet proof session is unavailable.');
-    }
-  });
-  app.post('/api/indexer/v1/options/wallet-claim-evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {
-    reply.header('cache-control', 'no-store');
-    if (!nativeRuntime || !runtime.orders?.optionsWalletClaimEvidence) return sendError(reply, 503, 'upstream_unavailable', 'Current Options wallet claim evidence is unavailable.');
-    try {
-      if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
-      const parsed = readOptionsWalletClaimRequest(request.body, nativeRuntime);
-      return await runtime.orders.optionsWalletClaimEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
-    } catch (error) {
-      if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
-      runtime.logger?.warn('current Options wallet claim evidence unavailable', { error: errorDiagnostic(error) });
-      if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current Options wallet claim evidence is unavailable.' });
-      return sendError(reply, 503, 'upstream_unavailable', 'Current Options wallet claim evidence is unavailable.');
-    }
-  });
+  // The testnet faucet does not exist on mainnet: these paths answer exactly like any unknown route there.
+  if (faucetRoutes) {
+    app.post('/api/indexer/v1/faucet/operation-evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {
+      reply.header('cache-control', 'no-store');
+      if (!nativeRuntime || !runtime.orders?.faucetOperationEvidence) return sendError(reply, 503, 'upstream_unavailable', 'Current faucet evidence is unavailable.');
+      try {
+        if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
+        const parsed = readFaucetOperationRequest(request.body, nativeRuntime);
+        return await runtime.orders.faucetOperationEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
+      } catch (error) {
+        if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);
+        if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
+        runtime.logger?.warn('current faucet evidence unavailable', { error: errorDiagnostic(error) });
+        if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current faucet evidence is unavailable.' });
+        return sendError(reply, 503, 'upstream_unavailable', 'Current faucet evidence is unavailable.');
+      }
+    });
+    app.post('/api/indexer/v1/faucet/recovery-evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {
+      reply.header('cache-control', 'no-store');
+      if (!nativeRuntime || !runtime.orders?.faucetRecoveryEvidence) return sendError(reply, 503, 'upstream_unavailable', 'Current faucet recovery evidence is unavailable.');
+      try {
+        if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
+        const parsed = readFaucetRecoveryRequest(request.body, nativeRuntime);
+        return await runtime.orders.faucetRecoveryEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
+      } catch (error) {
+        if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);
+        if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
+        runtime.logger?.warn('current faucet recovery evidence unavailable', { error: errorDiagnostic(error) });
+        if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current faucet recovery evidence is unavailable.' });
+        return sendError(reply, 503, 'upstream_unavailable', 'Current faucet recovery evidence is unavailable.');
+      }
+    });
+    app.post('/api/indexer/v1/t3/faucet-proof-session', { bodyLimit: 192 * 1024 }, async (request, reply) => {
+      reply.header('cache-control', 'no-store');
+      if (!nativeRuntime || !runtime.orders?.faucetProofSession) return sendError(reply, 503, 'upstream_unavailable', 'Current faucet proof session is unavailable.');
+      try {
+        if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
+        const parsed = readFaucetProofSessionRequest(request.body, nativeRuntime);
+        return await runtime.orders.faucetProofSession(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
+      } catch (error) {
+        if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);
+        if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
+        runtime.logger?.warn('current faucet proof session unavailable', { error: errorDiagnostic(error) });
+        if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current faucet proof session is unavailable.' });
+        return sendError(reply, 503, 'upstream_unavailable', 'Current faucet proof session is unavailable.');
+      }
+    });
+  }
   app.post('/api/indexer/v1/t3/operation-evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {
     reply.header('cache-control', 'no-store');
     if (!nativeRuntime || !runtime.orders?.operationEvidence) return sendError(reply, 503, 'upstream_unavailable', 'Current T3 evidence is unavailable.');
     try {
       if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The T3 evidence endpoint has no query parameters.');
       const parsed = readT3OperationRequest(request.body, nativeRuntime);
-      return await runtime.orders.operationEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
+      return await runtime.orders.operationEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
     } catch (error) {
+      if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);
       if (error instanceof T3EvidenceError) return sendError(reply, error.status, error.code, error.message);
       runtime.logger?.warn('current T3 evidence unavailable', { error: errorDiagnostic(error) });
       if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current T3 evidence is unavailable.' });
@@ -780,8 +759,9 @@ export const registerRoutes = (
     try {
       if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The T3 wallet claim endpoint has no query parameters.');
       const parsed = readT3WalletClaimRequest(request.body, nativeRuntime);
-      return await runtime.orders.walletClaimEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
+      return await runtime.orders.walletClaimEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
     } catch (error) {
+      if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);
       if (error instanceof T3EvidenceError) return sendError(reply, error.status, error.code, error.message);
       runtime.logger?.warn('current T3 wallet claim evidence unavailable', { error: errorDiagnostic(error) });
       if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current T3 wallet claim evidence is unavailable.' });
@@ -794,8 +774,9 @@ export const registerRoutes = (
     try {
       if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The order wallet claim endpoint has no query parameters.');
       const parsed = readOrderWalletClaimRequest(request.body, nativeRuntime);
-      return await runtime.orders.orderWalletClaimEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
+      return await runtime.orders.orderWalletClaimEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
     } catch (error) {
+      if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);
       if (error instanceof SpotEvidenceError) return sendError(reply, error.status, error.code, error.message);
       runtime.logger?.warn('current order wallet claim evidence unavailable', { error: errorDiagnostic(error) });
       if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current order wallet claim evidence is unavailable.' });
@@ -808,8 +789,9 @@ export const registerRoutes = (
     try {
       if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The Spot evidence endpoint has no query parameters.');
       const parsed = readSpotOperationRequest(request.body, nativeRuntime);
-      return await runtime.orders.spotOperationEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh));
+      return await runtime.orders.spotOperationEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
     } catch (error) {
+      if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);
       if (error instanceof SpotEvidenceError) return sendError(reply, error.status, error.code, error.message);
       runtime.logger?.warn('current Spot evidence unavailable', { error: errorDiagnostic(error) });
       if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'Current Spot evidence is unavailable.' });
@@ -820,14 +802,15 @@ export const registerRoutes = (
   app.get('/api/indexer/v1/orders/open', async (request, reply) => {
     reply.header('cache-control', 'no-store');
     const query = asRecord(request.query) ?? {};
-    if (Object.keys(query).some(key => !['cursor', 'limit'].includes(key))
+    if (Object.keys(query).some(key => !['cursor', 'limit', 'owner'].includes(key))
       || (query.cursor !== undefined && (typeof query.cursor !== 'string' || !query.cursor || query.cursor.length > 1024))
-      || (query.limit !== undefined && (typeof query.limit !== 'string' || !/^[1-9][0-9]{0,2}$/.test(query.limit) || Number(query.limit) > 100)))
-      return sendError(reply, 400, 'invalid_cursor', 'Use an optional cursor and a limit from 1 to 100.');
+      || (query.limit !== undefined && (typeof query.limit !== 'string' || !/^[1-9][0-9]{0,2}$/.test(query.limit) || Number(query.limit) > 100))
+      || (query.owner !== undefined && (typeof query.owner !== 'string' || !/^0:[0-9a-f]{64}$/.test(query.owner))))
+      return sendError(reply, 400, 'invalid_cursor', 'Use an optional cursor, a limit from 1 to 100 and an optional raw owner address.');
     if (!nativeRuntime || !runtime.orders) return sendError(reply, 503, 'upstream_unavailable', 'Current order evidence is unavailable.');
     try {
       const page = await runtime.orders.page({ cursor: query.cursor as string | undefined,
-        limit: query.limit === undefined ? undefined : Number(query.limit) });
+        limit: query.limit === undefined ? undefined : Number(query.limit), ...(query.owner === undefined ? {} : { owner: query.owner as string }) });
       for (const [name, value] of Object.entries(page.headers)) reply.header(name, value);
       return page.body;
     } catch (error) {
@@ -886,8 +869,8 @@ export const registerRoutes = (
     id?: number | string | null,
     status = payload.ok ? 200 : payload.code ?? 500
   ) => {
-    reply.code(status);
-    if (!payload.ok) { reply.header('cache-control', 'no-store'); if ([429, 503, 504].includes(status)) reply.header('retry-after', status === 503 ? 2 : 1); }
+    reply.code(status).header('cache-control', 'no-store');
+    if (!payload.ok && [429, 503, 504].includes(status)) reply.header('retry-after', status === 503 ? 2 : 1);
     return reply.send({
       id: id ?? 1,
       jsonrpc: '2.0',
@@ -915,35 +898,37 @@ export const registerRoutes = (
 
     const signal = requestDeadline(request, ROUTE_DEADLINE_MS.rpc);
     try {
-      if (method === 'runGetMethod') {
-        const address = readString(params.address);
-        const getter = readString(params.method);
-        if (!address || !isValidAddress(address)) {
-          return sendToncenterCompat(reply, { ok: false, code: 400, error: 'invalid address' }, id);
-        }
-        if (!getter || !/^[a-zA-Z0-9_]{1,64}$/.test(getter) || isRetiredPerpsGetter(getter)) {
-          return sendToncenterCompat(reply, { ok: false, code: 400, error: 'invalid method' }, id);
-        }
-        const argsResult = parseStackArgs(params.stack);
-        if (!argsResult.ok) {
-          return sendToncenterCompat(reply, { ok: false, code: 400, error: argsResult.error ?? 'invalid stack' }, id);
-        }
-        const result = await service.runGetMethod(address, getter, argsResult.args ?? [], { signal });
-        return sendToncenterCompat(reply, { ok: true, result }, id);
-      }
-
-      if (method === 'getAddressBalance' || method === 'getAddressInformation') {
+      if (method === 'runGetMethod' || method === 'getAddressInformation' || method === 'getAddressBalance') {
         const address = readString(params.address);
         if (!address || !isValidAddress(address)) return sendToncenterCompat(reply, { ok: false, code: 400, error: 'invalid address' }, id);
-        const { state, head, anchor } = await service.getAccountAnchor(address, { signal });
-        if (method === 'getAddressBalance') return sendToncenterCompat(reply, { ok: true, result: state.balance }, id);
-        return sendToncenterCompat(reply, { ok: true, result: {
-          state: state.accountState, balance: state.balance, code: state.codeBoc ?? '', data: state.dataBoc ?? '', extra_currencies: [],
-          last_transaction_id: { '@type': 'internal.transactionId', lt: state.lastTxLt ?? '0',
-            hash: state.lastTxHash && /^[a-f0-9]{64}$/i.test(state.lastTxHash) ? Buffer.from(state.lastTxHash, 'hex').toString('base64') : state.lastTxHash ?? Buffer.alloc(32).toString('base64') }, block_id: blockId(head), sync_utime: anchor.genUtime
-        } }, id);
+        const seqno = params.seqno;
+        if (seqno !== undefined && (typeof seqno !== 'number' || !Number.isSafeInteger(seqno) || seqno < 1 || seqno > 0xffffffff))
+          return sendToncenterCompat(reply, { ok: false, code: 400, error: 'invalid seqno' }, id);
+        let read: (head: ChainHead, signal: AbortSignal) => Promise<object>;
+        if (method === 'runGetMethod') {
+          const getter = readString(params.method);
+          if (!getter || !/^[a-zA-Z0-9_]{1,64}$/.test(getter) || isRetiredPerpsGetter(getter))
+            return sendToncenterCompat(reply, { ok: false, code: 400, error: 'invalid method' }, id);
+          const stack = parseStackArgs(params.stack);
+          if (!stack.ok) return sendToncenterCompat(reply, { ok: false, code: 400, error: stack.error ?? 'invalid stack' }, id);
+          read = (at, signal) => service.runGetMethod(address, getter, stack.args ?? [], { at, signal });
+        } else {
+          read = async (at, signal) => {
+            const { state, anchor } = await service.getAccountAnchor(address, { at, signal });
+            if (method === 'getAddressBalance') return { balance: state.balance };
+            return { state: state.accountState, balance: state.balance, code: state.codeBoc ?? '', data: state.dataBoc ?? '', extra_currencies: [],
+              last_transaction_id: { '@type': 'internal.transactionId', lt: state.lastTxLt ?? '0',
+                hash: state.lastTxHash && /^[a-f0-9]{64}$/i.test(state.lastTxHash) ? Buffer.from(state.lastTxHash, 'hex').toString('base64') : state.lastTxHash ?? Buffer.alloc(32).toString('base64') },
+              shard_utime: anchor.genUtime };
+          };
+        }
+        const { head, result } = await service.withRpcBlock(seqno, { signal }, read);
+        return sendToncenterCompat(reply, { ok: true, result: { ...result, block_id: blockId(head), sync_utime: head.utime } }, id);
       }
 
+      if (params.seqno !== undefined) {
+        return sendToncenterCompat(reply, { ok: false, code: 400, error: 'seqno is unsupported for this method' }, id);
+      }
       if (method === 'getTransactions') {
         const address = readString(params.address);
         if (!address || !isValidAddress(address)) {
@@ -953,14 +938,14 @@ export const registerRoutes = (
         const limit = Math.max(1, Math.min(50, limitParsed ?? 5));
         const lt = readString(params.lt);
         const hash = readString(params.hash);
-        if ((lt && !hash) || (!lt && hash)) {
+        if ((params.lt != null || params.hash != null) && (!lt || !hash)) {
           return sendToncenterCompat(
             reply,
             { ok: false, code: 400, error: 'lt and hash must be provided together' },
             id
           );
         }
-        if (lt && hash && (!isValidLt(lt) || !isValidHashBase64(hash))) {
+        if (lt && hash && (!isValidLt(lt) || BigInt(lt) === 0n || !isValidHashBase64(hash))) {
           return sendToncenterCompat(reply, { ok: false, code: 400, error: 'invalid cursor' }, id);
         }
 
@@ -986,6 +971,8 @@ export const registerRoutes = (
 
       return sendToncenterCompat(reply, { ok: false, code: 404, error: `unsupported method: ${method}` }, id);
     } catch (error) {
+      // getTransactions at an exact id the chain does not hold: the same definite answer as the original-transactions route.
+      if (error instanceof TransactionNotHeldError) return sendToncenterCompat(reply, { ok: false, code: 404, error: 'transaction_not_held' }, id);
       const status = error instanceof ChainReadError ? error.code === 'upstream_timeout' ? 504 : 503 : 500;
       return sendToncenterCompat(reply, { ok: false, code: status, error: status === 500 ? 'JSON-RPC request failed' : error instanceof ChainReadError ? error.code : 'upstream_unavailable' }, id, status);
     }
@@ -1008,8 +995,9 @@ export const registerRoutes = (
       const address = readString(call?.address);
       if (!call || !address || !isValidAddress(address))
         return sendError(reply, 400, 'invalid_fresh_read', 'Invalid fresh read address.');
-      if (call.kind === 'account' && Object.keys(call).every(key => ['kind', 'address'].includes(key))) {
-        calls.push({ kind: 'account', address: Address.parse(address).toRawString() });
+      if (call.kind === 'account' && Object.keys(call).every(key => ['kind', 'address', 'code'].includes(key))
+        && (!('code' in call) || call.code === 'hash')) {
+        calls.push({ kind: 'account', address: Address.parse(address).toRawString(), ...(call.code === 'hash' ? { code: 'hash' as const } : {}) });
       } else if (call.kind === 'getter' && Object.keys(call).every(key => ['kind', 'address', 'method', 'stack'].includes(key))) {
         const method = readString(call.method);
         if (!method || !/^[a-zA-Z0-9_]{1,64}$/.test(method) || isRetiredPerpsGetter(method))
@@ -1027,7 +1015,9 @@ export const registerRoutes = (
     const startedAt = Date.now();
     try {
       const signal = requestDeadline(request, ROUTE_DEADLINE_MS.fresh);
+      const readStarted = performance.now();
       const response = await service.readFresh(calls, { signal });
+      serverTiming(reply, 'read', performance.now() - readStarted);
       const release = { releaseId: manifest.releaseId, manifestHash: manifest.manifestHash };
       if (body.includeFundingPrices === true) {
         if (!runtime.source) throw new ChainReadError('upstream_unavailable');
@@ -1148,62 +1138,6 @@ export const registerRoutes = (
     }
   );
 
-  app.post(
-    '/api/indexer/v1/dlmm/pools/snapshot',
-    {
-      schema: {
-        body: {
-          type: 'object',
-          properties: {
-            t3Root: { type: 'string' },
-            dlmmRegistry: { type: ['string', 'null'] },
-            dlmmFactory: { type: ['string', 'null'] },
-            tokens: { type: 'array', items: { type: 'string' } }
-          },
-          required: ['t3Root', 'tokens']
-        }
-      }
-    },
-    async (request, reply) => {
-      const body = request.body as any;
-      const t3Root = typeof body?.t3Root === 'string' ? body.t3Root.trim() : '';
-      if (!t3Root || !isValidAddress(t3Root)) {
-        return sendError(reply, 400, 'invalid_address', 'invalid t3Root address');
-      }
-      const registry = typeof body?.dlmmRegistry === 'string' ? body.dlmmRegistry.trim() : null;
-      if (registry && !isValidAddress(registry)) {
-        return sendError(reply, 400, 'invalid_address', 'invalid dlmmRegistry address');
-      }
-      const factory = typeof body?.dlmmFactory === 'string' ? body.dlmmFactory.trim() : null;
-      if (factory && !isValidAddress(factory)) {
-        return sendError(reply, 400, 'invalid_address', 'invalid dlmmFactory address');
-      }
-      const tokens = Array.isArray(body?.tokens) ? body.tokens : [];
-      if (!tokens.length) {
-        return sendError(reply, 400, 'bad_request', 'tokens array is required');
-      }
-      if (tokens.length > 64) {
-        return sendError(reply, 400, 'bad_request', 'too many tokens');
-      }
-      for (const token of tokens) {
-        const value = typeof token === 'string' ? token.trim() : '';
-        if (!value || !isValidAddress(value)) {
-          return sendError(reply, 400, 'invalid_address', 'invalid token address');
-        }
-      }
-      try {
-        return await service.getDlmmPoolsSnapshot({
-          t3Root,
-          dlmmRegistry: registry,
-          dlmmFactory: factory,
-          tokens
-        }, { signal: requestDeadline(request, ROUTE_DEADLINE_MS.snapshot) });
-      } catch (error) {
-        return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'DLMM pools snapshot request failed' });
-      }
-    }
-  );
-
   const handleBalanceStream = async (request: FastifyRequest, reply: FastifyReply) => {
     if (closing) return sendError(reply, 503, 'shutting_down', 'server is shutting down');
     const query = asRecord(request.query) ?? {};
@@ -1213,7 +1147,7 @@ export const registerRoutes = (
     }
 
     if (!runtime.streams) return sendError(reply, 503, 'upstream_unavailable', 'Balance stream unavailable.');
-    const admission = balanceStreamAdmission.reserve(rateLimitKey(request.raw, config.edgeKey).key);
+    const admission = balanceStreamAdmission.reserve(visitor(request));
     if ('status' in admission) return sendError(reply, admission.status,
       admission.status === 429 ? 'rate_limited' : 'upstream_unavailable', 'Balance stream capacity is full.', { retryAfterSeconds: 5 });
     let unsubscribe = () => {};
@@ -1293,15 +1227,14 @@ export const registerRoutes = (
         if ((cursorLt !== undefined) !== (cursorHash !== undefined)) {
           return sendError(reply, 400, 'cursor_mismatch', 'cursor_lt and cursor_hash must be provided together');
         }
-        if (cursorLt !== undefined && cursorHash !== undefined) {
-          if (!isValidLt(cursorLt) || !isValidHashBase64(cursorHash)) {
-            return sendError(reply, 400, 'invalid_cursor', 'invalid cursor');
-          }
+        if (cursorLt !== undefined && cursorHash !== undefined && (!isValidLt(cursorLt) || !isValidHashBase64(cursorHash))) {
+          return sendError(reply, 400, 'invalid_cursor', 'invalid cursor');
         }
-        if (cursorLt !== undefined && cursorHash !== undefined) {
-          return await service.getTransactionsByCursor(addr, cursorLt, cursorHash, { signal: requestDeadline(request, ROUTE_DEADLINE_MS.rpc) });
-        }
-        return await service.getTransactions(addr, page, { signal: requestDeadline(request, ROUTE_DEADLINE_MS.rpc) });
+        const options = { signal: requestDeadline(request, ROUTE_DEADLINE_MS.rpc) };
+        const history = cursorLt !== undefined && cursorHash !== undefined
+          ? await service.getTransactionsByCursor(addr, cursorLt, Buffer.from(cursorHash, 'base64').toString('base64'), options, visitor(request))
+          : await service.getTransactions(addr, page, options, visitor(request));
+        return { ...history, txs: history.txs.map(historyEntry) };
       } catch (error) {
         return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'transaction request failed' });
       }
@@ -1334,6 +1267,10 @@ export const registerRoutes = (
       const quoteSymbol = query.quote_symbol?.trim().toUpperCase();
       if (!assetSymbol || !quoteSymbol || assetSymbol === quoteSymbol) {
         return sendError(reply, 400, 'bad_request', 'asset_symbol and quote_symbol must be distinct');
+      }
+      // Candles come from DLMM pool executions, which are always quoted in T3.
+      if (quoteSymbol !== 'T3') {
+        return sendError(reply, 400, 'bad_request', 'quote_symbol must be T3');
       }
       const canonicalMarket =
         canonicalCandleMarkets.length > 0
@@ -1395,15 +1332,15 @@ export const registerRoutes = (
           canonicalMarket?.marketKey ?? marketKey,
           canonicalMarket?.marketAddress ?? query.market_address,
           {
-          assetSymbol: canonicalMarket?.assetSymbol ?? assetSymbol,
-          quoteSymbol: canonicalMarket?.quoteSymbol ?? quoteSymbol,
           assetDecimals: canonicalMarket?.assetDecimals ?? assetDecimals ?? undefined,
           quoteDecimals: canonicalMarket?.quoteDecimals ?? quoteDecimals ?? undefined,
           interval: query.interval,
           fromUtime: fromUtime ?? undefined,
           toUtime: toUtime ?? undefined,
           limit,
-          }, { signal: requestDeadline(request, ROUTE_DEADLINE_MS.snapshot) }
+          }, { signal: requestDeadline(request, ROUTE_DEADLINE_MS.snapshot) },
+          // A release-manifest market is the service's own choice of address; any other is the visitor's.
+          canonicalMarket ? SHARED_CLIENT : visitor(request)
         );
         return {...history,
           token_root: canonicalMarket?.tokenRoot ?? null,

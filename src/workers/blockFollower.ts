@@ -1,8 +1,10 @@
 import { Config } from '../config';
 import { MemoryStore } from '../store/memoryStore';
+import { hasEmptyAccountHistory } from '../data/accountState';
 import {
   RawTransaction,
   ChainSource, ChainHead,
+  transactionPredecessorCursor,
   transactionPageIsLinkedInclusiveSegment,
   transactionPageReachesHistoryStart
 } from '../data/dataSource';
@@ -76,16 +78,19 @@ export class BlockFollower {
     if (this.unsubscribe) return;
     if (!this.heads) throw new Error('BlockFollower requires the shared HeadFeed.');
     if (this.controller.signal.aborted) this.controller = new AbortController();
-    this.unsubscribe = this.heads.subscribe(head => { void this.poll(head); });
+    const { signal } = this.controller;
+    this.unsubscribe = this.heads.subscribe(head => { void this.poll(head, signal); });
   }
 
   stop() {
     this.unsubscribe?.(); this.unsubscribe = undefined;
-    this.pendingHead = undefined; this.controller.abort();
+    this.pendingHead = undefined;
+    this.lastSeqno = undefined;
+    this.controller.abort();
   }
 
-  private async poll(master: ChainHead) {
-    if (this.controller.signal.aborted) return;
+  private async poll(master: ChainHead, signal = this.controller.signal) {
+    if (signal.aborted) return;
     if (this.inFlight) {
       if (!this.pendingHead || master.seqno > this.pendingHead.seqno) this.pendingHead = master;
       return;
@@ -99,21 +104,23 @@ export class BlockFollower {
 
       this.store.purgeStale();
       const workflowGeneration = this.store.getWorkflowGeneration();
-      const watchlist = this.store.listWatchlist();
-      const watched = new Set(watchlist.map((entry) => entry.address));
+      // Only histories somebody is looking at are re-read, and never more than one head's budget.
+      const followed = this.store.followed();
       for (const address of this.unavailableHistory.keys()) {
-        if (!watched.has(address)) this.unavailableHistory.delete(address);
+        if (!this.store.get(address)) this.unavailableHistory.delete(address);
       }
-      if (watchlist.length === 0) return;
+      if (followed.length === 0) return;
 
       const batchSize = 10;
-      for (let i = 0; i < watchlist.length; i += batchSize) {
-        const batch = watchlist.slice(i, i + batchSize);
+      for (let i = 0; i < followed.length; i += batchSize) {
+        if (signal.aborted) return;
+        const batch = followed.slice(i, i + batchSize);
         await Promise.all(
-          batch.map((entry) =>
-            this.refreshAddress(entry.address, master.seqno, workflowGeneration).catch((error) => {
+          batch.map((address) =>
+            this.refreshAddress(address, master.seqno, workflowGeneration, signal).catch((error) => {
+              if (signal.aborted) return;
               this.logger.warn('watchlist refresh failed', {
-                address: entry.address,
+                address,
                 error: errorDiagnostic(error),
               });
             })
@@ -121,9 +128,9 @@ export class BlockFollower {
         );
       }
 
-      this.store.purgeStale();
+      if (!signal.aborted) this.store.purgeStale();
     } catch (error) {
-      this.logger.error('block follower error', { error: errorDiagnostic(error) });
+      if (!signal.aborted) this.logger.error('block follower error', { error: errorDiagnostic(error) });
     } finally {
       this.inFlight = false;
       const next = this.pendingHead; this.pendingHead = undefined;
@@ -134,20 +141,36 @@ export class BlockFollower {
   private async refreshAddress(
     address: string,
     seqno: number,
-    workflowGeneration = this.store.getWorkflowGeneration()
+    workflowGeneration = this.store.getWorkflowGeneration(),
+    signal = this.controller.signal
   ) {
     await this.store.withAddressLock(
       address,
       async () => {
-        this.controller.signal.throwIfAborted();
-        await this.service.refreshAccountStateWithinAddressLock(address, {signal: this.controller.signal});
-        await this.refreshAddressLocked(address, seqno);
+        signal.throwIfAborted();
+        if (!this.store.get(address)) return;
+        await this.service.refreshAccountStateWithinAddressLock(address, { signal });
+        signal.throwIfAborted();
+        await this.refreshAddressLocked(address, seqno, signal);
       },
       workflowGeneration
     );
   }
 
-  private async refreshAddressLocked(address: string, seqno: number) {
+  /** Brings one retained history up to the account's current head for the request that asked for it.
+   * The caller holds the address lock. It reads the account and at most one batch of transactions in
+   * at most BACKFILL_PAGE_BATCH reads, about what a first read of the address costs: a history that
+   * fell further behind is replaced by its newest batch and extended again in the background. */
+  async catchUpWithinAddressLock(address: string, signal: AbortSignal) {
+    await this.service.refreshAccountStateWithinAddressLock(address, { signal });
+    signal.throwIfAborted();
+    await this.refreshAddressLocked(address, this.lastSeqno, signal,
+      { transactions: this.config.pageSize * this.config.backfillPageBatch, requests: this.config.backfillPageBatch });
+  }
+
+  private async refreshAddressLocked(address: string, seqno: number | undefined, signal: AbortSignal,
+    budget: { transactions: number; requests: number } = { transactions: Infinity, requests: Infinity }) {
+    const stamp = () => { if (seqno !== undefined) this.store.setLastUpdateSeqno(address, seqno); };
     const previousEntry = this.store.get(address);
     const previousLatest = previousEntry?.txs[0];
     const previousTransactions = [...(previousEntry?.txs ?? [])];
@@ -158,13 +181,13 @@ export class BlockFollower {
     const headHash = entry.balance.lastTxHash;
     const hasHeadLt = typeof headLt === 'string' && headLt.length > 0;
     const hasHeadHash = typeof headHash === 'string' && headHash.length > 0;
-    if (!hasHeadLt || !hasHeadHash) {
-      if (hasHeadLt !== hasHeadHash || previousLatest) {
-        this.store.markHistoryIncomplete(address);
-      } else {
+    if (!hasHeadLt || !hasHeadHash || headLt === '0') {
+      if (!previousLatest && hasEmptyAccountHistory(entry.balance)) {
         this.store.markHistoryComplete(address);
+      } else {
+        this.store.markHistoryIncomplete(address);
       }
-      this.store.setLastUpdateSeqno(address, seqno);
+      stamp();
       return;
     }
 
@@ -183,7 +206,7 @@ export class BlockFollower {
       } else {
         this.store.markHistoryIncomplete(address);
       }
-      this.store.setLastUpdateSeqno(address, seqno);
+      stamp();
       return;
     }
 
@@ -197,7 +220,7 @@ export class BlockFollower {
     const headIdentity = `${headLt}:${headHash}`;
     const unavailable = this.unavailableHistory.get(address);
     if (unavailable?.head === headIdentity && unavailable.retryAt > Date.now()) {
-      this.store.setLastUpdateSeqno(address, seqno);
+      stamp();
       return;
     }
     this.unavailableHistory.delete(address);
@@ -205,12 +228,12 @@ export class BlockFollower {
     const batchSize = Math.max(1, this.config.pageSize * this.config.backfillPageBatch);
     const maxPages = Math.min(
       this.config.backfillMaxPagesPerAddress,
-      this.config.maxPagesPerAddress
+      this.store.maxPagesPerAddress
     );
-    const maxFetchedTransactions = Math.max(1, this.config.pageSize * maxPages);
+    const maxFetchedTransactions = Math.max(1, Math.min(budget.transactions, this.config.pageSize * maxPages));
     // A lite-server proof can be much shorter than the requested batch. Bound
     // work by actual unique history progress rather than the requested size.
-    const maxRequests = maxFetchedTransactions;
+    const maxRequests = Math.max(1, Math.min(budget.requests, maxFetchedTransactions));
     const raw: RawTransaction[] = [];
     const seen = new Set<string>();
     const previousIndexByIdentity = new Map(
@@ -219,7 +242,6 @@ export class BlockFollower {
     let cursorLt = headLt;
     let cursorHash = headHash;
     let reachedCachedIndex: number | undefined;
-    let reachedHistoryStart = false;
     let truncatedByCapacity = false;
     let historyUnavailable = false;
 
@@ -238,15 +260,16 @@ export class BlockFollower {
           address,
           requestLimit,
           cursorLt,
-          cursorHash, {signal: this.controller.signal}
+          cursorHash, { signal }
         );
       } catch (error) {
+        signal.throwIfAborted();
         // Pruned history is an answer, not an outage: keep any linked prefix fetched so far.
         if (!answeredUnavailable(error)) throw error;
         historyUnavailable = true;
         break;
       }
-      this.controller.signal.throwIfAborted();
+      signal.throwIfAborted();
       if (batch.length === 0) break;
 
       let added = 0;
@@ -272,11 +295,17 @@ export class BlockFollower {
       // limit. Only the prior head, an empty page, or a stalled cursor proves that
       // catch-up cannot continue.
       if (!oldest || reachedCachedIndex !== undefined || truncatedByCapacity) break;
-      if (transactionPageReachesHistoryStart(raw, { lt: headLt, hash: headHash })) {
-        reachedHistoryStart = true;
-        break;
+      if (transactionPageReachesHistoryStart([oldest])) break;
+      if (oldest.lt === cursorLt && oldest.hash === cursorHash) {
+        // An inclusive singleton can only repeat its own cursor. Follow its
+        // original predecessor and verify the joined chain before publication.
+        const next = batch.length === 1 && transactionIdentity(batch[0]) === transactionIdentity(oldest)
+          ? transactionPredecessorCursor(oldest) : null;
+        if (!next) break;
+        cursorLt = next.lt;
+        cursorHash = next.hash;
+        continue;
       }
-      if (oldest.lt === cursorLt && oldest.hash === cursorHash) break;
       if (added === 0) break;
       cursorLt = oldest.lt;
       cursorHash = oldest.hash;
@@ -286,7 +315,7 @@ export class BlockFollower {
       this.unavailableHistory.set(address, { head: headIdentity, retryAt: Date.now() + UNAVAILABLE_HISTORY_RETRY_MS });
       if (raw.length === 0) {
         this.logger.info('watchlist history is not held by any reachable liteserver', { address, lt: headLt });
-        this.store.setLastUpdateSeqno(address, seqno);
+        stamp();
         return;
       }
     }
@@ -300,9 +329,8 @@ export class BlockFollower {
         rawOldest
       )
     );
-    reachedHistoryStart =
-      reachedHistoryStart ||
-      (rawIsLinked && transactionPageReachesHistoryStart(raw, { lt: headLt, hash: headHash }));
+    const reachedHistoryStart =
+      rawIsLinked && transactionPageReachesHistoryStart(raw, { lt: headLt, hash: headHash });
 
     let retainedExactly = false;
     let completeHistoryProven = false;
@@ -374,6 +402,6 @@ export class BlockFollower {
         completeHistoryProven
       });
     }
-    this.store.setLastUpdateSeqno(address, seqno);
+    stamp();
   }
 }

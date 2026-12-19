@@ -10,13 +10,13 @@ import type { Logger } from '../utils/logger';
 import { PostgresLedgerStore, ledgerCycleIo, projectionFingerprint, validProjectionScope, type OwnerCheckRecord } from './store';
 import { canonicalLedgerAddress, canonicalLedgerHash } from './normalize';
 import type { LedgerQuery, LedgerDiscoveryQuery, LedgerEvent } from './types';
-import { LedgerGraphBuilder } from './graph';
+import { LedgerGraphBuilder, type LedgerGraphOptions } from './graph';
 import { projectOwnerLedger } from './project';
 import { WalletIdentityStore } from './identities';
 import type { JettonTokenPin } from '../data/jettonWallet';
 import { createRefreshDependency, syncOwnerChain, type ChainSyncDeps } from './chainSync';
 import type { OwnerCycle } from './cycle';
-import { decidePublication, countConfirmedRegressions, encodeBindings, decodeBindings, parseArchiveBindingKey, type PublicationInputs } from './publication';
+import { decidePublication, countConfirmedRegressions, encodeBindings, decodeBindings, recheckPublishedArchiveBindings, type PublicationInputs } from './publication';
 
 export type OwnerCycleResult = {
   status: 'published' | 'kept' | 'quiet'; generation: string | null; retry: boolean;
@@ -55,29 +55,14 @@ export class LedgerService {
     private opcodes: OpcodeSets,
     private logger: Logger,
     private concurrency = 2,
-    private options: {
-      jettonRoots?: string[];
+    private options: LedgerGraphOptions & {
       tokens?: Array<JettonTokenPin & { symbol?: string; decimals?: number }>;
-      dlmmRegistry?: string;
-      marketBindings?: import("./marketTypes").DlmmMarketBinding[];
-      optionFactory?: string;
-      optionVault?: string;
-      currentDlmmBinding?: import("./currentDlmmPhysical").CurrentDlmmConfigBinding;
-      currentLaunchpadBinding?: import("./currentLaunchpadProof").CurrentLaunchpadBinding;
-      currentPerpsBinding?: import("./currentPerpsProof").NativePerpsProofBinding;
-      currentOptionsBinding?: import("./currentOptionsProof").NativeOptionProofBinding;
-      optionCodeHashes?: import("./bindings").LedgerOptionsCodeHashes;
-      launchpadCodeHashes?: import("./bindings").LedgerLaunchpadCodeHashes;
-      launchpadControllers?: string[];
-      t3RedemptionBinding?: import("./bindings").LedgerT3RedemptionBinding;
-      t3Hub?: string;
-      t3Root?: string;
-      perpsEngine?: string;
       perpsEngineCodeHash?: string;
+      ownerRefresh?: (account: string) => Promise<Pick<OwnerCycleResult, 'status' | 'retry' | 'timings' | 'generation' | 'confirmedRegressions'>>;
       maxWatchedAccounts?: number;
+      /** Live watches one visitor can hold (WATCH_MAX_PER_CLIENT). */
+      maxWatchesPerClient?: number;
       maxPagesPerSync?: number;
-      maxRelatedAccounts?: number;
-      router?: string;
       dependencyPools?: string[];
       readStore?: PostgresLedgerStore;
       metrics?: RuntimeMetrics;
@@ -109,7 +94,10 @@ export class LedgerService {
           const result = await this.refreshDependency(key.slice(11), { boundary: await this.source.head() });
           retry = !result.atBoundary;
         } else {
-          const result = await this.runOwnerCycle(key); retry = result.retry;
+          const result = await (options.ownerRefresh ? options.ownerRefresh(key) : this.runOwnerCycle(key));
+          // Unfinished work continues only while someone still asks for this owner;
+          // the next request resumes it from the stored cursors.
+          retry = result.retry && await store.watchLive(network, key).catch(() => true);
           for (const [phase, value] of Object.entries(result.timings))
             options.metrics?.observe('ledger_cycle_phase_ms', value, { phase: phase.replace(/Ms$/, '') });
           options.metrics?.count('ledger_confirmed_regressions_total', result.confirmedRegressions);
@@ -143,7 +131,7 @@ export class LedgerService {
     void this.ranges.start(() => this.logger.warn('perps range resume unavailable'))
       .catch(() => this.logger.warn('perps range resume unavailable'));
     const singletons = [this.options.t3Hub, this.options.t3Root, this.options.perpsEngine, this.options.optionFactory,
-      this.options.optionVault, this.options.router, ...(this.options.dependencyPools ?? []), ...(this.options.marketBindings ?? []).map(binding => binding.pool)];
+      this.options.optionVault, ...(this.options.dependencyPools ?? [])];
     for (const account of new Set(singletons.filter((value): value is string => Boolean(value))))
       this.enqueue(`dependency:${canonicalLedgerAddress(account)}`, 'background');
     const sweep = () => {
@@ -163,32 +151,37 @@ export class LedgerService {
   }
 
   private async sweep() {
+    await this.store.expireWatches(this.network);
+    await this.store.pruneRuns(this.network);
     for (const account of await this.store.activeWatches(this.network)) this.enqueue(account, 'background');
   }
 
-  async requestSync(address: string, priority: LedgerPriority = 'foreground') {
-    const account = canonicalLedgerAddress(address);
-    let entry = this.admissions.get(account);
+  /** `client` is the visitor that asked (the empty client is the service's own request): each visitor holds its own
+   * share of the live watches, so one cannot take them all. */
+  async requestSync(address: string, priority: LedgerPriority = 'foreground', client = '') {
+    const account = canonicalLedgerAddress(address), key = JSON.stringify([account, client]);
+    let entry = this.admissions.get(key);
     if (!entry) {
       const created = { priority, work: Promise.resolve(false) };
       created.work = (async () => {
-        const admitted = await (this.options.readStore ?? this.store).admitWatch(this.network, account, this.options.maxWatchedAccounts ?? 1000);
+        const admitted = await (this.options.readStore ?? this.store).admitWatch(this.network, account, this.options.maxWatchedAccounts ?? 1000,
+          client, this.options.maxWatchesPerClient ?? 32);
         if (admitted) this.enqueue(account, created.priority);
         return admitted;
-      })().finally(() => this.admissions.delete(account));
-      this.admissions.set(account, created); entry = created;
+      })().finally(() => this.admissions.delete(key));
+      this.admissions.set(key, created); entry = created;
     } else if (priority === 'foreground') entry.priority = 'foreground';
     return entry.work;
   }
 
-  async page(address: string, query: LedgerQuery = {}) {
+  async page(address: string, query: LedgerQuery = {}, client = '') {
     const account = canonicalLedgerAddress(address);
     if (query.scope === "perps") {
       this.ranges ??= new PerpsRangeService(this.network, this.store, this.source, this.opcodes, this.options, this.logger);
       return this.ranges.page(account, query);
     }
     // Cursor requests keep reading the same immutable run and never restart it.
-    const admitted = query.cursor ? true : await this.requestSync(account);
+    const admitted = query.cursor ? true : await this.requestSync(account, 'foreground', client);
     const page = await (this.options.readStore ?? this.store).page(this.network, account, query);
     if (!admitted) {
       page.coverage.historyComplete = false;
@@ -200,9 +193,9 @@ export class LedgerService {
     return page;
   }
 
-  async discoveries(address: string, query: LedgerDiscoveryQuery) {
+  async discoveries(address: string, query: LedgerDiscoveryQuery, client = '') {
     const account = canonicalLedgerAddress(address);
-    const admitted = query.cursor ? true : await this.requestSync(account, 'background');
+    const admitted = query.cursor ? true : await this.requestSync(account, 'background', client);
     const page = await (this.options.readStore ?? this.store).discoveries(this.network, account, query);
     if (!admitted) {
       page.coverage.historyComplete = false;
@@ -229,6 +222,7 @@ export class LedgerService {
     const locked = await this.store.withAccountLock(this.network, account, async () => {
       let previousCheck: OwnerCheckRecord | null = null;
       let cycle: OwnerCycle | undefined;
+      let boundary: OwnerCheckRecord['boundary'] | undefined;
       let checkpoint: ReturnType<typeof decodeBindings> = null;
       let previous: any;
       const save = async (record: OwnerCheckRecord) => this.store.saveOwnerCheck(this.network, account, record);
@@ -236,17 +230,18 @@ export class LedgerService {
         previous = await this.store.account(this.network, account);
         result.generation = previous?.current_generation ?? null;
         previousCheck = await this.store.ownerCheck(this.network, account);
+        boundary = previousCheck?.boundary;
         checkpoint = decodeBindings(previousCheck?.bindings);
         let phase = performance.now();
         cycle = { boundary: await this.source.head() };
         timings.headMs = performance.now() - phase;
-        const boundary = { seqno: cycle.boundary.seqno, utime: cycle.boundary.utime };
+        if (boundary && cycle.boundary.seqno < boundary.seqno) throw new Error('boundary_behind');
+        boundary = { seqno: cycle.boundary.seqno, utime: cycle.boundary.utime };
         const old = previous?.current_generation ? (await this.store.pool.query(
           'SELECT projection_scope,related_accounts,fingerprint FROM ledger_projection_coverage WHERE generation=$1',
           [previous.current_generation])).rows[0] : null;
         if (old && (!validProjectionScope(old.projection_scope, account) || !checkpoint?.published ||
           checkpoint.published.generation !== previous.current_generation)) throw new Error('publication_checkpoint_invalid');
-        if (previousCheck && boundary.seqno < previousCheck.boundary.seqno) throw new Error('boundary_behind');
         let ownerHead: ReturnType<typeof pointer> | undefined;
         if (old && previousCheck && !previousCheck.pendingAccounts.length && !previousCheck.unresolved && !previousCheck.errorCode &&
           previousCheck.headVector.some(row => row.account === account)) {
@@ -283,11 +278,7 @@ export class LedgerService {
         }
         timings.chainMs = performance.now() - phase;
         phase = performance.now();
-        const builder = new LedgerGraphBuilder(this.network, this.source, this.store,
-          this.options.jettonRoots ?? [], this.options.dlmmRegistry, this.identities, createRefreshDependency(deps),
-          this.options.maxRelatedAccounts ?? 256, this.options.optionFactory, this.options.t3Hub, this.options.t3Root,
-          this.options.perpsEngine, this.options.perpsEngineCodeHash, this.options.optionVault, this.options.optionCodeHashes,
-          this.options.t3RedemptionBinding, this.options.launchpadCodeHashes, this.options.launchpadControllers, this.options.marketBindings, this.options.currentOptionsBinding, this.options.currentPerpsBinding, this.options.currentDlmmBinding, this.options.currentLaunchpadBinding);
+        const builder = new LedgerGraphBuilder(this.network, this.source, this.store, this.identities, createRefreshDependency(deps), this.options);
         const graph = await builder.build(account, generation, cycle);
         timings.graphMs = performance.now() - phase;
         phase = performance.now();
@@ -295,11 +286,7 @@ export class LedgerService {
         // Historical bindings are populated by project-time stateAt calls. A
         // skipped old operation cannot silently drop its published proof inputs:
         // recheck those exact archives before applying the publication rule.
-        for (const [key, resolved] of Object.entries(checkpoint?.published?.bindings ?? {})) {
-          if (!resolved || Object.hasOwn(graph.bindings, key)) continue;
-          const archive = parseArchiveBindingKey(key);
-          if (archive) await graph.stateAt(archive.account, archive.lt, archive.hash).catch(() => null);
-        }
+        await recheckPublishedArchiveBindings(checkpoint?.published?.bindings ?? {}, graph);
         const related = [...graph.chains.values()].map(({ transactions, checkedAt, ...chain }) => chain);
         const inputs: PublicationInputs = { accounts: related.map(row => ({ account: row.account,
           headLt: row.headLt ?? null, headHash: row.headHash ?? null })), bindings: graph.bindings };
@@ -331,7 +318,7 @@ export class LedgerService {
           generation = randomUUID();
           await this.store.begin(this.network, account, generation, ownerHead.headLt && ownerHead.headHash
             ? { lt: ownerHead.headLt, hash: ownerHead.headHash } : undefined);
-          if (ownerHead.headLt && ownerHead.headHash && !await this.store.copySourceTail(generation, sourceGeneration, ownerHead.headLt, ownerHead.headHash))
+          if (ownerHead.headLt && ownerHead.headHash && !await this.store.reachesStoredHistory(generation, sourceGeneration, ownerHead.headLt, ownerHead.headHash))
             throw new Error('owner_history_unavailable');
         }
         const previousEvents: LedgerEvent[] = old ? (await this.store.pool.query(
@@ -344,14 +331,15 @@ export class LedgerService {
         result = { status: 'published', generation, retry: unresolved || pendingAccounts.length > 0, pendingAccounts,
           confirmedRegressions: regressions, timings, ...(errorCode ? { errorCode } : {}) };
       } catch (error) {
-        const known = ['publication_checkpoint_invalid', 'boundary_behind', 'head_unavailable', 'page_allowance',
-          'history_chain_unverified', 'history_cursor_stalled', 'history_predecessor_unavailable', 'owner_history_unavailable', 'source_unavailable'];
+        const known = ['publication_checkpoint_invalid', 'boundary_behind', 'head_conflict', 'head_unavailable', 'page_allowance',
+          'history_chain_unverified', 'history_cursor_stalled', 'history_predecessor_unavailable', 'owner_history_unavailable', 'source_unavailable',
+          'ledger_storage_unavailable'];
         const code = error instanceof Error && known.includes(error.message) ? error.message : 'owner_cycle_unavailable';
         // Retain the publication checkpoint on every failure, including failed
         // diagnostics writes. Never derive authority from the last current map.
         const state = await this.store.account(this.network, account).catch(() => null);
-        if (state && (cycle || previousCheck)) await save({
-          checkedAt: new Date().toISOString(), boundary: cycle ? { seqno: cycle.boundary.seqno, utime: cycle.boundary.utime } : previousCheck!.boundary,
+        if (state && boundary) await save({
+          checkedAt: new Date().toISOString(), boundary,
           headVector: previousCheck?.headVector ?? [], pendingAccounts: [...new Set([...(previousCheck?.pendingAccounts ?? []), account])].sort(),
           bindings: previousCheck?.bindings ?? encodeBindings({}, null), unresolved: true, errorCode: code,
         }).catch(() => undefined);

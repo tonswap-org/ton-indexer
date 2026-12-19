@@ -8,13 +8,13 @@ import { Cell, serializeTuple, type TupleItem } from '@ton/core';
 import { decodeCurrentDlmmOrders } from '../ledger/currentDlmmOrderProof';
 import { currentDlmmFixtureBinding } from './support/currentDlmmFixture';
 import { parseRuntimeReleaseManifest } from '../config/runtimeManifest';
-import { collectSpotOperationEvidence } from '../runtime/spotOperationEvidence';
+import { collectSpotOperationEvidence, spotEvidenceTransactions } from '../runtime/spotOperationEvidence';
 import { readSpotOperationRequest } from '../runtime/spotOperationRequest';
 import { verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { spotEvidenceFixtureAdapter } from './current-spot-operation-evidence-test';
 
 const bytes = readFileSync(join(__dirname, 'fixtures/current-order-expired-native/originals.json.gz'));
-assert.equal(createHash('sha256').update(bytes).digest('hex'), '6344ba030eb6d1c9cebf409f788b7268bf539a5beb7cc2d0d8ffe767a6625d3d');
+assert.equal(createHash('sha256').update(bytes).digest('hex'), 'a38d36e1277d25eac4f45e6972263260ba3f950bcd884740eef13914fcaa8eef');
 const pooled = JSON.parse(gunzipSync(bytes).toString());
 assert.equal(pooled.schema, 'tonswap-current-order-expired-recovery-originals-pooled-v1');
 function expand(v: any): any {
@@ -60,23 +60,22 @@ async function main() {
         funding: { sourceWallet: f.destination, valueNano: f.valueNano, bodyBoc: f.bodyBoc, bodyHash: f.bodyHash, lt: f.lt, hash: f.hash } };
       Date.now = () => c.unixTime * 1000;
       const parsed = readSpotOperationRequest(request, manifest), result = await collectSpotOperationEvidence(manifest, a.source, a.store, parsed);
+      const resultRows = spotEvidenceTransactions(result);
       assert.equal(result.coverage.complete, true, `${selected.file}: ${JSON.stringify(result.coverage)}`);
-      if (manifest.schema === 'tonswap-release-v2') {
-        const binding = currentDlmmFixtureBinding(c);
-        const decode = (rows: typeof result.transactions) => decodeCurrentDlmmOrders(p.wallet, binding, rows)
-          .find(op => op.economics.order?.address === p.order)?.economics;
-        const e = decode(result.transactions);
-        assert.equal(e?.outcome, 'refunded');
-        assert.equal(e.order?.fundedInRaw,c.expected.funded);
-        assert.equal(e.order?.refundedInRaw,c.expected.refunded);
-        assert.equal(e.order?.consumedInRaw,'0');
-        assert.equal(e.order?.closeReason, c.recovery.winner==='original-init-wins' ? 3 : 2);
-        assert.equal(c.actions.filter((a:any)=>a.kind==='cancel').length,c.recovery.winner==='original-init-wins' ? 0 : 1);
-        const paid = e.cash.find(leg => leg.direction === 'in'); assert(paid);
-        const incomplete=decode(result.transactions.filter(row=>verifyOrderTransaction(row).hash!==paid.creditTransaction));
-        assert.equal(incomplete?.outcome,'unresolved','A closed order is insufficient without its physical owner credit');
-      }
-      const returned = new Set(result.transactions.map(key));
+      const binding = currentDlmmFixtureBinding(c);
+      const decode = (rows: OrderTransactionEvidence[]) => decodeCurrentDlmmOrders(p.wallet, binding, rows)
+        .find(op => op.economics.order?.address === p.order)?.economics;
+      const e = decode(resultRows);
+      assert.equal(e?.outcome, 'refunded');
+      assert.equal(e.order?.fundedInRaw,c.expected.funded);
+      assert.equal(e.order?.refundedInRaw,c.expected.refunded);
+      assert.equal(e.order?.consumedInRaw,'0');
+      assert.equal(e.order?.closeReason, c.recovery.winner==='original-init-wins' ? 3 : 2);
+      assert.equal(c.actions.filter((a:any)=>a.kind==='cancel').length,c.recovery.winner==='original-init-wins' ? 0 : 1);
+      const paid = e.cash.find(leg => leg.direction === 'in'); assert(paid);
+      const incomplete=decode(resultRows.filter(row=>verifyOrderTransaction(row).hash!==paid.creditTransaction));
+      assert.equal(incomplete?.outcome,'unresolved','A closed order is insufficient without its physical owner credit');
+      const returned = new Set(resultRows.map(key));
       for (const creation of creations) assert(returned.has(`${p.factory}:${creation.lt}:${creation.hash}`), 'Every retained creation, including rejection/duplicate, is original evidence');
       const originalChild = rows.filter(r => r.account === p.order);
       for (const row of originalChild) assert(returned.has(key(row)), 'Pre-initialization child history is retained');
@@ -86,7 +85,7 @@ async function main() {
       const changed = readSpotOperationRequest({ ...request, creations: [{ ...first, valueNano: String(BigInt(first.valueNano) + 1n) }, ...creations.slice(1)] }, manifest);
       const wrong = await collectSpotOperationEvidence(manifest, a.source, a.store, changed);
       assert(wrong.coverage.gaps.some(g => g.code === 'original_creation_dispatch_unobserved'));
-      console.log(selected.file, result.transactions.length, 'originals; missing/wrong creation refused');
+      console.log(selected.file, resultRows.length, 'originals; missing/wrong creation refused');
     }
     assert.equal(cases.length, 8);
   } finally { Date.now = realNow; }

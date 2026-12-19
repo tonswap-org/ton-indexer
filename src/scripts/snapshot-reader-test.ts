@@ -57,6 +57,15 @@ async function main() {
   for(let index=0;index<129;index++)await bounded.read({key:`cache-${index}`,deadlineMs:1000,reuse:{maxAgeMs:30_000},load:cacheLoad});
   await bounded.read({key:'cache-128',deadlineMs:1000,reuse:{maxAgeMs:30_000},load:cacheLoad});assert.equal(savedLoads,129);
   await bounded.read({key:'cache-0',deadlineMs:1000,reuse:{maxAgeMs:30_000},load:cacheLoad});assert.equal(savedLoads,130,'completed reuse has a bounded LRU');
+  // Explicitly reusable data is still scoped to the complete selected block.
+  const pinned = createSnapshotReader(fakeChainSource()), first = fixtureHead(100);
+  const other = { ...first, fileHashHex: 'c'.repeat(64) };
+  const fetchAt = (at: typeof first) => pinned.read({ key: 'same-operation', deadlineMs: 1000, at,
+    reuse: { maxAgeMs: 30_000 }, load: async ({ head }) => ({ file: head.fileHashHex }) });
+  const pair = await Promise.all([fetchAt(first), fetchAt(other)]);
+  assert.deepEqual(pair.map(r => r.file), [first.fileHashHex, other.fileHashHex]);
+  assert.equal((await fetchAt(first)).file, first.fileHashHex);
+  assert.equal((await fetchAt(other)).file, other.fileHashHex);
   console.log('Snapshot reader single flight, explicit account/time reuse, pinned sequence, real aborts, hanging head/load recovery, late completion fencing and independent consumer deadlines passed.');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

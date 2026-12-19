@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Address, Cell, CellType, loadShardAccount, loadTransaction, loadCurrencyCollection } from '@ton/core';
 import { Executor, type IExecutor } from '@ton/sandbox';
+import { blockHeaderLtRange } from './accountAnchor';
 import { provenDictionaryValue } from './liteProof';
 import type { AccountStateResponse, TransactionCursor } from './dataSource';
 
@@ -16,6 +17,41 @@ export function verifiedReplayBlock(bytes: Buffer, id: ReplayBlockId): Cell {
     throw new Error('Historical replay block hash mismatch.');
   }
   return roots[0];
+}
+
+/** One masterchain interval can include several consecutive shard blocks.
+ * Start at the proved upper boundary and follow only hash-committed prev_ref
+ * links. Transaction page labels never choose blocks to fetch. */
+export async function replayShardInterval(before: ReplayBlockId, after: ReplayBlockId,
+  fetch: (id: ReplayBlockId) => Promise<Buffer>): Promise<Map<number, { id: ReplayBlockId; block: Cell }>> {
+  const span = after.seqno - before.seqno;
+  if (before.workchain !== 0 || after.workchain !== 0 || before.shard !== after.shard ||
+      !Number.isSafeInteger(span) || span < 1 || span > 8) throw Error('Historical shard interval unsupported.');
+  const result = new Map<number, { id: ReplayBlockId; block: Cell }>();
+  let id = after, expectedEnd: bigint | undefined;
+  while (id.seqno > before.seqno) {
+    const block = verifiedReplayBlock(await fetch(id), id);
+    const { startLt, endLt } = blockHeaderLtRange(block, id);
+    if (endLt <= startLt || (expectedEnd !== undefined && expectedEnd !== endLt)) throw Error('Historical shard LT mismatch.');
+    const info = block.refs[0].beginParse();
+    info.skip(64); // BlockInfo tag and version were checked while reading the LT range.
+    const flags = info.loadUint(8);
+    // not_master must be set. No merge, split or vertical predecessor.
+    if ((flags & 0xf1) !== 0x80 || info.remainingRefs !== 2) throw Error('Historical shard topology unsupported.');
+    info.loadRef(); // master_ref
+    const prev = info.loadRef().beginParse();
+    expectedEnd = prev.loadUintBig(64);
+    const parent = { workchain: id.workchain, shard: id.shard, seqno: prev.loadUint(32),
+      rootHash: prev.loadBuffer(32), fileHash: prev.loadBuffer(32) };
+    prev.endParse();
+    if (parent.seqno !== id.seqno - 1 || expectedEnd > startLt) throw Error('Historical shard predecessor mismatch.');
+    result.set(id.seqno, { id, block });
+    id = parent;
+  }
+  if (!id.rootHash.equals(before.rootHash) || !id.fileHash.equals(before.fileHash)) {
+    throw Error('Historical shard lower boundary mismatch.');
+  }
+  return result;
 }
 
 export function replayBlockContext(block: Cell) {

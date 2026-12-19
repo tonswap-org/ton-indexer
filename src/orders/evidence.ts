@@ -1,16 +1,26 @@
+import { originalBocCells } from '../data/shardBoc';
 import { Address, Cell, Dictionary, loadAccount, loadShardAccount, loadTransaction } from '@ton/core';
+import { LRUCache } from 'lru-cache';
 import { decodeOriginalTransaction } from '../data/transactionEvidence';
 
 export const digest = (cell: Cell): string => cell.hash().toString('hex');
 export function requireOrder(ok: unknown, message: string): asserts ok {
   if (!ok) throw Error(`Order evidence: ${message}`);
 }
+/** Parsed original cells, keyed by the exact canonical BOC text that produced them. Parsing hashes every
+ * cell, and one evidence row is read several times per request and again by later requests (a 47 KB
+ * account BOC costs ~5 ms each time). A hit returns the immutable cell this exact text parsed to; every
+ * caller still checks hashes, links and pins itself. Only accepted BOCs are retained. */
+const parsedOrderCells = new LRUCache<string, Cell>({ maxSize: 4 * 1024 * 1024, sizeCalculation: (_cell, boc) => Math.max(1, boc.length) });
 export function orderCell(boc: string): Cell {
   requireOrder(typeof boc === 'string' && boc.length <= 16 * 1024 * 1024, 'invalid BOC size');
+  const cached = parsedOrderCells.get(boc);
+  if (cached) return cached;
   const bytes = Buffer.from(boc, 'base64');
   requireOrder(bytes.toString('base64') === boc, 'noncanonical BOC');
-  const cells = Cell.fromBoc(bytes);
+  const cells = originalBocCells(bytes);
   requireOrder(cells.length === 1 && !cells[0].isExotic, 'ordinary single-root BOC required');
+  if (boc.length <= 1024 * 1024) parsedOrderCells.set(boc, cells[0]);
   return cells[0];
 }
 export function orderShard(boc: string, address: string) {
@@ -50,11 +60,29 @@ export function verifyOrderTransaction(e: OrderTransactionEvidence) {
     && description.actionPhase.resultCode === 0;
   return { tx, hash: digest(cell), before: before.shard, after: after.shard, incoming, outgoing, succeeded };
 }
+export type VerifiedOrderTransaction = ReturnType<typeof verifyOrderTransaction>;
+const evidenceFields = (e: OrderTransactionEvidence) => [e.account, e.transactionBoc, e.beforeShardAccountBoc, e.afterShardAccountBoc];
+const verifiedEvidence = new WeakMap<OrderTransactionEvidence, { fields: string[]; checked: VerifiedOrderTransaction }>();
+/** `verifyOrderTransaction` once per evidence object. A request passes one row through the store, the
+ * history walker and its collector; each asks for the same verification of the same unchanged text.
+ * A changed field is verified again, and a failure is never remembered. Results are read-only. */
+export function verifiedOrderTransaction(e: OrderTransactionEvidence): VerifiedOrderTransaction {
+  const fields = evidenceFields(e), memo = verifiedEvidence.get(e);
+  if (memo && memo.fields.every((value, index) => value === fields[index])) return memo.checked;
+  const checked = verifyOrderTransaction(e);
+  verifiedEvidence.set(e, { fields, checked });
+  return checked;
+}
+/** A copy with the same four original fields carries the source object's verification. */
+export function adoptVerifiedOrderTransaction(from: OrderTransactionEvidence, to: OrderTransactionEvidence): void {
+  const memo = verifiedEvidence.get(from), fields = evidenceFields(to);
+  if (memo && memo.fields.every((value, index) => value === fields[index])) verifiedEvidence.set(to, { fields, checked: memo.checked });
+}
 
-export function activeOrderAccount(shard: ReturnType<typeof orderShard>['shard'], codeHash: string) {
+export function activeOrderAccount(shard: ReturnType<typeof orderShard>['shard'], codeHash: string, splitDepth?: 8) {
   requireOrder(shard.account?.storage.state.type === 'active', 'active account required');
   const state = shard.account.storage.state.state;
   requireOrder(state.code && state.data && digest(state.code) === codeHash, 'current code pin mismatch');
-  requireOrder(state.splitDepth === undefined && state.special === undefined && (!state.libraries || state.libraries.size === 0), 'unexpected account profile');
+  requireOrder(state.splitDepth === splitDepth && state.special === undefined && (!state.libraries || state.libraries.size === 0), 'unexpected account profile');
   return { code: state.code, data: state.data };
 }

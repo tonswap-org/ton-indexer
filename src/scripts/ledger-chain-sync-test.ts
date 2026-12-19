@@ -39,10 +39,14 @@ async function numericPhysicalHeads(store: PostgresLedgerStore, pool: LedgerSqlP
 }
 async function main() {
   const db = new PGlite(), lockKeys: string[] = [], warnings: string[] = [];
-  let lockBusy = false, reads = 0, pages = 0, failSource = false;
+  let lockBusy = false, reads = 0, pages = 0, failSource = false, failCompletion = false;
   const targets = new Map<string, number>();
   const pool: LedgerSqlPool = {
     query: async (sql, params) => {
+      if (failCompletion && sql.includes('UPDATE ledger_runs SET complete=true')) {
+        failCompletion = false;
+        throw Object.assign(new Error('interrupted publication'), { code: '40001' });
+      }
       if (sql.includes('pg_try_advisory_lock')) { lockKeys.push(params![0]); if (lockBusy) return { rows: [{ locked: false }] }; }
       return !params && sql.includes(';') ? { rows: (await db.exec(sql)).at(-1)?.rows ?? [] } : db.query(sql, params);
     }, connect: async () => pool, end: () => db.close(),
@@ -129,7 +133,7 @@ async function main() {
     assert.deepEqual((await store.rawHistory(ownerResult.generation)).map(row => row.raw.lt), ['1', '2', '3']);
     assert.equal((await pool.query('SELECT count(*)::int AS count FROM ledger_projection_coverage WHERE generation=$1', [ownerResult.generation])).rows[0].count, 0);
     const alien = await seed(`0:${'4'.repeat(64)}`, 1, false);
-    assert.equal(await store.copySourceTail(alien, ownerResult.generation, '1', hash(1)), false, 'unpublished tail cannot cross physical account scope');
+    assert.equal(await store.reachesStoredHistory(alien, ownerResult.generation, '1', hash(1)), false, 'unpublished tail cannot cross physical account scope');
 
     // Different boundaries wait on the existing work, then make their own read.
     const boundaryAccount = `0:${'5'.repeat(64)}`;
@@ -164,9 +168,114 @@ async function main() {
     const invalid = await unlinked(badChain, cycle);
     assert.equal(invalid.atBoundary, false); assert.equal(invalid.errorCode, 'history_chain_unverified');
     assert.equal(invalid.generation, null, 'unlinked chain never publishes');
+    const missingHead = createRefreshDependency({ ...deps, source: fakeChainSource({
+      getAccountState: async () => ({ balance: '0', accountState: 'active', lastTxLt: '2', lastTxHash: hash(0) }),
+      getTransactions: async () => { throw new Error('unexpected history scan'); },
+    }) });
+    const unavailable = await missingHead(badChain, cycle);
+    assert.equal(unavailable.errorCode, 'head_unavailable');
+    assert.equal(unavailable.generation, null);
     const aborted = new AbortController(); aborted.abort();
     const cancelled = await refresh(owner, { ...cycle, signal: aborted.signal });
     assert.equal(cancelled.atBoundary, false); assert.equal(cancelled.generation, stored);
+    for (const [suffix, lt, targetHash, code] of [
+      ['10', '2', hash(2), 'boundary_behind'], ['11', '3', hash(30), 'head_conflict'],
+    ] as const) {
+      const account = '0:' + suffix.padStart(64, '0');
+      const prior = await seed(account, 1), unfinished = await seed(account, 3, false);
+      let cursorReads = 0;
+      const staleRefresh = createRefreshDependency({ ...deps, source: fakeChainSource({
+        getAccountState: async () => ({ balance: '0', lastTxLt: lt, lastTxHash: targetHash }),
+        getTransactions: async (_account, _limit, cursor) => { cursorReads++; return [tx(Number(cursor))]; },
+      }) });
+      const stale = await staleRefresh(account, cycle);
+      assert.equal(stale.errorCode, code);
+      assert.equal(stale.generation, prior, 'a stale cycle must not complete and publish its newer unfinished generation');
+      assert.equal(cursorReads, 0);
+      assert.equal((await store.account('testnet', account)).latest_generation, unfinished);
+      targets.set(account, 3);
+      assert.equal((await refresh(account, cycle)).generation, unfinished, 'the same run resumes at a compatible head');
+    }
+    const lateAccount = '0:' + '12'.padStart(64, '0');
+    const abortAtPage = new AbortController();
+    const latePage = createRefreshDependency({ ...deps, source: fakeChainSource({
+      getAccountState: async () => ({ balance: '0', lastTxLt: '1', lastTxHash: hash(1) }),
+      getTransactions: async () => { abortAtPage.abort(); return [tx(1)]; },
+    }) });
+    const missed = await latePage(lateAccount, { ...cycle, signal: abortAtPage.signal });
+    assert.equal(missed.atBoundary, false, 'a final page delivered after cancellation cannot publish the history');
+    assert.equal(missed.generation, null);
+    targets.set(lateAccount, 1);
+    assert((await refresh(lateAccount, cycle)).atBoundary, 'a fresh cycle can resume the interrupted run');
+    const abortAtHead = new AbortController();
+    const lateHead = createRefreshDependency({ ...deps, source: fakeChainSource({
+      getAccountState: async () => { abortAtHead.abort(); return { balance: '0', lastTxLt: '1', lastTxHash: hash(1) }; },
+    }) });
+    assert.equal((await lateHead(lateAccount, { ...cycle, signal: abortAtHead.signal })).atBoundary, false,
+      'a head read delivered after cancellation cannot certify existing history as fresh');
+    const racedAccount = '0:' + '13'.padStart(64, '0');
+    await seed(racedAccount, 1);
+    const foreignRefresh = createRefreshDependency({ ...deps, store: new PostgresLedgerStore(pool) });
+    const withAccountLock = store.withAccountLock.bind(store);
+    store.withAccountLock = async (network, account, work) => {
+      try { return await withAccountLock(network, account, work); }
+      finally {
+        if (account === racedAccount) assert((await foreignRefresh(racedAccount, cycle)).atBoundary);
+      }
+    };
+    const failedRead = createRefreshDependency({ ...deps, source: fakeChainSource({
+      getAccountState: async () => { throw new Error('interrupted read'); },
+    }) });
+    try {
+      assert.equal((await failedRead(racedAccount, cycle)).errorCode, 'source_unavailable');
+      const newer = await store.account('testnet', racedAccount);
+      assert.equal(newer.head_lt, '2');
+      assert.equal(newer.error_code, null, 'a failed refresh cannot overwrite the later success of another worker');
+    } finally { store.withAccountLock = withAccountLock; }
+    const retryAccount = '0:' + '14'.padStart(64, '0');
+    const retryPrior = await seed(retryAccount, 1);
+    failCompletion = true;
+    const rolledBack = await refresh(retryAccount, cycle);
+    assert.equal(rolledBack.errorCode, 'ledger_storage_unavailable');
+    assert.equal(rolledBack.generation, retryPrior, 'a failed publication must not leave the unfinished run marked complete');
+    const retryRun = (await store.account('testnet', retryAccount)).latest_generation;
+    const retried = await refresh(retryAccount, cycle);
+    assert(retried.atBoundary && retried.complete);
+    assert.equal(retried.generation, retryRun);
+    assert.equal((await store.account('testnet', retryAccount)).current_generation, retryRun, 'retry publishes the same run');
+    // A socket error from the chain source carries an errno name, and EPIPE has the shape of a SQLSTATE: it is still the
+    // source's failure, not the ledger database's.
+    const socketAccount = '0:' + '15'.padStart(64, '0');
+    await seed(socketAccount, 1);
+    const brokenSocket = createRefreshDependency({ ...deps, source: fakeChainSource({
+      getAccountState: async () => { throw Object.assign(new Error('write EPIPE'), { code: 'EPIPE', errno: -32, syscall: 'write' }); },
+    }) });
+    assert.equal((await brokenSocket(socketAccount, cycle)).errorCode, 'source_unavailable');
+    assert.equal((await store.account('testnet', socketAccount)).error_code, 'source_unavailable');
+    for (const error of [
+      Object.assign(Error('connection refused'), { code: 'ECONNREFUSED' }),
+      Object.assign(Error('connection reset'), { code: 'ECONNRESET' }),
+      Object.assign(Error('connection timed out'), { code: 'ETIMEDOUT' }),
+      Error('Connection terminated unexpectedly'), Error('timeout exceeded when trying to connect'),
+    ]) {
+      for (const where of ['connect', 'poolQuery', 'checkedOutQuery']) {
+        const failingPool: LedgerSqlPool = {
+          ...pool,
+          query: where === 'poolQuery' ? async () => { throw error; } : pool.query,
+          connect: async () => {
+            if (where === 'connect') throw error;
+            if (where === 'checkedOutQuery') return { query: async () => { throw error; } };
+            return pool.connect();
+          },
+        };
+        const failed = await createRefreshDependency({ ...deps, store: new PostgresLedgerStore(failingPool) })(socketAccount, cycle);
+        assert.equal(failed.errorCode, 'ledger_storage_unavailable', where + ': ' + error.message);
+      }
+      const chainFailure = new Error(error.message, { cause: new Error(error.message) });
+      Object.assign(chainFailure, { code: (error as NodeJS.ErrnoException).code });
+      const failed = await createRefreshDependency({ ...deps, source: fakeChainSource({ getAccountState: async () => { throw chainFailure; } }) })(socketAccount, cycle);
+      assert.equal(failed.errorCode, 'source_unavailable');
+    }
     console.log('chain refresh: exact boundary, deferred old head, 25 independent allowances, source failure, shared flights, foreign locks, schema key, open owner and monotonic heads passed');
   } finally { await db.close(); }
   if (process.env.INDEXER_TEST_DATABASE_URL) await nativeLocks(process.env.INDEXER_TEST_DATABASE_URL);

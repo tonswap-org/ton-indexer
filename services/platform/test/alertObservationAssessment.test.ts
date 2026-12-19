@@ -31,6 +31,11 @@ describe('DEX alert observation identity and denomination', () => {
     for (const change24h of [null, '5']) expect(assessPriceObservation(token, 'percent', quote({ change24h }), 'T3', now, quoteRoot))
       .toMatchObject({ outcome: 'unavailable', issue: 'change_unavailable' });
   });
+  it('binds pool flags to the market: ready and unpaused, with the seed lock only on the USDT and USDC reserve pools', () => {
+    const original = quote(), pool = original.evidence.pool as Record<string, unknown>;
+    for (const flags of [0, 3, 5, 7, 13])
+      expect(assess({ ...original, evidence: { ...original.evidence, pool: { ...pool, flags } } })).toMatchObject({ outcome: 'unavailable', issue: 'quote_scope_invalid' });
+  });
   it('does not substitute a quote decimal for its exact witnessed ratio', () => {
     const original = quote();
     expect(assess({ ...original, price: '999' })).toMatchObject({ issue: 'quote_invalid' });

@@ -3,21 +3,56 @@
   "producer": "hub",
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/mtakemiya/dev/tonswap/.work/cw/state/captures-g14-20261014-v1/hub",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/run-1/contracts/hub",
   "exitCode": 0,
   "runtime": {
-    "node": "v22.23.3",
+    "node": "v22.23.5",
     "tolk": "1.5.0",
-    "sandbox": "0.42.0"
+    "sandbox": "0.45.0"
   },
-  "logSha256": "78ec1e0b9c3a190ab6f333ecbe25841d78b4e8cf4dfa57ccd4bbbf594167d788",
+  "logSha256": "90fc5f62cbdc0b9902d68992ab45045fe5acf5cee673859b7e64c7807d5eabaf",
   "build": {
     "file": "build-binding.json",
-    "sha256": "ba53be0c33d58a8b64905043056d56bfd501f32fe612e624f9de07870dd57077",
-    "manifestSha256": "366e72a3593a321128bb6744018e51599980c9d7f40af9c063417f23d1320a4b",
-    "buildHash": "e7c9ea2bfb0cdff6375b72d64599eeefd39c00330a4050e8e26e737cc038cebf"
+    "sha256": "b947bb31f0852c60951bab10eb0f6acf6d252c0576987f13d6f149ad447c4536",
+    "manifestSha256": "cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939",
+    "buildHash": "0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb"
   },
   "compiled": {
+    "CoverVault": {
+      "file": "current-compiled/CoverVault.json",
+      "sha256": "68c7b69cb8d2db13666c2049b83b41fb12aed3f66fb3ce7bc9f56690a092113f",
+      "codeHash": "8822a37533dd9c739b2b77ec43b6ab16cf261174fc07da941fa1a889b5f396f0",
+      "boc": "compiler/CoverVault.boc",
+      "bocSha256": "3ed95c2614093363724b88ef6ff594b6e9ca4de1aab61e737aee454819207b4f"
+    },
+    "DlmmPool": {
+      "file": "current-compiled/DlmmPool.json",
+      "sha256": "3aafdece26edb68dd9bde77ac83f4801419ab6c14a99f2040190865e27acd300",
+      "codeHash": "f964489f6532f78286273d0c9b61eae98430f494718fa8ca71c56a15bae52965",
+      "boc": "compiler/DlmmPool.boc",
+      "bocSha256": "d86d20276cf9aef7c38f7b66504592b46e4b01663d97d918609087ec3fcb3950"
+    },
+    "EmissionsSplitter": {
+      "file": "current-compiled/EmissionsSplitter.json",
+      "sha256": "1be279a37ccd269947fa40f70e33519b5b4bf7b9b2b5861f560c1718d6f0a987",
+      "codeHash": "5892c750efb1f29c680427be974311a00831436ecfd7f1375e71b50454f52ebf",
+      "boc": "compiler/EmissionsSplitter.boc",
+      "bocSha256": "ca63d3b553a13512557793d808115a6102e44e68cd252e90fa69dedb9b648759"
+    },
+    "FeeRouter": {
+      "file": "current-compiled/FeeRouter.json",
+      "sha256": "61eda9ddf4a560ba5e52c31b03ba9c67852140e41098ec9feb4c561002251c90",
+      "codeHash": "5cb6c8302e86c5d6759d32e8d4f358c26a2f061ee3d8395f764e9ecff40ee518",
+      "boc": "compiler/FeeRouter.boc",
+      "bocSha256": "7e98c79cb11a266d1b159d1948aee98ec45cf9d54eaf626c08b25d7a32e4c065"
+    },
+    "Governance": {
+      "file": "current-compiled/Governance.json",
+      "sha256": "fca4aa6177976a441945f03d514df80386f24650523f3d834068e3047202f741",
+      "codeHash": "e3912cd21af362e4253646fe2c177c21965741bef174d42ab147d9d8429033a7",
+      "boc": "compiler/Governance.boc",
+      "bocSha256": "73bae04faf408bf7d4a20dd4157dd9600a69d1496b51f7f904bc7e78f8fb33ff"
+    },
     "JettonV21Minter": {
       "file": "current-compiled/JettonV21Minter.json",
       "sha256": "acb693b478b51cb05cdd5d2ad76ca0854f8fad84cf2ecbad8aa1e8ba41b0170c",
@@ -32,23 +67,168 @@
       "boc": "compiler/JettonV21Wallet.boc",
       "bocSha256": "332b673ea75b5d30f7b467299ea8c6b8814dc6f439f573184843ee3ed640152c"
     },
+    "LpVault": {
+      "file": "current-compiled/LpVault.json",
+      "sha256": "acfc55e1ea6651c4f57956487dce94b99b0f178061f6989035e90dc3eaedb99d",
+      "codeHash": "a22f896dd2731c29175dedf81a7eaf3dfc8f21c583b993e281bcba14cdf6d806",
+      "boc": "compiler/LpVault.boc",
+      "bocSha256": "af70689ae91e29b5097e2af83e8f630e903cdc0fd1bf0db33751c1b9e7e2fecb"
+    },
+    "MerkleClaim": {
+      "file": "current-compiled/MerkleClaim.json",
+      "sha256": "af27d607f14009aea537a17a4ca9fab4bfb5f7e4b5ee3c995a601d3c97cb2de9",
+      "codeHash": "ae20aa2cefb223cbd2964061264934f6457343f69a8a1ff19fe329261f7158b0",
+      "boc": "compiler/MerkleClaim.boc",
+      "bocSha256": "dd3efb9740bbe594a47f6744504ff8b690447c82c18d90038dcb5d1e7e618738"
+    },
+    "OptionVault": {
+      "file": "current-compiled/OptionVault.json",
+      "sha256": "e63ca06acdaae5320b191327e6084d9e768996790b37db87b441a775a951eb89",
+      "codeHash": "ed8cb95c536950853efa59f5c52fc422fd82eb9725db5ac4de959e9eaa5e933b",
+      "boc": "compiler/OptionVault.boc",
+      "bocSha256": "0e3327ff0db75ba129ea0713eed0d7b7c47fa5b56b241d318d3c3e8a81ca4886"
+    },
+    "PerpsEngine": {
+      "file": "current-compiled/PerpsEngine.json",
+      "sha256": "378e4d234d15627ac8ee4d49bcf5b623e3375d2a6f49eb78be78c960fc280f82",
+      "codeHash": "fe4856366b746659ada9b21fd2e4af4fe468bb9ee4f00598d5546e62c116a3fa",
+      "boc": "compiler/PerpsEngine.boc",
+      "bocSha256": "5f35db205249feb6a6dc4851e6f70f3f6e7f290e4090204e6d10703fe404f880"
+    },
+    "Remint": {
+      "file": "current-compiled/Remint.json",
+      "sha256": "d6041c051419ce93d3e5cf31be5b9be5b3ff804ff61b3f20f8cd7ed2fd003573",
+      "codeHash": "46562a3e4f24095542a94ea6d5d1cdcf24e16c45aca5d179a9ecc15eb50daf00",
+      "boc": "compiler/Remint.boc",
+      "bocSha256": "2661319fedcecc612f6f3ae3927b6b2e6053f4636b647a2cc09d8d249309402d"
+    },
+    "RiskVault": {
+      "file": "current-compiled/RiskVault.json",
+      "sha256": "c7d91fa88467c60942f4c7bd8c013447fcc7b74294559f9a96e860fd90582d7a",
+      "codeHash": "f85a6ad5d620d863c6887c4a868de297b223ecacb4d1c6e2b081077b0e47d765",
+      "boc": "compiler/RiskVault.boc",
+      "bocSha256": "1d597bf4319569cb304bc1bc5bed1c937c6f28726ef643c7aba90925b54ff721"
+    },
+    "SaleAuction": {
+      "file": "current-compiled/SaleAuction.json",
+      "sha256": "93200d6410cb14275c3d102ff1dd7796811d0e4e3e6794e2967c798ea904c1a0",
+      "codeHash": "73a282a3c08c98eb37ddbe1a2d0ba560aa19d23b495161521688cc8544c7d71d",
+      "boc": "compiler/SaleAuction.boc",
+      "bocSha256": "4ae207ef9e54bbc27bc4b8b2b2f6a8546c96b4e097541f3bbef7dd897bd1d7c4"
+    },
+    "SaleBonding": {
+      "file": "current-compiled/SaleBonding.json",
+      "sha256": "93200d6410cb14275c3d102ff1dd7796811d0e4e3e6794e2967c798ea904c1a0",
+      "codeHash": "73a282a3c08c98eb37ddbe1a2d0ba560aa19d23b495161521688cc8544c7d71d",
+      "boc": "compiler/SaleBonding.boc",
+      "bocSha256": "4ae207ef9e54bbc27bc4b8b2b2f6a8546c96b4e097541f3bbef7dd897bd1d7c4"
+    },
+    "SaleFixed": {
+      "file": "current-compiled/SaleFixed.json",
+      "sha256": "93200d6410cb14275c3d102ff1dd7796811d0e4e3e6794e2967c798ea904c1a0",
+      "codeHash": "73a282a3c08c98eb37ddbe1a2d0ba560aa19d23b495161521688cc8544c7d71d",
+      "boc": "compiler/SaleFixed.boc",
+      "bocSha256": "4ae207ef9e54bbc27bc4b8b2b2f6a8546c96b4e097541f3bbef7dd897bd1d7c4"
+    },
+    "SpotOrder": {
+      "file": "current-compiled/SpotOrder.json",
+      "sha256": "bebde54d501ba5012d045cb37d076e9a116c5816679039a95143722af4cb4527",
+      "codeHash": "96c2345b054ecabe9c3796832c02a1d66cacc6c708505466f6edaf60baf3406b",
+      "boc": "compiler/SpotOrder.boc",
+      "bocSha256": "6d99fba2c61a64cbe63106141b63fbbb5a0cd00695d64001f858e805c84c477a"
+    },
+    "SwapCoordinator": {
+      "file": "current-compiled/SwapCoordinator.json",
+      "sha256": "7ffc6142c293e80b130d1ddb81d0c9673669aa6289be26bd4ed2fb57dee6ae41",
+      "codeHash": "18c64cba77b81e25353955e77134ddee53b93c7c95a867b1f0fd0b107438da4b",
+      "boc": "compiler/SwapCoordinator.boc",
+      "bocSha256": "b1e4c93c306068aba63805e763ec5a5796bfd432a6287186d797af25c9be020a"
+    },
     "T3Hub": {
       "file": "current-compiled/T3Hub.json",
-      "sha256": "346f0c74fd4ad43215763ce08cc8363a86d617a12d00257f6ed4aabf46dfe5e7",
-      "codeHash": "b2fb1bebba68bfd5444424f914f22e2a4d6ac0cf0a69c1803106ea25ef0b67cb",
+      "sha256": "6a2cfd376d230348e57b220ada136fa21d35d51b7e235ffcb216ac83b064058b",
+      "codeHash": "52b60eee310ca9712cdf8756e0c3dfd88e4aa1958da974f1743815775ee45fc4",
       "boc": "compiler/T3Hub.boc",
-      "bocSha256": "36175ba5d3e434bcc16904ccbe0c3c054e8513f23052c3c776e348a826323d03"
+      "bocSha256": "9592e4560c5af1c19dd2e379a70169cd9e6331e060d99022ce3e832f4f677505"
+    },
+    "T3HubRecord": {
+      "file": "current-compiled/T3HubRecord.json",
+      "sha256": "000f0f5bfd221d200126bfa1314461480177b0ffd7fd5e678ab80f6cfb826164",
+      "codeHash": "b2aa0b3b42978cf81f87749858988016bab064530304ed890aaa75ee02e6c630",
+      "boc": "compiler/T3HubRecord.boc",
+      "bocSha256": "b81b8545e8e20821a4bbde97b46b9d7cdd6dafdbb602ec5a6b4077fbb6317d25"
+    },
+    "T3Wallet": {
+      "file": "current-compiled/T3Wallet.json",
+      "sha256": "fad9c6eb7d6be9c56a192c22b5ecab78c4d53409affc2d1113787b0b1b09b2df",
+      "codeHash": "0a802744ee6ce5b65470f5072e03015675ac6071b1132403d7ca3cf73f7113c6",
+      "boc": "compiler/T3Wallet.boc",
+      "bocSha256": "319bc74cad854cb6637b3d52c33a41eb1e1b68a0088e0179b749d6fd37104e00"
+    },
+    "TestnetFaucet": {
+      "file": "current-compiled/TestnetFaucet.json",
+      "sha256": "81864245ba85eb41ad95a30094766c08216aa0b2b63939879a3472322adcce0e",
+      "codeHash": "98649d65788743d589f1234615c700409f0f607280675170a9fcdcc65ed84798",
+      "boc": "compiler/TestnetFaucet.boc",
+      "bocSha256": "c76dae7ca22a21ac362a14da9cf54705473b3fb1fc14e0e9a7bad113fdfb5418"
+    },
+    "Treasury": {
+      "file": "current-compiled/Treasury.json",
+      "sha256": "918519f45e2782ec008084f7bca5aae2aab8f9466d09074ff991eb15d55acc1f",
+      "codeHash": "60471ae3441494bdc8596bdca41ed202930d209df8aaf996ca548fd7c10febc7",
+      "boc": "compiler/Treasury.boc",
+      "bocSha256": "9c2c5f83d36af6f30065faa97e7ef0178fa70ae7c702d395fd8dc8053d32c4b3"
     }
   },
   "artifacts": {
-    "build-binding.json": "ba53be0c33d58a8b64905043056d56bfd501f32fe612e624f9de07870dd57077",
-    "case-01.json": "e37f1f360d45e8f3a895fe4f7caf2a392ea49c057baa90eb981f135186561035",
-    "case-02.json": "2a608abf934807332aaab05e45886fd3d39e8f961a50bf24efd18041561959cf",
+    "build-binding.json": "b947bb31f0852c60951bab10eb0f6acf6d252c0576987f13d6f149ad447c4536",
+    "case-01.json": "13840dd63b85ea117050c3537ecd9e61b96b13f675739b4c92a1c53e028a4f65",
+    "case-02.json": "8884cfa36468f9581523a816b1f8f32045fe67febee0335e707251a9b85a030e",
+    "compiler/CoverVault.boc": "3ed95c2614093363724b88ef6ff594b6e9ca4de1aab61e737aee454819207b4f",
+    "compiler/DlmmPool.boc": "d86d20276cf9aef7c38f7b66504592b46e4b01663d97d918609087ec3fcb3950",
+    "compiler/EmissionsSplitter.boc": "ca63d3b553a13512557793d808115a6102e44e68cd252e90fa69dedb9b648759",
+    "compiler/FeeRouter.boc": "7e98c79cb11a266d1b159d1948aee98ec45cf9d54eaf626c08b25d7a32e4c065",
+    "compiler/Governance.boc": "73bae04faf408bf7d4a20dd4157dd9600a69d1496b51f7f904bc7e78f8fb33ff",
     "compiler/JettonV21Minter.boc": "e6e9ca2348b06b4414b966592fd895f4fcd7bbfc0ca3290bf9ad3c0722292234",
     "compiler/JettonV21Wallet.boc": "332b673ea75b5d30f7b467299ea8c6b8814dc6f439f573184843ee3ed640152c",
-    "compiler/T3Hub.boc": "36175ba5d3e434bcc16904ccbe0c3c054e8513f23052c3c776e348a826323d03",
+    "compiler/LpVault.boc": "af70689ae91e29b5097e2af83e8f630e903cdc0fd1bf0db33751c1b9e7e2fecb",
+    "compiler/MerkleClaim.boc": "dd3efb9740bbe594a47f6744504ff8b690447c82c18d90038dcb5d1e7e618738",
+    "compiler/OptionVault.boc": "0e3327ff0db75ba129ea0713eed0d7b7c47fa5b56b241d318d3c3e8a81ca4886",
+    "compiler/PerpsEngine.boc": "5f35db205249feb6a6dc4851e6f70f3f6e7f290e4090204e6d10703fe404f880",
+    "compiler/Remint.boc": "2661319fedcecc612f6f3ae3927b6b2e6053f4636b647a2cc09d8d249309402d",
+    "compiler/RiskVault.boc": "1d597bf4319569cb304bc1bc5bed1c937c6f28726ef643c7aba90925b54ff721",
+    "compiler/SaleAuction.boc": "4ae207ef9e54bbc27bc4b8b2b2f6a8546c96b4e097541f3bbef7dd897bd1d7c4",
+    "compiler/SaleBonding.boc": "4ae207ef9e54bbc27bc4b8b2b2f6a8546c96b4e097541f3bbef7dd897bd1d7c4",
+    "compiler/SaleFixed.boc": "4ae207ef9e54bbc27bc4b8b2b2f6a8546c96b4e097541f3bbef7dd897bd1d7c4",
+    "compiler/SpotOrder.boc": "6d99fba2c61a64cbe63106141b63fbbb5a0cd00695d64001f858e805c84c477a",
+    "compiler/SwapCoordinator.boc": "b1e4c93c306068aba63805e763ec5a5796bfd432a6287186d797af25c9be020a",
+    "compiler/T3Hub.boc": "9592e4560c5af1c19dd2e379a70169cd9e6331e060d99022ce3e832f4f677505",
+    "compiler/T3HubRecord.boc": "b81b8545e8e20821a4bbde97b46b9d7cdd6dafdbb602ec5a6b4077fbb6317d25",
+    "compiler/T3Wallet.boc": "319bc74cad854cb6637b3d52c33a41eb1e1b68a0088e0179b749d6fd37104e00",
+    "compiler/TestnetFaucet.boc": "c76dae7ca22a21ac362a14da9cf54705473b3fb1fc14e0e9a7bad113fdfb5418",
+    "compiler/Treasury.boc": "9c2c5f83d36af6f30065faa97e7ef0178fa70ae7c702d395fd8dc8053d32c4b3",
+    "current-compiled/CoverVault.json": "68c7b69cb8d2db13666c2049b83b41fb12aed3f66fb3ce7bc9f56690a092113f",
+    "current-compiled/DlmmPool.json": "3aafdece26edb68dd9bde77ac83f4801419ab6c14a99f2040190865e27acd300",
+    "current-compiled/EmissionsSplitter.json": "1be279a37ccd269947fa40f70e33519b5b4bf7b9b2b5861f560c1718d6f0a987",
+    "current-compiled/FeeRouter.json": "61eda9ddf4a560ba5e52c31b03ba9c67852140e41098ec9feb4c561002251c90",
+    "current-compiled/Governance.json": "fca4aa6177976a441945f03d514df80386f24650523f3d834068e3047202f741",
     "current-compiled/JettonV21Minter.json": "acb693b478b51cb05cdd5d2ad76ca0854f8fad84cf2ecbad8aa1e8ba41b0170c",
     "current-compiled/JettonV21Wallet.json": "42b2ce99d08059efd8f7d0940ea03499571d6aac9e71bd563fbfc9c8a5f02917",
-    "current-compiled/T3Hub.json": "346f0c74fd4ad43215763ce08cc8363a86d617a12d00257f6ed4aabf46dfe5e7"
+    "current-compiled/LpVault.json": "acfc55e1ea6651c4f57956487dce94b99b0f178061f6989035e90dc3eaedb99d",
+    "current-compiled/MerkleClaim.json": "af27d607f14009aea537a17a4ca9fab4bfb5f7e4b5ee3c995a601d3c97cb2de9",
+    "current-compiled/OptionVault.json": "e63ca06acdaae5320b191327e6084d9e768996790b37db87b441a775a951eb89",
+    "current-compiled/PerpsEngine.json": "378e4d234d15627ac8ee4d49bcf5b623e3375d2a6f49eb78be78c960fc280f82",
+    "current-compiled/Remint.json": "d6041c051419ce93d3e5cf31be5b9be5b3ff804ff61b3f20f8cd7ed2fd003573",
+    "current-compiled/RiskVault.json": "c7d91fa88467c60942f4c7bd8c013447fcc7b74294559f9a96e860fd90582d7a",
+    "current-compiled/SaleAuction.json": "93200d6410cb14275c3d102ff1dd7796811d0e4e3e6794e2967c798ea904c1a0",
+    "current-compiled/SaleBonding.json": "93200d6410cb14275c3d102ff1dd7796811d0e4e3e6794e2967c798ea904c1a0",
+    "current-compiled/SaleFixed.json": "93200d6410cb14275c3d102ff1dd7796811d0e4e3e6794e2967c798ea904c1a0",
+    "current-compiled/SpotOrder.json": "bebde54d501ba5012d045cb37d076e9a116c5816679039a95143722af4cb4527",
+    "current-compiled/SwapCoordinator.json": "7ffc6142c293e80b130d1ddb81d0c9673669aa6289be26bd4ed2fb57dee6ae41",
+    "current-compiled/T3Hub.json": "6a2cfd376d230348e57b220ada136fa21d35d51b7e235ffcb216ac83b064058b",
+    "current-compiled/T3HubRecord.json": "000f0f5bfd221d200126bfa1314461480177b0ffd7fd5e678ab80f6cfb826164",
+    "current-compiled/T3Wallet.json": "fad9c6eb7d6be9c56a192c22b5ecab78c4d53409affc2d1113787b0b1b09b2df",
+    "current-compiled/TestnetFaucet.json": "81864245ba85eb41ad95a30094766c08216aa0b2b63939879a3472322adcce0e",
+    "current-compiled/Treasury.json": "918519f45e2782ec008084f7bca5aae2aab8f9466d09074ff991eb15d55acc1f"
   }
 }

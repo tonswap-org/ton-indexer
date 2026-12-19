@@ -51,7 +51,7 @@ const digest = (s: Slice) => s.loadUintBig(256).toString(16).padStart(64, '0');
 const OBSERVATION_OPS = new Set([
   0x47484556, 0x47504556, 0x47564556, 0x474c4556, 0x474e4556,
   0x4d434556, 0x524d4556, 0x54504556, 0x52544533, 0x42424556,
-  0x4a4f5743, 0x4a415243, 0x4756544b, 0x4652464c, 0x52524c4b, 0x434c4d4a,
+  0x4a4f5743, 0x4756544b, 0x4652464c, 0x52524c4b,
   0x53574533,
 ]);
 
@@ -103,11 +103,9 @@ export function decodeCurrentProtocolBody(role: CurrentProtocolRole, body: Cell,
         name = 'buyback-dispatch';
         fields = { queryId: uint(s, 64), amountRaw: coins(s), minOutRaw: coins(s), referencePriceE9: uint(s, 128) };
       } else if (HOLDERS.has(role) && op === 0x4a4f5743) {
+        // OwedCredited (jetton_slots.tolk): the debt account the holder opened for a payout it could not deliver.
         name = 'owed-accounting';
-        fields = { slot: s.loadUint(8), owner: address(s), amountRaw: coins(s), reason: s.loadUint(8) };
-      } else if (HOLDERS.has(role) && op === 0x4a415243) {
-        name = 'owed-archived';
-        fields = { slot: s.loadUint(8), id: uint(s, 64), owner: address(s), amountRaw: coins(s) };
+        fields = { id: uint(s, 64), slot: s.loadUint(8), owner: address(s), amountRaw: coins(s), queryId: uint(s, 64), reason: s.loadUint(8) };
       } else return null;
     } else if (role === 'GasVault' && op === 0x4756544b) {
       name = 'gas-tick-call'; fields = { queryId: uint(s, 64), jobId: s.loadUint(32) };
@@ -115,8 +113,6 @@ export function decodeCurrentProtocolBody(role: CurrentProtocolRole, body: Cell,
       name = 'fee-flush-call'; fields = { queryId: uint(s, 64) };
     } else if (role === 'ReferralRegistry' && op === 0x52524c4b) {
       name = 'referral-link'; fields = { queryId: uint(s, 64), sponsor: address(s) };
-    } else if (HOLDERS.has(role) && op === 0x434c4d4a) {
-      name = 'owed-claim-call'; fields = { queryId: uint(s, 64), slot: s.loadUint(8), owner: address(s) };
     } else return null;
     s.endParse();
     return { name, opcode: `0x${op.toString(16).padStart(8, '0')}`, fields };
@@ -166,7 +162,7 @@ export async function projectCurrentProtocolObservations(
         if (++boundaries > 64 || !n.raw.rawBoc || !n.raw.prevTransactionLt || !n.raw.prevTransactionHash
           || !chainCoversTransaction(input.chains.get(n.account), n.raw)) return null;
         try {
-          const before = await input.stateAt(n.account, n.raw.prevTransactionLt, n.raw.prevTransactionHash),
+          const before = await input.stateAt(n.account, n.raw.prevTransactionLt, n.raw.prevTransactionHash, n.raw),
             after = await input.stateAt(n.account, n.raw.lt, n.raw.hash);
           if (!before || !after) return null;
           return { account: n.account, ...currentT3OriginalBoundary(n, before, after) };

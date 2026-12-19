@@ -1,26 +1,13 @@
 import { validJettonWalletProfile } from '../config/runtimeManifest';
 import type { Network } from '../models';
 import { canonicalLedgerAddress } from './normalize';
-import type { DlmmMarketBinding } from './marketTypes';
-
-export type LedgerOptionsCodeHashes = {
-  factoryCodeHash: string;
-  vaultCodeHash: string;
-  shoutCodeHash: string;
-  outperformanceCodeHash: string;
-  walletCodeHash: string;
-};
-
-export type LedgerLaunchpadCodeHashes = {
-  fixedCodeHash: string;
-  bondingCodeHash: string;
-  auctionCodeHash: string;
-  walletCodeHash: string;
-};
 
 export type LedgerT3RedemptionBinding = {
   network: Network; hub: string; root: string; governance: string;
-  hubCodeHash: string; walletCodeHash: string; proofCodeHash: string; configHash: string;
+  /** T3WalletRecord (one per failed wallet transfer) and T3HubRecord (one per pending credit or failed leg) code. */
+  hubCodeHash: string; walletRecordHash: string; hubRecordHash: string; walletCodeHash: string; proofCodeHash: string; configHash: string;
+  /** The current config without its write-once activity relay, and that relay (null while unbound). */
+  immutableConfigHash: string; activity: string | null;
   reserveRoutes: Array<{ slot: number; root: string; vault: string; masterCodeHash: string; walletCodeHash: string; decimals: number; walletStorage: 'stablecoin' | 'jetton-v21';
     scale: number; lockExit: number; balanceExit: number; profile: import('./currentT3State').CurrentT3Slot }>;
 };
@@ -41,25 +28,11 @@ export function validatePerpsCodeHash(value: unknown): string {
   return value;
 }
 
-export function validateOptionsCodeHashes(value: unknown): LedgerOptionsCodeHashes {
-  const keys = ['factoryCodeHash', 'vaultCodeHash', 'shoutCodeHash', 'outperformanceCodeHash', 'walletCodeHash'];
-  if (!objectWithKeys(value, keys) || !keys.every(key => hash(value[key])))
-    throw Error('Options binding requires exactly five qualified lowercase 64-character Cell hashes.');
-  return value as LedgerOptionsCodeHashes;
-}
-
-export function validateLaunchpadCodeHashes(value: unknown): LedgerLaunchpadCodeHashes {
-  const keys = ['fixedCodeHash', 'bondingCodeHash', 'auctionCodeHash', 'walletCodeHash'];
-  if (!objectWithKeys(value, keys) || !keys.every(key => hash(value[key])))
-    throw Error('Launchpad binding requires exactly fixedCodeHash, bondingCodeHash, auctionCodeHash and walletCodeHash as qualified lowercase 64-character Cell hashes.');
-  return value as LedgerLaunchpadCodeHashes;
-}
-
 export function validateT3RedemptionBinding(value: unknown, network: Network): LedgerT3RedemptionBinding {
-  const keys=['network','hub','root','governance','hubCodeHash','walletCodeHash','proofCodeHash','configHash','reserveRoutes'];
-  const fail=()=>Error('T3 binding requires the exact current hub/master, immutable config and per-reserve wallet pins.');
+  const keys=['network','hub','root','governance','hubCodeHash','walletRecordHash','hubRecordHash','walletCodeHash','proofCodeHash','configHash','immutableConfigHash','activity','reserveRoutes'];
+  const fail=()=>Error('T3 binding requires the exact current hub/master, immutable config, record codes and per-reserve wallet pins.');
   if(!objectWithKeys(value,keys)||value.network!==network||!address(value.hub)||value.root!==value.hub||!address(value.governance)||
-    !['hubCodeHash','walletCodeHash','proofCodeHash','configHash'].every(k=>hash(value[k]))||!Array.isArray(value.reserveRoutes)||value.reserveRoutes.length!==3) throw fail();
+    !['hubCodeHash','walletRecordHash','hubRecordHash','walletCodeHash','proofCodeHash','configHash','immutableConfigHash'].every(k=>hash(value[k]))||(value.activity!==null&&!address(value.activity))||!Array.isArray(value.reserveRoutes)||value.reserveRoutes.length!==3) throw fail();
   const roots=new Set(),vaults=new Set();
   for(const [slot,r] of value.reserveRoutes.entries()) {
     if(!objectWithKeys(r,['slot','root','vault','masterCodeHash','walletCodeHash','decimals','walletStorage','scale','lockExit','balanceExit','profile'])||r.slot!==slot||!address(r.root)||!address(r.vault)||roots.has(r.root)||vaults.has(r.vault)||
@@ -70,20 +43,4 @@ export function validateT3RedemptionBinding(value: unknown, network: Network): L
     roots.add(r.root);vaults.add(r.vault);
   }
   return value as LedgerT3RedemptionBinding;
-}
-
-export function validateMarketBindings(values: unknown, network: Network): DlmmMarketBinding[] {
-  const keys = ['network', 'pool', 'poolCodeHash', 'walletCodeHash', 'tokenT', 'tokenX', 'tokenTCodeHash', 'tokenXCodeHash', 'router', 'routerCodeHash'];
-  const fail = () => Error('Market bindings must be an array of unique canonical pools with exactly network, pool, poolCodeHash, walletCodeHash, tokenT, tokenX, tokenTCodeHash, tokenXCodeHash, router and routerCodeHash; network must match this indexer.');
-  if (!Array.isArray(values) || values.length > 256) throw fail();
-  const seen = new Set<string>();
-  for (const value of values) {
-    if (!objectWithKeys(value, keys) || value.network !== network || !address(value.pool) || !address(value.tokenT) ||
-      !address(value.tokenX) || value.tokenT === value.tokenX || seen.has(value.pool) ||
-      !['poolCodeHash', 'walletCodeHash', 'tokenTCodeHash', 'tokenXCodeHash'].every(key => hash(value[key])) ||
-      (value.router === null) !== (value.routerCodeHash === null) ||
-      (value.router !== null && (!address(value.router) || !hash(value.routerCodeHash)))) throw fail();
-    seen.add(value.pool);
-  }
-  return values as DlmmMarketBinding[];
 }

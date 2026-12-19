@@ -77,6 +77,17 @@ async function main() {
     assert.equal(failedRefresh.coverage.generation, second);
     assert(failedRefresh.coverage.refreshPending!.length > 0);
     assert(failedRefresh.coverage.issues.includes('related_account_refresh_pending'));
+    assert(failedRefresh.coverage.issues.includes('source_unavailable'), 'the latest check names why it did not update the ledger');
+    assert(!retired.coverage.issues.includes('source_unavailable') && !(await store.page('testnet', account, { cursor: page.nextCursor! })).coverage.issues.includes('source_unavailable'),
+      'an earlier generation is not given the latest check');
+    for (const errorCode of ['account_missing', 'account_behind', 'binding_unresolved', 'publication_checkpoint_invalid', 'related_account_refresh_pending']) {
+      await store.saveOwnerCheck('testnet', account, { checkedAt: new Date().toISOString(), boundary: { seqno: 50, utime: 1_735_689_650 },
+        headVector: [], pendingAccounts: [custody], bindings: encodeBindings({}, { generation: second, bindings: {} }), unresolved: true, errorCode });
+      const issues = (await store.page('testnet', account)).coverage.issues;
+      assert.equal(issues.filter(issue => issue === errorCode).length, 1, `${errorCode}: ${issues}`);
+    }
+    await store.saveOwnerCheck('testnet', account, { checkedAt: new Date().toISOString(), boundary: { seqno: 50, utime: 1_735_689_650 },
+      headVector: [], pendingAccounts: [custody], bindings: encodeBindings({}, { generation: second, bindings: {} }), unresolved: false, errorCode: 'source_unavailable' });
     assert.equal((await store.page('testnet', account, { cursor: page.nextCursor! })).coverage.checkedAt, retired.coverage.checkedAt);
     checks.push('failed refresh preserves published history and immutable cursor coverage');
 

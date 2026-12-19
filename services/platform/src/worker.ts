@@ -68,6 +68,9 @@ type GovernanceProposalCheckpoint = Pick<GovernanceProposalObservation, 'status'
 type GovernanceCheckpoint = { schema: 'current-governance-monitor-v1'; proposals: Record<string, GovernanceProposalCheckpoint>;
   initialized: boolean; nextStartId: string; nextProposalId: string; head: GovernanceHead; dataHash: string };
 
+/** How long a worker with nothing due waits before asking for work again. */
+export const IDLE_POLL_MS = 1000;
+
 export class Worker {
   readonly id = `worker:${randomUUID()}`;
   private stopped = false;
@@ -87,31 +90,58 @@ export class Worker {
     for (const network of this.config.networks) if (governanceBinding(this.config, network))
       await this.store.enqueue(this.store.db, 'poll_governance', `governance:${network}`, { network }, true);
   }
-  stop(): void { this.stopped = true; }
+  stop(): void { this.stopped = true; this.wake?.(); }
+  /** Keeps WORKER_CONCURRENCY jobs running for as long as work is due: a job is leased the moment a
+   * place is free, and the worker waits IDLE_POLL_MS only after a lease found fewer due jobs than it
+   * had places. What it can carry is therefore WORKER_CONCURRENCY divided by the time one job takes,
+   * not a fixed number of jobs per second. Past that, recurring jobs run late in due order, none is
+   * skipped, and health reports how late as workerLagSeconds. */
   async run(): Promise<void> {
     await this.initialize();
+    const running = new Set<Promise<void>>();
     while (!this.stopped) {
-      try { await this.tick(); }
-      catch { await this.store.db.query('INSERT INTO platform_worker_status(id,last_error) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET last_seen_at=now(),last_error=$2', [this.id, 'worker_cycle_failed']).catch(() => {}); }
-      if (!this.stopped) await new Promise(resolve => setTimeout(resolve, 1000));
+      const free = this.config.workerConcurrency - running.size;
+      if (free > 0) {
+        try {
+          for (const job of await this.store.lease(this.id, free)) {
+            const work: Promise<void> = this.work(job).catch(() => this.cycleFailed()).finally(() => { running.delete(work); });
+            running.add(work);
+          }
+        } catch { await this.cycleFailed(); }
+      }
+      if (this.stopped) break;
+      // Every place is taken, so more is due than fits: go on as soon as one job ends.
+      if (running.size >= this.config.workerConcurrency) await Promise.race(running);
+      else await new Promise<void>(resolve => {
+        const timer = setTimeout(done, IDLE_POLL_MS);
+        function done() { clearTimeout(timer); resolve(); }
+        this.wake = done;
+      });
     }
+    await Promise.allSettled(running);
   }
+  private wake?: () => void;
+  private async cycleFailed(): Promise<void> {
+    await this.store.db.query('INSERT INTO platform_worker_status(id,last_error) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET last_seen_at=now(),last_error=$2', [this.id, 'worker_cycle_failed']).catch(() => {});
+  }
+  /** One step: leases up to WORKER_CONCURRENCY due jobs and runs them to completion. */
   async tick(): Promise<number> {
     const jobs = await this.store.lease(this.id, this.config.workerConcurrency);
-    await Promise.all(jobs.map(async job => {
-      let lostLease = false;
-      const heartbeat = setInterval(() => { void this.store.heartbeat(job).then(owned => { if (!owned) lostLease = true; }).catch(() => { lostLease = true; }); }, 20_000);
-      try {
-        const next = await this.handle(job);
-        if (!lostLease) await this.store.finish(job, next);
-      } catch (error) {
-        const status = record(error).statusCode;
-        const errorCode = typeof record(error).code === 'string' ? String(record(error).code) : 'job_failed';
-        // Do not retain provider errors containing subscription endpoints, API keys, or raw HTTP response bodies.
-        await this.store.fail(job, errorCode, status === 429 ? 300 : undefined);
-      } finally { clearInterval(heartbeat); }
-    }));
+    await Promise.all(jobs.map(job => this.work(job)));
     return jobs.length;
+  }
+  private async work(job: Job): Promise<void> {
+    let lostLease = false;
+    const heartbeat = setInterval(() => { void this.store.heartbeat(job).then(owned => { if (!owned) lostLease = true; }).catch(() => { lostLease = true; }); }, 20_000);
+    try {
+      const next = await this.handle(job);
+      if (!lostLease) await this.store.finish(job, next);
+    } catch (error) {
+      const status = record(error).statusCode;
+      const errorCode = typeof record(error).code === 'string' ? String(record(error).code) : 'job_failed';
+      // Do not retain provider errors containing subscription endpoints, API keys, or raw HTTP response bodies.
+      await this.store.fail(job, errorCode, status === 429 ? 300 : undefined);
+    } finally { clearInterval(heartbeat); }
   }
   async handle(job: Job): Promise<number | undefined> {
     if (job.kind === 'retention') { await this.store.cleanup(); return 3600; }
@@ -121,8 +151,22 @@ export class Worker {
     if (job.kind === 'deliver_push') await this.deliver(job);
     return undefined;
   }
-  private indexer(network: Network): string {
-    const url = this.config.indexerUrls[network]; if (!url) throw new Error('indexer_not_configured'); return url;
+  /** The release binding every indexer read uses: the release network and its exact configured indexer endpoint. */
+  private release(network: Network) {
+    const release = this.config.dexRelease;
+    if (!release || release.network !== network || !this.config.networks.includes(network) || this.config.indexerUrls[network] !== release.indexerUrl)
+      throw new Error('indexer_release_not_configured');
+    return release;
+  }
+  /** Sends the release identity and refuses any answer that does not carry the same one back. */
+  private releaseFetcher(manifestHash: string): Fetcher {
+    return async (url, init) => {
+      const response = await this.fetcher(url, { ...init, headers: { ...init?.headers as Record<string, string>, 'x-tonswap-release': manifestHash } });
+      if (response.headers.get('x-tonswap-release') !== manifestHash) {
+        await response.body?.cancel().catch(() => {}); throw new Error('indexer_release_mismatch');
+      }
+      return response;
+    };
   }
   private headers(): Record<string, string> { return this.config.indexerApiKey ? { authorization: `Bearer ${this.config.indexerApiKey}` } : {}; }
   async pollWallet(job: Job): Promise<number | undefined> {
@@ -141,11 +185,12 @@ export class Worker {
       await this.store.setCheckpoint(checkpointKey, { since, afterRevision: state.afterRevision, cursor: null }, sql);
       await this.store.setCheckpoint(`ledger-coverage:${network}:${wallet}`, { reason, fetchedAt: new Date().toISOString() }, sql);
     });
-    const target = new URL(`${this.indexer(network)}/accounts/${encodeURIComponent(wallet)}/ledger/discoveries`);
+    const release = this.release(network);
+    const target = new URL(`${release.indexerUrl}/accounts/${encodeURIComponent(wallet)}/ledger/discoveries`);
     target.searchParams.set('since', since); target.searchParams.set('after_revision', state.afterRevision); target.searchParams.set('limit', '100');
     if (state.cursor) target.searchParams.set('cursor', state.cursor);
     let raw: unknown;
-    try { raw = await fetchJson(target, { headers: this.headers() }, this.fetcher); }
+    try { raw = await fetchJson(target, { headers: this.headers() }, this.releaseFetcher(release.manifestHash)); }
     catch (error) {
       if (state.cursor && record(error).upstreamStatus === 400) await retry('cursor_expired_or_invalid');
       throw error;

@@ -3,34 +3,34 @@
   "producer": "governance",
   "suite": "tests/system/ReleaseGovernance.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/mtakemiya/dev/tonswap/tonswap_tolk/.local/worktrees/current-governance-capture/.local/state/governance-v1",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/run-1/contracts/governance",
   "exitCode": 0,
   "runtime": {
-    "node": "v22.23.3",
+    "node": "v22.23.5",
     "tolk": "1.5.0",
-    "sandbox": "0.42.0"
+    "sandbox": "0.45.0"
   },
-  "logSha256": "d141fd2db1ea5155534e256e9af99fcb689dec68af99cd5b8ff5344307938887",
+  "logSha256": "aaaa9049bec2dbbd4460665937e7edb2b4bee6610e943ccfd6bec784406fc064",
   "build": {
     "file": "build-binding.json",
-    "sha256": "894351ddc414ee5bf71259e56ad7180d399ef47f01489795af21131c257649d2",
-    "manifestSha256": "9d56c4bf5045e35207f01061f34f26eef6253fdc0b3a619d78cc21249bd319f5",
-    "buildHash": "639a09ce4da115b89df5bfbf2e7f9a0a36eef78689e2023f7f0fae6e4664e26d"
+    "sha256": "c0b9631d4124eb66076f8906975bb3990ba485921ea1e60c7c8ce48b9eb6a132",
+    "manifestSha256": "cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939",
+    "buildHash": "0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb"
   },
   "compiled": {
     "Governance": {
       "file": "current-compiled/Governance.json",
-      "sha256": "9f4e12b3d17bab6b4915e6006d771f5704632a168d94546a08419e40ab29dd12",
-      "codeHash": "066334981f9f2a287abcf4e640832d0d136311ec2daffb82900c0f48d3cc7226",
+      "sha256": "fca4aa6177976a441945f03d514df80386f24650523f3d834068e3047202f741",
+      "codeHash": "e3912cd21af362e4253646fe2c177c21965741bef174d42ab147d9d8429033a7",
       "boc": "compiler/Governance.boc",
-      "bocSha256": "744fb4baa9db6c2b3f2b00fd040356da0f4eee9fa7b4ea3bc5029bdfb71d544b"
+      "bocSha256": "73bae04faf408bf7d4a20dd4157dd9600a69d1496b51f7f904bc7e78f8fb33ff"
     }
   },
   "artifacts": {
-    "build-binding.json": "894351ddc414ee5bf71259e56ad7180d399ef47f01489795af21131c257649d2",
-    "case-01.json": "bf3205aca6c1d79e4db7c859dc437cb992ec4743c211c8be7ea84b274074ea53",
-    "case-02.json": "5cee2857d29f73e9521c7b3c216c785910e72682d233f694875a3c07c7f0b20b",
-    "compiler/Governance.boc": "744fb4baa9db6c2b3f2b00fd040356da0f4eee9fa7b4ea3bc5029bdfb71d544b",
-    "current-compiled/Governance.json": "9f4e12b3d17bab6b4915e6006d771f5704632a168d94546a08419e40ab29dd12"
+    "build-binding.json": "c0b9631d4124eb66076f8906975bb3990ba485921ea1e60c7c8ce48b9eb6a132",
+    "case-01.json": "7f44f4cb6420493727763dbe4d62a525197fe8afe47758708c1213708da5f2d5",
+    "case-02.json": "79e99c5229d87559d7471852f06a653ab3274bd2f06b33981fa1c8ba70b29c9f",
+    "compiler/Governance.boc": "73bae04faf408bf7d4a20dd4157dd9600a69d1496b51f7f904bc7e78f8fb33ff",
+    "current-compiled/Governance.json": "fca4aa6177976a441945f03d514df80386f24650523f3d834068e3047202f741"
   }
 }

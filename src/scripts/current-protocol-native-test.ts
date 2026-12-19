@@ -38,7 +38,7 @@ function adapt(evidence: OrderTransactionEvidence[], owner: string, role: Curren
   const base = runtimeManifestFixture(), release = runtimeManifestFixture({ network: 'ton:localnet', globalId: -3,
     ...(role === 'DlmmPool' ? { templates: { ...base.templates, DlmmPool: codeHash }, spotMarkets: [{ ...base.spotMarkets[0], pool: account }] }
       : { contracts: { ...base.contracts, [role]: { address: account, codeHash } } }) });
-  const input: ProjectionInput = { network: 'localnet', owner, chains, wallets: new Map(), pools: new Map(), opcodes: loadOpcodes(),
+  const input: ProjectionInput = { network: 'localnet', owner, chains, wallets: new Map(), opcodes: loadOpcodes(),
     currentProtocolRelease: release, stateAt: async (a,l,h) => states.get(key(a,l,h)) ?? null };
   return { input, nodes };
 }
@@ -56,12 +56,12 @@ async function disconnectedGraphRegression(input: ProjectionInput, nodes: Node[]
     const rows = histories.get(account); assert(rows, `Unrelated archive read: ${account}`); return rows.map(raw => ({ raw }));
   } } as unknown as PostgresLedgerStore;
   const identities = { resolve: async () => null, known: async () => null } as unknown as WalletIdentityStore;
-  const graph = new LedgerGraphBuilder('localnet', fakeChainSource({ network: 'localnet' }), store, [], undefined, identities, async account => {
+  const graph = new LedgerGraphBuilder('localnet', fakeChainSource({ network: 'localnet' }), store, identities, async account => {
     reads.push(account); const rows = histories.get(account);
     return { account, generation: rows ? account : null, complete: !!rows, atBoundary: !!rows,
       head: rows ? {lt:rows.at(-1)!.lt,hash:rows.at(-1)!.hash} : null, errorCode: rows ? null : 'unavailable' };
-  }, 256, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, [], [], undefined,
-  undefined, {release,pools:[]});
+  },
+    { currentDlmmBinding: {release,pools:[]} });
   const result = await graph.build(owner.account, owner.account, { boundary: fixtureHead(1, owner.raw.utime) });
   assert(result.chains.has(child.account)); assert(!result.chains.has(unrelated)); assert(!reads.includes(unrelated));
   assert.equal(result.pendingAccounts.length, 0, 'An unrelated singleton outage cannot degrade owner coverage');
@@ -110,8 +110,11 @@ async function main() {
     input.currentProtocolRelease = c.manifest;
     const facts = await projectCurrentProtocolObservations(input, nodes), all = [...facts.values()].flat();
     const swaps = all.filter(f => f.name === 'pool-swap'), routes = all.filter(f => f.name === 'route-continuation');
-    assert.equal(swaps.length, c.mode === 'first-refund' ? 1 : 2, `${file}: original pool events`);
+    // A coordinator refund (the deadline passed in flight) stops before the second pool: one pool event, and the
+    // coordinator's event says REFUND (1) for reason DEADLINE (4).
+    assert.equal(swaps.length, c.mode === 'first-refund' || c.mode === 'coordinator-refund' ? 1 : 2, `${file}: original pool events`);
     assert.equal(routes.length, c.mode === 'first-refund' ? 0 : 1, `${file}: original coordinator event`);
+    if (c.mode === 'coordinator-refund') assert.deepEqual([routes[0].fields.status, routes[0].fields.reason, routes[0].fields.pool], [1, 4, c.request.pool2], `${file}: coordinator refusal`);
     assert(facts.size === 1 && facts.has(nodes[0].id), `${file}: one original owner dispatch`);
     assert(all.every(f => f.evidence.at(-1)!.account === c.request.owner && f.evidence.length >= 4));
     assert.equal((await projectCurrentProtocolObservations(input, nodes.filter(n => n.account !== c.request.owner))).size, 0,
@@ -169,7 +172,8 @@ async function main() {
       const result = await qualifyRows(role, codeHash, c.rows);
       facts += result.positives; result.names.forEach(name => names.add(name));
     }
-    assert(facts > 0); console.log(producer.producer, 'native original facts', facts, [...names].sort().join(', '));
+    assert(facts > 0); if (producer.producer === 'owed') assert(names.has('owed-accounting'), 'owed: the pool\'s OwedCredited logs');
+    console.log(producer.producer, 'native original facts', facts, [...names].sort().join(', '));
   }
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });

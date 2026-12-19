@@ -56,8 +56,10 @@ export class MetricsService {
       data_source: 'lite',
       addresses: this.store.getAddressCount(),
       total_txs: this.store.getTotalTxs(),
+      followed_addresses: this.store.interest.stats().followed,
       backfill_pending: backfillStats.pending,
       backfill_inflight: backfillStats.inflight,
+      backfill_dropped: backfillStats.dropped,
       backfill_batches: this.collector.getBackfillStats().batches,
       backfill_txs: this.collector.getBackfillStats().txs,
       request_stats: this.collector.getRequestStats(),
@@ -98,6 +100,8 @@ export class MetricsService {
     gauge('indexer_total_txs', this.store.getTotalTxs(), 'Total transactions stored in memory');
     gauge('indexer_backfill_pending', this.backfill.getStats().pending, 'Pending backfill queue size');
     gauge('indexer_backfill_inflight', this.backfill.getStats().inflight, 'Backfill in-flight count');
+    counter('indexer_backfill_dropped_total', this.backfill.getStats().dropped, 'Queued backfills given up for newer requests');
+    gauge('indexer_followed_addresses', this.store.interest.stats().followed, 'Addresses re-read at new heads');
     counter('indexer_backfill_batches_total', backfillStats.batches, 'Backfill batches processed');
     counter('indexer_backfill_txs_total', backfillStats.txs, 'Backfill transactions processed');
 

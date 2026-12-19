@@ -1,157 +1,100 @@
 import assert from 'node:assert/strict';
-import { Address, beginCell, Cell } from '@ton/core';
-import { currentT3Fixture, currentT3MintFixture } from './support/currentT3Fixture';
-import { currentT3HubBoundary, currentT3ReceiptCommitted, currentT3WalletDelta } from '../ledger/currentT3Proof';
-import { t3ReceiptLog, t3PathRoot, t3Attempt, t3SameRequest } from '../ledger/currentT3Wire';
-import { currentT3ReceiptWitness, reconstructCurrentT3Receipts, reconstructCurrentT3WalletClaims } from '../ledger/currentT3Receipts';
+import { Address, beginCell, Cell, loadShardAccount } from '@ton/core';
+import { currentT3Fixture, currentT3MintFixture, currentT3SelfSendFixture } from './support/currentT3Fixture';
+import { currentT3HubBoundary, currentT3WalletDelta } from '../ledger/currentT3Proof';
+import { t3Attempt, t3SameRequest } from '../ledger/currentT3Wire';
 import { projectOwnerLedger, type Node, type ProjectionInput } from '../ledger/project';
-import { readCurrentT3Wallet } from '../ledger/currentT3State';
+import { readCurrentT3RecordState, readCurrentT3Wallet, readT3HubRecord, t3HubRecordAddress, t3WalletRecordAddress } from '../ledger/currentT3State';
 import { bodyCell, tokenWire } from '../ledger/wire';
+import { assertPhysicalMovementEvidence } from './support/ledgerMovementEvidence';
+import type { LedgerMovement } from '../ledger/types';
+const codeHash = (boc?: string) => boc ? Cell.fromBase64(boc).hash().toString('hex') : null;
 async function main() {
-    let commitments = 0, negative = 0;
+    let hubTransactions = 0, negative = 0;
     for (const name of ['case-01.json', 'case-02.json']) {
         const f = currentT3Fixture(name), input = { stateAt: f.stateAt } as ProjectionInput;
         for (const row of f.hubRows) {
             const node: Node = { account: row.account, raw: row.raw, id: row.raw.lt };
-            const boundary = await currentT3HubBoundary(input, node, f.binding);
-            assert(boundary, 'captured hub before/after binding');
-            for (const receipt of node.raw.outMessages.map(t3ReceiptLog).filter((r): r is NonNullable<typeof r> => !!r)) {
-                assert(currentT3ReceiptCommitted(receipt, node, boundary), 'receipt must match authenticated tree');
-                commitments++;
-                const altered = { ...receipt, cell: beginCell().storeUint(receipt.key, 64).storeRef(Cell.EMPTY).endCell() };
-                assert.equal(currentT3ReceiptCommitted(altered, node, boundary), false);
-                negative++;
-            }
+            if (!row.raw.success) continue;
+            assert(await currentT3HubBoundary(input, node, f.binding), 'captured hub before/after binding');
+            hubTransactions++;
             assert.equal(await currentT3HubBoundary(input, { ...node, raw: { ...node.raw, totalFeesRaw: '999' } }, f.binding), null, 'changed decoded summary cannot authenticate original tx');
-            negative++;
             assert.equal(await currentT3HubBoundary(input, node, { ...f.binding, hubCodeHash: '0'.repeat(64) }), null);
-            negative++;
+            assert.equal(await currentT3HubBoundary(input, node, { ...f.binding, hubRecordHash: '0'.repeat(64) }), null, 'the hub deploys exactly the pinned T3HubRecord');
             assert.equal(await currentT3HubBoundary({ stateAt: async (a, l, h) => { const s = await f.stateAt(a, l, h); return s ? { ...s, state: { ...s.state, balance: String(BigInt(s.state.balance) + 1n) } } : null; } } as ProjectionInput, node, f.binding), null, 'snapshot fields must match original ShardAccount');
-            negative++;
+            negative += 4;
         }
-        const last = f.hubRows.at(-1)!, currentState = await f.stateAt(f.hub, last.raw.lt, last.raw.hash);
-        assert(currentState);
-        const history = await reconstructCurrentT3Receipts({ binding: f.binding, transactions: f.hubRows.map((r: any) => r.raw), currentState, stateAt: f.stateAt });
-        assert.deepEqual(history, { status: 'unavailable', reason: 'history_start_missing' });
-        negative++;
     }
-    const entries = new Map([1n, 8n, 99n].map(key => [key, beginCell().storeUint(key, 64).storeRef(beginCell().storeUint(key, 64).endCell()).endCell()]));
-    for (const [key, cell] of entries) {
-        const w = currentT3ReceiptWitness(entries, key);
-        assert.equal(t3PathRoot(key, cell, w.proof), w.root);
-    }
-    const prior = currentT3ReceiptWitness(entries, 8n).root;
-    entries.set(8n, beginCell().storeUint(8, 64).storeRef(beginCell().storeUint(123, 64).endCell()).endCell());
-    assert.notEqual(currentT3ReceiptWitness(entries, 8n).root, prior);
     const owner = Address.parse('0:' + '1'.repeat(64)), other = Address.parse('0:' + '2'.repeat(64));
-    const attempt = (burn: boolean, recipient: Address, amount = 100n) => t3Attempt(beginCell().storeUint(0, 64).storeUint(1000, 64).storeUint(0, 64).storeRef(beginCell().storeAddress(owner).storeAddress(recipient).storeBit(burn).storeCoins(amount).storeRef(beginCell().storeUint(7, 64).storeAddress(owner).storeCoins(0).storeRef(Cell.EMPTY).storeMaybeRef(null).endCell()).endCell()).endCell());
+    const attempt = (burn: boolean, recipient: Address, amount = 100n) => t3Attempt(beginCell().storeUint(0, 64).storeUint(1000, 64).storeUint(0, 64).storeUint(1700000000, 32).storeRef(beginCell().storeAddress(owner).storeAddress(recipient).storeBit(burn).storeCoins(amount).storeRef(beginCell().storeUint(7, 64).storeAddress(owner).storeCoins(0).storeRef(Cell.EMPTY).storeMaybeRef(null).endCell()).endCell()).endCell());
     assert(t3SameRequest(attempt(false, owner), attempt(false, other)), 'native transfer retry may redirect without a second debit');
     assert(!t3SameRequest(attempt(true, owner), attempt(true, other)), 'native burn retry cannot redirect its terms');
     assert(!t3SameRequest(attempt(false, owner), attempt(false, other, 99n)), 'redirect cannot change atomic amount');
-    let nativeTransactions = 0, hubTrees = 0, walletHistories = 0, injectedWalletGaps = 0, failureWitnesses = 0;
+    // Every failed leg and pending credit lives in its own record: a T3HubRecord at the hub's address for its slot,
+    // key and leg, a T3WalletRecord at the wallet's for its transfer; each runs exactly the pinned code.
+    let nativeTransactions = 0, hubRecords = 0, walletRecords = 0;
     for (let index = 1; index <= 6; index++) {
-        const f = currentT3Fixture(`case-${String(index).padStart(2, '0')}.json`, 'recovery'), last = f.hubRows.at(-1)!;
+        const f = currentT3Fixture(`case-${String(index).padStart(2, '0')}.json`, 'recovery');
         nativeTransactions += f.rows.length;
-        const currentState = (await f.stateAt(f.hub, last.raw.lt, last.raw.hash))!;
-        const source = { binding: f.binding, transactions: f.hubRows.map((r: any) => r.raw), currentState, stateAt: f.stateAt };
-        if (index === 1) {
-            let reads = 0;
-            const controller = new AbortController();
-            setImmediate(() => controller.abort());
-            await assert.rejects(reconstructCurrentT3Receipts({ ...source, signal: controller.signal, stateAt: async (a, l, h) => { reads++; return f.stateAt(a, l, h); } }), { name: 'AbortError' });
-            assert.equal(reads, 0, 'cancellation during cooperative yield precedes archive work');
-        }
-        const receipts = await reconstructCurrentT3Receipts(source);
-        assert.equal(receipts.status, 'ok', JSON.stringify(receipts));
-        if (receipts.status === 'ok')
-            for (const tree of receipts.trees) {
-                hubTrees++;
-                for (const candidate of tree.records) {
-                    const witness = Cell.fromBase64(candidate.witnessBoc).beginParse(), record = witness.loadRef(), proof = witness.loadRef();
-                    witness.endParse();
-                    assert.equal(t3PathRoot(BigInt(candidate.key), record, proof).toString(16).padStart(64, '0'), tree.root);
-                }
+        const latest = new Map<string, any>();
+        for (const r of f.rows) if (r.row.after.codeBoc) latest.set(r.account, r);
+        for (const [account, r] of latest) {
+            const code = Cell.fromBase64(r.row.after.codeBoc), hash = code.hash().toString('hex');
+            if (hash === f.binding.hubRecordHash) {
+                const state = readT3HubRecord(r.row.after.dataBoc);
+                assert.equal(state.hub, f.hub);
+                assert.equal(t3HubRecordAddress(Address.parse(f.hub), state.slot, state.key, state.leg, code), account, 'hub record address is its slot, key and leg');
+                hubRecords++;
             }
-        assert.equal((await reconstructCurrentT3Receipts({ ...source, transactions: source.transactions.filter((_: any, i: number) => i !== 1) })).status, 'unavailable');
-        assert.equal((await reconstructCurrentT3Receipts({ ...source, currentState: { ...currentState, seqno: -1 } })).status, 'unavailable');
-        const walletAccounts = new Set<string>(f.rows.filter((r: any) => r.row.after.codeBoc && Cell.fromBase64(r.row.after.codeBoc).hash().toString('hex') === f.binding.walletCodeHash).map((r: any) => r.account));
-        for (const wallet of walletAccounts) {
-            const rows = f.rows.filter((r: any) => r.account === wallet), last = rows.at(-1)!, state = readCurrentT3Wallet(last.row.after.dataBoc);
-            if (index === 1)
-                await assert.rejects(reconstructCurrentT3WalletClaims({ binding: f.binding, wallet, owner: state.owner, transactions: rows.map((r: any) => r.raw), currentState: (await f.stateAt(wallet, last.raw.lt, last.raw.hash))!, stateAt: f.stateAt, signal: AbortSignal.abort() }), { name: 'AbortError' });
-            const claims = await reconstructCurrentT3WalletClaims({ binding: f.binding, wallet, owner: state.owner, transactions: rows.map((r: any) => r.raw), currentState: (await f.stateAt(wallet, last.raw.lt, last.raw.hash))!, stateAt: f.stateAt });
-            if ([...f.ambiguousStates].some(k => k.startsWith(wallet + ':'))) {
-                assert.equal(claims.status, 'unavailable', 'injected GRAM drain is not continuous physical history');
-                injectedWalletGaps++;
-                continue;
-            }
-            assert.equal(claims.status, 'ok', JSON.stringify(claims));
-            walletHistories++;
-            if (claims.status === 'ok') {
-                for (const claim of claims.records)
-                    assert.equal(t3PathRoot(BigInt(claim.id), Cell.fromBase64(claim.recordBoc), Cell.fromBase64(claim.proofBoc)).toString(16).padStart(64, '0'), claims.root);
-                // The wallet failure journal uses leaf/node domains 1/2, not
-                // the claim tree's 3/4. Authenticate the complete returned
-                // witness independently before a client can mark a claim.
-                for (const failure of claims.failures) {
-                    const evidence = Cell.fromBase64(failure.evidenceBoc), s = evidence.beginParse();
-                    assert.equal(s.loadAddress().toRawString(), wallet);
-                    assert.equal(s.loadRef().hash().toString('hex'), failure.attemptHash);
-                    s.endParse();
-                    let hash = beginCell().storeUint(1, 8).storeRef(evidence).endCell().hash();
-                    let path = Cell.fromBase64(failure.proofBoc).beginParse();
-                    const key = BigInt(failure.index);
-                    for (let depth = 0; depth < 64; depth++) {
-                        const sibling = path.loadBuffer(32), tail = path.loadMaybeRef();
-                        path.endParse();
-                        assert.equal(tail === null, depth === 63);
-                        hash = ((key >> BigInt(depth)) & 1n) === 0n
-                            ? beginCell().storeUint(2, 8).storeBuffer(hash).storeBuffer(sibling).endCell().hash()
-                            : beginCell().storeUint(2, 8).storeBuffer(sibling).storeBuffer(hash).endCell().hash();
-                        if (tail) path = tail.beginParse();
-                    }
-                    assert.equal(hash.toString('hex'), claims.failureRoot);
-                    failureWitnesses++;
-                }
-                if (index === 1 && claims.records.length) {
-                    const source = { binding: f.binding, wallet, owner: state.owner, transactions: rows.map((r: any) => r.raw), currentState: (await f.stateAt(wallet, last.raw.lt, last.raw.hash))!, stateAt: f.stateAt };
-                    for (const transactions of [source.transactions.slice(1), source.transactions.slice(0, -1), source.transactions.map((r: any, i: number) => i === 0 ? { ...r, totalFeesRaw: '999' } : r)])
-                        assert.equal((await reconstructCurrentT3WalletClaims({ ...source, transactions })).status, 'unavailable', 'missing or changed original history cannot produce a recovery claim');
-                    assert.equal((await reconstructCurrentT3WalletClaims({ ...source, owner: other.toRawString() })).status, 'unavailable', 'a claim is bound to the canonical owner wallet');
-                    assert.equal((await reconstructCurrentT3WalletClaims({ ...source, binding: { ...f.binding, proofCodeHash: '0'.repeat(64) } })).status, 'unavailable', 'recovery code is part of the immutable wallet identity');
-                }
+            if (hash === f.binding.walletRecordHash) {
+                const state = readCurrentT3RecordState(r.row.after.dataBoc);
+                assert.equal(t3WalletRecordAddress(Address.parse(state.wallet), state.id, state.originLt, code), account, 'wallet record address is its transfer');
+                assert.equal(codeHash(latest.get(state.wallet)?.row.after.codeBoc), f.binding.walletCodeHash, 'a wallet record belongs to a canonical T3 wallet');
+                walletRecords++;
             }
         }
     }
-    assert.equal(nativeTransactions, 806);
-    assert.equal(injectedWalletGaps, 2);
-    assert(failureWitnesses > 0, 'original native traces exercise failure-journal proof paths');
+    assert(hubRecords > 0 && walletRecords > 0, 'original native traces exercise both record kinds');
+    let t3Debits = 0;
     for (let index = 3; index <= 6; index++) {
         const f = currentT3MintFixture(`case-0${index}.json`), projection = await projectOwnerLedger(f.input), settled = projection.events.filter(e => e.settlement?.protocol === 't3' && e.settlement.status === 'confirmed');
+        t3Debits += assertPhysicalMovementEvidence(`case-0${index}.json`, f.input, projection.events).t3Debits;
         if (index <= 4) {
             const redeemed = settled.filter(e => e.settlement?.t3?.stage === 'redeemed');
             assert.equal(redeemed.length, 1);
             assert.deepEqual(redeemed[0].settlement!.t3!.deliveredRaw, ['500000', '500000', '0']);
+            assert.equal(redeemed[0].settlement!.t3!.identity!.slot, 3, 'a redemption is keyed by slot 3');
             assert.equal(redeemed[0].movements.filter(m => m.purpose === 't3_burn').length, 1, 'payout retries cannot debit T3 twice');
         }
         else {
             assert.equal(settled.filter(e => e.settlement?.t3?.stage === 'minted').length, 3, 'prior mint and authenticated later retry retain separate physical credit');
-            const r = f.rows.find((r: any) => r.raw.lt === '122000000')!, owner = readCurrentT3Wallet(r.row.after.dataBoc).owner;
-            const restored = await currentT3WalletDelta(f.input, { account: r.account, raw: r.raw, id: r.raw.lt }, f.binding, owner, 0n);
+            // The one transaction that unfreezes the rent-frozen recipient wallet with its committed StateInit.
+            const thawed = f.rows.filter((r: any) => loadShardAccount(Cell.fromBase64(r.row.before.originalShardAccount).beginParse()).account?.storage.state.type === 'frozen'
+                && loadShardAccount(Cell.fromBase64(r.row.after.originalShardAccount).beginParse()).account?.storage.state.type === 'active');
+            assert.equal(thawed.length, 1);
+            const r = thawed[0], holder = readCurrentT3Wallet(r.row.after.dataBoc).owner;
+            const restored = await currentT3WalletDelta(f.input, { account: r.account, raw: r.raw, id: r.raw.lt }, f.binding, holder, 0n);
             assert(restored?.frozenData, 'frozen account must restore the exact committed current StateInit');
             assert.equal(restored.beforeState!.balance, restored.afterState.balance, 'unfreeze is not a mint');
         }
     }
     const f = currentT3MintFixture(), projected = await projectOwnerLedger(f.input), settled = projected.events.filter(e => e.settlement?.protocol === 't3' && e.settlement.status === 'confirmed');
+    // A plain send, the redeemed burn and the later cancelled burn: each debit
+    // names its original outgoing message; mint credits name each transaction once.
+    const evidence = assertPhysicalMovementEvidence('case-01.json', f.input, projected.events);
+    assert.equal(evidence.t3Debits, 3);
+    t3Debits += evidence.t3Debits;
     assert.equal(settled.filter(e => e.settlement?.t3?.stage === 'minted').length, 2, 'pair and direct mint remain separate operations');
-    for (const event of settled.filter(e => e.settlement?.t3?.receipt?.slot !== 3 && e.settlement?.t3?.receipt)) {
-        const receipt = event.settlement!.t3!.receipt!, request = receipt.request;
+    for (const event of settled.filter(e => e.settlement?.t3?.identity && e.settlement.t3.identity.slot !== 3)) {
+        const identity = event.settlement!.t3!.identity!, request = identity.request;
         const original = f.rows.find((r: any) => r.account === request.sourceWallet && bodyCell(r.raw.inMessage)?.hash().toString('hex') === request.bodyHash);
         assert(original);
         const wire = tokenWire(original.raw.inMessage);
         assert.equal(wire?.amountRaw, request.amountRaw);
         assert.equal(wire?.queryId, request.queryId);
-        assert.equal(f.input.wallets.get(original.account)?.master, f.binding.reserveRoutes[receipt.slot].root, 'pair request identity belongs to its own receipt slot');
+        assert.equal(f.input.wallets.get(original.account)?.master, f.binding.reserveRoutes[identity.slot].root, 'pair request identity belongs to its own deposit slot');
+        const vault = f.rows.find((r: any) => r.account === f.binding.reserveRoutes[identity.slot].vault && r.raw.lt === identity.key);
+        assert(vault, 'a deposit is keyed by its vault transaction');
     }
     for (const stage of ['redeemed', 'refunded', 'cancelled'])
         assert.equal(settled.filter(e => e.settlement?.t3?.stage === stage).length, 1, stage);
@@ -162,14 +105,43 @@ async function main() {
     assert.equal(t3Net, readCurrentT3Wallet(finalWallet.row.after.dataBoc).balance, 'original debits, delivered credits and cancellation restore conserve physical T3');
     const cancel = settled.find(e => e.settlement?.t3?.stage === 'cancelled')!.settlement!.t3!.walletRecovery!;
     assert.notEqual(cancel.requestBodyHash, cancel.recoveryBodyHash);
+    const record = f.rows.filter((r: any) => r.account === cancel.record).at(-1);
+    assert.equal(codeHash(record?.row.after.codeBoc), f.binding.walletRecordHash, 'the restore came from the burn\'s T3WalletRecord');
+    assert.equal(t3WalletRecordAddress(Address.parse(cancel.wallet), BigInt(cancel.id), BigInt(cancel.originLt), Cell.fromBase64(record.row.after.codeBoc)), cancel.record);
+    // A send to oneself, plain and as the JETTON_SNAPSHOT_REQUEST a sweep probe sends
+    // (sandbox capture: no recorded producer case has one). The wallet dispatches the
+    // delivery to itself in one transaction and receives it in the next. The debit
+    // names the first and its outgoing message, the credit only the second: two
+    // identities at one wallet, each counted once, and the balance does not move.
+    const self = currentT3SelfSendFixture(), selfProjection = await projectOwnerLedger(self.input);
+    const selfEvidence = assertPhysicalMovementEvidence('self-send', self.input, selfProjection.events);
+    assert.equal(selfEvidence.t3SelfSends, 2, 'both sends to oneself are checked');
+    t3Debits += selfEvidence.t3Debits;
+    for (const send of self.provenance.sends) {
+        const at = (lt: string) => (m: LedgerMovement) => m.asset.wallet === self.provenance.wallet && (m.evidence.transactions ?? []).some(r => r.lt === lt);
+        const events = selfProjection.events.filter(e => e.movements.some(at(send.dispatchLt)) || e.movements.some(at(send.receiveLt)));
+        assert.equal(events.length, 1, `${send.label}: one event`);
+        const [event] = events, t3 = event.movements.filter(m => m.asset.master === self.hub);
+        assert.equal(event.kind, 'transfer');
+        assert.equal(event.settlement?.protocol, 't3');
+        assert.equal(event.settlement?.status, 'confirmed', `${send.label}: ${event.issues}`);
+        assert.deepEqual(t3.map(m => [m.direction, m.amountRaw, m.source, m.destination]), [['out', send.amountRaw, self.provenance.owner, self.provenance.owner], ['in', send.amountRaw, self.provenance.owner, self.provenance.owner]], `${send.label}: one debit and one credit`);
+        const [debit, credit] = t3;
+        assert.deepEqual(debit.evidence.transactions!.map(r => r.lt), [send.dispatchLt], `${send.label}: the debit names the dispatching transaction`);
+        assert.deepEqual(credit.evidence.transactions!.map(r => r.lt), [send.receiveLt], `${send.label}: the credit names only the receiving transaction`);
+    }
+    const selfWallet = self.rows.filter((r: any) => r.account === self.provenance.wallet).at(-1)!;
+    const selfNet = selfProjection.events.flatMap(e => e.movements).filter(m => m.asset.master === self.hub).reduce((n, m) => n + (m.direction === 'in' ? 1n : -1n) * BigInt(m.amountRaw), 0n);
+    assert.equal(selfNet, readCurrentT3Wallet(selfWallet.row.after.dataBoc).balance, 'sends to oneself conserve the physical T3 balance');
     const missing = currentT3MintFixture(), wallet = [...missing.input.wallets.values()].find(a => a.owner === missing.input.owner && a.master === missing.hub)!;
     missing.input.chains.get(wallet.wallet!)!.transactions = [];
     const incomplete = await projectOwnerLedger(missing.input);
-    assert(!incomplete.events.some(e => e.settlement?.t3?.stage === 'minted' && e.settlement.status === 'confirmed'), 'receipt status without physical mint credit cannot settle');
+    assert(!incomplete.events.some(e => e.settlement?.t3?.stage === 'minted' && e.settlement.status === 'confirmed'), 'an execution without the physical mint credit cannot settle');
     const missingArchive = currentT3MintFixture(), stateAt = missingArchive.input.stateAt;
     missingArchive.input.stateAt = async (a, l, h) => a === missingArchive.config.vaults[0] ? null : stateAt(a, l, h);
     assert(!(await projectOwnerLedger(missingArchive.input)).events.some(e => e.settlement?.t3?.stage === 'minted' && e.settlement.status === 'confirmed'), 'missing reserve boundary cannot certify collateral');
-    console.log(`current T3 native: ${nativeTransactions} original transactions, ${hubTrees} reconstructed hub trees, ${walletHistories} wallet histories, ${failureWitnesses} independent failure witnesses, ${injectedWalletGaps} explicit injected-state gaps; physical mint/pair/transfer/redeem/refund/cancel and negative evidence checks passed`);
-    console.log(`current T3: ${commitments} authenticated G14 receipt commitments, ${negative} negative boundaries, sparse witness/update checks passed; exact original 1.5 source/artifact closure and both producer receipts/logs verified; historical TypeScript producer/compiler-binary locks are not claimed`);
+    assert.equal(nativeTransactions, 886);
+    console.log(`current T3 native: ${nativeTransactions} original transactions, ${hubRecords} hub records and ${walletRecords} wallet records at their canonical addresses, ${t3Debits} T3 debits bound to their original outgoing message, ${selfEvidence.t3SelfSends} sends to oneself with distinct debit and credit transactions`);
+    console.log(`current T3: ${hubTransactions} authenticated hub transactions, ${negative} negative boundaries; exact original 1.5 source/artifact closure and producer receipts/logs verified`);
 }
 void main().catch(e => { console.error(e); process.exitCode = 1; });

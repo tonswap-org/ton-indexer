@@ -6,7 +6,7 @@ This repository contains a **TypeScript TONSWAP indexer service** plus the desig
 ## Repo Structure
 - `README.md`: setup, run, and API overview.
 - `roadmap.md`: detailed architecture, API shape, storage model, and phased roadmap.
-- `INDEXER_RELEASE_MANIFEST`: required native-deployer `tonswap-release-v1` file path or HTTPS URL (loopback HTTP allowed); no static registries or manual ledger pin inputs.
+- `INDEXER_RELEASE_MANIFEST`: required native-deployer `tonswap-release-v2` file path or HTTPS URL (loopback HTTP allowed); no static registries or manual ledger pin inputs.
 - `src/`: TypeScript implementation (server, store, data source, workers, API).
 - Snapshots: `SNAPSHOT_PATH` is a prefix for manifest-hash-scoped JSON snapshots; old releases retain separate files. PostgreSQL ledger schemas also isolate releases.
 - `src/ledger/` and `sql/ledger.sql`: PostgreSQL account ledger with independent chain-verified backfill, immutable cursor snapshots, and explicit decoding gaps. Configure `INDEXER_DATABASE_URL`; run `npm run bootstrap:ledger` and `npm run test:ledger`. Fresh T3 uses the manifest T3Hub as both hub/master, T3Wallet and T3RecoveryProof templates, per-reserve master/wallet code pins and immutable profiles. Authenticate exact historical code/data and physical wallet balance changes; receipt membership and SENT/FAILED status are not cash. Hub and wallet recovery witness reconstruction requires complete linked initialization-to-head history and every current tree root. Missing original evidence is explicit unavailable. Perps requires the exact current-network PerpsEngine identity/code hash supplied by the manifest; exact historical code/state and typed payout evidence are mandatory. Booked collateral/funding are contract claims, while position margin is a subset and must not be counted twice. Financial amounts are atomic strings. Never infer a product settlement from a transfer request or claim portfolio/tax completeness from account history alone.
@@ -35,9 +35,7 @@ canonical child state independently from physical T3 transfers. Premium/fee and
 writer backing are accounting components, never additional cash. Right retirement
 can precede payout; failed transfers retain pending cash and retry never debits
 twice. Aggregate owed claims do not invent the original income source. Original
-archive, cash projection and related-history gaps remain incomplete. The current
-native suite replaces old Options ABI positive tests in the ordinary gate; retain
-old evidence without admitting it as current. Run ledger-current-options-test.ts,
+archive, cash projection and related-history gaps remain incomplete. Run `ledger-current-options-test.ts`,
 including native default/x6 economics, graph, refusal and missing-evidence cases.
 - **Is**: a runnable indexer service with in-memory storage and background workers, plus release-manifest bindings.
 - Product settlement support is deliberately bounded by the exact historical proof rules below; unqualified or missing evidence stays unresolved.
@@ -47,9 +45,8 @@ including native default/x6 economics, graph, refusal and missing-evidence cases
 Fresh-consumer integration uses the current native `T3Hub` identity and explicit
 per-token `masterCodeHash` and `walletCodeHash`; no global wallet template, legacy
 role alias or obsolete storage fallback is allowed. Validate the entire current
-manifest before deriving instruments or advertising fresh reads. The keeper is a
-mandatory, unique `orderKeeper: { address }` identity; obsolete tuning fields and
-null are invalid. Public indexer
+manifest before deriving instruments or advertising fresh reads. The release declares
+`execution: "transaction-driven"`. Public indexer
 mounts are exactly `/api/indexer`; responses and optional request fences bind
 `x-tonswap-release` to that manifest hash. Historical product qualification notes
 below do not authorize old decoders for the fresh native release. Current product
@@ -69,7 +66,7 @@ changing this boundary.
 
 The standalone platform service validates the complete current native manifest
 before deriving DEX prices: T3Hub, explicit token code pins, spot wallet profiles,
-vendor assets, campaign/supply and unique keeper identity. Keep its strict schema
+vendor assets, campaign/supply and transaction-driven execution. Keep its strict schema
 aligned with the indexer's current manifest; no T3Root or old field shapes.
 Run `npm --prefix services/platform run verify` after changing these bindings.
 The retained native fixture and its synthetic testnet startup translation prove
@@ -77,6 +74,8 @@ schema compatibility only, never public deployment or price readiness. Current
 platform prices use only `get_pool_info` and `oracle_evidence(0)` from one native
 current-head batch. Bind exact PoolId/profile/code and all three covered TWAPs;
 retain original BOCs, require current depth/coverage flags and a 30-second head.
+The oracle served time equals the pool account's authenticated shard-block time
+at that head (never the masterchain time when the shard block is older).
 The median is whole T3 per whole token at 1e9, not an active-bin spot estimate.
 Source-qualified native snapshots use an explicitly synthetic API/network envelope
 in platform tests; they do not replace public qualification.
@@ -140,52 +139,31 @@ exception requires that absence and the original order bounce, and never invents
 a wallet transaction or token credit. Historical permissionless keepers require
 successful pinned order transitions. Clients retain unresolved action locks and
 independently prove conservation and each physical output/refund. Spot and T3 share the live
-request cap and immutable release store. Keep explicit work/size bounds and never
+request gate and immutable release store. The gate runs two collections, queues
+later requests fairly per client for at most 4 seconds and refuses with a measured
+Retry-After (429 for a client's own share, 503 for the shared queue); run
+`src/scripts/operation-evidence-gate-test.ts` after changing it. Keep explicit work/size bounds and never
 publish truncated-complete evidence. Run the focused Spot request, API and
 retained-capture tests after changing this seam, including the current whole-order
 capture matrix. Normal ten-slice captures fit the bounds; repeated failures and
 larger histories remain incomplete rather than truncated-complete.
 
-- The sole release/deployment identity input is required `INDEXER_RELEASE_MANIFEST`, using schema `tonswap-release-v1`. Singleton entries are exact address/codeHash objects; reserves use USDT/USDC/KUSD token roles and the hub role is T3Hub. Network/globalId and manifestHash must validate. No registry files, ledger pin environment variables, opcode file loading or parity checks are supported.
+- The sole release/deployment identity input is required `INDEXER_RELEASE_MANIFEST`, using schema `tonswap-release-v2`. Singleton entries are exact address/codeHash objects; reserves use USDT/USDC/KUSD token roles and the hub role is T3Hub. Network/globalId and manifestHash must validate. No registry files, ledger pin environment variables, opcode file loading or parity checks are supported.
 - Poll every five seconds. Stop the old child worker before starting a changed manifest in a fresh process. Snapshots and PostgreSQL schemas are scoped to manifestHash; never resume old jobs under new bindings or delete retained release state.
 - `/contracts` and `/service-info` expose `release: { releaseId, manifestHash }`. Opcode definitions are bundled. Runtime ledger limits use `INDEXER_MAX_WATCHED_ACCOUNTS`, `INDEXER_MAX_PAGES_PER_SYNC` and `INDEXER_MAX_RELATED_ACCOUNTS`.
 - Service metadata derives its public URL and service ID solely from the current manifest's `services.indexer`. There are no standalone identity/URL inputs. Advertise fresh reads only with exact current native network/release/hash bindings. Never default metadata to an unrelated public deployment. Public discovery, OpenAPI paths and docs use that exact manifest mount. Backend routes remain `/api/indexer`; an externally reviewed proxy maps a distinct public mount to them without redirecting to another release. Production smoke derives the mount and public identity from its pinned manifest, and rejects a conflicting explicit mount. Run `npm run test:public-mount` and `npx tsx src/scripts/production-smoke-adversarial-test.ts` after mount changes.
 - First-release perps instruments bind the declared market ID and symbol to
   the explicit spot pool and `templates.DlmmPool` code hash. Oracle pool candles use the canonical
-  `perps-oracle:{marketId}` key; never substitute a spot pool by symbol. Current
-  engine state requires the exact bounded 128-record oracle journal and eligibility index in the
-  second market-stats reference. Older layouts are unsupported, including when
-  their archived code can be replayed. Historical replay verifies commitments;
-  it never authorizes an obsolete business-state decoder.
+  `perps-oracle:{marketId}` key; never substitute a spot pool by symbol.
   Every position counterparty reference contains exactly four coins in order:
   reserved, pendingFunding, collectedLoss, remainingEntitlement. No three-coin
   fallback is supported. Physical LP backing is 2N and cumulative gross positive
   price/funding entitlement starts at actual fill N; funding cancellation consumes
   entitlement, partial exits retire its closed share, and only actual new gross
-  fills add it. Bind the fourth coin into oracle position commitments and expose
-  mandatory remainingEntitlementRaw. Margin deposits cannot reset it and withdrawals
+  fills add it. Expose the fourth coin as mandatory `remainingEntitlementRaw`. Margin deposits cannot reset it and withdrawals
   retain entry principal N. Pure synthetic vectors never replace current native
   fixture provenance or establish a universal LP zero-loss guarantee.
-  Engine extras retain the exact uint32-to-referenced-cell pending risk-policy
-  dictionary after collectors and T3. Only absent market slots 2-4 may retain
-  exact unissued, blocked commitments; registered markets consume them. Reject
-  pruned/malformed dictionaries, trailing fields, nonempty lease credit and
-  registered-market overlap. Pending commitments are not executable leases.
-  Every receipt has the mandatory current order reference. Paid linear OPEN/CLOS
-  stores the original request, full OPEN notification or empty CLOSE notification,
-  native budget, terminal outcome/reason and originally requested pool. Intake
-  queues the order; only an exact PRPC/PRFA, actual PRPQ bounce, or PREX continuation
-  and its independent engine state boundary can prove execution. Preserve intake
-  position separately from callback position, price and funding from the callback
-  market, and physical payout finalization independently. Debt conservation starts
-  at the callback before-market deficit, never at the refreshed after-market value. Every market requires
-  the third stats reference containing the mandatory int64 funding
-  accrual remainder in [0, 3600) and oraclePriceHealthy bool; never default omitted
-  fields. Accepted linear execution requires a healthy callback market price,
-  independently of an overlay that halts opening new risk. Funding
-  index and position units remain unchanged. Derived-market economics
-  require their own qualification; linear formulas never certify them. Run the real
-  oracle execution fixtures via `npm run test:ledger` after perps changes.
+  Run `npm run test:ledger:perps` and the full ledger suite after Perps changes.
 
 ## Related Context (External Repos)
 The roadmap references sibling repos for contract definitions and UI alignment:
@@ -294,11 +272,9 @@ zero-fee and reserve their explicit 0.3 TON processing allowance before funding
 output/refund journals. Verify the original routed request, independent pool
 completion, separate fee allocation and final trader cash; no acknowledgement
 alone proves wallet delivery.
-Run `src/scripts/ledger-dlmm-swap-test.ts` for the frozen current-source cases.
+Run `npm run test:ledger:market` for the frozen current-source cases.
 
-The current oracle journal stores count:uint16, nextWireQueryId:uint64, an eligibility dictionary keyed by uint128 (eligibleAt<<64|wireQueryId), and owner receipts. Protected paid outcome1 records have no index entry. Terminal records have eligibleAt0; unpaid pending records have requestedAt+300. Reject count, unique nonce or index/receipt mismatches and obsolete ring layouts; no scan fallback.
-
-Current Perps intake uses only `get_request_check(owner, body, deposit)` and dynamic `get_min_value`/`get_min_forward` funding reads in the ordinary pinned `/readFresh` batch. The configured liteserver executes those getters; do not describe this as local proof-verified native VM execution. Intake checks do not guarantee later asynchronous oracle, RiskVault or wallet outcomes. Current native fixture qualification, original account/transaction proofs, canonical storage and release readiness remain mandatory. The retired OPEN/CLOSE worker is not a current Perps runtime dependency. Reject its removed getter names before generic source calls; do not add compatibility or remote fallback. Preserve its original proof fixtures and retained operational packages. Run `test:current-perps-getters`, `test:fresh-read`, the offline startup regression, authenticated-proof and historical-replay gates, and the ordinary clean-dist build after changing this boundary.
+Current Perps intake uses only `get_request_check(owner, body, deposit)` and dynamic `get_min_value`/`get_min_forward` funding reads in the ordinary pinned `/readFresh` batch. The configured liteserver executes those getters; do not describe this as local proof-verified native VM execution. Intake checks do not guarantee later asynchronous oracle, RiskVault or wallet outcomes. Current native fixture qualification, original account/transaction proofs, canonical storage and release readiness remain mandatory. Reject `open_order_preflight` and `close_order_preflight` before forwarding generic getter requests. Run `test:current-perps-getters`, `test:fresh-read`, the offline startup regression, authenticated-proof and historical-replay gates, and the ordinary clean-dist build after changing this boundary.
 
 Current routed DLMM observations require strict RTR1/extras5/RSJ8 historical router
 state and the sole RSWI/RPSX/RPSC/RPCA ordinary single-pool wire. Payer funding,
@@ -307,7 +283,7 @@ final beneficiary wallet settlement remain independent facts. The protocol fee
 is not a second owner payment; intermediate router wallets are not the user's
 received output. Preserve explicit incomplete owner swaps and market candidates
 when any binding, historical state, callback or physical leg is unavailable. Run
-`src/scripts/ledger-dlmm-routed-swap-test.ts` and the full market suite.
+`npm run test:current-spot-route:capture` and `npm run test:ledger:market`.
 
 Current Router historical storage includes the mandatory fourth TWAP extras reference:
 a creation journal with exact receipt and immutable automation-owner dictionaries.
@@ -328,21 +304,14 @@ finalization through the source queue. Preserve both physical fee legs and that
 queue transition; never count two allocations as a second user payment or accept
 an old one-record/immediate-dispatch layout.
 
-Capture qualification uses retained pure-build manifests and per-target Tolk
-import closures, not a union of producer sources. `src/scripts/capture-build.ts`
-retains the old verifier; `current-capture-build.ts` independently qualifies 1.5
-virtual opcode/vendor closures, original manifests/artifacts and completion receipts.
-Never route a current capture through an old manifest or reconstruct missing producer
-history.
-Authenticate every executed/embedded compiled identity and its original bytes;
-keep transaction BOCs, state commitments and historical rejection fixtures intact.
-Never import removed native scripts/release helpers, trust transient build output,
-claim historical producer-source locks absent from the receipt, or add a provisional
-bypass. Capture evidence and deployed release acceptance remain separate; retained
-old worker artifacts do not qualify the current PxStorage ABI. Run
-`npm run test:capture-build`, all ledger checks, the full suite and the ordinary
-clean-dist build after capture verifier changes.
-
+Current capture verification in `src/scripts/current-capture-build.ts` checks each
+compiled target against its own Tolk import closure, virtual opcode/vendor inputs
+and original artifact bytes. Preserve the original manifest, transaction BOCs,
+state commitments, producer receipts and completion logs. A missing source or
+receipt leaves the capture unqualified. Report only the provenance recorded by
+the producer. Deployed release acceptance requires its own checks.
+Run `npm run test:capture-build`, all ledger checks, the full suite and the
+ordinary clean-dist build after capture verifier changes.
 
 ## Current chain, API and ledger contract
 
@@ -354,9 +323,11 @@ Balance rows always include GRAM and every manifest root in manifest order, with
 
 SSE reserves transport and hub capacity before HTTP 200, including synchronous cached emissions: 128 connections/subscriptions, eight connections per canonical trusted-edge or socket client, 128 canonical owners and a five-minute connection lifetime. Keep ordered output within 256 KiB of pending bytes, 256 queued frames and a five-second drain deadline; close stalled sockets and reclaim all reservations on every terminal path. These bounds are independent of request-rate limits. `test:balance-stream-admission` is the focused regression command and is included in `npm test`; retain the existing stability and shutdown coverage. Platform challenge throttling belongs to the requester, never the unauthenticated target wallet; preserve origin/release gates, proof binding, expiry and atomic single use. Its real Store/Fastify regression is `services/platform/test/challengeAdmission.test.ts`, included in the platform `verify` command.
 
-The in-process limiter accepts a visitor IP only with a valid X-TONSwap-Edge-Key and X-TONSwap-Client-IP. Otherwise it keys on the raw socket address. X-Forwarded-For is never trusted. INDEXER_EDGE_KEY requires at least 32 characters. The proxy template forwards the two headers, blocks operational endpoints, preserves application errors and streams, and supplies the exact static JSON 503 only for an unavailable backend. It does not run a second limiter.
+The in-process limiter accepts a visitor IP only with a valid X-TONSwap-Edge-Key and X-TONSwap-Client-IP. Otherwise it keys on the raw socket address. X-Forwarded-For is never trusted. The client identity is canonical: an IPv4-mapped address is its IPv4 address and an IPv6 client is its /64. A client's own route-class budget is checked before the process ceiling; RATE_LIMIT_GLOBAL_MAX must exceed what one client's budgets add up to, and a full counter table gives up its oldest window instead of refusing a client. INDEXER_EDGE_KEY requires at least 32 characters. Every HTTP request has an overall deadline (INDEXER_REQUEST_DEADLINE_MS), every PostgreSQL pool a statement timeout, and a database on another host verified TLS by default (`src/config/database.ts`); `src/processFaults.ts` decides what an unhandled rejection or uncaught exception does. Run `src/scripts/process-hardening-test.ts` after changing any of them. Work that would hold the HTTP thread is kept off it: historical replay runs its TVM transactions on a lazily started worker thread (`src/runtime/replayExecutor.ts`, `src/runtime/replayThread.ts`; run `src/scripts/replay-thread-test.ts`), and snapshot saves encode and write a bounded piece at a time (`src/snapshot.ts`; run `src/scripts/snapshot-test.ts`). Measure the longest event-loop hold before adding synchronous work to a request or timer path. An anonymous history request (`/accounts/:addr/txs`, candles for a non-manifest market) is work a visitor chooses: `src/store/watchInterest.ts` budgets chain-reading requests per client and globally, follows at most WATCH_MAX_PER_CLIENT addresses per client for WATCH_ACTIVE_MS, re-reads at most WATCH_REFRESH_PER_HEAD addresses per head, and the backfill queue is bounded per client and globally. Pass the client identity to every new history path; only the service's own reads use the shared client. Run `src/scripts/watchlist-budget-test.ts` after changing it. The proxy template forwards the two headers, blocks operational endpoints, preserves application errors and streams, and supplies the exact static JSON 503 only for an unavailable backend. It does not run a second limiter.
 
 Stored historyComplete means genesis-linked physical history, separately from current-boundary coverage. Every owner cycle pins one head; coverage.boundary uses chain time while checkedAt, headObservedAt and publishedAt are server observations. Every previously published physical graph account must remain at an equal-or-later head with exact hash at equal LT, and every prior resolved binding must stay resolved. An unresolved refresh retains the immutable publication. Positive evidence needs its concrete transactions; negative conclusions require current-boundary coverage. Current root pages merge only the completed owner check for that publication; cursor generations never change. Related generation IDs, timestamps and mutable refresh-pending diagnostics never change the exact-ledger-v21 economic fingerprint.
+
+In the compiled manifest runtime, the HTTP thread retains the priority scheduler and all read routes. A release-bound execution thread handles scheduled owner and market work without starting a second sweep or listener. Divide the existing worker pool budget between the HTTP thread (2 × workers + 2) and refresh thread (3 × workers + 2). Preserve the ten separate read connections. Keep the current manifest, schema, code and T3 bindings identical across threads and never fall back to inline refresh after worker failure.
 
 The priority scheduler reserves one foreground slot, uses independent per-account page allowances and retries after 2–60 seconds. A thirty-second sweep schedules recent or unresolved owner watches. Singleton prewarm does not consume watch capacity. INDEXER_LEDGER_WORKERS is 2–8 (default 3), worker-pool capacity is workers × 5 + 4 and the separate read pool has 10 connections; budget both pools across every worker process. Perps bounded-range read/admission work uses the read pool while collection and sweeps use workers, retaining the independent bounded-range schema and locks.
 
@@ -372,8 +343,8 @@ origin. Require its unredirected ledger readiness to match the exact manifest,
 build/SQL identity and durable release namespace, and verify
 `x-tonswap-release: <manifestHash>` against that same manifest. With the completed
 web build bound to the manifest, run `activate-ledger`, then `publish --dry-run`,
-before publication switches the web origin. Retain the previous indexer runtime,
-database and operational state for rollback. Do not announce release completion
+before publication switches the web origin. For a previously accepted release, retain its matched web,
+platform, indexer, database and operational state for rollback. Do not announce release completion
 until both indexer and web readback pass with the same release identity.
 
 
@@ -391,12 +362,11 @@ library-reference executable code is valid; pruned/Merkle cells are not code
 identity. Run current product parser/API/graph checks and original native capture
 checks; synthetic source/head adapters never qualify a public deployment.
 
-Options wallet-claim discovery reuses the exact saved Options operation request.
-Only original causal vault commands and actual original source debits select
-non-burn failures. Reconstruct complete current claim/failure roots, preserve
-original recipient/WalletDetails, and return exact original transferTransaction.
-Do not select unrelated history by query ID or count a current sparse witness as
-payment. Faucet recovery reconstructs every holder receipt transition from full
+A failed Launchpad, Options, Pool or Perps payout is kept in a T3WalletRecord
+account; the product operation graph pins the records (and debt accounts) its
+causal transactions deploy and follows the record's retry, so the original
+settles only when the retried delivery credits its recipient. Do not select
+unrelated history by query ID. Faucet recovery reconstructs every holder receipt transition from full
 original faucet history and binds release supplyBase; direct refusal targets its
 same positive source transaction, while a lost bounce targets the later holder
 transaction. Raw transaction cells alone do not authenticate proof-session chain
@@ -409,8 +379,7 @@ pair or the separate vendor stablecoin minter/wallet pair. Known manifest roots
 retain their own paired code pins and precision. The TS master must match the V21
 minter template. Authenticate original same-head master storage and exact current
 getters, with explicit bounded on-chain decimals; no observed-code enrollment,
-remote metadata or implicit precision. Retained old manifest bytes are evidence,
-not an accepted current schema. Run current project-token and release checks.
+remote metadata or implicit precision. Run current project-token and release checks.
 
 Current Launchpad operation transport uses canonical factory-derived sale, LP and
 vesting children, exact saved owner TON dispatch and reviewed assets. Every
@@ -481,8 +450,7 @@ payout or coverage remain incomplete. Run `npm run test:ledger:perps` for
 tests. The fresh source-locked native producer passed 18 tests with 66 default/x6
 captures; the portable originals and receipt remain unchanged. Sandbox heads do
 not qualify public deployment. The accepted current business-decoder gates
-authorize only their exact original-evidence rules. The earlier
-Perps ABI positive tests remain historical evidence, outside the ordinary gate.
+authorize only their exact original-evidence rules.
 
 
 Current Launchpad business projection binds the original owner command to exact
@@ -507,10 +475,8 @@ current live identities and native execution qualification remain separate gates
 
 Fresh market observations use `dlmm-market-ledger-v2` and the current Pool/T3/X
 bindings derived from the release manifest. Each token keeps its own reviewed
-master/wallet family. The current service dispatches only the current graph and
-projector and refuses historical v1 publications. The store requires an explicit schema at construction and rejects mismatched
-publication, head and page metadata before invoking a decoder. Archived evidence
-tests explicitly select v1; no current request falls back to that decoder.
+master/wallet family. Construct the store with `dlmm-market-ledger-v2`. Verify the
+publication, head and page schema and release binding before decoding.
 
 A v2 observation independently verifies original owner dispatch, physical input
 and recipient credit, exact pool reserve/fee changes and historical token
@@ -529,8 +495,7 @@ Current runtime excludes the retired Cover, volatility-index and old farm tuple
 snapshot endpoints and decoders. These routes return 404. Current pool farming
 uses `get_farm`, `get_farm_pending` and `get_next_farm_id` through the maintained
 exact-head getter transport, with separate original evidence for physical cash.
-Do not restore obsolete positive fixtures as current API coverage; retain their
-raw historical evidence and test retired routes for refusal.
+Test the current getters and verify refusal of the removed snapshot routes.
 
 
 Current DLMM business qualification uses exact current Pool/SpotOrderFactory/SpotOrder
@@ -635,3 +600,16 @@ earlier rejected creation or a duplicate first hop. Collect original factory
 history through the winner and every selected cursor, plus full pre-init child
 history; keep missing evidence incomplete under the existing aggregate bounds.
 Run the native expired-order collector, strict request/API and OpenAPI gates.
+
+
+The T3 hub and wallet, Launchpad holder and owed archive, and open-order factory
+replays use the release ledger's authenticated source rows and durable cursors.
+Store changes to sparse nodes, index entries and the applied original cursor in
+one transaction. Preserve decoder/build and source revision isolation, numeric
+LT chronology and original response byte ordering. A restart reads the
+request-selected witnesses from the committed generation. Run
+`npm run test:account-replay-store`, `npm run test:account-replay-differential`
+and the affected native collector suites when changing this boundary. The
+differential compares full responses with the digests recorded in this repository.
+この処理を変更した場合は、リプレイストアのテスト、応答全体をリポジトリ内のダイジェストと
+照合するテスト、および変更の影響を受けるネイティブ収集処理のテストを実行してください。

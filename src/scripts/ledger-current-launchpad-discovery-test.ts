@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { currentLaunchpadCaptures } from './support/currentLaunchpadCaptures';
 import { currentLaunchpadProjectionFixture } from './support/currentLaunchpadFixture';
-import { discoverCurrentLaunchpad, discoverCurrentLaunchpadSupplies } from '../ledger/currentLaunchpadDiscovery';
+import { assertPhysicalMovementEvidence } from './support/ledgerMovementEvidence';
+import { discoverCurrentLaunchpad, currentLaunchpadChildren } from '../ledger/currentLaunchpadDiscovery';
 import { currentLaunchpadBindingFromManifest, launchpadChild, maybe, raw, receives, tokenTransfer, verifyLaunchpadTransaction } from '../ledger/currentLaunchpadProof';
 import { decodeCurrentLaunchpadOperations } from '../ledger/currentLaunchpad';
 import { projectOwnerLedger } from '../ledger/project';
@@ -39,10 +40,9 @@ async function positiveGraph(capture: any, owner: string) {
     } } } as unknown as PostgresLedgerStore;
   const identities = { resolve: async (account: string) => input.wallets.get(account) ?? null,
     known: async () => null, reader: { wallet: async () => { throw Error('No configured fixture roots'); } } } as unknown as WalletIdentityStore;
-  const graph = new LedgerGraphBuilder('localnet', adapter.source, store, [], undefined, identities,
-    async account => { const state = await qualify(account); return { account, generation: account,
+  const graph = new LedgerGraphBuilder('localnet', adapter.source, store, identities, async account => { const state = await qualify(account); return { account, generation: account,
       head: { lt: state.lastTxLt!, hash: state.lastTxHash! }, complete: true, atBoundary: true, errorCode: null }; },
-    256, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, [], [], undefined, undefined, undefined, binding);
+    { currentLaunchpadBinding: binding });
   const now = Date.now; Date.now = () => adapter.head.utime * 1000;
   try {
     const result = await graph.build(owner, owner, { boundary: adapter.head });
@@ -85,14 +85,29 @@ async function main() {
     checks += await positiveGraph(capture, owner);
     console.log(`${file}: actual graph qualified from exact native current account/getter observations`);
     if (!file.startsWith('complete/0-')) continue;
+    // Discovery can leave the sale's and vesting vault's token wallets unresolved.
+    // The product proof then projects the owner's supply debits itself; each still
+    // names the outgoing internal transfer that carried it.
+    const unresolved = currentLaunchpadProjectionFixture({ binding, request: { owner }, completeTransactions: originals });
+    for (const [wallet, asset] of [...unresolved.wallets]) if (asset.owner !== owner && asset.master !== binding.manifest.contracts.T3Hub!.address) unresolved.wallets.delete(wallet);
+    const unresolvedEvents = (await projectOwnerLedger(unresolved)).events;
+    const supplyDebits = unresolvedEvents.filter(e => e.settlement?.status === 'confirmed').flatMap(e => e.movements.filter(m => m.direction === 'out' && m.id.includes(':current-launchpad-cash:')));
+    assert.equal(supplyDebits.length, supplies.length, 'every original supply is a confirmed product-proved debit');
+    assertPhysicalMovementEvidence(`${file}: unresolved counterparty wallets`, unresolved, unresolvedEvents); checks += 2;
     const targets = [...new Set(supplies.map(s => s.transfer.owner))];
-    const selected = await discoverCurrentLaunchpadSupplies([...targets, owner], binding, read, 256);
-    assert.deepEqual(new Set(selected), new Set(targets), 'generic owner recipient is not admitted as a product');
-    const discovered = await discoverCurrentLaunchpad(owner, selected, binding, read, 256);
+    const never = new Set<string>(), roles = [0, 2];
+    const selected = await currentLaunchpadChildren([...targets, owner], binding, read, 256, { roles, never });
+    assert.deepEqual(new Set(selected.children), new Set(targets), 'generic owner recipient is not admitted as a product'); assert.equal(selected.limited, false);
+    assert.deepEqual([...never], [owner], 'an account running other code can never be a child, so it is not read again');
+    const discovered = await discoverCurrentLaunchpad(owner, selected.children, binding, read, 256);
     assert(targets.every(t => discovered.children.includes(t)));
-    await assert.rejects(discoverCurrentLaunchpadSupplies(targets, binding, read, 0));
+    // The limit bounds one pass. The settled owner costs nothing; the rest wait for the next pass.
+    const reads: string[] = [], counted = async (account: string) => { reads.push(account); return read(account); };
+    const first = await currentLaunchpadChildren([owner, ...targets], binding, counted, 1, { roles, never });
+    assert.deepEqual(first, { children: [targets[0]], limited: targets.length > 1 }); assert.deepEqual(reads, [targets[0]]);
+    assert.deepEqual(await currentLaunchpadChildren(targets, binding, read, 0, { roles }), { children: [], limited: true });
     const wrong = { ...binding, manifest: { ...binding.manifest, templates: { ...binding.manifest.templates, SaleFixed: 'f'.repeat(64), VestingVault: 'e'.repeat(64) } } };
-    assert.deepEqual(await discoverCurrentLaunchpadSupplies(targets, wrong, read, 256), [], 'observed code cannot authorize another template'); checks += 4;
+    assert.deepEqual((await currentLaunchpadChildren(targets, wrong, read, 256, { roles })).children, [], 'observed code cannot authorize another template'); checks += 4;
 
     // Exercise the actual graph with only an empty-forward supply in the owner
     // history. Getter outage is deliberate: discovery must reach the canonical
@@ -111,9 +126,8 @@ async function main() {
       }, runGetMethod: async () => { throw Error('Explicit unavailable wallet getter'); } });
       const identities = { resolve: async (a: string) => input.wallets.get(a) ?? null,
         known: async () => null, reader: { wallet: async () => { throw Error('No configured roots'); } } } as unknown as WalletIdentityStore;
-      const graph = new LedgerGraphBuilder('localnet', source, store, [], undefined, identities,
-        async a => { loaded.push(a); return { account: a, generation: a, head: null, complete: true, atBoundary: true, errorCode: null }; },
-        256, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, [], [], undefined, undefined, undefined, binding);
+      const graph = new LedgerGraphBuilder('localnet', source, store, identities, async a => { loaded.push(a); return { account: a, generation: a, head: null, complete: true, atBoundary: true, errorCode: null }; },
+        { currentLaunchpadBinding: binding });
       const result = await graph.build(supply.origin.account, supply.origin.account, { boundary: head });
       assert(loaded.includes(supply.transfer.owner), 'supply-only graph loads independently canonical child');
       assert.equal(result.currentLaunchpadBinding, undefined, 'missing getter retains configured-but-unqualified exclusion');

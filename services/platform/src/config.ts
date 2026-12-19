@@ -3,8 +3,8 @@ import { createECDH } from 'node:crypto';
 import { validateApplicationServerKey } from './push.js';
 import type { Network } from './types.js';
 import { valuationPathsSchema, type ValuationPath } from './valuations.js';
-import { loadDexReleaseManifest, type DexReleaseBinding } from './dexPrices.js';
-import { readDatabaseUrl, readSecretText } from './secrets.js';
+import { loadDexReleaseManifest, mainnetHostProblem, type DexReleaseBinding } from './dexPrices.js';
+import { readDatabaseConnection, readSecretText } from './secrets.js';
 
 export interface Config {
   host: string; port: number; mode: 'api' | 'worker' | 'all'; databaseUrl: string;
@@ -30,15 +30,42 @@ function url(value: string, allowLocal: boolean): string {
   }
   return parsed.toString().replace(/\/$/, '');
 }
+/** TON mainnet starts only with explicit public values. Each refusal names the setting to supply. */
+function assertMainnetEnvironment(env: NodeJS.ProcessEnv) {
+  const when = 'when NETWORKS includes mainnet';
+  if (env.ALLOW_INSECURE_LOCAL !== undefined) throw new Error(`ALLOW_INSECURE_LOCAL must not be set ${when}.`);
+  if (!env.APP_ORIGIN?.trim()) throw new Error(`APP_ORIGIN must list the exact https origins of the mainnet web app ${when}.`);
+  for (const origin of env.APP_ORIGIN.split(',').map(value => value.trim())) {
+    let parsed: URL | undefined; try { parsed = new URL(origin); } catch { parsed = undefined; }
+    if (!parsed || parsed.protocol !== 'https:') throw new Error(`APP_ORIGIN entry ${origin} must be an https origin ${when}.`);
+    const problem = mainnetHostProblem(parsed.hostname);
+    if (problem) throw new Error(`APP_ORIGIN entry ${origin} ${problem} ${when}.`);
+  }
+  // A missing, malformed or plain-http value names the setting with the same sentence.
+  const publicUrl = (name: string, value: string | undefined, requirement: string) => {
+    let parsed: URL | undefined; try { parsed = value?.trim() ? new URL(value) : undefined; } catch { parsed = undefined; }
+    if (!parsed || parsed.protocol !== 'https:') throw new Error(`${name} must be ${requirement} ${when}.`);
+    const problem = mainnetHostProblem(parsed.hostname);
+    if (problem) throw new Error(`${name} ${problem} ${when}.`);
+  };
+  publicUrl('PLATFORM_URL', env.PLATFORM_URL, 'the public https URL of the mainnet platform, including its proxy mount,');
+  publicUrl('TON_RPC_URL_MAINNET', env.TON_RPC_URL_MAINNET, 'the https JSON-RPC endpoint of TON mainnet');
+  if (!env.INDEXER_RELEASE_MANIFEST) throw new Error(`INDEXER_RELEASE_MANIFEST must name the mainnet release manifest ${when}.`);
+}
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (env.GOVERNANCE_CONTRACT_TESTNET || env.GOVERNANCE_CONTRACT_MAINNET)
     throw new Error('Governance identity comes only from INDEXER_RELEASE_MANIFEST; remove GOVERNANCE_CONTRACT_* inputs.');
-  const databaseUrl = readDatabaseUrl(env);
+  const databaseUrl = readDatabaseConnection(env);
   const encryptionText = readSecretText(env, 'DATA_ENCRYPTION_KEY', true);
   const indexerApiKey = readSecretText(env, 'INDEXER_API_KEY');
   const tonRpcApiKey = readSecretText(env, 'TON_RPC_API_KEY');
   const coingeckoKey = readSecretText(env, 'COINGECKO_API_KEY');
   const vapidPrivateKey = readSecretText(env, 'VAPID_PRIVATE_KEY');
+  const networkNames = (env.NETWORKS ?? 'testnet').split(',');
+  for (const name of networkNames) if (name !== 'mainnet' && name !== 'testnet')
+    throw new Error(`NETWORKS must list mainnet, testnet or both, separated by commas without spaces (got ${JSON.stringify(env.NETWORKS)}).`);
+  const servesMainnet = networkNames.includes('mainnet');
+  if (servesMainnet) assertMainnetEnvironment(env);
   const allowInsecureLocal = env.ALLOW_INSECURE_LOCAL === '1';
   const appOrigins = (env.APP_ORIGIN ?? 'http://localhost:3000').split(',').map(s => {
     const parsed = new URL(url(s.trim(), allowInsecureLocal));
@@ -61,7 +88,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const integer = (name: string, fallback: number, min: number, max: number) =>
     z.coerce.number().int().min(min).max(max).parse(env[name] ?? fallback);
   const config: Config = {
-    host: env.HOST ?? '0.0.0.0', port: integer('PORT', 8787, 1, 65535),
+    host: env.HOST || '127.0.0.1', port: integer('PORT', 8787, 1, 65535),
     mode: z.enum(['api', 'worker', 'all']).parse(env.PLATFORM_MODE ?? 'all'),
     databaseUrl, appOrigins,
     platformUrl: url(env.PLATFORM_URL ?? 'http://localhost:8787', allowInsecureLocal),
@@ -88,6 +115,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       const value = env[`INDEXER_URL_${network.toUpperCase()}`];
       return value ? [{ network, endpoint: url(value, allowInsecureLocal) }] : [];
     });
+    if (servesMainnet && release.network !== 'mainnet')
+      throw new Error('INDEXER_RELEASE_MANIFEST must name the mainnet release manifest when NETWORKS includes mainnet.');
+    if (servesMainnet && config.indexerUrls.mainnet !== release.indexerUrl)
+      throw new Error(`INDEXER_URL_MAINNET must be the mainnet release indexer (${release.indexerUrl}) when NETWORKS includes mainnet.`);
     if (!networks.includes(release.network) || suppliedIndexers.some(({ network, endpoint }) =>
       network !== release.network || endpoint !== release.indexerUrl)) {
       throw new Error('INDEXER_RELEASE_MANIFEST must match the configured network and INDEXER_URL release endpoint.');

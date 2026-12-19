@@ -21,9 +21,6 @@ export type OrderTerms = {
 
 export type OrderState = {
   factory: Address; owner: Address; nonce: bigint; dataHash: string;
-  /** 0 is the uninitialized StateInit; a present body must be 1, 2, or 3. */
-  state: 0 | 1 | 2 | 3;
-  queuedKey?: bigint | null; misses?: number;
   /** 0 none, 1 filled, 2 cancelled, 3 expired. */
   closeReason: 0 | 1 | 2 | 3;
   executedSlices: number; execId: number; lastExecutedAt: number; attemptAt: number;
@@ -36,7 +33,10 @@ export type OrderState = {
   terms: OrderTerms | null; termsCell: Cell | null; termsHash: string | null;
   /** Getter accounting, not wallet balances or proof of recipient/owner payment. */
   soldIn: bigint; inFlight: bigint; unexecutedIn: bigint;
-};
+} & (
+  | { state: 0; queuedKey?: never; misses?: never }
+  | { state: 1 | 2 | 3; queuedKey: bigint; misses: number }
+);
 
 const budgetFields = [
   ['senderGas', 32], ['walletBounceGas', 32], ['burnWalletGas', 32],
@@ -169,16 +169,16 @@ export function decodeOrderState(data: Cell): OrderState {
   const cancelRequested = b.loadBoolean(), refundSeen = b.loadBoolean();
   const refundKind = b.loadUint(2), refusal = b.loadUint(2), p = ordinary(b.loadRef(), 'peers');
   const termsCell = b.loadRef();
-  const queuedKey = b.remainingBits === 68 ? b.loadUintBig(64) : null;
-  const misses = queuedKey !== null ? b.loadUint(4) : 0;
+  const queuedKey = b.loadUintBig(64);
+  const misses = b.loadUint(4);
   if (misses > 8) throw Error('Invalid automated order retry backoff');
   b.endParse();
   const inputWallet = p.loadMaybeAddress(), keeper = p.loadMaybeAddress(), prevKeeper = p.loadMaybeAddress();
   p.endParse();
   const terms = parseOrderTerms(termsCell);
-  // A v2 order can remember an owner cancellation or expiry while its input
+  // An order can remember an owner cancellation or expiry while its input
   // master is still resolving the wallet. Discovery completes the actual close.
-  const awaitingDiscovery = queuedKey !== null && state === 1 && execId === 0 && inputWallet === null;
+  const awaitingDiscovery = state === 1 && execId === 0 && inputWallet === null;
   const pendingClose = awaitingDiscovery && cancelRequested && (closeReason === 2 || closeReason === 3);
   const closedAfterDiscovery = queuedKey === 0n && state === 3 && inputWallet !== null
     && (closeReason === 2 || closeReason === 3) && cancelRequested;
@@ -214,5 +214,5 @@ export function decodeOrderState(data: Cell): OrderState {
 
 export function matchesOrderFactoryIdentity(data: Cell, expected: ReturnType<typeof decodeOrderFactoryData>) {
   const state = decodeOrderFactoryData(data);
-  return state.activity === expected.activity && state.salt === expected.salt && state.code.equals(expected.code);
+  return state.salt === expected.salt && state.code.equals(expected.code) && state.relay.equals(expected.relay);
 }

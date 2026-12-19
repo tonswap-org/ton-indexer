@@ -6,6 +6,8 @@ import "../shared/risk/exposure_cap"
 import "../shared/oracle/evidence"
 import "../shared/oracle/verdict"
 
+const PX_RESERVE_FLOOR_BPS = 1500;
+
 fun px_ceil(n: int, d: int): int { return n / d + (n % d != 0 ? 1 : 0); }
 fun px_clamp128(n: int): int128 { return max(-PX_SIZE_LIMIT, min(PX_SIZE_LIMIT - 1, n)) as int128; }
 fun px_notional(size: int, price: int): int { return abs(size) * price / PX_PRICE_SCALE; }
@@ -64,18 +66,29 @@ fun px_fund(p: PxPosition, index: int128): (PxPosition, coins, coins) {
 fun px_liquidatable(params: PxParams, p: PxPosition, price: coins, debt: coins): bool {
     val pnl = px_pnl(p, price);
     return debt > 0 || p.margin + pnl < px_maintenance(params, p.size, px_notional(p.size, price))
-        || counterparty_should_liquidate(p.counterparty.load(), pnl, px_ceil(p.entryNotional * 1500, PX_BPS) as coins);
+        || counterparty_should_liquidate(p.counterparty.load(), pnl, px_ceil(p.entryNotional * PX_RESERVE_FLOOR_BPS, PX_BPS) as coins);
 }
-// Pending terms fix a price only; the position and its funding are re-read at reservation commit.
-fun px_plan_open(params: PxParams, original: PxPosition, index: int128, delta: int128,
-    deposit: coins, price: coins, limit: coins, leverage: uint32, feeBps: uint16, freshGen: uint64): PxPlan {
+// A launch pool can force a close only for funding left unpaid after applying available collateral.
+fun px_force_eligible(launchPool: bool, params: PxParams, funded: PxPosition, price: coins, debt: coins): bool {
+    return launchPool ? debt > 0 : px_liquidatable(params, funded, price, debt);
+}
+// Every voluntary change (open, increase, margin removal, partial close, funding claim) must leave a position that
+// no forced path closes on the same evidence and whose margin covers its loss at the forced price.
+fun px_survives(launchPool: bool, params: PxParams, next: PxPosition, forcedPrice: coins, debt: coins): bool {
+    return next.size == 0 || (!px_force_eligible(launchPool, params, next, forcedPrice, debt) && next.margin + px_pnl(next, forcedPrice) >= 0);
+}
+// Pending terms fix the two prices only; the position and its funding are re-read at reservation commit.
+fun px_plan_open(params: PxParams, original: PxPosition, index: int128, delta: int128, deposit: coins,
+    price: coins, forcedPrice: coins, limit: coins, leverage: uint32, feeBps: uint16, freshGen: uint64, launchPool: bool): PxPlan {
     if (!px_params_valid(params) || feeBps > PX_BPS || price <= 0 || delta == 0 || delta == -PX_SIZE_LIMIT || leverage == 0 || leverage > params.maxLeverageBps
         || (original.size != 0 && (original.size > 0) != (delta > 0))) { return px_refuse(original, PX_BAD_TERMS); }
     val sumSize = original.size + delta;
     if (abs(sumSize) >= PX_SIZE_LIMIT) { return px_refuse(original, PX_BAD_TERMS); }
     val (funded, collected, debt) = px_fund(original, index);
     if (debt != 0) { return px_refuse(original, PX_FUNDING); }
-    if (original.size != 0 && px_liquidatable(params, funded, price, 0)) { return px_refuse(original, PX_LIQUIDATABLE); }
+    // New entitlement cannot fund a claim that already reached the old position's limit.
+    if (original.size != 0 && counterparty_should_liquidate(funded.counterparty.load(), px_pnl(funded, forcedPrice),
+        px_ceil(funded.entryNotional * PX_RESERVE_FLOOR_BPS, PX_BPS) as coins)) { return px_refuse(original, PX_LIQUIDATABLE); }
     val rawFill = px_fill(params, delta, price);
     if (rawFill <= 0 || rawFill >= PX_COINS_LIMIT) { return px_refuse(original, PX_BAD_TERMS); }
     val fill = rawFill as coins;
@@ -96,37 +109,38 @@ fun px_plan_open(params: PxParams, original: PxPosition, index: int128, delta: i
     cp.reserved = max(cp.reserved, notional * 2) as coins;
     cp.remainingEntitlement += added as coins;
     next.counterparty = cp.toCell();
+    if (!px_survives(launchPool, params, next, forcedPrice, debt)) { return px_refuse(original, PX_LIQUIDATABLE); }
     var result = px_refuse(next, PX_OK);
     result.fee = fee as coins; result.notionalDelta = added; result.fillPrice = fill; result.fundingCollected = collected;
     return result;
 }
-fun px_plan_remove(params: PxParams, original: PxPosition, index: int128, amount: coins, price: coins): PxPlan {
+fun px_plan_remove(params: PxParams, original: PxPosition, index: int128, amount: coins, price: coins, forcedPrice: coins, launchPool: bool): PxPlan {
     if (!px_params_valid(params) || original.size == 0 || amount == 0 || amount > original.margin || price <= 0) { return px_refuse(original, PX_BAD_TERMS); }
     val (funded, collected, debt) = px_fund(original, index);
     if (debt != 0 || amount > funded.margin) { return px_refuse(original, PX_FUNDING); }
     var next = funded;
     next.margin -= amount;
     val required = px_ceil(max(next.entryNotional, px_notional(next.size, price)) * PX_BPS, params.maxLeverageBps);
-    if (next.margin < required || px_liquidatable(params, next, price, 0)) { return px_refuse(original, PX_MARGIN); }
+    if (next.margin < required) { return px_refuse(original, PX_MARGIN); }
+    if (!px_survives(launchPool, params, next, forcedPrice, debt)) { return px_refuse(original, PX_LIQUIDATABLE); }
     var result = px_refuse(next, PX_OK);
     result.payout = amount; result.fillPrice = price; result.fundingCollected = collected;
     return result;
 }
 // kind 1 voluntary close, 2 forced liquidation, 3 funding-only claim.
 fun px_plan_close(params: PxParams, original: PxPosition, index: int128, requested: int128,
-    price: coins, forcedPrice: coins, limit: coins, kind: int, feeBps: uint16): PxPlan {
+    price: coins, forcedPrice: coins, limit: coins, kind: int, feeBps: uint16, launchPool: bool): PxPlan {
     if (!px_params_valid(params) || feeBps > PX_BPS || original.size == 0 || price <= 0 || forcedPrice <= 0 || kind < 1 || kind > 3) { return px_refuse(original, PX_BAD_TERMS); }
     val (funded, collected, debt) = px_fund(original, index);
-    val mustClose = px_liquidatable(params, funded, forcedPrice, debt);
-    if (kind == 2 && !mustClose) { return px_refuse(original, PX_LIQUIDATABLE); }
+    if (kind == 2 && !px_force_eligible(launchPool, params, funded, forcedPrice, debt)) { return px_refuse(original, PX_LIQUIDATABLE); }
     if (kind == 3) {
-        if (mustClose) { return px_refuse(original, PX_LIQUIDATABLE); }
         var next = funded;
         var cp = next.counterparty.load();
         val paid = cp.pendingFunding;
         cp.reserved -= paid; cp.remainingEntitlement -= paid; cp.pendingFunding = 0;
         val loss = cp.collectedLoss; cp.collectedLoss = 0;
         next.counterparty = cp.toCell();
+        if (!px_survives(launchPool, params, next, forcedPrice, debt)) { return px_refuse(original, PX_LIQUIDATABLE); }
         var result = px_refuse(next, PX_OK);
         result.lpPayout = paid; result.loss = loss; result.fundingCollected = collected; result.fillPrice = price;
         return result;
@@ -138,24 +152,20 @@ fun px_plan_close(params: PxParams, original: PxPosition, index: int128, request
     var size = kind == 2 || requested == 0 ? total : abs(requested);
     // A dust remainder is a complete exit and receives the complete-exit limit check.
     if (original.entryNotional - original.entryNotional * size / total < MIN_PERPS_ENTRY_NOTIONAL) { size = total; }
-    if (size < total && mustClose) { return px_refuse(original, PX_LIQUIDATABLE); }
     val direction = original.size > 0 ? -size : size;
     val rawFill = kind == 2 ? forcedPrice as int : px_fill(params, direction, price);
     if (rawFill <= 0 || rawFill >= PX_COINS_LIMIT) { return px_refuse(original, PX_BAD_TERMS); }
     val fill = rawFill as coins;
     if (kind == 1 && !px_limit(direction, fill, limit)) { return px_refuse(original, PX_LIMIT); }
     val cp = counterparty_plan_close(funded.counterparty.load(), px_pnl(funded, fill), size as uint128,
-        total as uint128, funded.margin, px_ceil(original.entryNotional * 1500, PX_BPS) as coins, debt);
+        total as uint128, funded.margin, px_ceil(original.entryNotional * PX_RESERVE_FLOOR_BPS, PX_BPS) as coins, debt);
     // A voluntary partial order cannot silently turn into a forced liquidation at another price.
     if (cp.closedSize != size) { return px_refuse(original, PX_LIQUIDATABLE); }
     val marginShare = funded.margin * size / total;
-    var payout = max(marginShare - cp.userDebit, 0);
-    var retained = funded.margin - marginShare - max(cp.userDebit - marginShare, 0);
-    val quotedFee = px_notional(direction, fill) * feeBps / PX_BPS;
-    val fee = size == total ? min(quotedFee, payout) : quotedFee;
-    if (retained + payout < fee) { return px_refuse(original, PX_MARGIN); }
-    val retainedFee = min(retained, fee);
-    retained -= retainedFee; payout -= fee - retainedFee;
+    val proceeds = max(marginShare - cp.userDebit, 0);
+    val retained = funded.margin - marginShare - max(cp.userDebit - marginShare, 0);
+    // The closed part pays its fee from its own proceeds, capped by them; the retained margin stays whole.
+    val fee = min(px_notional(direction, fill) * feeBps / PX_BPS, proceeds);
     val released = original.entryNotional * size / total;
     var next = funded;
     next.size = (original.size > 0 ? total - size : size - total) as int128;
@@ -163,8 +173,9 @@ fun px_plan_close(params: PxParams, original: PxPosition, index: int128, request
     var nextCp = cp.state;
     val loss = nextCp.collectedLoss; nextCp.collectedLoss = 0;
     next.counterparty = nextCp.toCell();
+    if (!px_survives(launchPool, params, next, forcedPrice, debt)) { return px_refuse(original, PX_LIQUIDATABLE); }
     var result = px_refuse(next, PX_OK);
-    result.fee = fee as coins; result.payout = payout as coins; result.lpPayout = cp.userProfit;
+    result.fee = fee as coins; result.payout = (proceeds - fee) as coins; result.lpPayout = cp.userProfit;
     result.loss = loss; result.fundingCollected = collected; result.notionalDelta = -released;
     // Unpaid loss is a diagnostic, never a claim; an extreme price can exceed Coins.
     result.fillPrice = fill; result.unpaidLoss = min(cp.unpaidLoss, PX_COINS_LIMIT - 1) as coins;

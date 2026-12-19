@@ -1,5 +1,4 @@
-import { Address, Cell, TupleItem, beginCell } from '@ton/core';
-import { writeCurrentJettonWalletStorage } from '../ledger/jettonWalletState';
+import { Address, Cell, TupleItem } from '@ton/core';
 
 export type RunGetMethodResult = {
   exitCode: number;
@@ -52,60 +51,6 @@ const tupleAddress = (item: TupleItem | undefined): Address | null | undefined =
 const sameCell = (left: Cell, right: Cell) => left.hash().equals(right.hash());
 
 const sameAddress = (left: Address, right: Address) => left.equals(right);
-
-/**
- * Builds the exact initial persistent-data cell used by TONSWAP JettonWallet.
- *
- * TEP-74 does not standardize wallet storage, so this helper must only be used
- * for TONSWAP roots whose own wallet code matches the release template; release
- * qualification independently checks the getter address against this StateInit.
- * JTW1 stores bounded identity, accounting and journal
- * groups and the protected Pool/application policies in four references; those references
- * are part of the wallet address.
- */
-export const buildTonswapJettonWalletInitialData = (
-  owner: Address,
-  root: Address
-): Cell => {
-  const burnJournal = beginCell()
-    .storeUint(0, 8)
-    .storeUint(0n, 64)
-    .storeCoins(0n)
-    .storeUint(0n, 256)
-    .storeAddress(null)
-    .endCell();
-  const mintJournal = beginCell()
-    .storeUint(0, 8)
-    .storeUint(0n, 64)
-    .storeUint(0n, 64)
-    .storeCoins(0n)
-    .storeUint(0n, 256)
-    .endCell();
-
-  return writeCurrentJettonWalletStorage({
-    protectedT3Epoch: 0,
-    protectedRiskVaultEpoch: 0,
-    protectedPoolEpoch: 0,
-    protectedPoolRouter: null,
-    protectedPoolQuarantine: 0n,
-    protectedApplicationKind: 0,
-    protectedApplicationEpoch: 0,
-    protectedApplicationQuarantine: 0n,
-    owner,
-    root,
-    feeDelegate: null,
-    balance: 0n,
-    lockedFees: 0n,
-    borrowedFees: 0n,
-    lastBounceOpcode: 0,
-    lastBounceQueryId: 0n,
-    lastBounceAmount: 0n,
-    burnJournal,
-    mintJournal,
-    mintReceipts: null,
-    referralNotifications: null,
-  });
-};
 
 export const isSuccessfulGetterResult = (
   result: RunGetMethodResult

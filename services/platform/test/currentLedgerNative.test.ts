@@ -8,10 +8,13 @@ import { randomUUID } from 'node:crypto';
 const { Address } = createRequire(resolve(__dirname, '../../../package.json'))('@ton/core');
 import { ledgerEventSchema, type LedgerEvent } from '../src/ledger.js';
 import { ledgerNotification } from '../src/worker.js';
+import { scaledHookTimeout } from '../vitest.config.js';
 import { projectOwnerLedger } from '../../../src/ledger/project';
 import { currentT3MintFixture } from '../../../src/scripts/support/currentT3Fixture';
-import { currentDlmmRecoveryOriginals, currentDlmmFixtureBinding } from '../../../src/scripts/support/currentDlmmFixture';
+import { currentDlmmHistoryOriginals, currentDlmmRecoveryOriginals, currentDlmmFixtureBinding } from '../../../src/scripts/support/currentDlmmFixture';
 import { currentDlmmProjectionFixture } from '../../../src/scripts/support/currentDlmmProjectionFixture';
+import { currentDlmmLedgerInput, currentDlmmRouteBinding } from '../../../src/scripts/support/currentDlmmLedger';
+import { currentRouteFixture } from '../../../src/scripts/support/currentRouteFixture';
 import { currentPerpsCaptures } from '../../../src/scripts/support/currentPerpsCaptures';
 import { perpsCaptureBinding } from '../../../src/scripts/ledger-current-perps-test';
 import { currentPerpsProjectionFixture } from '../../../src/scripts/support/currentPerpsFixture';
@@ -27,6 +30,7 @@ import { Providers } from '../src/providers.js';
 import { PushSender } from '../src/push.js';
 import { postgres, type Database } from '../src/db.js';
 import { migrate } from '../src/migrate.js';
+import { released, walletConfig } from './walletRelease.js';
 
 // These are unchanged native financial envelopes, producer receipts and source
 // closures. The maintained adapters supply explicitly synthetic sandbox heads;
@@ -35,9 +39,9 @@ function optionsCapture(name: string) {
   const root = resolve(__dirname, '../../../src/scripts/fixtures/current-options-native');
   const build = resolve(root, '../current-capture-build');
   const indexBytes = readFileSync(resolve(root, 'index.json')), index = JSON.parse(indexBytes.toString());
-  assert.equal(sha(indexBytes), '278173a1fe01ea68a0fbb34ab0ed3bf9dae022f0a9a7895d4bfa94f74e935cdf');
+  assert.equal(sha(indexBytes), '8cf20cb4efa05cf53e947684ac203a7836eb06cbf71446ff364e59dce6164714');
   const snapshot = readCurrentCaptureManifest({ nativeRoot: resolve(build, 'source'), artifactRoot: resolve(build, 'artifacts'),
-    manifestPath: resolve(build, 'manifest.json'), expectedManifestSha256: '9d56c4bf5045e35207f01061f34f26eef6253fdc0b3a619d78cc21249bd319f5' });
+    manifestPath: resolve(build, 'manifest.json'), expectedManifestSha256: 'cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939' });
   assertCurrentCaptureTargets(snapshot, Object.keys(snapshot.manifest.targets));
   assert.equal(index.manifestSha256, snapshot.sha256);
   const receiptBytes = readFileSync(resolve(root, 'producer-receipt.json')), receipt = JSON.parse(receiptBytes.toString());
@@ -46,7 +50,7 @@ function optionsCapture(name: string) {
   assert.equal(sha(log), index.logSha256);
   assert.equal(sha(readFileSync(resolve(root, 'source-inventory.json'))), index.sourceInventorySha256);
   assert.equal(receipt.exitCode, 0); assert.equal(receipt.completed, true); assert.equal(receipt.sourcePrePostEqual, true);
-  assert.equal(receipt.manifestSha256, snapshot.sha256); assert.match(log.toString(), /^\s+Tests\s+10 passed \(10\)$/m);
+  assert.equal(receipt.manifestSha256, snapshot.sha256); assert.match(log.toString(), /^\s+Tests\s+14 passed \(14\)$/m);
   const entry = index.files.find((f: any) => f.originalFile === name); assert(entry);
   const compressed = readFileSync(resolve(root, entry.file)); assert.equal(sha(compressed), entry.sha256);
   const bytes = brotliDecompressSync(compressed);
@@ -57,13 +61,16 @@ function optionsCapture(name: string) {
     shoutHash: 'ShoutOption', outperfHash: 'OutperformanceOption', t3MasterHash: 'T3Hub', t3WalletHash: 'T3Wallet' }))
     assert.equal(c.binding.options[key], snapshot.manifest.targets[role].codeHash);
   assert.equal(c.binding.proofCodeHash, snapshot.manifest.targets.T3RecoveryProof.codeHash);
-  for (const key of ['factory', 'vault', 'manager', 'governance', 'feeSink', 'treasury', 't3Root'])
+  // The capture's release is transaction-driven, so its binding names the factory's activity relay.
+  for (const key of ['factory', 'vault', 'manager', 'governance', 'feeSink', 'treasury', 't3Root', 'activityRelay'])
     c.binding.options[key] = Address.parse(c.binding.options[key]);
   return c;
 }
 
 describe('current native ledger platform consumption', () => {
   const samples: { name: string; original: any; event: LedgerEvent }[] = [];
+  /** Each route capture's own request body hash: its complete history is the producer world's, so it holds the owner's earlier routes too. */
+  const routeRequests = new Map<string, string>();
   beforeAll(async () => {
     // Native captures are in 2027; leave their original transaction times intact.
     vi.spyOn(Date, 'now').mockReturnValue(1_900_000_000_000);
@@ -80,6 +87,19 @@ describe('current native ledger platform consumption', () => {
     const sample = currentDlmmRecoveryOriginals()[0], dlmm = sample.capture ?? sample;
     await add('dlmm', currentDlmmProjectionFixture({ binding: currentDlmmFixtureBinding(dlmm), request: dlmm.request,
       transactions: dlmm.completeTransactions }));
+    const withdrawal = currentDlmmHistoryOriginals().find(row => row.file === 'remove-default.json');
+    assert(withdrawal, 'The retained native pool histories include a plain withdrawal');
+    await add('dlmm:withdrawal', currentDlmmProjectionFixture({ binding: currentDlmmFixtureBinding(withdrawal),
+      request: withdrawal.request, transactions: withdrawal.completeTransactions }));
+    // The web's coordinator routes as the owner dispatched them: refunded by the second pool, and refunded by the
+    // SwapCoordinator itself before the second pool (the deadline passed while the first hop's T3 was on its way).
+    const routesWanted = new Set(['route-second-refund-default.json', 'route-coordinator-refund-default.json']);
+    for (const { file, capture } of currentRouteFixture().cases()) {
+      if (!routesWanted.delete(file)) continue;
+      routeRequests.set(file, capture.request.bodyHash);
+      await add(`route:${file}`, currentDlmmLedgerInput(currentDlmmRouteBinding(capture), capture.request.owner, capture.completeTransactions));
+    }
+    expect(routesWanted.size).toBe(0);
     const perpsWanted = new Set(['open-default.json', 'refund-default.json']);
     for (const { file, capture } of currentPerpsCaptures()) {
       if (!perpsWanted.delete(file)) continue;
@@ -87,7 +107,7 @@ describe('current native ledger platform consumption', () => {
       if (!perpsWanted.size) break;
     }
     expect(perpsWanted.size).toBe(0);
-    for (const file of ['buy-default.json', 'refund-default.json', 'payout-default.json', 'owed-default.json'])
+    for (const file of ['buy-default.json', 'refund-default.json', 'payout-default.json', 'owed-default.json', 'refund-owed-default.json'])
       await add(`options:${file}`, currentOptionsProjectionFixture(optionsCapture(file)));
     const world = currentLaunchpadCaptures().next().value!;
     const capture = world.capture, binding = currentLaunchpadBindingFromManifest(capture.release);
@@ -95,7 +115,7 @@ describe('current native ledger platform consumption', () => {
       await add(`launchpad:${owner}`, currentLaunchpadProjectionFixture({ binding, request: { owner },
         completeTransactions: capture.completeTransactions }));
     vi.mocked(Date.now).mockReturnValue((Math.max(...samples.flatMap(s => [s.event.utime, ...(s.event.settlement?.evidence ?? []).map(r => r.utime)])) + 3600) * 1000);
-  }, 120_000);
+  }, scaledHookTimeout(120_000));
   afterAll(() => vi.restoreAllMocks());
 
   it('preserves every current economics object without dropping its fields', () => {
@@ -105,7 +125,10 @@ describe('current native ledger platform consumption', () => {
       for (const s of selected) expect(s.event.settlement![key]).toEqual(s.original.settlement[key]);
     }
     expect(samples.some(s => s.event.settlement?.t3?.stage === 'refunded')).toBe(true);
-    expect(samples.some(s => s.event.settlement?.t3?.reserveRoots.length === 0)).toBe(true);
+    // Every T3 operation names the hub's three reserve roots, whatever its stage.
+    const t3 = samples.filter(s => s.event.settlement?.t3);
+    expect(t3.length).toBeGreaterThan(0);
+    for (const s of t3) expect(new Set(s.event.settlement!.t3!.reserveRoots).size).toBe(3);
   });
 
   it('announces native current product settlement with physical cash and retained source evidence', () => {
@@ -122,7 +145,7 @@ describe('current native ledger platform consumption', () => {
       }
     }
     for (const stage of ['minted', 'redeemed', 'refunded']) {
-      const selected = samples.filter(s => s.event.settlement?.t3?.receipt && s.event.settlement.t3.stage === stage);
+      const selected = samples.filter(s => s.event.settlement?.t3?.identity && s.event.settlement.t3.stage === stage);
       expect(selected.length, stage).toBeGreaterThan(0);
       for (const { event } of selected) expect(ledgerNotification(event)?.category, stage).toBe('activity');
     }
@@ -144,10 +167,84 @@ describe('current native ledger platform consumption', () => {
     }
   });
 
+  it('refuses a current DLMM record whose credit buckets do not follow its T3 root', () => {
+    const original = samples.find(s => s.event.settlement?.currentDlmm && s.event.settlement.status === 'confirmed' &&
+      s.event.settlement.currentDlmm.paidOutT3Raw !== s.event.settlement.currentDlmm.paidOutXRaw)?.event;
+    expect(original).toBeDefined();
+    expect(ledgerNotification(original!)).not.toBeNull();
+    const exchanged = structuredClone(original!), d = exchanged.settlement!.currentDlmm!;
+    [d.paidOutT3Raw, d.paidOutXRaw] = [d.paidOutXRaw, d.paidOutT3Raw];
+    expect(ledgerNotification(exchanged)).toBeNull();
+  });
+
+  it('names a route the SwapCoordinator refunded before the second pool apart from a second-pool refund', () => {
+    const routed = (file: string, stage: string) => {
+      // The route producer sends success, first-refund, second-refund and coordinator-refund in turn in one world
+      // (tonswap_web tests/wire/currentSpotRoute.native.test.ts), and a capture's complete history is that world's, so the
+      // owner's ledger holds one route event per earlier request: this capture's is the one for its own request.
+      const found = samples.filter(s => s.name === `route:${file}` && s.event.settlement?.currentDlmm?.route && s.event.settlement.status === 'confirmed'
+        && s.event.settlement.currentDlmm.requestBodyHash === routeRequests.get(file));
+      expect(found.length, file).toBe(1);
+      expect(found[0]!.event.settlement!.currentDlmm!.route!.stage, file).toBe(stage);
+      return found[0]!.event;
+    };
+    const event = routed('route-coordinator-refund-default.json', 'coordinator-refunded'), d = event.settlement!.currentDlmm!;
+    expect(d.outcome).toBe('refunded');
+    expect(d.route!.hops).toHaveLength(1);
+    expect(d.route!.coordinatorRefusal).toMatchObject({ reason: 4, plain: false, amountRaw: d.paidOutT3Raw });
+    expect(d.cash.filter(leg => leg.direction === 'in').map(leg => leg.root)).toEqual([d.t3Root]);
+    const notice = ledgerNotification(event);
+    expect(notice?.title).toBe('Route stopped before the second pool: T3 returned');
+    expect(notice?.body).toBe('The recorded token outputs were credited to your wallet.');
+    expect(notice!.evidence.settlement).toEqual(event.settlement);
+    expect(ledgerNotification(routed('route-second-refund-default.json', 'second-refunded'))?.title).toBe('Route stopped at the second pool: T3 returned');
+    // Without the coordinator's own transaction the refusal is unproven and nothing is announced.
+    const detached = structuredClone(event);
+    detached.settlement!.evidence = detached.settlement!.evidence.filter(ref => ref.account !== d.route!.coordinator);
+    expect(detached.settlement!.evidence.length).toBeLessThan(event.settlement!.evidence.length);
+    expect(ledgerNotification(detached)).toBeNull();
+  });
+
+  it('reports a returned T3 for every SwapCoordinator refusal reason and refuses an inconsistent refusal', () => {
+    // The recorded coordinator refund (the case above) is a DEADLINE refusal; for every reason a confirmed record
+    // carrying T3 output gets the route a coordinator refusal projects. route_credit refunds the first hop's
+    // T3 with MALFORMED 1, DEADLINE 4, ADDRESS 5, VALUE 6 and PAYLOAD_SIZE 11.
+    const original = samples.find(s => s.event.settlement?.currentDlmm && s.event.settlement.status === 'confirmed' &&
+      s.event.settlement.currentDlmm.paidOutT3Raw !== '0' && ledgerNotification(s.event))?.event;
+    expect(original).toBeDefined();
+    const other = `0:${'33'.repeat(32)}`, hash = (n: string) => n.repeat(64);
+    const refunded = (reason: number, change: (route: any) => void = () => {}) => {
+      const event: any = structuredClone(original!), d = event.settlement.currentDlmm;
+      d.route = { coordinator: other, pool2: `0:${'44'.repeat(32)}`, outputRoot: d.t3Root, minIntermediateRaw: '1', minOutRaw: '1', stage: 'coordinator-refunded',
+        hops: [{ pool: d.pool, side: 1, poolTransactionHash: hash('a'), status: 'executed', reason: 0, amountInRaw: '1', amountOutRaw: d.paidOutT3Raw, grossFeeT3Raw: '0', protocolFeeT3Raw: '0' }],
+        coordinatorRefusal: { reason, plain: reason === 6, amountRaw: d.paidOutT3Raw, coordinatorTransactionHash: hash('b') } };
+      change(d.route); return ledgerEventSchema.safeParse(event);
+    };
+    for (const reason of [1, 4, 5, 6, 11]) {
+      const parsed = refunded(reason);
+      expect(parsed.success, `reason ${reason}`).toBe(true);
+      expect(ledgerNotification(parsed.data!)?.title, `reason ${reason}`).toBe('Route stopped before the second pool: T3 returned');
+    }
+    for (const reason of [0, 2, 3, 7, 8, 10, 12]) expect(refunded(reason).success, `reason ${reason}`).toBe(false);
+    expect(refunded(11, route => { delete route.coordinatorRefusal; }).success).toBe(false);
+    expect(refunded(11, route => { route.stage = 'second-refunded'; }).success).toBe(false);
+    const wrongAmount = refunded(11, route => {
+      route.coordinatorRefusal.amountRaw = String(BigInt(route.coordinatorRefusal.amountRaw) + 1n);
+    });
+    expect(wrongAmount.success).toBe(true);
+    expect(ledgerNotification(wrongAmount.data!)).toBeNull();
+  });
+
   it('does not call accounting allocations or owed recovery additional income', () => {
+    // A refund the vault keeps as the owner's owed balance (a debt account the owner claims later) pays nothing now.
     const events = samples.filter(s => s.event.settlement?.currentOptions?.aggregateOwed && s.event.settlement.status === 'confirmed');
     expect(events.length).toBeGreaterThan(0);
-    for (const { event } of events) expect(ledgerNotification(event)?.body).toContain('original income classification remains unresolved');
+    for (const { event } of events) {
+      expect(event.settlement!.currentOptions!.paidOutRaw).toBe('0');
+      const body = ledgerNotification(event)?.body;
+      expect(body).toContain('not additional wallet cash');
+      expect(body).not.toMatch(/credited to your wallet/);
+    }
   });
 
   it('requires both physical legs of current Launchpad project-token delivery', () => {
@@ -159,12 +256,12 @@ describe('current native ledger platform consumption', () => {
     expect(ledgerNotification(event)).toBeNull();
   });
 
-  it('refuses contradictory current T3 receipt stages and missing original cash', () => {
-    for (const { event: original } of samples.filter(s => s.event.settlement?.t3?.receipt && s.event.settlement.status === 'confirmed')) {
+  it('refuses contradictory current T3 identities and stages and missing original cash', () => {
+    for (const { event: original } of samples.filter(s => s.event.settlement?.t3?.identity && s.event.settlement.status === 'confirmed')) {
       for (const mutate of [
         (event: LedgerEvent) => { event.movements = event.movements.filter(m => m.direction !== 'out'); },
-        (event: LedgerEvent) => { event.settlement!.t3!.receipt!.hash = '00'.repeat(32); },
-        (event: LedgerEvent) => { event.settlement!.t3!.receipt!.request.amountRaw = '0'; },
+        (event: LedgerEvent) => { event.settlement!.t3!.identity!.request.sourceWallet = null; },
+        (event: LedgerEvent) => { event.settlement!.t3!.identity!.request.amountRaw = '0'; },
         (event: LedgerEvent) => { event.settlement!.t3!.stage = 'claimable'; },
       ]) {
         const event = structuredClone(original); mutate(event); expect(ledgerNotification(event)).toBeNull();
@@ -180,6 +277,13 @@ describe('current native ledger platform consumption', () => {
     expect(ledgerEventSchema.safeParse(unknown).success).toBe(false);
     const t3: any = structuredClone(samples.find(s => s.event.settlement?.t3?.stage === 'minted')!.event);
     t3.settlement.t3.reserveRoots = []; expect(ledgerEventSchema.safeParse(t3).success).toBe(false);
+  });
+
+  it('rejects the retired Perps balance asset kind, which the indexer no longer publishes', () => {
+    const original = samples.find(s => s.event.settlement?.currentPerps && s.event.movements.some(m => m.asset.kind === 'jetton'))!.event;
+    expect(ledgerEventSchema.safeParse(original).success).toBe(true);
+    const retired: any = structuredClone(original); retired.movements.find((m: any) => m.asset.kind === 'jetton').asset.kind = 'perps_balance';
+    expect(ledgerEventSchema.safeParse(retired).success).toBe(false);
   });
 
   it('rejects retired product formats retained as historical evidence', () => {
@@ -219,7 +323,7 @@ describe('current native ledger platform consumption', () => {
       const since = (await store.walletMonitoring(complete.account, 'testnet')).activity!;
       const timestamp = new Date(Date.now()).toISOString(), checkpoint = `ledger-discovery:testnet:${complete.account}`;
       let revision = 1, current = pending;
-      const worker = new Worker(cfg, store, new Providers(db, cfg), new PushSender(cfg), async () => {
+      const worker = new Worker(walletConfig(), store, new Providers(db, cfg), new PushSender(cfg), released(async () => {
         const generation = randomUUID();
         return new Response(JSON.stringify({ network: 'testnet', account: complete.account, since,
           throughRevision: String(revision), nextCursor: null,
@@ -227,7 +331,7 @@ describe('current native ledger platform consumption', () => {
             evidenceUtime: Math.max(...complete.settlement!.evidence.map(r => r.utime)), event: current }],
           coverage: { generation, publishedAt: timestamp, headObservedAt: timestamp, checkedAt: timestamp,
             snapshotComplete: true, historyComplete: true, decodingComplete: true, syncing: false, issues: [] } }));
-      });
+      }));
       await worker.pollWallet(job); expect((await store.inbox(owner, 100)).notifications).toHaveLength(0);
       current = complete; revision++; await worker.pollWallet(job);
       const delivered = (await store.inbox(owner, 100)).notifications;

@@ -1,8 +1,12 @@
 import { Config } from '../config';
 import { MemoryStore } from '../store/memoryStore';
+import { SHARED_CLIENT } from '../store/watchInterest';
 import {
   RawTransaction,
   ChainSource,
+  type AccountStateResponse,
+  type TransactionCursor,
+  transactionPredecessorCursor,
   transactionPageIsLinkedInclusiveSegment,
   transactionPageReachesHistoryStart
 } from '../data/dataSource';
@@ -38,6 +42,12 @@ const retainedExactInclusiveBackfillPage = (
   return rawIdentities.every((identity) => afterIdentities.has(identity));
 };
 
+/** Older history is read in the background, for whoever asked for the address. The work is bounded:
+ * BACKFILL_CONCURRENCY addresses at a time of which one client has at most one, and a queue of
+ * BACKFILL_QUEUE_MAX addresses of which one client holds at most BACKFILL_QUEUE_PER_CLIENT. Clients are
+ * served in turn. A full queue never refuses the newest request: a client over its own share gives up
+ * its oldest queued address, and a full queue gives up the oldest address of the client holding the
+ * most. A dropped address is queued again by the next request for it. */
 export class BackfillWorker {
   private config: Config;
   private store: MemoryStore;
@@ -48,9 +58,12 @@ export class BackfillWorker {
   private poolTracker?: PoolTracker;
   private timer?: NodeJS.Timeout;
   private controller = new AbortController();
-  private pending: string[] = [];
-  private pendingSet = new Set<string>();
-  private inFlight = new Set<string>();
+  /** client -> its queued addresses, oldest first. Clients are in the order they are next served. */
+  private readonly queues = new Map<string, string[]>();
+  /** queued address -> the client it is queued for. */
+  private readonly queued = new Map<string, string>();
+  private readonly inFlight = new Map<string, string>();
+  private dropped = 0;
 
   constructor(
     config: Config,
@@ -70,10 +83,43 @@ export class BackfillWorker {
     this.poolTracker = poolTracker;
   }
 
-  enqueue(address: string) {
-    if (this.pendingSet.has(address) || this.inFlight.has(address)) return;
-    this.pending.push(address);
-    this.pendingSet.add(address);
+  enqueue(address: string, client: string = SHARED_CLIENT) {
+    if (this.queued.has(address) || this.inFlight.has(address)) return;
+    let own = this.queues.get(client);
+    if (client !== SHARED_CLIENT && own && own.length >= this.config.backfillQueuePerClient) this.drop(client);
+    else if (this.queued.size >= this.config.backfillQueueMax) {
+      let largest = client, size = own?.length ?? 0;
+      // Among equally long queues the asking client gives way first, then whoever is served last.
+      for (const [other, addresses] of this.queues)
+        if (addresses.length > size || (addresses.length === size && largest !== client)) { largest = other; size = addresses.length; }
+      if (!size) { this.dropped++; return; }
+      this.drop(largest);
+    }
+    own = this.queues.get(client);
+    if (!own) { own = []; this.queues.set(client, own); }
+    own.push(address);
+    this.queued.set(address, client);
+  }
+
+  private drop(client: string) {
+    const own = this.queues.get(client)!;
+    this.queued.delete(own.shift()!);
+    if (!own.length) this.queues.delete(client);
+    this.dropped++;
+  }
+
+  /** The next address of the first client in turn that has nothing running; that client then goes last. */
+  private next(): [string, string] | undefined {
+    const running = new Set(this.inFlight.values());
+    for (const [client, own] of this.queues) {
+      if (client !== SHARED_CLIENT && running.has(client)) continue;
+      const address = own.shift()!;
+      this.queued.delete(address);
+      this.queues.delete(client);
+      if (own.length) this.queues.set(client, own);
+      return [address, client];
+    }
+    return undefined;
   }
 
   start() {
@@ -92,47 +138,57 @@ export class BackfillWorker {
 
   getStats() {
     return {
-      pending: this.pending.length,
+      pending: this.queued.size,
       inflight: this.inFlight.size,
+      dropped: this.dropped,
     };
   }
 
   private async tick() {
-    if (this.pending.length === 0) return;
+    const { signal } = this.controller;
+    if (signal.aborted) return;
     const limit = this.config.backfillConcurrency;
 
-    while (this.inFlight.size < limit && this.pending.length > 0) {
-      const address = this.pending.shift();
-      if (!address) break;
-      this.pendingSet.delete(address);
-      this.inFlight.add(address);
-      this.processAddress(address)
-        .catch((error) => {
-          this.logger.error('backfill failed', { address, error: (error as Error).message });
-        })
-        .finally(() => {
-          this.inFlight.delete(address);
-        });
+    while (this.inFlight.size < limit) {
+      const job = this.next();
+      if (!job) break;
+      this.inFlight.set(job[0], job[1]);
+      void this.runQueuedAddress(job[0], job[1], signal);
     }
   }
 
-  private async processAddress(address: string) {
-    return this.store.withAddressLock(address, () => this.processAddressLocked(address));
+  private async runQueuedAddress(address: string, client: string, signal: AbortSignal) {
+    let resume = false;
+    try {
+      resume = await this.processAddress(address, signal) === true;
+    } catch (error) {
+      if (!signal.aborted) this.logger.error('backfill failed', { address, error: (error as Error).message });
+    } finally {
+      this.inFlight.delete(address);
+      const entry = this.store.get(address);
+      if ((resume || signal.aborted) && entry && !entry.stats.historyComplete) this.enqueue(address, client);
+    }
   }
 
-  private async processAddressLocked(address: string) {
+  private async processAddress(address: string, signal = this.controller.signal) {
+    return this.store.withAddressLock(address, () => this.processAddressLocked(address, signal));
+  }
+
+  private async processAddressLocked(address: string, signal: AbortSignal) {
+    signal.throwIfAborted();
     let entry = this.store.get(address);
     if (!entry) return;
     if (entry.stats.historyComplete) return;
 
+    const startingCount = entry.stats.txCount;
     const limit = this.config.pageSize * this.config.backfillPageBatch;
     const maxPages = Math.min(
       this.config.backfillMaxPagesPerAddress,
-      this.config.maxPagesPerAddress
+      this.store.maxPagesPerAddress
     );
     const maxTransactions = this.config.pageSize * maxPages;
-    const maxRequests = Math.max(1, maxPages);
-    const seenCursors = new Set<string>();
+    let maxRequests = Math.max(1, maxPages);
+    let continuation: { anchor: RawTransaction; cursor: TransactionCursor } | undefined;
     const pendingPoolTransactions: RawTransaction[] = [];
     const pendingPoolTransactionKeys = new Set<string>();
 
@@ -145,40 +201,30 @@ export class BackfillWorker {
       }
 
       const oldest = entry.txs[entry.txs.length - 1];
-      const cursor = oldest ?? (
+      const cursor = continuation?.cursor ?? oldest ?? (
         entry.balance?.lastTxLt && entry.balance.lastTxHash
           ? { lt: entry.balance.lastTxLt, hash: entry.balance.lastTxHash }
           : undefined
       );
-      if (!cursor) return;
-      const cursorKey = `${cursor.lt}:${cursor.hash}`;
-      if (seenCursors.has(cursorKey)) {
-        this.store.markHistoryIncomplete(address);
-        this.logger.warn('backfill cursor stalled before history exhaustion', {
-          address,
-          cursorLt: cursor.lt
-        });
-        return;
-      }
-      seenCursors.add(cursorKey);
-
+      if (!cursor || cursor.lt === '0') return;
       const remainingCapacity = maxTransactions - entry.stats.txCount;
       const requestLimit = Math.max(
         1,
-        Math.min(limit, remainingCapacity + (oldest ? 1 : 0))
+        Math.min(limit, remainingCapacity + (oldest && !continuation ? 1 : 0))
       );
       const receivedRawTxs = await this.source.getTransactions(
         address,
         requestLimit,
         cursor.lt,
-        cursor.hash, {signal: this.controller.signal}
+        cursor.hash, { signal }
       );
-      this.controller.signal.throwIfAborted();
+      signal.throwIfAborted();
       this.metrics?.recordBackfillBatch(receivedRawTxs.length);
       const responseTruncated = receivedRawTxs.length > requestLimit;
-      const rawTxs = receivedRawTxs.slice(0, requestLimit);
-      if (rawTxs.length === 0) {
-        this.store.setLastBackfillLt(address, cursor.lt);
+      const page = receivedRawTxs.slice(0, requestLimit);
+      const anchor = continuation?.anchor ?? cursor;
+      if (page.length === 0) {
+        this.store.setLastBackfillLt(address, anchor.lt);
         this.store.markHistoryIncomplete(address);
         this.logger.warn('backfill returned empty inclusive page without history-start proof', {
           address,
@@ -187,12 +233,14 @@ export class BackfillWorker {
         return;
       }
 
+      // Keep the overlap for link and retention checks, without requesting it from the source twice.
+      const rawTxs = continuation ? [continuation.anchor, ...page] : page;
       const rawOldest = rawTxs[rawTxs.length - 1];
       if (
         !rawOldest ||
-        !transactionPageIsLinkedInclusiveSegment(rawTxs, cursor, rawOldest)
+        !transactionPageIsLinkedInclusiveSegment(rawTxs, anchor, rawOldest)
       ) {
-        this.store.setLastBackfillLt(address, cursor.lt);
+        this.store.setLastBackfillLt(address, anchor.lt);
         this.store.markHistoryIncomplete(address);
         this.logger.warn('backfill rejected an unlinked inclusive transaction page', {
           address,
@@ -201,19 +249,30 @@ export class BackfillWorker {
         return;
       }
 
-      const reachesHistoryStart = transactionPageReachesHistoryStart(rawTxs, cursor);
+      const reachesHistoryStart = transactionPageReachesHistoryStart(rawTxs, anchor);
       const beforeTransactions = entry.txs.map((transaction) => ({
         lt: transaction.lt,
         hash: transaction.hash,
       }));
       const beforeCount = entry.stats.txCount;
-      for (const transaction of rawTxs) {
+      for (const transaction of page) {
         const identity = transactionIdentity(transaction);
         if (pendingPoolTransactionKeys.has(identity)) continue;
         pendingPoolTransactionKeys.add(identity);
         pendingPoolTransactions.push(transaction);
       }
-      const indexed = rawTxs.map((tx) => classifyTransaction(address, tx, this.opcodes));
+      // Keep the final page retryable if its account-head check fails or is cancelled.
+      let accountState: AccountStateResponse | undefined;
+      if (!responseTruncated && reachesHistoryStart) {
+        const previousBalance = entry.balance;
+        accountState = await this.source.getAccountState(address, { signal });
+        signal.throwIfAborted();
+        if (entry.balance !== previousBalance) {
+          this.store.markHistoryIncomplete(address);
+          return;
+        }
+      }
+      const indexed = page.map((tx) => classifyTransaction(address, tx, this.opcodes));
       this.store.addTransactions(address, indexed);
 
       const updated = this.store.get(address);
@@ -221,26 +280,17 @@ export class BackfillWorker {
       const newOldest = updated.txs[updated.txs.length - 1];
       this.store.setLastBackfillLt(address, newOldest?.lt);
       if (
-        !responseTruncated &&
-        reachesHistoryStart &&
+        accountState &&
         retainedExactInclusiveBackfillPage(rawTxs, beforeTransactions, updated.txs)
       ) {
-        const balanceBeforeAccountRead = this.store.get(address)?.balance;
-        const accountState = await this.source.getAccountState(address, {signal: this.controller.signal});
-        this.controller.signal.throwIfAborted();
-        const previousBalance = this.store.get(address)?.balance;
-        if (previousBalance !== balanceBeforeAccountRead) {
-          this.store.markHistoryIncomplete(address);
-          return;
-        }
         this.store.setBalance(address, {
           address,
           balance: accountState.balance,
           lastTxLt: accountState.lastTxLt,
           lastTxHash: accountState.lastTxHash,
           accountState: accountState.accountState ?? null,
-          codeBoc: accountState.codeBoc ?? previousBalance?.codeBoc ?? null,
-          dataBoc: accountState.dataBoc ?? previousBalance?.dataBoc ?? null,
+          codeBoc: accountState.codeBoc ?? null,
+          dataBoc: accountState.dataBoc ?? null,
           updatedAt: Date.now(),
         });
         const finalEntry = this.store.get(address);
@@ -280,16 +330,15 @@ export class BackfillWorker {
         this.logger.warn('backfill response exceeded remaining address capacity', {
           address,
           received: receivedRawTxs.length,
-          retained: rawTxs.length,
+          retained: page.length,
           maxTransactions,
         });
         return;
       }
-      const progressed =
-        updated.stats.txCount > beforeCount &&
-        newOldest !== undefined &&
-        (newOldest.lt !== cursor.lt || newOldest.hash !== cursor.hash);
-      if (!progressed) {
+      const nextCursor = transactionPredecessorCursor(rawOldest);
+      const rereadAnchor = !continuation && oldest && page.length === 1;
+      if (!nextCursor || !newOldest || transactionIdentity(newOldest) !== transactionIdentity(rawOldest) ||
+          (!rereadAnchor && updated.stats.txCount <= beforeCount)) {
         this.store.markHistoryIncomplete(address);
         this.logger.warn('backfill cursor stalled before history exhaustion', {
           address,
@@ -297,12 +346,14 @@ export class BackfillWorker {
         });
         return;
       }
+      // A singleton first page may only confirm the retained anchor. Allow that
+      // one read in addition to the bounded pages which can add older transactions.
+      if (rereadAnchor) maxRequests++;
+      continuation = { anchor: rawOldest, cursor: nextCursor };
     }
 
     this.store.markHistoryIncomplete(address);
-    this.logger.warn('backfill request cap reached before history exhaustion', {
-      address,
-      maxRequests
-    });
+    // Short provider pages can exhaust this pass before filling the retained window.
+    return entry.stats.txCount > startingCount && entry.stats.txCount < maxTransactions;
   }
 }

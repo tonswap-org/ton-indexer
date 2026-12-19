@@ -32,7 +32,7 @@ fun CoverVaultStorage.dispatch(mutate self,slot:uint8,amount:coins){var m=self.j
 fun CoverVaultStorage.liabilities(self,slot:uint8):coins{return self.ledger().owedTotal(slot)+self.jetton.load().recovery.pending(slot);}
 fun cover_refund(): JettonRefund {
     return { forwardGram: 0, payload: null, payloadBits: 0, payloadCells: 0, plain: true,
-        keep: 0, spent: 0, bounceGas: COVER_BOUNCE_GAS, tailGas: JETTON_REFUND_TAIL_GAS, owedCap: JETTON_OWED_CAP };
+        keep: 0, spent: 0, bounceGas: COVER_BOUNCE_GAS, tailGas: JETTON_REFUND_TAIL_GAS, owe: true };
 }
 fun cover_min_value(ledger: JettonLedger, op: int): coins {
     if (op == OP_DISCOVER_WALLETS) { return ledger.minDiscover() + calculateForwardFee(BASECHAIN, 1300, 2); }
@@ -61,7 +61,7 @@ fun onBouncedMessage(in:InMessageBounced){
     var st=CoverVaultStorage.load();var managed=st.jetton.load();var ledger=managed.ledger;var sweeps=st.sweeps.load();
     val r=JettonSweeps.onBounce(mutate sweeps,ledger,in.senderAddress,in.bouncedBody);
     if(r.dirty){st.sweeps=sweeps.toCell();}
-    if(!r.probe&&r.b.kind==1){val result=ledger.bounceToOwed(r.b,r.b.destination!,in.valueCoins,JETTON_OWED_CAP);
+    if(!r.probe&&r.b.kind==1){val result=ledger.bounceToOwed(r.b,r.b.destination!,in.valueCoins);
         assert(result!=0 || managed.recovery.get(r.b.slot)==null) throw ERR_JETTON_RECOVERY;
         if(result!=0){managed.recovery.restored(r.b.slot,r.b.amount);}
     }else if(r.probe){jetton_bounce_excess(r.b.excessTo,r.b.queryId,in.valueCoins,0);}
@@ -78,12 +78,13 @@ fun cover_recovery_accept(sender:address,value:coins,body:slice){
 fun cover_recovery_claim(sender:address,value:coins,body:slice){
     val msg=JettonRecoveryClaim.fromSlice(body);assert(value>=get_min_recovery_claim(msg.receipt)) throw ERR_JETTON_VALUE;setGasLimit(250000);
     var st=CoverVaultStorage.load();var managed=st.jetton.load();val item=managed.recovery.claim(msg.receipt,msg.proof);var ledger=managed.ledger;
-    var owner:address;var queryId:uint64;
-    if(item.incoming){val credit=jetton_parse_notification(item.slot,item.body.beginParse());assert(credit!=null&&credit!.amount==item.amount&&!credit!.claimReceipt) throw ERR_JETTON_RECOVERY;owner=credit!.from;queryId=credit!.queryId;}
-    else{val command=jetton_source_failure(item.body);assert(command.amount==item.amount) throw ERR_JETTON_RECOVERY;owner=command.destination;queryId=command.queryId;}
-    val(result,keep)=ledger.owedCredit(item.slot,owner,item.amount,1);assert(result!=0) throw ERR_JETTON_RECOVERY;
-    jetton_log_owed(item.slot,owner,item.amount,item.incoming?4:3);managed.ledger=ledger;st.jetton=managed.toCell();st.save();
-    jetton_bounce_excess(sender,queryId,value,keep);
+    var queryId:uint64;var opened:bool;
+    if(item.incoming){val credit=jetton_parse_notification(item.slot,item.body.beginParse());assert(credit!=null&&credit!.amount==item.amount&&!credit!.claimReceipt) throw ERR_JETTON_RECOVERY;queryId=credit!.queryId;
+        opened=ledger.owedCredit(item.slot,credit!.from,item.amount,queryId,0,null,4,jetton_owed_at_hand(value));}
+    else{val command=jetton_source_failure(item.body);assert(command.amount==item.amount) throw ERR_JETTON_RECOVERY;queryId=command.queryId;
+        opened=ledger.owedFailure(item.slot,command.destination,command,3,jetton_owed_at_hand(value));}
+    assert(opened) throw ERR_JETTON_RECOVERY;managed.ledger=ledger;st.jetton=managed.toCell();st.save();
+    jetton_bounce_excess(sender,queryId,value,0);
 }
 fun onInternalMessage(in: InMessage) {
     val body = in.body; if (body.isEmpty()) { return; }
@@ -104,14 +105,9 @@ fun onInternalMessage(in: InMessage) {
         reserveGramsOnBalance(max(contract.getOriginalBalance() - in.valueCoins, 0), RESERVE_MODE_AT_MOST);
         ledger.discover(); cover_return(in.senderAddress); return;
     }
-    if (op == OP_CLAIM_ARCHIVED) {
-        val msg = ClaimArchived.fromSlice(body);
-        ledger.claimArchived(msg, in.senderAddress, in.valueCoins, false, COVER_BOUNCE_GAS, 0);st.dispatch(msg.slot,msg.amount);
-        st.setLedger(ledger); st.save(); return;
-    }
-    if (op == OP_CLAIM_OWED) {
-        val msg = ClaimOwed.fromSlice(body);
-        val amount=ledger.owedOf(msg.slot,msg.owner);ledger.claim(msg.slot, msg.owner, msg.queryId, in.senderAddress, in.valueCoins, false, COVER_BOUNCE_GAS, 0);st.dispatch(msg.slot,amount);
+    if (op == OP_OWED_FUND) { ledger.owedFund(in.senderAddress, in.valueCoins, body); return; }
+    if (op == OP_OWED_PAY) {
+        val (slot, amount) = ledger.owedPay(in.senderAddress, in.valueCoins, body, COVER_BOUNCE_GAS, 0); st.dispatch(slot,amount);
         st.setLedger(ledger); st.save(); return;
     }
     if (op == OP_SWEEP_ALLOW) {
@@ -129,17 +125,17 @@ fun onInternalMessage(in: InMessage) {
     throw ERR_JETTON_CONFIG;
 }
 get fun get_jetton_slots(): map<uint8, JettonSlot> { return CoverVaultStorage.load().ledger().slots; }
-get fun get_owed(slot: uint8, owner: address): coins { return CoverVaultStorage.load().ledger().owedOf(slot, owner); }
-get fun get_owed_book(slot: uint8): (coins, int) {
-    val ledger = CoverVaultStorage.load().ledger(); return (ledger.owedTotal(slot), ledger.owedCount(slot));
-}
+get fun get_owed_total(slot: uint8): coins { return CoverVaultStorage.load().ledger().owedTotal(slot); }
+get fun get_owed_next(): int { return CoverVaultStorage.load().ledger().debts; }
+get fun get_owed_journal(): int { return CoverVaultStorage.load().ledger().journal; }
+get fun get_owed_address(id: uint64): address { return jetton_owed_account(id).calculateAddress(); }
+get fun get_owed_claim_value(debt: cell): coins { return CoverVaultStorage.load().ledger().owedClaimValue(debt, COVER_BOUNCE_GAS, 0); }
 get fun get_jetton_liabilities(slot: uint8): coins { return CoverVaultStorage.load().liabilities(slot); }
 get fun get_unattributed_surplus(slot:uint8,observedBalance:coins,protectedCredits:int?,acceptedTransfers:int?):(int,int,int){
     val liabilities=get_jetton_liabilities(slot)+CoverVaultStorage.load().jetton.load().recovery.excluded(slot,protectedCredits,acceptedTransfers); return (liabilities, max(observedBalance-liabilities, 0), max(liabilities-observedBalance, 0));
 }
 get fun get_sweep(slot: uint8): SweepSlot { return CoverVaultStorage.load().sweeps.load().get(slot); }
 get fun get_min_sweep(slot: uint8): coins { return CoverVaultStorage.load().ledger().jetton_min_sweep(slot, COVER_BOUNCE_GAS); }
-get fun get_min_claim(slot: uint8): coins { return CoverVaultStorage.load().ledger().jetton_min_claim(slot, COVER_BOUNCE_GAS); }
 get fun get_min_discover(): coins { return cover_min_value(CoverVaultStorage.load().ledger(), OP_DISCOVER_WALLETS); }
 get fun get_min_value(op: uint32): coins { return cover_min_value(CoverVaultStorage.load().ledger(), op); }
 get fun get_min_forward(op: uint32, slot: uint8): coins {
@@ -147,16 +143,13 @@ get fun get_min_forward(op: uint32, slot: uint8): coins {
 }
 get fun get_peers(): (address, address) { val st = CoverVaultStorage.load(); return (st.governance, st.treasury); }
 get fun get_rent_runway(): (coins, coins) {
-    val (bits, cells) = CoverVaultStorage.load().ledger().owedStorageBounds();
-    return (contract.getOriginalBalance(), calculateStorageFee(BASECHAIN, 31536000, 150000+bits, 384+cells));
+    return (contract.getOriginalBalance(), calculateStorageFee(BASECHAIN, 31536000, 150000, 384));
 }
 
-get fun get_owed_archive(slot: uint8): (uint65, uint256, coins) { return CoverVaultStorage.load().ledger().owedArchive(slot); }
-get fun get_min_archive_claim(slot: uint8): coins { return CoverVaultStorage.load().ledger().jetton_min_archive_claim(slot, COVER_BOUNCE_GAS); }
 
 get fun get_recovery(slot:uint8):Cell<JettonRecovery>?{return CoverVaultStorage.load().jetton.load().recovery.get(slot);}
 get fun get_min_recovery(certificate:cell):coins{
     var b=certificate.beginParse();b.loadUint(32);val config=b.loadRef() as Cell<ProofConfig>;b.loadRef();val code=b.loadRef();
     val e=jetton_recovery_authenticate(CoverVaultStorage.load().ledger(),0,t3_proof_address(config,code),certificate.beginParse());return jetton_receipt_value(T3Receipt{key:e.key,payload:e.item.toCell()}.toCell());
 }
-get fun get_min_recovery_claim(receipt:Cell<T3Receipt>):coins{return calculateGasFee(0,JETTON_RECEIPT_GAS)+jetton_recovery_rent();}
+get fun get_min_recovery_claim(receipt:Cell<T3Receipt>):coins{return calculateGasFee(0,JETTON_RECEIPT_GAS)+jetton_recovery_open_value(JettonRecoveryItem.fromCell(receipt.load().payload));}

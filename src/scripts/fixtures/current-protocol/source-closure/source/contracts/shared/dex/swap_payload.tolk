@@ -9,13 +9,14 @@ import "../../generated/op/dex.tolk";
 import "../jetton/tep74_codec.tolk";
 import "../jetton/jetton_quotes.tolk";
 
-const NOTIFY_GAS: int = 24000;
+// A successful outcome can close a partially cancelled order and dispatch its funded refund.
+const NOTIFY_GAS: int = 30000;
 const POOL_REFUND_GAS_MAX: int = 400000;
 const POOL_REFUND_SEND_GAS_MAX: int = 95000;
 const POOL_ROUTE_REFUND_SEND_GAS_MAX: int = 110000;
 const POOL_BOUNCE_GAS: int = 250000;
 const COORD_BOUNCE_GAS: int = 250000;
-const ROUTE_GAS_MAX: int = 48000;
+const ROUTE_GAS_MAX: int = 50000;
 const PAYLOAD_RECIPIENT_GAS: int = 65000;
 
 fun swap_notify_value(): coins {
@@ -73,6 +74,9 @@ struct (0x53575033) Swap {
     refundFwdGram: coins;
     fwdPayload: cell?;
 }
+
+// Inline SWP3, with a mandatory spot-health and window check at the executing pool.
+struct (0x42425357) BuybackSwap { order: Swap }
 
 struct (0x53575233) SwapResult {
     queryId: uint64;
@@ -145,6 +149,12 @@ fun swap_try_parse(payload: slice): Swap? {
     val (ok, fwdPayload) = swap_maybe_ref(mutate s);
     if (!ok || !s.isEmpty()) { return null; }
     return { minOut, deadline, recipient, refundTo, notifyOrigin, fwdGram, refundFwdGram, fwdPayload };
+}
+
+fun buyback_swap_try_parse(payload: slice): Swap? {
+    var s = payload;
+    if (s.remainingBitsCount() < 32 || s.loadUint(32) != OP_BUYBACK_SWAP) { return null; }
+    return swap_try_parse(s);
 }
 
 fun swap_result_try_parse(payload: slice): SwapResult? {

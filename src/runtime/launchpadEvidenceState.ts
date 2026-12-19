@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
-import { Address, beginCell, Cell, CellType, contractAddress, Dictionary, type Slice } from '@ton/core';
+import { Address, Cell, CellType, Dictionary, type Slice } from '@ton/core';
+import { readDebtJournal } from './currentOwedState';
+import { launchChildAddress, type NativeLaunchRole, type NativeSaleKind } from '../ledger/currentLaunchpadState';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainHead, ChainSource } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
@@ -11,23 +13,19 @@ export function launchCheck(value:unknown):asserts value{if(!value)throw fail();
 const slice=(c:Cell)=>{launchCheck(!c.isExotic);return c.beginParse();};
 const addr=(s:Slice)=>{const a=s.loadAddress();launchCheck(a.workChain===0);return a.toRawString();};
 export type LaunchIdentity={factory:string;creator:string;nonce:bigint;model:number;role:number};
-export function launchInitialData(id:LaunchIdentity){
-  const identity=beginCell().storeAddress(Address.parse(id.factory)).storeAddress(Address.parse(id.creator)).storeUint(id.nonce,64).storeUint(id.model,8).storeUint(id.role,8).endCell();
-  const book=id.role===0?beginCell().storeUint(0,16).storeCoins(0).storeCoins(0).storeCoins(0).storeCoins(0).storeCoins(0).storeUint(0,16).storeDict(null).endCell()
-    :id.role===1?beginCell().storeAddress(null).storeUint(0,64).storeCoins(0).storeCoins(0).endCell():beginCell().storeCoins(0).storeCoins(0).storeCoins(0).storeUint(0,32).storeBit(false).endCell();
-  return beginCell().storeRef(identity).storeMaybeRef(null).storeRef(beginCell().storeDict(null).storeDict(null).storeDict(null).endCell()).storeRef(book).endCell();
-}
-export const launchAddress=(id:LaunchIdentity,code:Cell)=>contractAddress(0,{code,data:launchInitialData(id)}).toRawString();
+/** The canonical child address: the ledger's StateInit derivation, one implementation for both readers. */
+export const launchAddress=(id:LaunchIdentity,code:Cell,individualDebts = false)=>{
+  launchCheck([0,1,2].includes(id.model)&&[0,1,2].includes(id.role));
+  return launchChildAddress({factory:Address.parse(id.factory),creator:Address.parse(id.creator),nonce:id.nonce,kind:id.model as NativeSaleKind,role:id.role as NativeLaunchRole},code,individualDebts).toRawString();
+};
 export function readLaunchFactory(data:Cell,manifest:RuntimeReleaseManifest){
   const s=slice(data),governance=addr(s);s.loadBit();const p=slice(s.loadRef()),master=addr(p),fee=addr(p),dlmm=addr(p),profile=slice(p.loadRef());p.endParse();
   profile.loadUint(32);profile.loadCoins();profile.loadRef();profile.endParse();const feeBps=s.loadUint(16);
   const codes=s.loadDict(Dictionary.Keys.Uint(8),{serialize(){throw fail();},parse(q:Slice){const code=q.loadRef();q.loadUint(32);q.loadUint(16);q.endParse();return code;}});
-  if (manifest.schema === 'tonswap-release-v2') {
-    const registry = slice(s.loadRef()), count = registry.loadUint(16), sequence = registry.loadUint(32);
-    const due = registry.loadMaybeRef(), bySale = registry.loadMaybeRef();
-    registry.endParse();
-    launchCheck(count <= 4096 && count <= sequence && Boolean(count) === Boolean(due) && Boolean(count) === Boolean(bySale));
-  }
+  const registry = slice(s.loadRef()), count = registry.loadUint(16), sequence = registry.loadUint(32);
+  const due = registry.loadMaybeRef(), bySale = registry.loadMaybeRef();
+  registry.endParse();
+  launchCheck(count <= 4096 && count <= sequence && Boolean(count) === Boolean(due) && Boolean(count) === Boolean(bySale));
   s.endParse();
   const pins=[manifest.templates.SaleFixed,manifest.templates.SaleBonding,manifest.templates.SaleAuction,manifest.templates.LpVault,manifest.templates.VestingVault];
   launchCheck(governance===manifest.contracts.Governance?.address&&master===manifest.contracts.T3Hub?.address&&fee===manifest.contracts.FeeRouter?.address&&dlmm===manifest.contracts.DlmmPoolFactory?.address
@@ -44,10 +42,17 @@ export function readLaunchChild(data:Cell){
   const s=slice(data),i=slice(s.loadRef()),id={factory:addr(i),creator:addr(i),nonce:i.loadUintBig(64),model:i.loadUint(8),role:i.loadUint(8)};i.endParse();
   launchCheck(id.model<=2&&id.role<=2);const config=s.loadMaybeRef(),managed=slice(s.loadRef());
   const slots=managed.loadDict(Dictionary.Keys.Uint(8),{serialize(){throw fail();},parse(q:Slice){const master=addr(q),wallet=q.loadMaybeAddress();launchCheck(!wallet||wallet.workChain===0);q.loadUint(32);q.loadCoins();const optional=q.loadBit();q.loadRef();q.endParse();return{master,wallet:wallet?.toRawString()??null,optional};}});
-  managed.loadMaybeRef();managed.loadDict(Dictionary.Keys.Uint(8),Dictionary.Values.Cell());managed.endParse();const book=s.loadRef();s.endParse();return{id,config,slots,book};
+  const owedRoot=managed.loadMaybeRef();
+  const debtJournal = readDebtJournal(managed, owedRoot, slots);
+  managed.loadDict(Dictionary.Keys.Uint(8),Dictionary.Values.Cell());managed.endParse();const book=s.loadRef();s.endParse();return{id,config,slots,book,debtJournal};
+}
+/** The SaleBook's trailing nominee: the project wallet the master last named, null before nomination and after binding. */
+export function readLaunchSaleNominee(book:Cell){
+  const b=slice(book);b.loadUint(8);b.loadUint(8);for(let i=0;i<5;i++)b.loadCoins();b.loadUint(16);b.loadDict(Dictionary.Keys.Address(),{serialize(){throw fail();},parse(q:Slice){q.loadCoins();q.loadCoins();q.endParse();return true;}});
+  const nominee=b.loadMaybeAddress();b.endParse();launchCheck(!nominee||nominee.workChain===0);return nominee?.toRawString()??null;
 }
 export function readLaunchSaleConfig(config:Cell){
-  const c=slice(config),feeBps=c.loadUint(16),p=slice(c.loadRef()),fee=addr(p),lp=addr(p),vesting=p.loadMaybeAddress();p.endParse();const terms=readLaunchTerms(c.loadRef());const reserve=c.remainingBits?c.loadCoins():null;c.endParse();
+  const c=slice(config),feeBps=c.loadUint(16),p=slice(c.loadRef()),fee=addr(p),lp=addr(p),vesting=p.loadMaybeAddress();p.endParse();const terms=readLaunchTerms(c.loadRef());const reserve=c.loadCoins();c.endParse();
   launchCheck(feeBps<=500&&(!vesting||vesting.workChain===0));return{fee,lp,vesting:vesting?.toRawString()??null,terms,reserve};
 }
 

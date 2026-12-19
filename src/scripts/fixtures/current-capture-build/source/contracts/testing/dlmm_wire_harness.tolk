@@ -11,7 +11,7 @@ import "../dlmm/pool_codec";
 fun onInternalMessage(in: InMessage) {}
 
 get fun initial_data(factory: address, feeSink: address, treasury: address, t3Master: address, id: cell): cell {
-    return pool_initial_data(factory, feeSink, treasury, t3Master, JETTON_V21_WALLET_GAS, 0, jetton_standard_budget(JETTON_V21_WALLET_GAS), PoolId.fromCell(id));
+    return pool_initial_data(factory, feeSink, treasury, t3Master, JETTON_V21_WALLET_GAS, 0, jetton_standard_budget(JETTON_V21_WALLET_GAS), PoolId.fromCell(id), createEmptySlice(), false);
 }
 get fun roundtrip(kind: int, value: cell): cell {
     if (kind == 0) { return PoolId.fromCell(value).toCell(); }
@@ -27,8 +27,8 @@ get fun roundtrip(kind: int, value: cell): cell {
     if (kind == 11) { return PoolPositionBucket.fromCell(value).toCell(); }
     return PoolFactoryStorage.fromCell(value).toCell();
 }
-get fun constants(): (int, int, int, int, int, int, int, int, int, int, int, int, int, int, int) {
-    return (MAX_SWAP_BINS, MAX_LIQ_ADD_BINS, MAX_LIQ_REMOVE_BINS, MAX_BINS, MAX_POSITIONS, MAX_CAMPAIGNS, POOL_OWED_CAP,
+get fun constants(): (int, int, int, int, int, int, int, int, int, int, int, int, int, int) {
+    return (MAX_SWAP_BINS, MAX_LIQ_ADD_BINS, MAX_LIQ_REMOVE_BINS, MAX_BINS, MAX_POSITIONS, MAX_CAMPAIGNS,
         SWAP_PREWALK_GAS_MAX, STEP_GAS_MAX, APPLY_TAIL_GAS_MAX, SWAP_GAS_MAX, ADD_GAS_MAX, REMOVE_GAS_MAX,
         POOL_PUBLIC_BIN_SPACING, POOL_PUBLIC_FEE_PIPS);
 }
