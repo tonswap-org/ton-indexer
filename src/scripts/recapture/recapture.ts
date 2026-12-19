@@ -531,7 +531,7 @@ function readRunOutputs(run: string) { return JSON.parse(readFileSync(join(run, 
 const CONSUMERS = [
   'release-manifest-test.ts', 'current-release-contract-test.ts', 'current-capture-build-test.ts', 'runtime-manifest-test.ts', 'runtime-t3-binding-test.ts',
   'ledger-current-dlmm-swap-test.ts', 'ledger-current-dlmm-market-test.ts', 'current-market-store-test.ts', 'current-market-service-test.ts',
-  'ledger-current-dlmm-test.ts', 'ledger-current-dlmm-projection-test.ts', 'ledger-current-dlmm-history-test.ts', 'ledger-current-dlmm-order-test.ts', 'ledger-current-dlmm-order-projection-test.ts',
+  'ledger-current-dlmm-test.ts', 'ledger-current-dlmm-projection-test.ts', 'ledger-current-dlmm-history-test.ts', 'ledger-current-dlmm-buckets-test.ts', 'ledger-current-dlmm-order-test.ts', 'ledger-current-dlmm-order-projection-test.ts',
   'ledger-current-dlmm-order-discovery-test.ts', 'ledger-current-dlmm-order-absence-test.ts', 'ledger-current-dlmm-order-recovery-test.ts',
   'ledger-current-dlmm-order-recovery-discovery-test.ts', 'ledger-current-dlmm-order-delayed-init-test.ts', 'current-order-expired-evidence-test.ts', 'current-order-list-test.ts',
   'current-spot-route-evidence-test.ts', 'current-t3-basket-evidence-test.ts', 'current-t3-pair-record-evidence-test.ts', 'current-t3-record-refund-evidence-test.ts',
