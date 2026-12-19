@@ -105,7 +105,13 @@ const tsx = (script: string, ...args: string[]) => [join(INDEXER, 'node_modules/
 
 type Spec = { tests: string[]; env?: Record<string, string>; outputs?: string[]; inputs?: Record<string, string>; repo?: 'web' | 'contracts';
   command?: string[]; seeds?: string[]; patches?: unknown[]; lockSchema: string; receiptSchema: string; log: string };
-const vitest = (tests: string[], ...filter: string[]) => ['node', '--no-turbo-fast-api-calls', 'node_modules/vitest/vitest.mjs', '--configLoader', 'runner', 'run', ...tests,
+/**
+ * Every web vitest start. Vitest's default config loader writes and removes node_modules/.vite-temp/*.mjs on each start,
+ * and a capture snapshots the web's node_modules, so parallel consumers would change a producer's inputs under it; the
+ * runner loader writes nothing.
+ */
+const WEB_VITEST = ['node_modules/vitest/vitest.mjs', '--configLoader', 'runner'];
+const vitest = (tests: string[], ...filter: string[]) => ['node', '--no-turbo-fast-api-calls', ...WEB_VITEST, 'run', ...tests,
   ...filter, '--maxWorkers=1', '--no-file-parallelism', '--testTimeout=3600000', '--hookTimeout=3600000'];
 const runs = (name: string) => join(root, 'runs', name);
 
@@ -563,7 +569,7 @@ async function consumers() {
   };
   const queue = [...CONSUMERS.filter(t => existsSync(join(SCRIPTS, t))).map(t => () => one(t, tsx(t, ...(CONSUMER_ARGS[t]?.() ?? [])), INDEXER)),
     ...PLATFORM.map(t => () => one(`platform/${t}`, [join(INDEXER, 'services/platform/node_modules/.bin/vitest'), 'run', t], join(INDEXER, 'services/platform'))),
-    ...WEB.map(t => () => one(`web/${t}`, ['node', 'node_modules/vitest/vitest.mjs', 'run', t, '--maxWorkers=1'], web))];
+    ...WEB.map(t => () => one(`web/${t}`, ['node', ...WEB_VITEST, 'run', t, '--maxWorkers=1'], web))];
   await Promise.all(Array.from({ length: jobs }, async () => { for (let next = queue.shift(); next; next = queue.shift()) await next(); }));
   lines.sort((a, b) => a.split(' ')[1].localeCompare(b.split(' ')[1]));
   writeFileSync(join(root, 'tests.txt'), lines.join('\n') + '\n');
