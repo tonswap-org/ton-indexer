@@ -6,6 +6,7 @@ const { tmpdir } = require('node:os');
 const { basename, join, resolve } = require('node:path');
 const { gunzipSync } = require('node:zlib');
 const { packWebLaunchpadCaptures } = require('../recapture/packWeb.ts');
+const { RECAPTURE_RUN_ENV, recordedPath } = require('./recordedPath.ts');
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const fixtureDir = join(__dirname, '../fixtures');
@@ -20,7 +21,13 @@ function unpool(value, strings) {
 
 function producer(t) {
   const root = mkdtempSync(join(tmpdir(), 'launchpad-answers-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // The temporary directory stands for the re-capture run the exports name their captures under (<run>).
+  const run = process.env[RECAPTURE_RUN_ENV];
+  process.env[RECAPTURE_RUN_ENV] = root;
+  t.after(() => {
+    if (run === undefined) delete process.env[RECAPTURE_RUN_ENV]; else process.env[RECAPTURE_RUN_ENV] = run;
+    rmSync(root, { recursive: true, force: true });
+  });
   const web = join(root, 'web'), collectors = join(root, 'collectors');
   const output = join(web, 'tests/fixtures/fresh-launchpad');
   const helpers = join(web, 'tests/helpers');
@@ -34,7 +41,7 @@ function producer(t) {
     assert.equal(sha(bytes), digest);
     const local = join(root, name);
     writeFileSync(local, bytes);
-    return local;
+    return recordedPath(local);
   };
   const holderDir = join(fixtureDir, 'current-launchpad-holder-native');
   const holders = readPacked(join(holderDir, 'collector.json.gz'));

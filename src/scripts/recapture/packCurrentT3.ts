@@ -38,7 +38,7 @@ export function packCurrentT3(runs: string, fixture: string, build: string, mani
   for (const file of walk('')) {
     const bytes = readFileSync(join(closure, file));
     const original = file === 'manifest.json' ? 'build/manifest.json' : file.startsWith('artifacts/') ? `build/${file.slice('artifacts/'.length)}` : file.slice('source/'.length);
-    files.push({ file, sha256: sha256(bytes), bytes: bytes.length, originalPath: join(buildInventory.originalRoot, original) });
+    files.push({ file, sha256: sha256(bytes), bytes: bytes.length, originalPath: `<contracts>/${original}` });
   }
   const virtual = [...new Set(targets.flatMap(role => Object.keys(manifest.targets[role].inputs)))].filter(input => input.startsWith('contracts/generated/')).sort();
   const inventory = Buffer.from(json({ schema: 'tonswap-current-t3-source-closure-v1', originalManifestSha256: manifestSha256, originalBuildHash: manifest.buildHash,

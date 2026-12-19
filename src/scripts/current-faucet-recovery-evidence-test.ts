@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { isAbsolute } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
+import { recordedPath } from './support/recordedPath';
 import { Cell, loadMessage } from '@ton/core';
 import { currentFaucetFixtureManifest } from './support/currentFaucetFixture';
 import { boundaryState, canonicalPhysicalMessage } from '../runtime/physicalEvidence';
@@ -13,7 +14,7 @@ import { collectFaucetRecoveryEvidence, readFaucetRecoveryRequest, boundFaucetRe
 const sha=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
 async function main(){
   const path=process.argv[2],output=process.argv[3];assert(path&&isAbsolute(path));const bytes=readFileSync(path),capture=JSON.parse(bytes.toString());
-  for(const artifact of Object.values(capture.artifacts) as any[]){const bytes=readFileSync(artifact.file);assert.equal(sha(bytes),artifact.bocSha256);assert.equal(Cell.fromBoc(bytes)[0].hash().toString('hex'),artifact.codeHash);}
+  for(const artifact of Object.values(capture.artifacts) as any[]){const bytes=readFileSync(join(dirname(path),artifact.file));assert.equal(sha(bytes),artifact.bocSha256);assert.equal(Cell.fromBoc(bytes)[0].hash().toString('hex'),artifact.codeHash);}
   const exported:unknown[]=[],originalNow=Date.now;
   try{for(const [index,c] of capture.cases.entries() as IterableIterator<[number,any]>){
     Date.now=()=>c.now*1000;if(c.recovery?.failedRequest)c.request=c.recovery.failedRequest;const rows=c.transactions as OrderTransactionEvidence[];rows.forEach(verifyOrderTransaction);
@@ -41,7 +42,7 @@ async function main(){
     exported.push({index,config:c.config,scenario:c.scenario,expected:c.expected,manifest,fixtureAssets,request,response,originalFaucetTransaction:original});
     console.log(index,c.config,c.symbol,c.scenario,response.transactions.length);
   }
-  if(output){assert(isAbsolute(output));writeFileSync(output,JSON.stringify({schema:'tonswap-native-faucet-recovery-collector-test-v1',qualification:'Original native transaction/account boundaries and captured wallet getters under a synthetic head adapter. Root get_jetton_data is adapted from captured code identity; T3 issuer and head are synthetic. No deployment or consensus qualification.',capturePath:path,captureSha256:sha(bytes),cases:exported},null,2)+'\n',{flag:'wx'});}
+  if(output){assert(isAbsolute(output));writeFileSync(output,JSON.stringify({schema:'tonswap-native-faucet-recovery-collector-test-v1',qualification:'Original native transaction/account boundaries and captured wallet getters under a synthetic head adapter. Root get_jetton_data is adapted from captured code identity; T3 issuer and head are synthetic. No deployment or consensus qualification.',capturePath:recordedPath(path),captureSha256:sha(bytes),cases:exported},null,2)+'\n',{flag:'wx'});}
   console.log('Native faucet recovery receipts, exact original failure and missing/wrong/abort refusals passed.');
   }finally{Date.now=originalNow;}
 }

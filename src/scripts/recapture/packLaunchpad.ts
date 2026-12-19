@@ -23,7 +23,7 @@ export function packLaunchpadNative(run: string, fixture: string, capture: { man
     copyBytes(join(fixture, file), zipped);
     return { kind, file, sha256: sha256(zipped), originalFile: output.path, originalBytes: original.length, originalSha256: sha256(original) };
   });
-  const tree = sha256(r.lock.files.map((f: any) => `${f.snapshot}\t${f.sha256}\n`).join('') + r.lock.virtualFiles.map((f: any) => `${f.snapshot}\t${f.sha256}\n`).join(''));
+  const tree = sha256(r.lock.files.filter((f: any) => f.snapshot).map((f: any) => `${f.snapshot}\t${f.sha256}\n`).join('') + r.lock.virtualFiles.map((f: any) => `${f.snapshot}\t${f.sha256}\n`).join(''));
   const index = { schema: 'tonswap-current-launchpad-fixtures-v1',
     qualification: 'Unmodified original native capture JSON compressed losslessly. The producer completion receipt, its source lock and the whole locked source closure are retained portably; installed npm dependency bytes are not reconstructed from lockfiles. Source/head envelopes are synthetic sandbox evidence, not public consensus/deployment authority. The capture build is the retained current-capture-build.',
     manifestSha256: capture.manifestSha256, buildFixture: '../current-capture-build', producerReceiptSha256: sha256(r.receiptBytes),

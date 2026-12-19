@@ -3,6 +3,7 @@ const { existsSync, readFileSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
 const { producer, readPacked, unpool } = require('./support/launchpadPackReview.cjs');
+const { resolveRecorded } = require('./support/recordedPath.ts');
 
 // Accept a rejected rerun or a packer that relies entirely on the verified original.
 function tryRepack(pack) {
@@ -12,9 +13,9 @@ function tryRepack(pack) {
 test('a retained holder world still matches the recorded producer digest', t => {
   const p = producer(t);
   p.pack();
-  const originals = [p.selected[0], p.emptyCase].map(row => JSON.parse(readFileSync(row.completePath, 'utf8')));
-  p.write(p.selected[0].completePath, { seqno: 8 });
-  p.write(p.emptyCase.completePath, { seqno: 8 });
+  const originals = [p.selected[0], p.emptyCase].map(row => JSON.parse(readFileSync(resolveRecorded(row.completePath), 'utf8')));
+  p.write(resolveRecorded(p.selected[0].completePath), { seqno: 8 });
+  p.write(resolveRecorded(p.emptyCase.completePath), { seqno: 8 });
   tryRepack(p.pack);
   for (const [i, name] of ['holder-recovery-collector', 'holder-empty-collector'].entries()) {
     const result = readPacked(join(p.output, name + '.json.gz'));

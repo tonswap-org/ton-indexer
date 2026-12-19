@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { recordedPath } from './support/recordedPath';
 import { createHash } from 'node:crypto';
 import { Cell } from '@ton/core';
 import { hashReleaseManifest } from '../config/runtimeManifest';
@@ -97,7 +98,7 @@ async function main() {
     if (selected) assert.equal(exported.length, new Set(selected).size, 'every requested original case must exist');
     if (output) { assert(isAbsolute(output)); writeFileSync(output, JSON.stringify({ schema: 'tonswap-native-order-collector-test-v1',
       qualification: 'Original native physical facts and actual observed getters under a synthetic current-head adapter. Original empty sandbox accounts exercise the proven-absence seam; no fabricated response envelope or live consensus claim.',
-      capturePath: path, captureSha256: sha(bytes), cases: exported }, null, 2) + '\n', { flag: 'wx' }); }
+      capturePath: recordedPath(path), captureSha256: sha(bytes), cases: exported }, null, 2) + '\n', { flag: 'wx' }); }
     console.log('Current order-settlement collector native histories, exact funding dispatch and missing-history refusal passed.');
   } finally { Date.now = originalNow; }
 }

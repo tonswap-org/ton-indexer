@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
+import { recordedPath } from './support/recordedPath';
 import { activeOrderAccount, orderShard } from '../orders/evidence';
 import { publicPoolIdentity } from '../runtime/poolOperationEvidence';
 import { poolCaptureAdapter } from './current-pool-operation-evidence-test';
@@ -30,7 +31,7 @@ async function main() {
     assert(cases.length > 0);
     if (output) { assert(isAbsolute(output)); writeFileSync(output, JSON.stringify({ schema: 'tonswap-native-public-pool-identity-test-v1',
       qualification: 'Original current factory/master/pool cells and native same-head getters; synthetic head/source adapter. Factory derivation only; no public operation, outside-manifest token, or payment claim.',
-      sourceDirectory: dir, cases }, null, 2) + '\n', { flag: 'wx' }); }
+      sourceDirectory: recordedPath(dir), cases }, null, 2) + '\n', { flag: 'wx' }); }
   } finally { Date.now = originalNow; }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

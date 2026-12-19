@@ -55,7 +55,7 @@ writeFileSync(join(output, 'manifest.json'), manifestBytes, { flag: 'wx' });
 files['manifest.json'] = sha(manifestBytes);
 for (const role of Object.keys(manifest.targets)) retain(physicalFile(`build/${role}.boc`), `artifacts/${role}.boc`);
 for (const file of [...sources].sort()) retain(physicalFile(file), `source/${file}`);
-const inventory = { schema: 'tonswap-retained-capture-build-v1', originalRoot: contracts, contractsCommit: commit, manifestSha256: sha(manifestBytes),
+const inventory = { schema: 'tonswap-retained-capture-build-v1', contractsCommit: commit, manifestSha256: sha(manifestBytes),
   files: Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b))) };
 writeFileSync(join(output, 'inventory.json'), `${JSON.stringify(inventory, null, 2)}\n`, { flag: 'wx' });
 

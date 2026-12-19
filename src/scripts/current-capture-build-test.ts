@@ -87,14 +87,16 @@ try {
   const log=Buffer.from('PASS default tests/Fixture.spec.ts\nTest Suites: 1 passed, 1 total\nTests: 1 passed, 1 total\nTime: 1.25 s\n');
   const artifacts={'build-binding.json':bindingBytes,'current-compiled/Engine.json':compiledBytes,'compiler/Engine.boc':bocs.Engine,'case-01.json':'{"original":"fixture"}\n'};
   for(const [name,bytes]of Object.entries(artifacts))write(join(capture,name),bytes);
-  const receipt={schema:'tonswap-capture-producer-v1',producer:'fixture',suite:'tests/Fixture.spec.ts',tests:1,captureDirectory:'/retained/original/producer',exitCode:0,
+  const receipt={schema:'tonswap-capture-producer-v1',producer:'fixture',suite:'tests/Fixture.spec.ts',tests:1,exitCode:0,
     runtime:{node:'v22.23.5',tolk:'1.5.0',sandbox:'0.45.0'},logSha256:sha(log),
     build:{file:'build-binding.json',sha256:sha(bindingBytes),manifestSha256:valid.sha256,buildHash:manifest.buildHash},
     compiled:{Engine:{file:'current-compiled/Engine.json',sha256:sha(compiledBytes),codeHash:manifest.targets.Engine.codeHash,boc:'compiler/Engine.boc',bocSha256:sha(bocs.Engine)}},
     artifacts:Object.fromEntries(Object.entries(artifacts).map(([file,bytes])=>[file,sha(bytes)]))};
   const producer=(r:any=clone(receipt),output=log)=>{const bytes=JSON.stringify(r,null,2)+'\n';write(join(capture,'producer-receipt.json'),bytes);return assertCurrentCaptureProducer(valid,{directory:capture,log:output,producer:'fixture',suite:'tests/Fixture.spec.ts',tests:1,receiptSha256:sha(bytes),bindingSha256:sha(bindingBytes)});};
-  assert.equal(producer().receipt.captureDirectory,receipt.captureDirectory);checks++;
+  assert.equal(producer().receipt.producer,receipt.producer);checks++;
   const badReceipt=(change:(r:any)=>void,pattern:RegExp)=>{const r=clone(receipt);change(r);reject(()=>producer(r),pattern);};
+  // The receipt names no directory of the recording machine.
+  badReceipt(r=>r.captureDirectory='/retained/original/producer',/Current producer receipt/);
   badReceipt(r=>r.exitCode=1,/completion/);badReceipt(r=>r.tests=2,/completion/);
   badReceipt(r=>r.runtime.tolk='1.4.2',/runtime/);badReceipt(r=>r.runtime.sandbox='0.40.0',/runtime/);badReceipt(r=>r.build.manifestSha256='0'.repeat(64),/build binding/);
   badReceipt(r=>delete r.artifacts['case-01.json'],/capture is absent/);badReceipt(r=>delete r.compiled.Engine,/compiled target coverage/);

@@ -7,6 +7,7 @@ import { Cell, loadShardAccount, loadTransaction } from '@ton/core';
 import { decodeSwap } from '../../ledger/currentDlmmState';
 import { decodeJettonTransfer } from '../../utils/txClassifier';
 import { poolStrings, sha256, writeGzipJson } from './pool';
+import { recordedPath } from '../support/recordedPath';
 import { validateCurrentDlmmMarketProjection } from '../../ledger/currentDlmmMarketProjection';
 import { marketProjectionFingerprint, validateMarketProjection } from '../../ledger/marketStore';
 import { projectOwnerLedger } from '../../ledger/project';
@@ -442,7 +443,7 @@ export function spotPhysical(spotRun: string, fixtures: string) {
 export function packWebSpot(o: WebNativePack) {
   const physical = join(o.root, 'web', 'fresh-spot-physical.json'), collector = join(o.root, 'collectors', 'spot-collector.json');
   const exported = json(collector);
-  assert.equal(exported.capturePath, physical, 'the spot collector read this run\'s physical capture');
+  assert.equal(exported.capturePath, recordedPath(physical), 'the spot collector read this run\'s physical capture');
   assert.equal(exported.captureSha256, sha256(readFileSync(physical)), 'the spot collector read the physical capture as written');
   copyFileSync(physical, join(o.web, 'tests/fixtures/fresh-spot/physical.json'));
   copyFileSync(collector, join(o.web, 'tests/fixtures/fresh-spot/collector.json'));

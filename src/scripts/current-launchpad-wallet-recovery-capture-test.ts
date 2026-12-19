@@ -7,6 +7,7 @@ import { verifyOrderTransaction } from '../orders/evidence';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { recordedPath } from './support/recordedPath';
 import { collectLaunchpadOperationEvidence, readLaunchpadOperationRequest } from '../runtime/launchpadOperationEvidence';
 import { originalProductCaptureAdapter } from './current-launchpad-native-evidence-test';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
@@ -49,12 +50,12 @@ async function main() {
       assert(!(await collectLaunchpadOperationEvidence(manifest, a.source, a.store, parsed)).coverage.complete, `${folder}: the failing wallet withheld`); a.control.missingAccount = '';
       const wrong = readLaunchpadOperationRequest({ ...request, dispatch: { ...request.dispatch, hash: '0'.repeat(64) } }, manifest);
       assert(!(await collectLaunchpadOperationEvidence(manifest, a.source, a.store, wrong)).coverage.complete);
-      cases.push({ file: folder, capturePath, sourceSha256: sha(bytes), originalPath, originalSha256: sha(originalBytes), request, manifest,
+      cases.push({ file: folder, capturePath: recordedPath(capturePath), sourceSha256: sha(bytes), originalPath: recordedPath(originalPath), originalSha256: sha(originalBytes), request, manifest,
         role: original.role, stage: original.stage, record: original.record, response });
       console.log(folder, response.transactions.length, 'original transactions');
     }
     assert.equal(cases.length, 12);
-    writeFileSync(output, JSON.stringify({ schema: 'tonswap-native-launchpad-wallet-recovery-collector-test-v1', input,
+    writeFileSync(output, JSON.stringify({ schema: 'tonswap-native-launchpad-wallet-recovery-collector-test-v1', input: recordedPath(input),
       qualification: 'Production native Hub, wallet, record and reserve original execution boundaries; synthetic sandbox consensus/source adapter only.', cases }, null, 2) + '\n', { flag: 'wx' });
     console.log('Completed', cases.length, 'native wallet record recovery snapshots');
   } finally { Date.now = now; }

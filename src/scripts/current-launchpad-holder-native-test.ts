@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, isAbsolute } from 'node:path';
+import { recordedPath, resolveRecorded } from './support/recordedPath';
 import { launchpadCaptureAdapter } from './current-launchpad-native-evidence-test';
 import { collectLaunchpadHolderRecoveryEvidence, readLaunchpadHolderRecoveryRequest } from '../runtime/launchpadHolderRecoveryEvidence';
 /** Replay the real collector over the retained input pair before publishing its answer. */
@@ -14,7 +15,7 @@ async function verifyExport(path: string) {
     for (const row of saved.cases) {
       const readOriginal = (path: string, digest: string) => {
         assert(typeof path === 'string' && /^[0-9a-f]{64}$/.test(digest), 'holder capture requires the original path and digest');
-        const bytes = readFileSync(path);
+        const bytes = readFileSync(resolveRecorded(path));
         assert.equal(createHash('sha256').update(bytes).digest('hex'), digest);
         return JSON.parse(bytes.toString('utf8'));
       };
@@ -42,7 +43,7 @@ async function main(){
   a.control.missingBoundary=`${c.wallet}:${c.sourceLt}:${c.sourceHash}`;assert(!(await collectLaunchpadHolderRecoveryEvidence(a.manifest,a.source,a.store,p)).coverage.complete);a.control.missingBoundary='';}
   const wrong=readLaunchpadHolderRecoveryRequest({...original.request,dispatch:{...original.request.dispatch,hash:'0'.repeat(64)}},a.manifest);assert(!(await collectLaunchpadHolderRecoveryEvidence(a.manifest,a.source,a.store,wrong)).coverage.complete);
   const abort=new AbortController();abort.abort();await assert.rejects(collectLaunchpadHolderRecoveryEvidence(a.manifest,a.source,a.store,p,abort.signal));
-  cases.push({name,originalPath,completePath,originalSha256:createHash('sha256').update(originalBytes).digest('hex'),completeSha256:createHash('sha256').update(completeBytes).digest('hex'),request:original.request,manifest:a.manifest,response});console.log(name,c?.kind??'empty',response.transactions.length,'originals, missing-boundary/wrong-dispatch/abort refused');
+  cases.push({name,originalPath:recordedPath(originalPath),completePath:recordedPath(completePath),originalSha256:createHash('sha256').update(originalBytes).digest('hex'),completeSha256:createHash('sha256').update(completeBytes).digest('hex'),request:original.request,manifest:a.manifest,response});console.log(name,c?.kind??'empty',response.transactions.length,'originals, missing-boundary/wrong-dispatch/abort refused');
  }writeFileSync(output,JSON.stringify({schema:'tonswap-native-launchpad-holder-qualification-v1',qualification:'Original native execution cells; synthetic source/head adapter, not consensus or deployment authority.',cases},null,2)+'\n',{flag:'wx'});
  }finally{Date.now=now;}
 }

@@ -5,8 +5,9 @@ import { dirname, join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { readCurrentCaptureManifest, assertCurrentCaptureTargets, currentCaptureSha256 as sha } from '../current-capture-build';
 import { assertNoFailedOrSkippedTests } from './vitestLog';
+import { assertLockedFiles } from './producerLock';
 
-/** The retained source archive is data only. Its original worker is never executed.
+/** The retained source archive is data only; it keeps the worker's build manifest, never its executable (support/producerLock.ts).
  * Materialization is limited to a fresh disposable directory for the maintained
  * source/import/artifact verifier; producer originals stay in the tracked corpus. */
 export function currentOrderRecoveryCaptures(): any[] {
@@ -41,10 +42,7 @@ export function currentOrderRecoveryCaptures(): any[] {
   const lock = JSON.parse(lockBytes.toString()), receipt = JSON.parse(receiptBytes.toString());
   assert.equal(lock.schema, 'order-ledger-source-lock-v1'); assert.equal(receipt.schema, 'order-ledger-native-run-v1');
   assert.equal(lock.files.length, 402); assert.equal(Object.keys(lock.compilerInputs).length, 174);
-  for (const entry of lock.files) {
-    const original = bytes.get(entry.snapshot); assert(original);
-    assert.equal(original.length, entry.bytes); assert.equal(sha(original), entry.sha256);
-  }
+  assertLockedFiles(lock, snapshot => { const original = bytes.get(snapshot); assert(original, `Missing retained ${snapshot}`); return original; });
   for (const entry of lock.virtualFiles) {
     assert.equal(sha(bytes.get(entry.snapshot)!), entry.sha256);
     assert.equal(lock.compilerInputs[entry.input].sha256, entry.sha256); assert.equal(lock.compilerInputs[entry.input].virtual, true);

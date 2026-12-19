@@ -4,6 +4,7 @@ import { inspectPoolOperation } from '../ledger/currentDlmmProof';
 import { readFileSync,readdirSync,writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { isAbsolute,join } from 'node:path';
+import { recordedPath } from './support/recordedPath';
 import { Cell,serializeTuple,type TupleItem } from '@ton/core';
 import { boundaryState } from '../runtime/physicalEvidence';
 import { verifyOrderTransaction,type OrderTransactionEvidence } from '../orders/evidence';
@@ -70,7 +71,7 @@ async function main(){
   exported.push({file,sourceSha256:sha(bytes),request:c.request,manifest:a.manifest,binding:c.binding,nativeHead:a.nativeHead,response});console.log(file,response.transactions.length,expected.status);
  }
  assert(exported.length>0,'No selected native cases');
- if(output){assert(isAbsolute(output));writeFileSync(output,JSON.stringify({schema:'tonswap-native-pool-collector-test-v1',qualification:'Original complete native transaction/account cells plus actual final-head pool/wallet-address getter observations. Synthetic source/head and generic jetton metadata adapter are explicitly outside consensus/deployment qualification.',sourceDirectory:dir,cases:exported},null,2)+'\n',{flag:'wx'});}
+ if(output){assert(isAbsolute(output));writeFileSync(output,JSON.stringify({schema:'tonswap-native-pool-collector-test-v1',qualification:'Original complete native transaction/account cells plus actual final-head pool/wallet-address getter observations. Synthetic source/head and generic jetton metadata adapter are explicitly outside consensus/deployment qualification.',sourceDirectory:recordedPath(dir),cases:exported},null,2)+'\n',{flag:'wx'});}
  console.log('Native current Pool operations, original owner dispatch, current identities and missing/wrong/abort refusals passed.');
  }finally{Date.now=originalNow;}
 }

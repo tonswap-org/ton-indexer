@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { recordedPath } from './support/recordedPath';
 import { Cell } from '@ton/core';
 import { boundaryState } from '../runtime/physicalEvidence';
 import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
@@ -107,7 +108,7 @@ async function main() {
     }
     if (output) { assert(isAbsolute(output)); writeFileSync(output, JSON.stringify({ schema: 'tonswap-native-perps-collector-test-v1',
       qualification: 'Original native cells with explicitly synthetic sandbox release/head binding. State-only mode does not qualify operation collection. No deployment/consensus authority.',
-      scope: mode === '--state-only' ? 'original-product-state-only' : 'operation', directory, cases }, null, 2) + '\n', { flag: 'wx' }); }
+      scope: mode === '--state-only' ? 'original-product-state-only' : 'operation', directory: recordedPath(directory), cases }, null, 2) + '\n', { flag: 'wx' }); }
   } finally { Date.now = now; }
 }
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

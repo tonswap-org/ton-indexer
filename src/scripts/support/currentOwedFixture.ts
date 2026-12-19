@@ -5,16 +5,18 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { assertCurrentCaptureTargets, readCurrentCaptureManifest } from '../current-capture-build';
+import { assertLockedFiles } from './producerLock';
 
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const root = join(__dirname, '../fixtures/current-owed');
 const sourceHash = 'e6b84deea239436a493ebed579f2b34a47796f0510245f27a23b77539e7d79a0';
 const originalsHash = 'ade1662f064381945709213eba0e3b605a5970763085258e8558d9008ece15ab';
 
-/** The full immutable producer source, original worker, compiler inputs,
+/** The full immutable producer source, the original worker's build manifest and
+ * transport source (its executable by identity: support/producerLock.ts), compiler inputs,
  * artifacts, receipt, log and every capture remain in the two archives.
  * A temporary physical extraction is solely a verification cache; it never
- * executes the retained worker or establishes public consensus/deployment. */
+ * executes a worker or establishes public consensus/deployment. */
 export function currentOwedFixture() {
   const sourceBytes = readFileSync(join(root, 'source-closure.json.gz'));
   assert.equal(sha(sourceBytes), sourceHash, 'Reviewed owed producer source archive changed');
@@ -32,11 +34,7 @@ export function currentOwedFixture() {
   assert.equal(sha(bytes('native.log')), receipt.logSha256);
   assert(bytes('native.log').toString().includes('Tests  4 passed (4)'));
   assert.equal(lock.schema, 'current-owed-source-lock-v1');
-  const seen = new Set<string>();
-  for (const row of lock.files) {
-    assert(!seen.has(row.snapshot)); seen.add(row.snapshot);
-    assert.equal(bytes(row.snapshot).length, row.bytes); assert.equal(sha(bytes(row.snapshot)), row.sha256);
-  }
+  assertLockedFiles(lock, bytes);
   for (const row of lock.virtualFiles) assert.equal(sha(bytes(row.snapshot)), row.sha256);
   for (const [input, value] of Object.entries(lock.compilerInputs) as Array<[string, any]>) {
     const path = value.virtual ? lock.virtualFiles.find((row: any) => row.input === input)?.snapshot : `source/contracts/${input}`;

@@ -64,6 +64,7 @@ import { FAUCET_COLLECTORS, FAUCET_WORLDS } from './packWebFaucet';
 import { spotPhysical } from './packWebNative';
 import { SCRIPTS, repin, repinArchiveLoader, repinCount, repinDigest, repinLiteral, repinTests } from './pins';
 import { sha256 } from './pool';
+import { RECAPTURE_RUN_ENV } from '../support/recordedPath';
 
 const INDEXER = resolve(SCRIPTS, '../..'), FIXTURES = join(SCRIPTS, 'fixtures'), RUNNER = join(__dirname, 'producer-runner.py');
 const [contractsArg, webArg, runArg] = process.argv.slice(2);
@@ -73,6 +74,8 @@ assert.equal(realpathSync(join(web, '..', 'ton-indexer')), realpathSync(INDEXER)
 assert.equal(realpathSync(join(web, '..', 'tonswap_tolk')), contracts, 'the contracts checkout must sit next to the web checkout');
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const root = resolve(runArg ?? join(INDEXER, '.local/recapture', stamp));
+// Every record a step writes names its files under <run> (this directory) and the checkouts (support/recordedPath.ts).
+process.env[RECAPTURE_RUN_ENV] = root;
 const jobs = Number(process.env.RECAPTURE_JOBS ?? 3), wrap = (process.env.RECAPTURE_WRAP ?? '').split(' ').filter(Boolean);
 const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH}` };
 // Vitest changes its output when it detects a coding agent (its minimal reporter drops the summary the web producers'
@@ -239,7 +242,7 @@ async function producer(name: string) {
   if (!RERECORD.has(name) && finished(join(runs(name), 'completion.json'), `producer ${name}`)) return say(`kept producer ${name}`);
   rmSync(runs(name), { recursive: true, force: true });
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify({ web, contracts, indexer: INDEXER, out: runs(name), ...scaled(spec) }, null, 2) + '\n');
+  writeFileSync(file, JSON.stringify({ web, contracts, indexer: INDEXER, run: root, out: runs(name), ...scaled(spec) }, null, 2) + '\n');
   await attempts(`${name}.runner`, runs(name), [join(runs(name), spec.log)], log => must(`producer ${name}`, ['python3', RUNNER, file], INDEXER, log));
 }
 /**

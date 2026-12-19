@@ -271,9 +271,8 @@ export function assertCurrentCaptureProducer(snapshot: CurrentCaptureSnapshot, o
   assert.equal(currentCaptureSha256(receiptBytes),options.receiptSha256,'Current producer receipt differs from reviewed bytes');
   assert.equal(currentCaptureSha256(bindingBytes),options.bindingSha256,'Current producer binding differs from reviewed bytes');
   const receipt=json(receiptBytes,'producer-receipt.json');
-  exact(receipt,['schema','producer','suite','tests','captureDirectory','exitCode','runtime','logSha256','build','compiled','artifacts'],'Current producer receipt');
+  exact(receipt,['schema','producer','suite','tests','exitCode','runtime','logSha256','build','compiled','artifacts'],'Current producer receipt');
   assert(receipt.schema==='tonswap-capture-producer-v1'&&receipt.producer===options.producer&&receipt.suite===options.suite&&receipt.tests===options.tests&&receipt.exitCode===0,'Current producer identity/completion differs');
-  assert(typeof receipt.captureDirectory==='string'&&receipt.captureDirectory.startsWith('/'),'Current producer original directory is absent');
   const runtime=CURRENT_CAPTURE_RUNTIME;
   assert.deepEqual(receipt.runtime,{node:runtime.node,tolk:runtime.tolk,sandbox:runtime.sandbox},'Current producer runtime differs');
   assert.equal(receipt.logSha256,currentCaptureSha256(options.log),'Current producer log differs');
