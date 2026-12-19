@@ -6,7 +6,7 @@ import type { AlertAsset, AlertAssetOption } from './types.js';
 export function alertCapabilities(config: Config, asset: AlertAsset,
   dex: Pick<DexPrices, 'configured' | 'catalogue'> = new DexPrices(config)): AlertAssetOption['capabilities'] {
   if (asset.kind !== 'ton' || !config.networks.includes(asset.network) || !dex.configured(asset.network))
-    return { target: false, percent: false };
+    return { target: false };
   const entries = dex.catalogue(asset.network).filter(entry => entry.assetId === asset.assetId);
-  return { target: entries.length === 1 && entries[0]!.priceConfigured, percent: false };
+  return { target: entries.length === 1 && entries[0]!.priceConfigured };
 }

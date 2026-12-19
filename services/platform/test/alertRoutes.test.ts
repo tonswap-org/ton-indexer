@@ -8,6 +8,7 @@ import { Providers } from '../src/providers.js';
 import { Store } from '../src/store.js';
 import { address, database, session } from './helpers.js';
 import { ASSET, T3, POOL, dexConfig, freshDexBody, type FixtureCall } from './dexFixtures.js';
+import { PRICE_ALERT_COOLDOWN_HOURS } from '../src/alertTerms.js';
 
 const token = { kind: 'ton', network: 'testnet', assetId: ASSET } as const;
 const fixtureConfig = (overrides: Partial<Config> = {}) => dexConfig({ networks: ['testnet', 'mainnet'], ...overrides });
@@ -31,7 +32,7 @@ async function setup(cfg = fixtureConfig(), stale = false) {
     'x-csrf-token': account.csrfToken, 'x-wallet-address': address, 'x-wallet-network': 'testnet' };
   const save = (payload: unknown) => injectRelease(app, { method: 'PUT', url: '/v1/notifications/price-rules', headers, payload: payload as object });
   const definition = (overrides: Record<string, unknown> = {}) => ({ asset: token, currency: 'T3', quoteAssetId: T3,
-    releaseManifestHash: cfg.dexRelease?.manifestHash, kind: 'target', targetPrice: '1.5', direction: 'above', enabled: true, ...overrides });
+    releaseManifestHash: cfg.dexRelease?.manifestHash, targetPrice: '1.5', direction: 'above', enabled: true, ...overrides });
   return { app, store, account, prices, search, fetcher, headers, save, definition };
 }
 
@@ -48,9 +49,9 @@ describe('release-bound DEX alert API', () => {
     expect(response.statusCode).toBe(200);
     expect(response.json().assets).toEqual([
       { asset: { kind: 'ton', network: 'testnet', assetId: T3 }, symbol: 'T3', name: 'T3', currency: 'T3', quoteAssetId: T3,
-        releaseManifestHash: fixtureConfig().dexRelease!.manifestHash, capabilities: { target: false, percent: false } },
+        releaseManifestHash: fixtureConfig().dexRelease!.manifestHash, capabilities: { target: false } },
       { asset: token, symbol: 'USDT', name: 'USDT', currency: 'T3', quoteAssetId: T3,
-        releaseManifestHash: fixtureConfig().dexRelease!.manifestHash, capabilities: { target: true, percent: false } },
+        releaseManifestHash: fixtureConfig().dexRelease!.manifestHash, capabilities: { target: true } },
     ]);
     expect((await injectRelease(app, { url: '/v1/assets/search?network=mainnet' })).json()).toEqual({ assets: [], issues: ['dex_release_not_configured'] });
     expect(search).not.toHaveBeenCalled(); expect(prices).not.toHaveBeenCalled();
@@ -58,7 +59,7 @@ describe('release-bound DEX alert API', () => {
   it('matches friendly addresses without depending on external metadata', async () => {
     const { app, search } = await setup();
     const response = await injectRelease(app, { url: `/v1/assets/search?network=testnet&q=${encodeURIComponent(Address.parse(ASSET).toString({ testOnly: true }))}` });
-    expect(response.json()).toMatchObject({ assets: [{ asset: token, symbol: 'USDT', capabilities: { target: true, percent: false } }], issues: [] });
+    expect(response.json()).toMatchObject({ assets: [{ asset: token, symbol: 'USDT', capabilities: { target: true } }], issues: [] });
     expect(response.json().assets).toHaveLength(1); expect(search).not.toHaveBeenCalled();
   });
   it('advertises no current feeds without an active release and never uses historical mappings as fallback', async () => {
@@ -86,7 +87,7 @@ describe('release-bound DEX alert API', () => {
     const response = await save(definition({ asset: { ...token, assetId: Address.parse(ASSET).toString() }, targetPrice: '9007199254740993.000000000000000001' }));
     expect(response.statusCode).toBe(200);
     expect(response.json().rule).toMatchObject({ asset: token, currency: 'T3', quoteAssetId: T3,
-      releaseManifestHash: fixtureConfig().dexRelease!.manifestHash, targetPrice: '9007199254740993.000000000000000001', capabilities: { target: true, percent: false } });
+      releaseManifestHash: fixtureConfig().dexRelease!.manifestHash, targetPrice: '9007199254740993.000000000000000001', capabilities: { target: true } });
     expect(fetcher).toHaveBeenCalled();
   });
   it('rejects foreign network, quote root, and release before persistence, even when disabled', async () => {
@@ -99,10 +100,20 @@ describe('release-bound DEX alert API', () => {
     }
     expect(fetcher).not.toHaveBeenCalled();
   });
-  it('keeps percent rules unavailable without inventing a comparable 24-hour state', async () => {
-    const { save, definition } = await setup();
-    const response = await save(definition({ kind: 'percent', targetPrice: null, thresholdPercent: '5', direction: 'both' }));
-    expect(response.statusCode).toBe(422); expect(response.json().error.code).toBe('price_change_unavailable');
+  it('admits only target rules: a percentage rule is an invalid request, enabled or disabled, and nothing is saved', async () => {
+    const { save, definition, fetcher, store, account } = await setup(), saved = await store.rules(account);
+    for (const enabled of [true, false]) {
+      const response = await save(definition({ kind: 'percent', targetPrice: undefined, thresholdPercent: '5', direction: 'both', enabled }));
+      expect(response.statusCode).toBe(400); expect(response.json().error.code).toBe('invalid_request');
+    }
+    expect((await save(definition({ direction: 'both' }))).statusCode).toBe(400);
+    expect(await store.rules(account)).toEqual(saved); expect(fetcher).not.toHaveBeenCalled();
+  });
+  it('reports the cooldown the worker enforces on every rule and in the service capabilities', async () => {
+    const { app, save, definition } = await setup();
+    expect((await save(definition())).json().rule).toMatchObject({ cooldownHours: PRICE_ALERT_COOLDOWN_HOURS });
+    expect((await injectRelease(app, { url: '/v1/capabilities' })).json().notifications.priceRule).toEqual({ cooldownHours: PRICE_ALERT_COOLDOWN_HOURS,
+      currency: 'T3', source: 'tonswap-dex', quoteAssetId: T3, releaseManifestHash: fixtureConfig().dexRelease!.manifestHash });
   });
   it('rejects stale and unknown markets but permits disabling a bound saved rule', async () => {
     const { save, definition } = await setup(fixtureConfig(), true);
