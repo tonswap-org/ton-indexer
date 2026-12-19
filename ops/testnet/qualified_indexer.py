@@ -41,7 +41,7 @@ def configure(site):
     global PREVIOUS, PRIOR_BUILD, TEMPLATE_COMMIT, COMMIT, TEMPLATE_BUILD, BUILD, SQL, TREE, ROSTER, BUILD_FILE
     global CANDIDATE, RECEIPT, BINDING_SHA, PUBLISHER, TEMPLATE, READY, ADMISSION, DROP, GUARDS, WATCHED, LOOPBACK
     global LEDGER, NODENAME, LOCK, SERVICE_USER, NODE, PRIMARY_PORT, READER_PORT, NETWORK, SERVICE_ID, PUBLIC_BASE
-    global PERPS, SYMBOLS, PINS
+    global PERPS, SYMBOLS, PINS, READINESS
     SITE = site
     rel, tpl, paths, units, pins = site['release'], site['template'], site['paths'], site['units'], site['pins']
     DEPLOYMENT = site['deployment']
@@ -71,6 +71,10 @@ def configure(site):
     PRIMARY_PORT, READER_PORT = site['ports']['primary'], site['ports']['reader']
     NETWORK, SERVICE_ID, PUBLIC_BASE = site['network'], site['public']['serviceId'], site['public']['baseUrl']
     PERPS, SYMBOLS = site['perpsEngine'], tuple(site['markets']['pools'])
+    # A cold indexer proves the key-block chain from its trust anchor before it has a head: about five minutes on
+    # testnet. Readiness waits must cover that first start; once the trust state exists a start takes seconds.
+    READINESS = site.get('readinessSeconds')
+    require(type(READINESS) is int and 30 <= READINESS <= 3600, 'readinessSeconds must be 30..3600')
     for value in (RELEASE, PRIOR_BUILD, TEMPLATE_BUILD, BUILD, SQL, TREE, ROSTER, BUILD_FILE, EDGE_SHA,
                   *(tpl[k] for k in ('tree', 'buildFile', 'receipt', 'candidate'))):
         require(DIGEST.fullmatch(value), 'invalid release digest')
@@ -274,13 +278,38 @@ def service_run(*argv, cwd):
                           capture_output=True,text=True,check=True,timeout=100).stdout
 
 
+def stop_seconds(value):
+    m = re.fullmatch(r'(\d+)(s|sec|min)?', value)
+    if value == 'infinity':
+        return float('inf')
+    require(m is not None, 'unrecognized TimeoutStopSec ' + value)
+    return int(m.group(1)) * (60 if m.group(2) == 'min' else 1)
+
+
+def runtime_settings(texts):
+    """The candidate primary and reader must share chain trust state, so the reader's first start proves the
+    key-block chain once and the primary adopts it instead of walking it again while the ledger is down; and their
+    stop timeout must outlast a ready indexer's orderly stop (about 15 s, worker deadline 20 s, supervisor 30 s)."""
+    dirs = set()
+    for role in ('indexer', 'history'):
+        found = re.findall(r'^Environment=.*?\bSNAPSHOT_PATH=([^\s"]+)', texts[role], re.M)
+        require(len(found) == 1 and found[0].startswith('/'),
+                role + ' unit keeps no chain trust state (SNAPSHOT_PATH): each start would prove the key-block chain again')
+        dirs.add(os.path.dirname(found[0]))
+        for value in re.findall(r'^TimeoutStopSec=(\S+)$', texts[role], re.M):
+            require(stop_seconds(value) >= 35, role + ' unit stops a ready indexer too early (TimeoutStopSec=' + value + ', needs 35 s)')
+    require(len(dirs) == 1, 'primary and reader keep chain trust state in different directories: '
+            'the primary would prove the key-block chain again while the ledger is down')
+
+
 def preflight():
     verify_artifact()
-    units = {}
+    units, texts = {}, {}
     for role in ('indexer','history','market'):
-        text = role_text(role)
+        text = texts[role] = role_text(role)
         require('Conflicts=' + unit(role,R) in text, 'simultaneous service risk')
         units[role] = sha256(text.encode()).hexdigest()
+    runtime_settings(texts)
     print(json.dumps({'unitDigests': units}), flush=True)
     require('indexer' in stage_verifier(), 'failed verifier rendering')
     production = json.loads(service_run('/usr/bin/python3','-I','-B', str(ADMISSION),'indexer',cwd='/'))
@@ -343,8 +372,8 @@ def protected():
             for s in GUARDS+WATCHED}
 
 
-def wait_for(check, seconds=100):
-    until = time.monotonic()+seconds
+def wait_for(check, seconds=None):
+    until = time.monotonic()+(READINESS if seconds is None else seconds)
     while True:
         try:
             result = check()

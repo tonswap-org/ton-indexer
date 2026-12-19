@@ -14,6 +14,9 @@ The testnet pilot serves one contract manifest and indexer build from two loopba
 | `public`, `perpsEngine`, `markets` | Public indexer identity and origin mount, the PerpsEngine whose history the reader serves, and the candle markets with their pinned daily candle digests |
 | `release`, `template` | The candidate and template release identities; `candidate`, `receipt`, `binding` and `publisher` stay `pending` until both native qualifications pass, and staging refuses them until then |
 | `pins` | Digests of the origin routing in each state, of every host input the scripts read, and of each revision's units |
+| `readinessSeconds` | How long a switch waits for a started reader or primary (30 to 3600). An indexer from the fixed release proves the key-block chain from its trust anchor on its first start, about five minutes on testnet; 600 covers that. With trust state present a start takes seconds |
+
+`preflight` and `stage` refuse candidate units whose primary and reader do not keep chain trust state (`SNAPSHOT_PATH`) in one shared directory, because the primary would then prove the key-block chain again while the ledger is down; and units whose `TimeoutStopSec` is under 35 s, the time a ready indexer needs to stop in order.
 
 Each script takes the site file as its first argument. Never carry a site file to a different release without reviewing the units, provider roster, market evidence, admission rules and routing again.
 

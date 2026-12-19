@@ -15,6 +15,7 @@
     "primary": 28789,
     "reader": 28790
   },
+  "readinessSeconds": 600,
   "users": {
     "service": "tonswap-indexer-current",
     "serviceUid": 999,

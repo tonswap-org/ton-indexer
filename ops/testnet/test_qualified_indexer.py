@@ -241,3 +241,48 @@ class FailedCandidateTests(unittest.TestCase):
 start_primary=q.start_primary
 if __name__ == '__main__':
     unittest.main()
+
+
+class RolloutSettingsTests(unittest.TestCase):
+    """The fixed indexer proves the key-block chain on its first start (about five minutes on testnet)."""
+
+    def unit(self, snapshot='/var/lib/tonswap/snapshot/ledger.json', stop=None):
+        text = '[Service]\nEnvironment=NODE_ENV=production SNAPSHOT_PATH=' + snapshot + '\n' if snapshot else '[Service]\n'
+        return text + ('TimeoutStopSec=' + stop + '\n' if stop else '')
+
+    def test_first_start_waits_for_the_configured_budget(self):
+        clock = [0.0]
+        def sleep(seconds):
+            clock[0] += seconds
+        ready = lambda: clock[0] >= 357
+        with patch.object(q.time, 'monotonic', side_effect=lambda: clock[0]), patch.object(q.time, 'sleep', side_effect=sleep):
+            self.assertTrue(q.wait_for(ready))
+        self.assertEqual(q.READINESS, 600)
+        bad = dict(site_fixture.SITE)
+        for value in (None, 10, 3601, '600', 600.0):
+            with self.subTest(value=value), self.assertRaisesRegex(RuntimeError, 'readinessSeconds'):
+                q.configure({k: v for k, v in bad.items() if k != 'readinessSeconds'} if value is None else dict(bad, readinessSeconds=value))
+        q.configure(site_fixture.SITE)
+
+    def test_primary_and_reader_share_trust_state(self):
+        q.runtime_settings({'indexer': self.unit(), 'history': self.unit('/var/lib/tonswap/snapshot/reader.json'), 'market': ''})
+        for indexer, history, message in [
+                (self.unit(None), self.unit(), 'indexer unit keeps no chain trust state'),
+                (self.unit(), self.unit(None), 'history unit keeps no chain trust state'),
+                (self.unit(), self.unit('/var/lib/other/reader.json'), 'different directories'),
+                (self.unit('relative/ledger.json'), self.unit(), 'indexer unit keeps no chain trust state')]:
+            with self.subTest(message=message), self.assertRaisesRegex(RuntimeError, message):
+                q.runtime_settings({'indexer': indexer, 'history': history, 'market': ''})
+
+    def test_stop_timeout_outlasts_an_orderly_stop(self):
+        for stop in ('35', '90s', '2min', 'infinity'):
+            q.runtime_settings({'indexer': self.unit(stop=stop), 'history': self.unit(), 'market': ''})
+        for stop, message in (('20', 'too early'), ('34s', 'too early'), ('1h', 'unrecognized')):
+            with self.subTest(stop=stop), self.assertRaisesRegex(RuntimeError, message):
+                q.runtime_settings({'indexer': self.unit(), 'history': self.unit(stop=stop), 'market': ''})
+
+    def test_preflight_applies_the_runtime_checks(self):
+        with patch.multiple(q, verify_artifact=lambda: None, stage_verifier=lambda: 'indexer',
+                            role_text=lambda role: 'Conflicts=' + q.unit(role, q.R) + '\n' + (self.unit(None) if role == 'indexer' else self.unit())):
+            with self.assertRaisesRegex(RuntimeError, 'indexer unit keeps no chain trust state'):
+                q.preflight()
