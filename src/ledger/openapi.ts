@@ -408,7 +408,8 @@ export const ledgerSchemas = {
         items: strict(["schema", "role", "source", "name", "opcode", "fields", "bodyHash", "codeHash", "transaction", "evidence"], {
           schema: { type: "string", const: "tonswap-contract-observation-v1" },
           role: { type: "string", description: "The release contract role (or DlmmPool) whose pinned code produced the observation." },
-          source: { type: "string", enum: ["external-log", "successful-call"] },
+          source: { type: "string", enum: ["external-log", "successful-call", "proposal-action"],
+            description: "external-log: an event the contract logged; successful-call: a message body the contract accepted (guardian-pause is a GHLT the guardian sent Governance, with its pausing actions); proposal-action: a self-action of the Governance proposal this transaction executed, shown in the after state (governance-guardian is a GGRD change of the pause guardian)." },
           name: { type: "string" }, opcode: { type: "string", pattern: "^0x[0-9a-f]{8}$" },
           fields: { type: "object", additionalProperties: { type: ["string", "number", "boolean", "null"] } },
           bodyHash: hash256, codeHash: hash256, transaction: evidenceRef, evidence: { type: "array", items: evidenceRef } }),

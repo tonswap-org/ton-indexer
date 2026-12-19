@@ -21,8 +21,9 @@ const ledger = (manifest: typeof v2, managed: boolean) => {
   return b.endCell();
 };
 const tail = (b: ReturnType<typeof beginCell>, relay: string | null, extra: boolean) => { if (relay) b.storeAddress(a(relay)); if (extra) b.storeBit(false); return b; };
-const governance = (manifest: typeof v2, relay: string | null, extra = false, phase = 1) => beginCell().storeUint(phase, 8).storeAddress(null).storeUint(0, 32).storeUint(0, 64).storeUint(0, 32)
-  .storeRef(tail(beginCell().storeRef(ledger(manifest, false)).storeRef(beginCell().endCell()).storeAddress(a(manifest.contracts.Treasury!.address)), relay, extra).endCell())
+// GovernanceAssets: jetton, sweeps, treasury, guardian (absent or a basechain wallet), then the activity relay.
+const governance = (manifest: typeof v2, relay: string | null, extra = false, phase = 1, guardian: Address | null = a(runtimeAddress(4243))) => beginCell().storeUint(phase, 8).storeAddress(null).storeUint(0, 32).storeUint(0, 64).storeUint(0, 32)
+  .storeRef(tail(beginCell().storeRef(ledger(manifest, false)).storeRef(beginCell().endCell()).storeAddress(a(manifest.contracts.Treasury!.address)).storeAddress(guardian), relay, extra).endCell())
   .storeBit(false).storeMaybeRef(null).storeUint(0, 16).storeRef(beginCell().endCell()).storeRef(beginCell().endCell()).endCell();
 const risk = (manifest: typeof v2, relay: string | null, extra = false) => tail(beginCell().storeAddress(a(manifest.contracts.Governance!.address)).storeBit(false)
   .storeAddress(a(manifest.contracts.Treasury!.address)).storeRef(ledger(manifest, true)).storeRef(beginCell().endCell()).storeMaybeRef(null).storeMaybeRef(null).storeUint(0, 16), relay, extra).endCell();
@@ -38,6 +39,9 @@ for (const [role, data] of [['Governance', governance], ['RiskVault', risk]] as 
 // Governance phases: 0 setup, 1 governed, 2 sealed (GOV_SEAL); there is no other.
 for (const phase of [0, 1, 2]) { assert.equal(readHolderLedger(governance(v2, v2.contracts.FeeRouter!.address, false, phase), 'Governance', v2, v2.contracts.Governance!.address).slots.size, 1); checks++; }
 assert.throws(() => readHolderLedger(governance(v2, v2.contracts.FeeRouter!.address, false, 3), 'Governance', v2, v2.contracts.Governance!.address)); checks++;
+// The guardian sits between the treasury and the relay: absent or a basechain wallet, never a masterchain address.
+assert.equal(readHolderLedger(governance(v2, v2.contracts.FeeRouter!.address, false, 2, null), 'Governance', v2, v2.contracts.Governance!.address).slots.size, 1); checks++;
+assert.throws(() => readHolderLedger(governance(v2, v2.contracts.FeeRouter!.address, false, 2, new Address(-1, Buffer.alloc(32, 7))), 'Governance', v2, v2.contracts.Governance!.address)); checks++;
 // BuybackStorage ends with lastSwapAt and the optional latest dispatch (query id, amount, the swap time it replaced).
 const buyback = (attempt: 'none' | 'some' | 'absent') => {
   const b = beginCell().storeRef(beginCell().storeAddress(a(v2.contracts.Governance!.address)).storeAddress(a(v2.contracts.Treasury!.address)).storeAddress(a(v2.contracts.GasVault!.address)).endCell())

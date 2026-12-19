@@ -377,6 +377,7 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
             phase: { type: 'integer', enum: [0, 1, 2], description: '0 setup (the bootstrap key relays and writes policy), 1 governed (holders propose), 2 sealed (the bootstrap key keeps only the gated handoff).' },
             asOf: { allOf: [{ $ref: '#/components/schemas/TonBlockId' }, { type: 'object', properties: { utime: { type: 'integer' } }, required: ['utime'] }] },
             owner: { type: ['string', 'null'] }, supplyBaseRaw: { type: ['string', 'null'] }, genesisTotalRaw: { type: ['string', 'null'] },
+            guardian: { type: ['string', 'null'], description: 'The pause guardian in the current storage (raw basechain address), or null when governance removed it. It may send exactly what a passed EMERGENCY proposal may send (GHLT); holders replace or remove it by a NORMAL GGRD self-action.' },
             lock: { oneOf: [{ $ref: '#/components/schemas/GovernanceLockResponse' }, { type: 'null' }] },
             proposals: { type: 'array', items: { $ref: '#/components/schemas/GovernanceProposalResponse' } },
             prunedProposalIds: { type: 'array', items: { type: 'string' }, description: 'Allocated IDs absent from the authenticated current dictionary. Removal reason and target execution are unknown.' },
@@ -386,7 +387,7 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
             }, required: ['startId', 'scanned', 'nextStartId', 'complete', 'historyComplete'] },
           },
           required: ['schema', 'releaseId', 'manifestHash', 'network', 'governance', 'asOf', 'codeHash', 'dataHash', 'bucketSeconds', 'owner', 'lock', 'phase',
-            'bootstrapDeadline', 'handoffBucket', 'totalLockedRaw', 'supplyBaseRaw', 'genesisTotalRaw', 'escrowRaw', 'nextProposalId', 'liveProposalCount', 'proposals', 'prunedProposalIds', 'page'],
+            'bootstrapDeadline', 'handoffBucket', 'guardian', 'totalLockedRaw', 'supplyBaseRaw', 'genesisTotalRaw', 'escrowRaw', 'nextProposalId', 'liveProposalCount', 'proposals', 'prunedProposalIds', 'page'],
         },
         SnapshotResponse: {
           type: 'object',

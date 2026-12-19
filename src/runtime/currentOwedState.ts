@@ -53,7 +53,7 @@ export function readHolderLedger(data:Cell,role:OwedRole,manifest:OwedManifest,h
   const q=s(data),expected=(name:string)=>{const value=manifest.contracts[name]?.address;owedCheck(value);return value;},peer=(r:Slice,name:string)=>owedCheck(addr(r)===expected(name));
   let ledger:Cell,kind:'plain'|'managed'|'coordinator'|'pool'='managed';
   if(role==='Governance'){
-    owedCheck(q.loadUint(8)<=2);q.loadMaybeAddress();q.loadUint(32);q.loadUintBig(64);q.loadUint(32);const a=s(q.loadRef());ledger=a.loadRef();a.loadRef();const treasury=a.loadMaybeAddress();owedCheck(!treasury||treasury.toRawString()===expected('Treasury'));activityRelay(a,manifest);a.endParse();
+    owedCheck(q.loadUint(8)<=2);q.loadMaybeAddress();q.loadUint(32);q.loadUintBig(64);q.loadUint(32);const a=s(q.loadRef());ledger=a.loadRef();a.loadRef();const treasury=a.loadMaybeAddress();owedCheck(!treasury||treasury.toRawString()===expected('Treasury'));const guardian=a.loadMaybeAddress();owedCheck(!guardian||guardian.workChain===0);activityRelay(a,manifest);a.endParse();
     if(q.loadBit()){peer(q,'MerkleClaim');q.loadUintBig(120);q.loadUintBig(120);}q.loadMaybeRef();q.loadUint(16);q.loadRef();q.loadRef();kind='plain';
   }else if(role==='MerkleClaim'){
     q.loadRef();peer(q,'Governance');const a=s(q.loadRef());ledger=a.loadRef();a.loadRef();peer(a,'Treasury');a.endParse();q.loadMaybeRef();q.loadMaybeRef();q.loadUintBig(120);q.loadUintBig(120);kind='plain';

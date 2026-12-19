@@ -168,9 +168,10 @@ async function produce(): Promise<Fixture> {
   // Owed holders of the manifest fixture's release, written by the wrappers' storage serializers.
   const m = runtimeManifestFixture(), at = (role: keyof typeof m.contracts) => core.Address.parse(m.contracts[role]!.address);
   const relays: [Relay, any][] = [['none', undefined], ['feeRouter', at('FeeRouter')], ['other', addr(71)]];
+  // The pause guardian sits between the treasury and the relay: none beside no relay, a wallet beside the others.
   const governanceHolder = (activityRelay: any) => governanceStateToCell({ phase: 1, bootstrap: null, bootstrapDeadline: 2_592_000, salt: 7n, handoffBucket: 0,
     jetton: jettonLedgerConfigToCell([{ slot: 0, master: at('TSMinter'), ...t3Wallet }]), sweeps: core.beginCell().storeUint(0, 256).storeDict(null).endCell(),
-    treasury: at('Treasury'), activityRelay, ts: { merkleClaim: at('MerkleClaim'), genesisTotal: 1_000_000n, supplyBase: 1_000n },
+    treasury: at('Treasury'), guardian: activityRelay ? addr(72) : null, activityRelay, ts: { merkleClaim: at('MerkleClaim'), genesisTotal: 1_000_000n, supplyBase: 1_000n },
     policy: core.Dictionary.empty(core.Dictionary.Keys.BigUint(256), governancePolicyNode), policyCount: 0, stake: emptyGovernanceStake(), props: emptyGovernanceProps() });
   const riskHolder = (activityRelay: any) => riskVaultConfigToCell({ governance: at('Governance'), treasury: at('Treasury'), t3Master: at('T3Hub'), t3Wallet, activityRelay });
   const holders = ([['Governance', governanceHolder], ['RiskVault', riskHolder]] as const)
@@ -400,8 +401,9 @@ function check(f: Fixture) {
     else rejects(read, `${h.role} ${h.relay}`);
     checks++;
     if (h.role === 'Governance') {
-      const relay = readGovernanceStorage(data).activityRelay?.toRawString() ?? null;
+      const state = readGovernanceStorage(data), relay = state.activityRelay?.toRawString() ?? null;
       assert.equal(relay, { none: null, feeRouter: holderManifest.contracts.FeeRouter!.address, other: `0:${'47'.repeat(32)}` }[h.relay], `Governance storage reader: ${h.relay}`); checks++;
+      assert.equal(state.guardian?.toRawString() ?? null, h.relay === 'none' ? null : `0:${'48'.repeat(32)}`, `Governance guardian: ${h.relay}`); checks++;
     }
     if (h.relay === 'feeRouter') {
       // Nothing may follow the relay.
