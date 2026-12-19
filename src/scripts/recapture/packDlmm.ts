@@ -34,6 +34,16 @@ export function packOrderOriginals(run: string, output: string) {
     sourceLockSha256: r.sourceLockSha256, strings, cases: pooled });
 }
 
+/** order-bounce-originals.json.gz: the two X-side Orders of the same suite whose own input wallet refused a slice transfer
+ * (bounced-order-1-bounced-{default,x6}.json); kept apart so the twelve ordinary Orders stay the market and bucket inputs. */
+export function packOrderBounceOriginals(run: string, output: string) {
+  const r = runReceipt(run), rows = readCaptures(capturesOf(run), f => f.startsWith('bounced-order-'));
+  assert.deepEqual(rows.map(x => x.file).sort(), ['bounced-order-1-bounced-default.json', 'bounced-order-1-bounced-x6.json'], 'the two bounced Order captures');
+  const { strings, pooled } = poolStrings(rows.map(x => ({ ...x.capture, file: x.file, sourcePath: x.path, sourceSha256: x.sha256 })));
+  return writeGzipJson(output, { schema: 'tonswap-current-dlmm-order-originals-pooled-v1', sourceReceiptSha256: r.sourceReceiptSha256,
+    sourceLockSha256: r.sourceLockSha256, strings, cases: pooled });
+}
+
 /** market-originals.json.gz: the Order and Spot captures of one deployment (explicit on-chain T3 decimals). */
 export function packMarketOriginals(orderRun: string, spotRun: string, output: string) {
   const rows = [...readCaptures(capturesOf(orderRun), f => f.startsWith('order-')), ...readCaptures(capturesOf(spotRun), f => f.startsWith('spot-'))];

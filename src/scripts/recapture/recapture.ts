@@ -53,7 +53,7 @@ import { gunzipSync } from 'node:zlib';
 import { packArchiveCorpus } from './packArchive';
 import { packOptions, packPerps, packWalletTransfer } from './packCaptureProducer';
 import { packCurrentT3 } from './packCurrentT3';
-import { packMarketOriginals, packOrderOriginals, packPoolHistoryOriginals, packPoolOperations, packPoolRecoveryOriginals, packSpotOriginals } from './packDlmm';
+import { packMarketOriginals, packOrderBounceOriginals, packOrderOriginals, packPoolHistoryOriginals, packPoolOperations, packPoolRecoveryOriginals, packSpotOriginals } from './packDlmm';
 import { packLaunchpadHolder, packLaunchpadLp, packLaunchpadNative, packLaunchpadRecovery } from './packLaunchpad';
 import { packOrderExpired } from './packOrderExpired';
 import { packOrderRecovery } from './packOrderRecovery';
@@ -456,6 +456,7 @@ function pack(manifestSha256: string, contractsCommit: string, producerCommit: (
   const dlmm = f('current-dlmm-native');
   packSpotOriginals(runs('spot'), join(dlmm, 'spot-originals.json.gz'));
   packOrderOriginals(runs('order'), join(dlmm, 'order-originals.json.gz'));
+  packOrderBounceOriginals(runs('order'), join(dlmm, 'order-bounce-originals.json.gz'));
   packMarketOriginals(runs('market'), runs('market'), join(dlmm, 'market-originals.json.gz'));
   packPoolRecoveryOriginals(runs('liquidity'), join(dlmm, 'pool-recovery-originals.json.gz'));
   packPoolHistoryOriginals(runs('liquidity'), join(dlmm, 'pool-history-originals.json.gz'));
