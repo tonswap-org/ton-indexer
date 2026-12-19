@@ -457,12 +457,16 @@ def start_reader(rev):
     print(json.dumps({'readerReady':rev,**observation}),flush=True)
 
 
+def stopped(name):
+    # Stopping a crashed unit leaves it 'failed'; either way no process remains.
+    return field(name,'ActiveState') in ('inactive','failed') and field(name,'MainPID')=='0'
+
+
 def start_primary(rev):
     # Both workers use the same snapshot and database. Never run both.
     old=unit('indexer',other(rev))
     system('stop',old)
-    require(field(old,'ActiveState')=='inactive' and field(old,'MainPID')=='0',
-            'previous ledger owner still running')
+    require(stopped(old), 'previous ledger owner still running')
     if field(unit('indexer',rev),'ActiveState')!='active':
         require(not run('ss','-Hltn',f'sport = :{PRIMARY_PORT}'), 'ledger port still bound')
     system('start',unit('indexer',rev))
@@ -476,8 +480,12 @@ def switch(rev):
     prior=protected()
     if rev==C:
         for k in ('indexer','history','market'):
-            require(field(unit(k,C),'ActiveState')=='inactive' and field(unit(k,C),'UnitFileState')=='disabled',
-                    'replacement already activated')
+            name=unit(k,C)
+            require(stopped(name) and field(name,'UnitFileState')=='disabled', 'replacement already activated')
+            if field(name,'ActiveState')=='failed':
+                # A previous attempt crashed: clear its failure and start limit so this retry can start it.
+                system('reset-failed',name)
+                print(json.dumps({'resetFailed':name}),flush=True)
             assert_process(k,previous)
         assert_ledger(previous)
         wait_for(covered)

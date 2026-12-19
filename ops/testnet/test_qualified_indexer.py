@@ -117,7 +117,7 @@ class TransitionTests(unittest.TestCase):
             self.enterContext(patch.object(q,name,side_effect=call(name)))
         self.enterContext(patch.object(q, 'protected', return_value={'nginx':'same'}))
         self.enterContext(patch.object(q, 'field', side_effect=lambda name,k:
-                                       'inactive' if k=='ActiveState' else 'disabled'))
+                                       {'ActiveState': 'inactive', 'MainPID': '0'}.get(k, 'disabled')))
 
     def changes(self):
         return [e for e in self.events if e[0] in ('start_reader','start_primary','persist')]
@@ -157,6 +157,83 @@ class TransitionTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'still bound'):
                 start_primary(q.C)
             system.assert_called_once_with('stop',q.unit('indexer',q.R))
+
+
+class FakeSystemd:
+    """Units, their enablement and systemd's rule that stopping a failed unit leaves it failed."""
+    def __init__(self, crash=()):
+        self.crash, self.commands, self.clock = set(crash), [], 0.0
+        self.units = {q.unit(k, r): ['active' if r == q.R else 'inactive', 'enabled' if r == q.R else 'disabled']
+                      for k in ('indexer', 'history', 'market') for r in (q.T, q.R, q.C)}
+
+    def system(self, *args):
+        self.commands.append(args)
+        verb, *names = [a for a in args if not a.startswith('--')]
+        if verb == 'show':
+            state, enabled = self.units[names[0]]
+            return {'ActiveState': state, 'UnitFileState': enabled, 'SubState': 'running' if state == 'active' else 'dead',
+                    'MainPID': '4242' if state == 'active' else '0', 'InvocationID': names[0], 'NRestarts': '0'}[names[2]]
+        for name in names:
+            if verb == 'start':
+                self.units[name][0] = 'failed' if name in self.crash else 'active'
+            elif verb == 'stop' and self.units[name][0] != 'failed':
+                self.units[name][0] = 'inactive'
+            elif verb == 'reset-failed' and self.units[name][0] == 'failed':
+                self.units[name][0] = 'inactive'
+            elif verb in ('enable', 'disable'):
+                self.units[name][1] = verb + 'd'
+        return ''
+
+    def owner(self):
+        live = [r for r in (q.R, q.C) if self.units[q.unit('indexer', r)][0] == 'active']
+        return live[0] if len(live) == 1 else None
+
+    def request(self, port, path, body=None):
+        rev = self.owner()
+        if rev is None:
+            return None
+        if path == 'ledger/readiness':
+            return AdmissionTests.sample(None, rev)
+        if path == 'readFresh':
+            return {'release': {'manifestHash': q.RELEASE}, 'network': q.NETWORK,
+                    'readContext': {'source': 'lite', 'head': {'seqno': 9}},
+                    'results': [{'address': q.PERPS, 'account_state': 'active', 'last_tx_lt': '15', 'last_tx_hash': 'h'}]}
+        return [{'transaction_id': {'lt': '15', 'hash': 'h'}}]
+
+    def tick(self):
+        self.clock += 1
+        return self.clock
+
+
+class FailedCandidateTests(unittest.TestCase):
+    """A candidate primary that crashes stays 'failed' after systemctl stop."""
+    def setUp(self):
+        self.host = FakeSystemd(crash={q.unit('indexer', q.C)})
+        for name, value in (('system', self.host.system), ('run', lambda *a, **k: ''), ('request', self.host.request),
+                            ('covered', lambda: True), ('protected', lambda: {'nginx': 'same'}),
+                            ('assert_process', lambda kind, rev: q.require(self.host.units[q.unit(kind, rev)][0] == 'active', 'down'))):
+            self.enterContext(patch.object(q, name, value))
+        self.enterContext(patch.object(q.time, 'sleep', lambda s: None))
+        self.enterContext(patch.object(q.time, 'monotonic', self.host.tick))
+        self.enterContext(patch('builtins.print'))
+
+    def test_rollback_after_a_crashed_candidate_restores_the_ledger_owner(self):
+        with self.assertRaisesRegex(RuntimeError, 'no readiness'):
+            q.switch(q.C)
+        self.assertEqual(self.host.owner(), q.R)
+        for kind in ('indexer', 'history', 'market'):
+            self.assertEqual(self.host.units[q.unit(kind, q.R)], ['active', 'enabled'])
+            self.assertIn(self.host.units[q.unit(kind, q.C)], (['inactive', 'disabled'], ['failed', 'disabled']))
+
+    def test_switch_can_be_retried_after_a_failed_attempt(self):
+        with self.assertRaises(RuntimeError):
+            q.switch(q.C)
+        self.host.crash.clear()
+        q.switch(q.C)
+        self.assertEqual(self.host.owner(), q.C)
+        for kind in ('indexer', 'history', 'market'):
+            self.assertEqual(self.host.units[q.unit(kind, q.C)], ['active', 'enabled'])
+            self.assertEqual(self.host.units[q.unit(kind, q.R)][1], 'disabled')
 
 
 start_primary=q.start_primary
