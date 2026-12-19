@@ -25,7 +25,7 @@ export const release: NonNullable<Config['dexRelease']> = {
 export const dexConfig = (overrides: Partial<Config> = {}) => config({ dexRelease: release, ...overrides });
 export const dexDefinition = (overrides: Partial<PriceRuleInput> = {}): PriceRuleInput => ({
   asset: token, currency: 'T3', quoteAssetId: quoteRoot, releaseManifestHash: release.manifestHash,
-  enabled: true, kind: 'target', thresholdPercent: null, targetPrice: '105', direction: 'above', ...overrides,
+  enabled: true, targetPrice: '105', direction: 'above', ...overrides,
 });
 export function dexQuote(overrides: Partial<AlertQuote> = {}, at = Date.now()): AlertQuote {
   const asset = overrides.asset ?? token;
@@ -37,7 +37,7 @@ export function dexQuote(overrides: Partial<AlertQuote> = {}, at = Date.now()): 
   let priceE9=100_000_000_000n;
   try { const n=new Decimal(price!).mul(1e9); if(n.isFinite()&&n.isInteger()&&n.gte(1_000_000)&&n.lt(new Decimal(2).pow(120))) priceE9=BigInt(n.toFixed(0)); } catch {}
   return { asset, currency: 'T3', quoteAssetId: quoteRoot, price, observedAt,
-    source: 'tonswap-dex', stale: false, status: 'available', change24h: null, issue: null,
+    source: 'tonswap-dex', stale: false, status: 'available', issue: null,
     evidence: { method: 'pool_twap_median_v1', precision: 'indicative_display', network: asset.kind === 'ton' ? asset.network : 'testnet',
       assetId, currency: 'T3', quoteAssetId: quoteRoot, release: { releaseId: release.releaseId, manifestHash: release.manifestHash },
       marketKey: market.marketKey, marketAddress: market.address, codeHash: market.codeHash,

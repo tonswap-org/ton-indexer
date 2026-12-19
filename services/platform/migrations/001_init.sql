@@ -33,10 +33,7 @@ CREATE TABLE IF NOT EXISTS platform_price_rules (
  currency text NOT NULL CHECK(currency='T3'),
  quote_asset_id text NOT NULL CHECK(quote_asset_id ~ '^(-1|0):[a-f0-9]{64}$'),
  release_manifest_hash text NOT NULL CHECK(release_manifest_hash ~ '^[a-f0-9]{64}$'),
- kind text NOT NULL DEFAULT 'percent' CHECK(kind IN ('percent','target')),
- threshold_percent numeric, target_price numeric, direction text NOT NULL DEFAULT 'both' CHECK(direction IN ('above','below','both')),
- CHECK((kind='percent' AND threshold_percent IS NOT NULL AND threshold_percent>0 AND target_price IS NULL) OR
-       (kind='target' AND target_price IS NOT NULL AND target_price>0 AND threshold_percent IS NULL AND direction IN ('above','below'))),
+ target_price numeric NOT NULL CHECK(target_price>0), direction text NOT NULL CHECK(direction IN ('above','below')),
  enabled boolean NOT NULL DEFAULT true, last_direction text CHECK (last_direction IN ('up','down','inside')),
  last_notified_at timestamptz, last_observed_at timestamptz,
  updated_at timestamptz NOT NULL DEFAULT now(), UNIQUE(network,wallet_address,asset_kind,asset_id)

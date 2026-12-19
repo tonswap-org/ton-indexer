@@ -1,3 +1,5 @@
+import type { PRICE_ALERT_COOLDOWN_HOURS } from './alertTerms.js';
+
 export type Network = 'mainnet' | 'testnet';
 export type Category = 'priceAlerts' | 'activity' | 'governance' | 'walletProtocol';
 export type Preferences = Record<Category, boolean>;
@@ -49,19 +51,20 @@ export type AlertQuoteSource = 'tonswap-dex';
 export interface AlertQuote {
   asset: AlertAsset; price: string | null; observedAt: string | null; currency: string | null; quoteAssetId: string | null;
   source: AlertQuoteSource | null; status: 'available' | 'missing' | 'unavailable'; stale: boolean;
-  change24h: string | null; evidence: Record<string, unknown>; issue: string | null;
+  evidence: Record<string, unknown>; issue: string | null;
 }
 export interface AlertQuotesResponse {
   currency: string; quoteAssetId: string | null; requestedAt: string; quotes: AlertQuote[]; issues: string[];
 }
 export interface AlertAssetOption {
-  asset: AlertAsset; name: string; symbol: string; currency: 'T3'; quoteAssetId: string; releaseManifestHash: string; capabilities: { target: boolean; percent: boolean };
+  asset: AlertAsset; name: string; symbol: string; currency: 'T3'; quoteAssetId: string; releaseManifestHash: string; capabilities: { target: boolean };
 }
+/** A target-price alert: it notifies when the DEX price crosses `targetPrice` in `direction`. */
 export interface PriceRule {
-  id: string; asset: AlertAsset; enabled: boolean; kind: 'percent' | 'target';
+  id: string; asset: AlertAsset; enabled: boolean;
   capabilities: AlertAssetOption['capabilities'];
-  thresholdPercent: string | null; targetPrice: string | null; direction: 'above' | 'below' | 'both'; currency: 'T3'; quoteAssetId: string; releaseManifestHash: string;
-  windowHours: 24; cooldownHours: 24; lastNotifiedAt: string | null;
+  targetPrice: string; direction: 'above' | 'below'; currency: 'T3'; quoteAssetId: string; releaseManifestHash: string;
+  cooldownHours: typeof PRICE_ALERT_COOLDOWN_HOURS; lastNotifiedAt: string | null;
   lastDirection: 'up' | 'down' | 'inside' | null;
   monitoring: PriceRuleMonitoring;
 }
@@ -72,8 +75,7 @@ export interface PriceRuleMonitoring {
 }
 export interface PriceRuleInput {
   currency: 'T3'; quoteAssetId: string; releaseManifestHash: string;
-  asset: AlertAsset; enabled: boolean; kind: 'percent' | 'target';
-  thresholdPercent: string | null; targetPrice: string | null; direction: 'above' | 'below' | 'both';
+  asset: AlertAsset; enabled: boolean; targetPrice: string; direction: 'above' | 'below';
 }
 export interface Job {
   id: string; kind: 'poll_wallet' | 'poll_governance' | 'price_scan' | 'deliver_push' | 'retention';

@@ -138,7 +138,7 @@ canonical HTTPS `/api/indexer/v1` endpoint, even if the other network is disable
 startup tests use explicitly synthetic testnet URLs and do not prove a deployed
 release or live price readiness.
 
-The manifest selects the available token/T3 pools. Testnet roots do not establish USD value. Monetary USD fields stay null; the `dex` member carries T3 quotes separately. GRAM and other unconnected assets remain unavailable. A T3/T3 identity is not a market observation. Percentage changes remain unavailable without qualified history at the 24-hour boundary.
+The manifest selects the available token/T3 pools. Testnet roots do not establish USD value. Monetary USD fields stay null; the `dex` member carries T3 quotes separately. GRAM and other unconnected assets remain unavailable. A T3/T3 identity is not a market observation.
 
 Target alert definitions must include `currency:'T3'`, canonical `quoteAssetId` and `releaseManifestHash` from the DEX catalogue. API admission, database storage, worker evaluation and notification text preserve that binding. Clients must display the denomination and send it explicitly; a previous USD-form request is rejected instead of silently becoming a T3 threshold. No current external listed-asset alerts are supported.
 
@@ -165,7 +165,7 @@ Every authenticated write sends the captured session's CSRF token and canonical 
 | --- | --- |
 | `GET/PATCH /v1/notifications/preferences` | PATCH any subset of `{priceAlerts,activity,governance,walletProtocol}` booleans; returns `{preferences}`; defaults all off |
 | `GET /v1/notifications/price-rules` | `{rules}` |
-| `PUT /v1/notifications/price-rules` | `{asset,currency,quoteAssetId,releaseManifestHash,enabled,kind:'percent'|'target',thresholdPercent?,targetPrice?,direction?}` → `{rule}`; exact decimal strings, tagged identity below |
+| `PUT /v1/notifications/price-rules` | `{asset,currency,quoteAssetId,releaseManifestHash,enabled,targetPrice,direction:'above'|'below'}` → `{rule}`; exact decimal strings, tagged identity below |
 | `DELETE /v1/notifications/price-rules/:id` | Wallet/network-scoped deletion |
 | `GET /v1/notifications/inbox?limit=30&cursor=...` | `{notifications,nextCursor}`; stable newest-first keyset pagination |
 | `POST /v1/notifications/inbox/:id/read` | Wallet/network-scoped read state |
@@ -177,15 +177,15 @@ Every authenticated write sends the captured session's CSRF token and canonical 
 
 Current alert identities are `{kind:'ton',network:'testnet'|'mainnet',assetId:'native'|'<raw token root>'}`. Valid address presentations normalize to the canonical root. A rule must match the authenticated wallet network and the manifest's quote asset/release. Only manifest assets with qualified DEX liquidity support targets. Native GRAM remains identifiable but has no configured token/T3 price market.
 
-Target rules require a positive decimal-string T3 threshold and an above/below direction. The catalogue and saved rules expose `capabilities:{target,percent}`. Enabling a rule requires a fresh, correctly scoped DEX observation. Percentage rules remain unsupported until qualified 24-hour observations exist; no percentage is synthesized from mismatched snapshots.
+A price rule is a target: a positive decimal-string T3 price and an above/below direction. The catalogue and saved rules expose `capabilities:{target}`. Enabling a rule requires a fresh, correctly scoped DEX observation. There are no percentage-change rules: the DEX has no qualified 24-hour history, and no percentage is synthesized from mismatched snapshots.
 
-Editing resets the observation baseline while retaining the cooldown. A first valid observation establishes state without flooding an already-crossed alert. A fresh transition from inside/opposite direction triggers once, with a 24-hour cooldown. Remaining outside never repeatedly alerts. Moving inside and crossing again re-arms after the cooldown. Stale/missing/out-of-order prices cannot trigger.
+Editing resets the observation baseline while retaining the cooldown. A first valid observation establishes state without flooding an already-crossed alert. A fresh transition from inside/opposite direction triggers once, with a cooldown of `PRICE_ALERT_COOLDOWN_HOURS` (24, `src/alertTerms.ts`; every rule and `/v1/capabilities` report it as `cooldownHours`, and the web's copy imports it). Remaining outside never repeatedly alerts. Moving inside and crossing again re-arms after the cooldown. Stale/missing/out-of-order prices cannot trigger.
 
 The first-release database schema stores canonical asset identity, `currency`, `quote_asset_id` and `release_manifest_hash`. Monitoring sources admit only `tonswap-dex`. Startup rejects a database missing these columns. A deployment must preserve existing data and explicitly qualify schema changes before switching API and worker; rerunning the initialization script does not upgrade an existing database.
 
 Every returned rule includes `monitoring: {state,checkedAt,observedAt,evaluatedAt,validUntil,source,issue}`. States distinguish disabled rules, a disabled price-alert category, a rule waiting for its first check, active monitoring, stale observations and an unavailable feed. `checkedAt` records the worker's latest attempt; `observedAt` is the price provider's observation; `evaluatedAt` records the last observation applied to crossing detection. These timestamps are not interchangeable. Validity expires at the earlier of the 30-second observation limit and the worker-check deadline (three configured scan intervals, at least five minutes). The browser also expires the status without depending on a successful refresh.
 
-Each attempted rule receives a durable outcome, including a missing price, unavailable provider, invalid scope, stale observation or missing 24-hour change. A target alert can use a valid price without percentage-change data. Repeated cached prices update check time without extending market freshness or re-evaluating a crossing. Failures retain the last valid baseline; a definition edit or price-category transition clears it, retains the notification cooldown and requires a new observation. Rule revisions, scan start times and job leases fence delayed responses. Monitoring persistence, baseline updates and inbox creation are atomic. These states describe price checks; browser push remains a separately verified delivery setting.
+Each attempted rule receives a durable outcome, including a missing price, unavailable provider, invalid scope or stale observation. Repeated cached prices update check time without extending market freshness or re-evaluating a crossing. Failures retain the last valid baseline; a definition edit or price-category transition clears it, retains the notification cooldown and requires a new observation. Rule revisions, scan start times and job leases fence delayed responses. Monitoring persistence, baseline updates and inbox creation are atomic. These states describe price checks; browser push remains a separately verified delivery setting.
 
 ## Durable delivery and chain evidence
 

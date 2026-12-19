@@ -15,11 +15,11 @@ const config = dexConfig({
 const denomination = { currency: 'T3', quoteAssetId: T3, releaseManifestHash: config.dexRelease!.manifestHash };
 const usdt = {
   asset: { kind: 'ton', network: 'testnet', assetId: ASSET },
-  name: 'USDT', symbol: 'USDT', ...denomination, capabilities: { target: true, percent: false },
+  name: 'USDT', symbol: 'USDT', ...denomination, capabilities: { target: true },
 };
 const t3 = {
   asset: { kind: 'ton', network: 'testnet', assetId: T3 },
-  name: 'T3', symbol: 'T3', ...denomination, capabilities: { target: false, percent: false },
+  name: 'T3', symbol: 'T3', ...denomination, capabilities: { target: false },
 };
 const forbidden = async () => { throw new Error('Public catalogue search must not use the database or network.'); };
 const query = vi.fn(forbidden), transaction = vi.fn(forbidden), fetcher = vi.fn(forbidden);
