@@ -25,6 +25,8 @@ export function matchCreditRecordOpening(boundary: PhysicalBoundary, parent: Phy
   const { slot, key, credit } = opening;
   const hub = verifyOrderTransaction(parent.evidence), notification = hub.tx.inMessage;
   const route = binding.reserveRoutes.find(reserve => reserve.slot === slot);
+  // The hub dates the opening with its own transaction's time, which the message carries as its creation time.
+  if (opening.sentAt !== hub.tx.now || message.info.createdAt !== hub.tx.now) return;
   if (!hub.succeeded || notification?.info.type !== 'internal' || notification.info.bounced
     || notification.info.src.toRawString() !== route?.vault || notification.info.createdLt - 1n !== key
     || notification.body.isExotic || notification.body.bits.length < 32

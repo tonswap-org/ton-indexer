@@ -21,7 +21,8 @@ export function t3RecordOpenings(hubNodes: readonly Node[]) {
     for (const n of hubNodes)
         for (const m of n.raw.outMessages) {
             const body = bodyCell(m), open = body ? w.t3RecordOpening(body) : null;
-            if (!open)
+            // The hub dates each opening with its own transaction's time.
+            if (!open || open.sentAt !== n.raw.utime)
                 continue;
             const id = `${open.slot}:${open.key}`, prior = openings.get(id);
             if (prior === null)
