@@ -13,8 +13,8 @@ import { assertNoFailedOrSkippedTests } from './support/vitestLog';
 async function main() {
     const root = join(__dirname, 'fixtures/current-options-native'), build = join(__dirname, 'fixtures/current-capture-build');
     const indexBytes = readFileSync(join(root, 'index.json')), index = JSON.parse(indexBytes.toString());
-    assert.equal(sha(indexBytes), 'fc55dc69ea4b1601285ed7101949b747c3da2bb7d7d2712340872cf227bceec2');
-    const snapshot = readCurrentCaptureManifest({ nativeRoot: join(build, 'source'), artifactRoot: join(build, 'artifacts'), manifestPath: join(build, 'manifest.json'), expectedManifestSha256: '8cbf1bcb459303fe955c4021942f185b6311cc0bc1e820771dab876d40301a39' });
+    assert.equal(sha(indexBytes), '8cf20cb4efa05cf53e947684ac203a7836eb06cbf71446ff364e59dce6164714');
+    const snapshot = readCurrentCaptureManifest({ nativeRoot: join(build, 'source'), artifactRoot: join(build, 'artifacts'), manifestPath: join(build, 'manifest.json'), expectedManifestSha256: 'cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939' });
     assertCurrentCaptureTargets(snapshot, Object.keys(snapshot.manifest.targets));
     assert.equal(index.schema, 'tonswap-current-options-fixtures-v1');
     assert.equal(index.manifestSha256, snapshot.sha256);

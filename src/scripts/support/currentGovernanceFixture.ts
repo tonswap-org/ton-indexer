@@ -9,11 +9,11 @@ import { CURRENT_CAPTURE_RUNTIME, assertCurrentCaptureProducer, currentCaptureSh
 export function currentGovernanceFixture() {
   const root = join(__dirname, '../fixtures/current-governance'), closure = join(root, 'source-closure');
   const snapshot = readCurrentCaptureManifest({ nativeRoot: join(closure, 'source'), artifactRoot: join(closure, 'artifacts'),
-    manifestPath: join(closure, 'manifest.json'), expectedManifestSha256: '8cbf1bcb459303fe955c4021942f185b6311cc0bc1e820771dab876d40301a39' });
+    manifestPath: join(closure, 'manifest.json'), expectedManifestSha256: 'cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939' });
   const { binding } = assertCurrentCaptureProducer(snapshot, { producer: 'governance', suite: 'tests/system/ReleaseGovernance.spec.ts', tests: 2,
     directory: join(root, 'producer'), log: readFileSync(join(root, 'producer.log')),
-    receiptSha256: 'a99221e5b9c8760690a42a132f230c503f6f0001715c37292febefef46f9d146',
-    bindingSha256: 'b3b042d78856a8e66f6edaba2c73422a1fd2de8b766218fcc30e378341b3cbc0' });
+    receiptSha256: 'f0a1931314e4e90583aa3366e0262c3e189e47f329cab3b35b6c7782e786287f',
+    bindingSha256: 'c0b9631d4124eb66076f8906975bb3990ba485921ea1e60c7c8ce48b9eb6a132' });
   const cases = Object.keys(binding.captures).map(name => {
     const captured = JSON.parse(readFileSync(join(root, 'producer', name), 'utf8'));
     const rows = captured.transactions.map((row: any) => {
@@ -30,7 +30,7 @@ export function currentGovernanceFixture() {
     });
     return { name, testName: captured.testName, rows };
   });
-  for (const [file, expected] of Object.entries({'native-getters.ts.txt': 'b2282713957e8c8b411acab80d0367dee4a40250c2844b8b3c15a9a1b477c26a', 'native-getters.json': '8a6ea2eb4dc7cd85cf943e2586005acc67ed50d5eaec3f339071c57be07c13ac', 'native-getters.log': '7763510a7eb9b56f89cb70c8af05265e3ab8c99f33eb25291652239a04ae5057'}))
+  for (const [file, expected] of Object.entries({'native-getters.ts.txt': 'b2282713957e8c8b411acab80d0367dee4a40250c2844b8b3c15a9a1b477c26a', 'native-getters.json': 'ddfe4ae82f20cb13dba307f73c973fab9e187b98112a5b5eef31aa2bb5375f06', 'native-getters.log': '7763510a7eb9b56f89cb70c8af05265e3ab8c99f33eb25291652239a04ae5057'}))
     assert.equal(currentCaptureSha256(readFileSync(join(root, 'probe', file))), expected, `Original native getter probe differs: ${file}`);
   const probe = JSON.parse(readFileSync(join(root, 'probe/native-getters.json'), 'utf8'));
   assert.equal(probe.transactions, 0); assert.equal(probe.node, CURRENT_CAPTURE_RUNTIME.node);
