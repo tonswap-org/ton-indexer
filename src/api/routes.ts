@@ -54,6 +54,7 @@ import { readLaunchpadTokenRequest } from '../runtime/launchpadTokenEvidence';
 import { readLaunchpadOperationRequest } from '../runtime/launchpadOperationEvidence';
 import { readOptionsOperationRequest } from '../runtime/optionsOperationEvidence';
 import { readFaucetProofSessionRequest } from '../runtime/t3ProofSession';
+import { readT3ProofMaterialRequest } from '../runtime/t3ProofMaterial';
 import { readFaucetRecoveryRequest } from '../runtime/faucetRecoveryEvidence';
 import { readFaucetOperationRequest } from '../runtime/faucetOperationEvidence';
 import { ProductEvidenceError } from '../runtime/productEvidence';
@@ -316,7 +317,7 @@ export const registerRoutes = (
   rateLimiter?: RateLimiter,
   contracts?: Record<string, string>,
   registryMetadata?: RegistryMetadata,
-  runtime: { source?: ChainSource; orders?: Pick<CurrentOrdersRuntime, 'page'> & Partial<Pick<CurrentOrdersRuntime, 'operationEvidence' | 'walletClaimEvidence' | 'orderWalletClaimEvidence' | 'spotOperationEvidence' | 'optionsOperationEvidence' | 'faucetOperationEvidence' | 'faucetRecoveryEvidence' | 'faucetProofSession' | 'launchpadOperationEvidence' | 'owedEvidence' | 'owedOperationEvidence' | 'owedJournal' | 'launchpadHolderRecoveryEvidence' | 'launchpadHolderProofSession' | 'launchpadSales' | 'perpsExecutionEvidence' | 'perpsOperationEvidence' | 'walletTransferEvidence' | 'launchpadTokenEvidence' | 'poolExecutionEvidence' | 'poolOperationEvidence'>>; balances?: Pick<BalanceService, 'read'>; streams?: Pick<BalanceStreamHub, 'subscribe'>; metrics?: RuntimeMetrics; logger?: Logger } = {}
+  runtime: { source?: ChainSource; orders?: Pick<CurrentOrdersRuntime, 'page'> & Partial<Pick<CurrentOrdersRuntime, 'operationEvidence' | 'walletClaimEvidence' | 'orderWalletClaimEvidence' | 'spotOperationEvidence' | 'optionsOperationEvidence' | 'faucetOperationEvidence' | 'faucetRecoveryEvidence' | 'faucetProofSession' | 't3ProofMaterial' | 'launchpadOperationEvidence' | 'owedEvidence' | 'owedOperationEvidence' | 'owedJournal' | 'launchpadHolderRecoveryEvidence' | 'launchpadHolderProofSession' | 'launchpadSales' | 'perpsExecutionEvidence' | 'perpsOperationEvidence' | 'walletTransferEvidence' | 'launchpadTokenEvidence' | 'poolExecutionEvidence' | 'poolOperationEvidence'>>; balances?: Pick<BalanceService, 'read'>; streams?: Pick<BalanceStreamHub, 'subscribe'>; metrics?: RuntimeMetrics; logger?: Logger } = {}
 ) => {
   installErrorHandlers(app);
   installReleaseIdentity(app, config.network, registryMetadata);
@@ -435,6 +436,7 @@ export const registerRoutes = (
       ...(freshReads && runtime.orders?.launchpadSales ? { launchpadSales: '/api/indexer/v1/launchpad/sales' } : {}),
       ...(freshReads && runtime.orders?.launchpadOperationEvidence ? { launchpadOperationEvidence: '/api/indexer/v1/launchpad/operation-evidence' } : {}),
       ...(freshReads && runtime.orders?.optionsOperationEvidence ? { optionsOperationEvidence: '/api/indexer/v1/options/operation-evidence' } : {}),
+      ...(freshReads && runtime.orders?.t3ProofMaterial ? { t3ProofMaterial: '/api/indexer/v1/t3/proof-material' } : {}),
       ...(faucetRoutes && freshReads && runtime.orders?.faucetProofSession ? { faucetProofSession: '/api/indexer/v1/t3/faucet-proof-session' } : {}),
       ...(faucetRoutes && freshReads && runtime.orders?.faucetRecoveryEvidence ? { faucetRecoveryEvidence: '/api/indexer/v1/faucet/recovery-evidence' } : {}),
       ...(faucetRoutes && freshReads && runtime.orders?.faucetOperationEvidence ? { faucetOperationEvidence: '/api/indexer/v1/faucet/operation-evidence' } : {}),
@@ -739,6 +741,21 @@ export const registerRoutes = (
       }
     });
   }
+  app.post('/api/indexer/v1/t3/proof-material', { bodyLimit: 16 * 1024 }, async (request, reply) => {
+    reply.header('cache-control', 'no-store');
+    if (!nativeRuntime || !runtime.orders?.t3ProofMaterial) return sendError(reply, 503, 'upstream_unavailable', 'T3 recovery proof material is unavailable.');
+    try {
+      if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The proof material endpoint has no query parameters.');
+      const parsed = readT3ProofMaterialRequest(request.body, nativeRuntime);
+      return await runtime.orders.t3ProofMaterial(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
+    } catch (error) {
+      if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);
+      if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
+      runtime.logger?.warn('T3 recovery proof material unavailable', { error: errorDiagnostic(error) });
+      if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'T3 recovery proof material is unavailable.' });
+      return sendError(reply, 503, 'upstream_unavailable', 'T3 recovery proof material is unavailable.');
+    }
+  });
   app.post('/api/indexer/v1/t3/operation-evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {
     reply.header('cache-control', 'no-store');
     if (!nativeRuntime || !runtime.orders?.operationEvidence) return sendError(reply, 503, 'upstream_unavailable', 'Current T3 evidence is unavailable.');
