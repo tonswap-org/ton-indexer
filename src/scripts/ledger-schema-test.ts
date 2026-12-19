@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
-import { PostgresLedgerStore, type LedgerSqlPool } from '../ledger/store';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { LEDGER_SCHEMA_MISMATCH, PostgresLedgerStore, type LedgerSqlPool } from '../ledger/store';
+import { readLedgerCatalog } from '../ledger/schemaReadiness';
 
 function poolFor(db: PGlite): LedgerSqlPool {
   const pool: LedgerSqlPool = {
@@ -53,13 +56,34 @@ async function main() {
   try {
     assert.equal(createHash('sha256').update(BASELINE_SQL).digest('hex'), BASELINE_SHA256);
     await old.exec(BASELINE_SQL);
-    await assert.rejects(() => new PostgresLedgerStore(poolFor(old)).initialize(), /column "\w+" does not exist/);
+    await assert.rejects(() => new PostgresLedgerStore(poolFor(old)).initialize(), earlierSchema);
     const coverage = (await old.query<{ column_name: string }>("SELECT column_name FROM information_schema.columns WHERE table_name='ledger_projection_coverage' ORDER BY ordinal_position")).rows.map(row => row.column_name);
     assert.deepEqual(coverage, ['generation', 'projection_scope', 'fingerprint', 'related_accounts', 'issues'], 'Old coverage is refused without migration');
     assert.equal((await old.query<{ count: number }>("SELECT count(*)::int AS count FROM information_schema.columns WHERE table_name='ledger_watch_accounts' AND column_name='requested_at'")).rows[0].count, 0);
   } finally { await old.close(); }
-  console.log('ledger schema idempotence, current contract and prior-schema refusal ok');
+
+  // The schema the deployed testnet indexer (be137640) runs on, with rows in it. Starting this build against it under
+  // the same release name is refused by name, and the refusal changes nothing: the previous build can start on it again.
+  const deployed = new PGlite();
+  try {
+    const sql = readFileSync(resolve(__dirname, 'fixtures/ledger-schema/deployed-be137640.sql'), 'utf8');
+    assert.equal(createHash('sha256').update(sql).digest('hex'), DEPLOYED_SHA256);
+    await deployed.exec(sql);
+    await deployed.exec(`INSERT INTO ledger_accounts(network,account) VALUES('testnet','owner');
+      INSERT INTO ledger_runs(generation,network,account) VALUES('22222222-2222-4222-8222-222222222222','testnet','owner');`);
+    const pool = poolFor(deployed), before = await readLedgerCatalog(pool, 'public');
+    await assert.rejects(() => new PostgresLedgerStore(pool).initialize(), earlierSchema);
+    assert.deepEqual(await readLedgerCatalog(pool, 'public'), before, 'the refused start leaves the earlier schema as it was');
+    assert.equal((await deployed.query<{ count: number }>('SELECT count(*)::int AS count FROM ledger_runs')).rows[0].count, 1);
+  } finally { await deployed.close(); }
+  console.log('ledger schema idempotence, current contract and prior-schema refusal (by name, leaving the deployed schema unchanged) ok');
 }
+
+/** Refused as a schema from another build, with PostgreSQL's own reason kept as the cause. */
+const earlierSchema = (error: Error) => error.message === LEDGER_SCHEMA_MISMATCH
+  && /column "\w+" does not exist/.test(String((error.cause as Error | undefined)?.message));
+// sql/ledger.sql of be137640, the build the testnet indexer runs (build 9e5e7bea, SQL fingerprint dca38949).
+const DEPLOYED_SHA256 = 'dca389496cbc1bd59722ca6a480a274eec00a4c85379083bc1e05d21d6e81078';
 
 // Exact 58fe8cd sql/ledger.sql captured as test input; no Git or build output is needed at runtime.
 const BASELINE_SHA256 = 'aa10e643de4055c97097c9198a97025c333517e914d829885839c23e42d742d0';
