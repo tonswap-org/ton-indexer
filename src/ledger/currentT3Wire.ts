@@ -82,6 +82,21 @@ export const CURRENT_T3_OPS = new Set([T3_WALLET_DELIVERY, T3_WALLET_BURN, T3_WA
     T3_WALLET_DISPATCH, T3_WALLET_RESTORE, T3_RECORD_FAIL, T3_RECORD_RETRY, T3_RECORD_CANCEL, T3_HUB_EXECUTE, T3_HUB_DISPATCH, T3_HUB_RECORD_OPEN,
     T3_HUB_RECORD_ACCEPT, T3_HUB_RECORD_REFUND, T3_HUB_RECORD_RETRY, T3_HUB_RECORD_PAIR, T3_HUB_RECORD_STAGE, T3_HUB_RECORD_RETURN, T3_HUB_RECORD_FAIL,
     T3_PROOF_STEP, T3_FAILURE_CERTIFICATE, T3_ROUTED_FAILURE_CERTIFICATE, T3_CREDIT_CERTIFICATE, T3_NOTIFICATION_CERTIFICATE]);
+/**
+ * The hub's opening of a deposit's pending credit in its record (t3_hub_record_open_body): op, slot, key, whether this
+ * send counted the deposit (false for a reopening after a certified failure of an earlier send, T3FC kind 2), its send
+ * time, and the credit. Exactly 131 bits and one reference.
+ */
+export function t3RecordOpening(c: Cell) {
+    if (c.isExotic || c.bits.length !== 131 || c.refs.length !== 1)
+        return null;
+    const s = c.beginParse();
+    if (s.loadUint(32) !== T3_HUB_RECORD_OPEN)
+        return null;
+    const slot = s.loadUint(2), key = s.loadUintBig(64), counted = s.loadBit(), sentAt = s.loadUint(32), credit = s.loadRef();
+    s.endParse();
+    return slot < 3 ? { slot, key, counted, sentAt, credit } : null;
+}
 export const t3Leaf = (c: Cell) => beginCell().storeUint(3, 8).storeRef(c).endCell().hash();
 const pair = (a: Buffer, b: Buffer) => beginCell().storeUint(4, 8).storeBuffer(a).storeBuffer(b).endCell().hash();
 export function t3PathRoot(key: bigint, record: Cell, path: Cell, packed = false) {
