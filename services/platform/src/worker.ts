@@ -66,7 +66,9 @@ type WalletCheckpoint = { since: string; afterRevision: string; cursor: string |
   throughRevision?: string; generation?: string; publishedAt?: string; headObservedAt?: string; checkedAt?: string };
 type GovernanceProposalCheckpoint = Pick<GovernanceProposalObservation, 'status' | 'actionsHash' | 'descriptionHash' | 'proposer' | 'class' | 'start' | 'valueTotalRaw'>;
 type GovernanceCheckpoint = { schema: 'current-governance-monitor-v1'; proposals: Record<string, GovernanceProposalCheckpoint>;
-  initialized: boolean; nextStartId: string; nextProposalId: string; head: GovernanceHead; dataHash: string };
+  initialized: boolean; nextStartId: string; nextProposalId: string; head: GovernanceHead; dataHash: string;
+  /** The pause guardian storage held at `head`: the one sender whose GHLT pauses relay without a vote. */
+  guardian: string | null };
 
 /** How long a worker with nothing due waits before asking for work again. */
 export const IDLE_POLL_MS = 1000;
@@ -342,7 +344,8 @@ export class Worker {
       const subscribers = await sql.query<{ wallet_address: string }>("SELECT wallet_address FROM platform_preferences WHERE network=$1 AND preferences->>'governance'='true'", [network]);
       const state: GovernanceCheckpoint = { schema: 'current-governance-monitor-v1', proposals: { ...previous?.proposals },
         initialized: Boolean(previous?.initialized) || response.page.nextStartId === null,
-        nextStartId: response.page.nextStartId ?? '1', nextProposalId: response.nextProposalId, head: response.asOf, dataHash: response.dataHash };
+        nextStartId: response.page.nextStartId ?? '1', nextProposalId: response.nextProposalId, head: response.asOf, dataHash: response.dataHash,
+        guardian: response.guardian };
       const observedAt = new Date(response.asOf.utime * 1000).toISOString();
       const evidence = { schema: response.schema, releaseId: release.releaseId, manifestHash: release.manifestHash,
         governance: contract.address, codeHash: response.codeHash, dataHash: response.dataHash, asOf: response.asOf,
@@ -369,6 +372,16 @@ export class Worker {
         state.proposals[proposal.id] = { status: proposal.status, actionsHash: proposal.actionsHash, descriptionHash: proposal.descriptionHash,
           proposer: proposal.proposer, class: proposal.class, start: proposal.start, valueTotalRaw: proposal.valueTotalRaw };
       }
+      // Holders replace the pause guardian only by a proposal's GGRD self-action; storage shows the result.
+      if (previous?.initialized && previous.guardian !== response.guardian)
+        for (const subscriber of subscribers.rows) await this.store.emit(subscriber.wallet_address, network, {
+          category: 'governance', sourceEventId: `governance:${release.manifestHash}:${contract.address}:guardian:${response.dataHash}`,
+          title: 'Governance guardian changed',
+          body: response.guardian === null
+            ? 'Holders removed the pause guardian. No address can pause withdrawals, pools or T3 without a vote now.'
+            : 'Holders replaced the pause guardian, the address that can pause withdrawals, pools and T3 without a vote.',
+          href: NOTIFICATION_DESTINATIONS.governance, occurredAt: observedAt,
+          evidence: { ...evidence, previousGuardian: previous.guardian, guardian: response.guardian } }, { sql });
       for (const id of response.prunedProposalIds) {
         const old = previous?.proposals[id];
         if (previous?.initialized && old) {
