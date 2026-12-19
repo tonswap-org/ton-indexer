@@ -1,4 +1,4 @@
-import { readDatabaseConnection } from './database';
+import { databaseUnverifiedAcrossNetwork, readDatabaseConnection } from './database';
 import { readSecretText } from './secrets';
 import { mainnetOriginProblem } from './mainnetValues';
 import { dirname, resolve } from 'node:path';
@@ -207,6 +207,10 @@ const assertMainnetConfig = (loaded: { corsEnabled: boolean; corsAllowOrigins: s
   }
   if (!loaded.databaseUrl)
     throw new Error('INDEXER_DATABASE_URL (or INDEXER_DATABASE_URL_FILE) must name the mainnet ledger database when TON_NETWORK=mainnet.');
+  // Testnet may switch TLS off for a remote database; mainnet credentials and ledger data never cross a network in clear
+  // or to a server whose certificate and name are not verified.
+  if (databaseUnverifiedAcrossNetwork(loaded.databaseUrl))
+    throw new Error('INDEXER_DATABASE_TLS=off, or a database URL whose sslmode is not verify-full, is refused when TON_NETWORK=mainnet and the database is on another host: use INDEXER_DATABASE_TLS=verify (the default there).');
   // Behind the proxy every visitor arrives from loopback: only the edge key selects a per-visitor rate-limit bucket and
   // stream allowance, so without it the whole public shares one.
   if (loaded.edgeKey === undefined && listensOnLoopback(loaded.host))

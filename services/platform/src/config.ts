@@ -4,7 +4,7 @@ import { validateApplicationServerKey } from './push.js';
 import type { Network } from './types.js';
 import { valuationPathsSchema, type ValuationPath } from './valuations.js';
 import { loadDexReleaseManifest, mainnetHostProblem, type DexReleaseBinding } from './dexPrices.js';
-import { readDatabaseConnection, readSecretText } from './secrets.js';
+import { databaseUnverifiedAcrossNetwork, readDatabaseConnection, readSecretText } from './secrets.js';
 
 export interface Config {
   host: string; port: number; mode: 'api' | 'worker' | 'all'; databaseUrl: string;
@@ -66,6 +66,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`NETWORKS must list mainnet, testnet or both, separated by commas without spaces (got ${JSON.stringify(env.NETWORKS)}).`);
   const servesMainnet = networkNames.includes('mainnet');
   if (servesMainnet) assertMainnetEnvironment(env);
+  // As in the indexer: user data and credentials of a mainnet service never cross a network in clear or to an unverified server.
+  if (servesMainnet && databaseUnverifiedAcrossNetwork(databaseUrl))
+    throw new Error('DATABASE_TLS=off, or a database URL whose sslmode is not verify-full, is refused when NETWORKS includes mainnet and the database is on another host: use DATABASE_TLS=verify (the default there).');
   const allowInsecureLocal = env.ALLOW_INSECURE_LOCAL === '1';
   const appOrigins = (env.APP_ORIGIN ?? 'http://localhost:3000').split(',').map(s => {
     const parsed = new URL(url(s.trim(), allowInsecureLocal));

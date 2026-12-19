@@ -22,6 +22,12 @@ const onThisHost = (url: URL) => {
   return host === '' || host.startsWith('/') || host === 'localhost' || host === '::1' || (isIP(host) === 4 && host.startsWith('127.'));
 };
 
+/** Whether a connection URL reaches a database on another host without TLS that verifies the server and its name. */
+export function databaseUnverifiedAcrossNetwork(connection: string): boolean {
+  const url = new URL(connection);
+  return !onThisHost(url) && url.searchParams.get('sslmode') !== 'verify-full';
+}
+
 /** The database URL every pool connects with, carrying the TLS decision.
  * INDEXER_DATABASE_TLS=verify encrypts the connection and verifies the server certificate and its
  * host name, against INDEXER_DATABASE_CA_FILE when given and the system authorities otherwise;

@@ -52,9 +52,18 @@ function configRefusals() {
   assert.equal(loaded.liteserverPool, mainnetEnv.LITESERVER_POOL_MAINNET);
   assert.deepEqual(loaded.corsAllowOrigins, ['https://app.mainnet.example']);
   assert.equal(loaded.corsAllowOrigin, '', 'mainnet never falls back to a wildcard or single configured origin');
-  // The mainnet database is on another host: the connection is encrypted and verified unless the operator says otherwise.
+  // The mainnet database is on another host: the connection is encrypted and verified, and nothing weaker starts.
   assert.equal(loaded.databaseUrl, `${mainnetEnv.INDEXER_DATABASE_URL}?sslmode=verify-full`);
-  assert.equal(withEnv({ ...mainnetEnv, INDEXER_DATABASE_TLS: 'off' }, loadConfig).databaseUrl, mainnetEnv.INDEXER_DATABASE_URL);
+  const clear = /^Error: INDEXER_DATABASE_TLS=off, or a database URL whose sslmode is not verify-full, is refused when TON_NETWORK=mainnet and the database is on another host: use INDEXER_DATABASE_TLS=verify \(the default there\)\.$/;
+  refuses({ ...mainnetEnv, INDEXER_DATABASE_TLS: 'off' }, clear, 'remote database in clear');
+  for (const sslmode of ['disable', 'prefer', 'require', 'verify-ca'])
+    refuses({ ...mainnetEnv, INDEXER_DATABASE_URL: `${mainnetEnv.INDEXER_DATABASE_URL}?sslmode=${sslmode}` }, clear, `remote database at sslmode=${sslmode}`);
+  refuses({ ...mainnetEnv, INDEXER_DATABASE_URL: `${mainnetEnv.INDEXER_DATABASE_URL}?ssl=true` }, clear, 'remote database with TLS but no verification mode');
+  assert.equal(withEnv({ ...mainnetEnv, INDEXER_DATABASE_URL: `${mainnetEnv.INDEXER_DATABASE_URL}?sslmode=verify-full` }, loadConfig).databaseUrl,
+    `${mainnetEnv.INDEXER_DATABASE_URL}?sslmode=verify-full`);
+  // A database on this host (loopback or a Unix socket) never crosses a network, so it may connect in clear.
+  for (const local of ['postgresql://indexer@127.0.0.1/tonswap', 'postgresql://indexer@localhost/tonswap', 'postgresql:///tonswap?host=%2Fvar%2Frun%2Fpostgresql'])
+    assert.equal(withEnv({ ...mainnetEnv, INDEXER_DATABASE_URL: local, INDEXER_DATABASE_TLS: 'off' }, loadConfig).databaseUrl, local);
 
   const mode = /^Error: INDEXER_MODE must be set to production when TON_NETWORK=mainnet\.$/;
   refuses({ ...mainnetEnv, INDEXER_MODE: undefined }, mode, 'mode unset');
