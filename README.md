@@ -160,8 +160,9 @@ account envelopes and original factory/child transactions.
 Whole-order evidence binds a supplied funding dispatch to its exact source-wallet
 LT, transaction hash, value and body. It retains the complete original order and
 input-wallet histories, five canonical wallet identities and their related
-physical message graph. Historical permissionless keepers enter that bounded
-graph only through successful pinned order transitions. `absentAccounts` derives
+physical message graph. The order's named executor (the factory, a keeper or the
+owner; terms that name none are refused) and the keepers that ran its slices enter
+that bounded graph only through successful pinned order transitions. `absentAccounts` derives
 only from authenticated dictionary absence, never missing or uninitialized state.
 A never-funded closed order with zero executed slices may account for its failed
 withdrawal through that proven wallet absence and the original order bounce; no
@@ -960,7 +961,7 @@ Current routes include:
 
 - `GET /api/indexer/v1/governance/{governance}/snapshot?owner={addr}&start_id=1&max_scan=20`
   - Requires the exact manifest `Governance` singleton/code and a complete active original ShardAccount at one fresh head. Current storage supplies locks and the uint32 proposal allocation range; `get_params(0..2)` supplies and verifies current class timing at that same head. Missing or malformed state/getters fail the entire page with 503; the shared deadline returns 504. There is no retired Voting decoder or completed snapshot cache.
-  - The `tonswap-governance-snapshot-v1` response includes release/hash identity, full `asOf` head, code/data hashes, current lock fields, proposal tally/action BOCs and derived `closeAt`, `eta`, `expiresAt`, and `voting`/`closed`/`queued`/`expired` status. Financial amounts remain atomic strings. IDs below `nextProposalId` absent from this bounded page’s complete dictionary are `prunedProposalIds`; IDs at or above the counter were not allocated. Absence never identifies execution, defeat or expiry. Dispatch/queue state does not prove target execution. `page.complete` covers current dictionary presence only, `historyComplete` is always false, and `nextStartId` continues the bounded range (max 64 IDs). Each page independently refreshes its head. Cumulative serialized actions are capped at 1 MiB and the full response at 2 MiB; overflow is unavailable, never a truncated complete page.
+  - The `tonswap-governance-snapshot-v1` response includes release/hash identity, full `asOf` head, code/data hashes, the pause `guardian` as storage holds it (the only sender whose GHLT emergency pauses Governance relays without a vote; holders replace it by a NORMAL GGRD self-action; null when none), current lock fields, proposal tally/action BOCs and derived `closeAt`, `eta`, `expiresAt`, and `voting`/`closed`/`queued`/`expired` status. Financial amounts remain atomic strings. IDs below `nextProposalId` absent from this bounded page’s complete dictionary are `prunedProposalIds`; IDs at or above the counter were not allocated. Absence never identifies execution, defeat or expiry. Dispatch/queue state does not prove target execution. `page.complete` covers current dictionary presence only, `historyComplete` is always false, and `nextStartId` continues the bounded range (max 64 IDs). Each page independently refreshes its head. Cumulative serialized actions are capped at 1 MiB and the full response at 2 MiB; overflow is unavailable, never a truncated complete page.
   - Run `npm run test:governance` (also the ordinary suite’s pretest) for original source-bound native default/x6 states, real native getter timing cutoffs, pagination/absence, exact-head identity and fail-closed negatives. Retained producer evidence lives in `src/scripts/fixtures/current-governance`; its sandbox heads and separate native getter probe do not qualify public consensus or a deployed release.
 
 - `GET /api/indexer/v1/contracts`
@@ -1852,7 +1853,12 @@ native default/x6 producers. Owner ledger events may carry `protocolObservations
 release-pinned Governance/supply/holder/platform facts and pool/coordinator events,
 with their original transaction, body/code hashes and authenticated causal chain.
 Successful calls and logged amounts never create cash movements, establish target
-execution or clear incomplete settlement. These are partial observations, not an
+execution or clear incomplete settlement. A guardian's pause (`guardian-pause`, a
+successful GHLT call: the guardian and each pausing action) and a guardian change
+(`governance-guardian`, source `proposal-action`: a GGRD self-action of the proposal
+that executed in that transaction, checked against the guardian storage holds after
+it) are Governance facts of this kind. A buyback dispatch names its `dispatchLt`, the
+executor's own transaction's logical time. These are partial observations, not an
 exhaustive event feed or burned/minted supply audit.
 
 Discovery follows only owner-connected messages into supported release identities.

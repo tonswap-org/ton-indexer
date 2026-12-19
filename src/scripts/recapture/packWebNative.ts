@@ -300,7 +300,7 @@ const SPOT_WIRES_PER_OP = 3;
  * included, while each internal message it sends is an out message of the same transaction, whose body is visited. No
  * sampled cell may occur in the code of any capture-build artifact (asserted), so contract code is never taken for a wire. Families: direct spot swaps
  * (the web spot producer), routes (the contracts route capture), immutable orders (the web order producer's lifecycles,
- * then the order-physical producer, whose permissionless TWAP is the one keeper execution) and owed claims (the
+ * then the order-physical producer, whose 'permissionless' corpus is the named-executor TWAP: a keeper, the owner, a keeper) and owed claims (the
  * contracts owed capture). The rule is reconstructed from the October file, whose (family, op) counts it reproduces in
  * shape; a family's record names its file relative to the run directory.
  */
