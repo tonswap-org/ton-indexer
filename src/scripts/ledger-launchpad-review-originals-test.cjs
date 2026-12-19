@@ -53,8 +53,8 @@ async function checkInterval(sample, base, rows, replacement) {
 }
 
 async function main() {
-  const configs = { default: 'ab6c53fa2e474d382332a98237fdfca30fcbfd2bf908f64e49b12ccb7cd3d707',
-    x6: 'b1909527f41f13835bc636a1c4814bf65e12b51348400cdad83722a235f16fc1' };
+  const configs = { default: 'af161d07602e9074f8eb26eefe23e10174c2425d5ee935ea597e2346141b91c5',
+    x6: '42aa3679517944fe61f8fbd5cdebc83eb5e5781b17fd842add5ea700350641a6' };
   const seen = new Set();
   for (const sample of corpus.cases) {
     assert.equal(sample.configHash, configs[sample.profile]);

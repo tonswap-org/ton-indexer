@@ -389,6 +389,15 @@ async function launchpadReview() {
   repin(loader, /assert\.equal\(sha\(bytes\), '[0-9a-f]{64}'\);/, `assert.equal(sha(bytes), '${sha256(readFileSync(file))}');`);
   repin(loader, /assert\.equal\(corpus\.contractsCommit, '[0-9a-f]{40}'\);/, `assert.equal(corpus.contractsCommit, '${corpus.contractsCommit}');`);
   repin(loader, /assert\.equal\(corpus\.workerSha256, '[0-9a-f]{64}'\);/, `assert.equal(corpus.workerSha256, '${corpus.workerSha256}');`);
+  // Each fee profile's blockchain configuration (the contracts' releaseTestConfig) moves with the network version it models.
+  const configs: Record<string, string> = {};
+  for (const c of corpus.cases as { profile: string; configHash: string }[]) {
+    assert(!configs[c.profile] || configs[c.profile] === c.configHash, `launchpad review cases of ${c.profile} disagree on the configuration`);
+    configs[c.profile] = c.configHash;
+  }
+  assert(configs.default && configs.x6, 'launchpad review cases name both fee profiles');
+  repin(loader, /const configs = \{ default: '[0-9a-f]{64}',\n    x6: '[0-9a-f]{64}' \};/,
+    `const configs = { default: '${configs.default}',\n    x6: '${configs.x6}' };`);
   say(`launchpad review continuations: ${corpus.cases.length} cases on contracts ${corpus.contractsCommit.slice(0, 8)}`);
 }
 
@@ -528,7 +537,7 @@ const CONSUMERS = [
   'current-options-operation-evidence-test.ts', 'ledger-current-options-test.ts', 'ledger-current-perps-test.ts', 'ledger-current-perps-range-test.ts',
   'current-perps-native-evidence-test.ts', 'current-wallet-transfer-evidence-test.ts', 'current-pool-tracker-test.ts', 'history-integrity-test.ts',
   'current-protocol-events-test.ts', 'current-protocol-native-test.ts', 'governance-pagination-test.ts', 'contract-layouts-native-test.ts',
-  'current-route-refund-capture-test.ts',
+  'current-route-refund-capture-test.ts', 'ledger-launchpad-review-originals-test.cjs',
 ];
 /** Consumers that replay the run's own raw captures (the packed corpus keeps them compressed) take their directory. */
 const CONSUMER_ARGS: Record<string, () => string[]> = {
