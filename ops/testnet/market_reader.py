@@ -173,6 +173,14 @@ def write_new(path, data):
         os.close(directory)
 
 
+def enabled():
+    try:
+        run('systemctl', 'is-enabled', '--quiet', NAME + '.service')
+        return True
+    except subprocess.CalledProcessError:
+        return False
+
+
 def main(action):
     require(action in ('stage', 'inspect', 'remove'), 'invalid action')
     require(os.uname().nodename == NODENAME and os.geteuid() == 0, 'wrong host')
@@ -196,6 +204,8 @@ def main(action):
         run('systemctl', 'is-active', '--quiet', READER)
         # The files of an interrupted stage belong to this one and go with it on failure.
         created = [] if installed else list(present)
+        # A failed stage leaves the monitor as it found it: never enabled by this attempt.
+        was_enabled = installed and enabled()
         try:
             if not installed:
                 require(not os.path.lexists(READY), 'unexpected marker directory')
@@ -215,9 +225,9 @@ def main(action):
             else:
                 raise RuntimeError('insufficient coverage')
         except BaseException:
+            if not was_enabled and os.path.lexists(UNIT):
+                run('systemctl', 'disable', '--now', NAME + '.service')
             if created:
-                if UNIT in created:
-                    run('systemctl', 'disable', '--now', NAME + '.service')
                 for path in created:
                     path.unlink()
                 run('systemctl', 'daemon-reload')

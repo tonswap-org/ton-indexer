@@ -190,3 +190,47 @@ class InterruptedMarketStageTests(unittest.TestCase):
             market.main('stage')
         self.assertEqual(self.unit.read_text(), market.SERVICE)
         self.assertIn(('systemctl', 'enable', '--now', market.NAME + '.service'), self.host.commands)
+
+
+class FailedMarketStageTests(unittest.TestCase):
+    """A stage that fails must not leave behind a monitor it enabled."""
+    def setUp(self):
+        self.host = h = HostDirs(self, market)
+        self.script, self.unit = h.base / 'history-markets.py', h.system / (market.NAME + '.service')
+        for name, value in (('SCRIPT', self.script), ('UNIT', self.unit), ('READY', h.base / 'ready'),
+                            ('PREVIOUS', sha256(b'origin\n').hexdigest())):
+            self.enterContext(patch.object(market, name, value))
+        self.enterContext(patch.object(market.time, 'sleep', lambda s: None))
+        self.enabled = False
+
+    def run_host(self, *args, **kwargs):
+        self.host.commands.append(args)
+        if args[:2] == ('systemctl', 'is-enabled') and not self.enabled:
+            raise subprocess.CalledProcessError(1, args)
+        if args[:3] == ('systemctl', 'enable', '--now'):
+            self.enabled = True
+        if args[:3] == ('systemctl', 'disable', '--now'):
+            self.enabled = False
+        return ''
+
+    def test_installed_but_disabled_monitor_is_disabled_again(self):
+        seal(self.script, market.CHECKS)
+        seal(self.unit, market.SERVICE)
+        with patch.object(market, 'run', self.run_host), self.assertRaisesRegex(RuntimeError, 'insufficient coverage'):
+            market.main('stage')
+        self.assertFalse(self.enabled)
+        self.assertTrue(self.script.exists() and self.unit.exists())
+
+    def test_enabled_monitor_stays_enabled(self):
+        seal(self.script, market.CHECKS)
+        seal(self.unit, market.SERVICE)
+        self.enabled = True
+        with patch.object(market, 'run', self.run_host), self.assertRaisesRegex(RuntimeError, 'insufficient coverage'):
+            market.main('stage')
+        self.assertTrue(self.enabled)
+
+    def test_new_install_is_removed(self):
+        with patch.object(market, 'run', self.run_host), self.assertRaisesRegex(RuntimeError, 'insufficient coverage'):
+            market.main('stage')
+        self.assertFalse(self.enabled)
+        self.assertFalse(self.script.exists() or self.unit.exists())
