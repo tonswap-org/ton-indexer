@@ -293,9 +293,12 @@ const SPOT_WIRE_OPS = new Set([0x53575033, 0x53575233, 0x53574f33, 0x53574533, 0
 const SPOT_WIRES_PER_OP = 3;
 
 /**
- * fresh-spot/captured-wires.json: per family, in source, file and transaction order, every cell of every inbound and
- * outbound message body (the body and the cells it references, so a swap payload forwarded inside a jetton transfer
- * counts) whose op the web codecs handle, the first three distinct cells per family and op. Families: direct spot swaps
+ * fresh-spot/captured-wires.json: per family, in source, file and transaction order, every cell of every internal inbound
+ * and every outbound message body (the body and the cells it references, so a swap payload forwarded inside a jetton
+ * transfer counts) whose op the web codecs handle, the first three distinct cells per family and op. An external-in body
+ * is never sampled: it is a wallet envelope, not a protocol wire, and carries whole messages, StateInit and contract code
+ * included, while each internal message it sends is an out message of the same transaction, whose body is visited. No
+ * sampled cell may occur in the code of any capture-build artifact (asserted), so contract code is never taken for a wire. Families: direct spot swaps
  * (the web spot producer), routes (the contracts route capture), immutable orders (the web order producer's lifecycles,
  * then the order-physical producer, whose permissionless TWAP is the one keeper execution) and owed claims (the
  * contracts owed capture). The rule is reconstructed from the October file, whose (family, op) counts it reproduces in
@@ -340,16 +343,22 @@ export function packWebSpotWires(o: WebNativePack, buildHash: string) {
     { family: 'orders', roots: ['runs/order/captures', 'runs/order-physical/captures'], files: webRuns(['order', /^order-.*\.json$/], ['order-physical', /\.json$/]) },
     { family: 'owed', roots: ['contracts/owed'], files: contractsRun('owed') },
   ];
+  // Every cell of every capture-build artifact's code.
+  const code = new Set<string>(), artifacts = join(o.root, 'capture-build', 'artifacts');
+  const codeCell = (cell: Cell): void => { const hash = cell.hash().toString('hex'); if (code.has(hash)) return; code.add(hash); cell.refs.forEach(codeCell); };
+  for (const file of readdirSync(artifacts).filter(file => file.endsWith('.boc'))) Cell.fromBoc(readFileSync(join(artifacts, file))).forEach(codeCell);
+  assert(code.size > 0, 'capture-build artifacts');
   const records: Record<string, unknown>[] = [];
   for (const { family, files } of families) {
     const seen = new Set<string>(), count = new Map<number, number>();
     for (const { file, bytes, rows } of files()) {
       const digest = sha256(bytes);
       for (const row of rows) {
-        const tx = loadTransaction(row.cell.beginParse()), bodies = [...(tx.inMessage ? [tx.inMessage.body] : []), ...[...tx.outMessages.values()].map(m => m.body)];
+        const tx = loadTransaction(row.cell.beginParse()), bodies = [...(tx.inMessage?.info.type === 'internal' ? [tx.inMessage.body] : []), ...[...tx.outMessages.values()].map(m => m.body)];
         const visit = (cell: Cell) => {
           const op = cell.bits.length >= 32 ? cell.beginParse().preloadUint(32) : null, hash = cell.hash().toString('hex');
           if (op !== null && SPOT_WIRE_OPS.has(op) && !seen.has(hash) && (count.get(op) ?? 0) < SPOT_WIRES_PER_OP) {
+            assert(!code.has(hash), `${file}: ${op.toString(16)} cell ${hash} is contract code, not a wire`);
             seen.add(hash); count.set(op, (count.get(op) ?? 0) + 1);
             records.push({ family, sourceFile: file, sourceSha256: digest, transactionHash: row.hash, op: op.toString(16).padStart(8, '0'), hash, boc: cell.toBoc().toString('base64') });
           }
