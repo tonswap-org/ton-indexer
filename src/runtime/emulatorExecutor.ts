@@ -19,11 +19,36 @@ export const EMULATOR_RUN_TIMEOUT_MS = 10_000;
  * bursts. The next run starts a new one. */
 export const EMULATOR_THREAD_IDLE_MS = 60_000;
 
-export const encodeGetterArgs = (args: GetMethodArgs): WireGetter => ({ ...args, code: args.code.toBoc().toString('base64'),
-  data: args.data.toBoc().toString('base64'), stack: serializeTuple(args.stack).toBoc().toString('base64'),
-  libs: args.libs ? args.libs.toBoc().toString('base64') : null, address: args.address.toRawString(), randomSeed: new Uint8Array(args.randomSeed) });
-export const decodeGetterArgs = (args: WireGetter): GetMethodArgs => ({ ...args, code: Cell.fromBase64(args.code), data: Cell.fromBase64(args.data),
-  stack: parseTuple(Cell.fromBase64(args.stack)), libs: args.libs ? Cell.fromBase64(args.libs) : undefined, address: Address.parse(args.address),
+/** BOCs of cells already sent, by cell. The get-methods one batch runs on one account share its code and data
+ * cells, and serializing a large contract's code takes tens of milliseconds of this thread. */
+const sentBocs = new WeakMap<Cell, string>();
+const bocOf = (cell: Cell): string => {
+  let boc = sentBocs.get(cell);
+  if (boc === undefined) sentBocs.set(cell, boc = cell.toBoc().toString('base64'));
+  return boc;
+};
+/** Cells received lately, by BOC, on the emulator thread. Each is the decoded cell answering `toBoc` with the
+ * bytes it came as (cells are frozen, so through an object over it), so the emulator, which takes BOCs, gets them
+ * without serializing the cell again. */
+const receivedCells = new Map<string, Cell>();
+const RECEIVED_CELLS = 32;
+function receivedCell(boc: string): Cell {
+  let cell = receivedCells.get(boc);
+  if (cell) receivedCells.delete(boc);
+  else {
+    const bytes = Buffer.from(boc, 'base64');
+    cell = Object.create(Cell.fromBoc(bytes)[0], { toBoc: { value: () => Buffer.from(bytes) } }) as Cell;
+  }
+  receivedCells.set(boc, cell);
+  if (receivedCells.size > RECEIVED_CELLS) receivedCells.delete(receivedCells.keys().next().value!);
+  return cell;
+}
+
+export const encodeGetterArgs = (args: GetMethodArgs): WireGetter => ({ ...args, code: bocOf(args.code), data: bocOf(args.data),
+  stack: serializeTuple(args.stack).toBoc().toString('base64'), libs: args.libs ? bocOf(args.libs) : null,
+  address: args.address.toRawString(), randomSeed: new Uint8Array(args.randomSeed) });
+export const decodeGetterArgs = (args: WireGetter): GetMethodArgs => ({ ...args, code: receivedCell(args.code), data: receivedCell(args.data),
+  stack: parseTuple(Cell.fromBase64(args.stack)), libs: args.libs ? receivedCell(args.libs) : undefined, address: Address.parse(args.address),
   randomSeed: Buffer.from(args.randomSeed) });
 
 /** Runs the TVM emulator (historical-replay transactions and get-methods) on a worker thread, so the HTTP

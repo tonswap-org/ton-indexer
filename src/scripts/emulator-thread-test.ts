@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Address, beginCell, Cell, storeMessage, storeShardAccount, toNano, type TupleItem } from '@ton/core';
 import { createShardAccount, defaultConfig, Executor, internal, type ExecutorGetMethodArgs, type ExecutorRunTransactionArgs } from '@ton/sandbox';
-import { EmulatorThreadExecutor, type EmulatorReply, type EmulatorRequest } from '../runtime/emulatorExecutor';
+import { decodeGetterArgs, EmulatorThreadExecutor, encodeGetterArgs, type EmulatorReply, type EmulatorRequest } from '../runtime/emulatorExecutor';
 
 const account = new Address(0, Buffer.alloc(32, 5)), sender = new Address(0, Buffer.alloc(32, 6));
 const shardAccount = beginCell().store(storeShardAccount(createShardAccount({ address: account, code: Cell.EMPTY, data: Cell.EMPTY, balance: toNano('1') }))).endCell();
@@ -53,7 +53,15 @@ async function sameAnswerOffTheThread() {
       await Promise.all(Array.from({ length: getterSteps }, (_, i) => executor.runGetMethod(getter([{ type: 'int', value: BigInt(i) }])))); };
     const gettersOnThread = await longestHold(getters(inline)), gettersOffThread = await longestHold(getters(threaded));
     console.log(`${getterSteps} get-methods: inline hold ${gettersOnThread.toFixed(1)} ms, emulator thread ${gettersOffThread.toFixed(1)} ms`);
-    assert(gettersOffThread < gettersOnThread, 'get-methods leave the event loop free'); 
+    assert(gettersOffThread < gettersOnThread, 'get-methods leave the event loop free');
+    // One account's code and data cross as the same BOC for every get-method and are not serialized again on
+    // either side; the cell the thread hands the emulator is the one sent, and its BOC is the bytes it came as.
+    const code = getter([]).code, sentOnce = encodeGetterArgs(getter([]));
+    assert.equal(encodeGetterArgs({ ...getter([]), code }).code, encodeGetterArgs({ ...getter([]), code }).code);
+    const received = decodeGetterArgs(sentOnce), again = decodeGetterArgs(sentOnce);
+    assert.equal(received.code, again.code, 'a BOC received again is the cell already decoded');
+    assert(received.code.equals(code) && received.code.hash().equals(code.hash()));
+    assert.equal(received.code.toBoc().toString('base64'), sentOnce.code); 
   } finally { await threaded.close(); }
 }
 
