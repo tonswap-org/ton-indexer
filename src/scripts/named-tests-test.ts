@@ -1,17 +1,28 @@
 /**
- * Every test file is run by npm test, so none can rot unseen. A test file (src/scripts/*-test.* and src/**\/*.test.*) passes
- * when a script npm test runs (pretest, test and every script they start with `npm run`) names it, or when a test that npm
- * test runs loads it and so runs its checks: the file runs on load, or the importer calls the function the file runs when
- * started directly. Two kinds are exempt and say so below: files a CI workflow runs directly (CI_DIRECT), and files named
- * only by `:capture` scripts, which take a re-capture run's own capture directories as arguments (the repository keeps
- * only the packed corpora, which other tests read). Every source file an npm script names must exist, and every
- * CI_DIRECT entry must be run by its workflow and named by no npm script.
+ * Every test file is run by CI, so none can rot unseen. A test file (src/scripts/*-test.* and src/**\/*.test.*) passes
+ * when a script a CI job runs (CI_SCRIPTS: npm test in verify, with pretest; npm run test:contracts in the trusted
+ * contracts-validator job, which has the pinned contracts built; and every script they start with `npm run`) names it,
+ * or when a test such a script runs loads it and so runs its checks: the file runs on load, or the importer calls the
+ * function the file runs when started directly. Two kinds are exempt and say so below: files a CI workflow runs directly
+ * (CI_DIRECT), and files named only by `:capture` scripts, which take a re-capture run's own capture directories as
+ * arguments (the repository keeps only the packed corpora, which other tests read). Every source file an npm script
+ * names must exist, every CI_SCRIPTS entry must be what its job runs in the indexer checkout, every npm test script a
+ * job runs there must be a CI_SCRIPTS entry, and every CI_DIRECT entry must be run by its workflow and named by no npm
+ * script.
  */
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 
 const ROOT = resolve(__dirname, '../..');
+
+/** The npm scripts .github/workflows/ci.yml runs in the indexer checkout, and the job that runs each. verify has no
+ * contracts checkout; a test that needs the contracts built goes in test:contracts, which runs where they are. */
+const CI_SCRIPTS: Record<string, string> = {
+  test: 'verify',
+  'test:contracts': 'contracts-validator',
+};
+const WORKFLOW = '.github/workflows/ci.yml';
 
 /** Test files a CI workflow runs directly instead of through npm: path relative to the checkout, and the workflow. */
 const CI_DIRECT: Record<string, string> = {
@@ -64,23 +75,40 @@ function main() {
   const missing = Object.values(scripts).flatMap(names).filter(path => !existsSync(join(ROOT, path)));
   assert.deepEqual([...new Set(missing)], [], 'package.json scripts name files that do not exist');
 
-  // The scripts npm test runs, and the source files they name.
-  const testScripts = new Set<string>();
-  for (const queue = ['pretest', 'test']; queue.length;) {
-    const name = queue.shift()!;
-    if (testScripts.has(name) || scripts[name] === undefined) continue;
-    testScripts.add(name);
-    queue.push(...[...scripts[name].matchAll(/\bnpm run ([\w:-]+)/g)].map(m => m[1]));
+  // Which npm test scripts each job of ci.yml runs in the indexer checkout; services/platform has its own package.
+  const jobs = text(WORKFLOW).split('\njobs:\n')[1].split(/^  ([\w-]+):\n/m);
+  const runs = new Map<string, string>();
+  for (let index = 1; index < jobs.length; index += 2) {
+    if (/^ {4}defaults:\n {6}run:\n {8}working-directory: services\/platform\n/m.test(jobs[index + 1])) continue;
+    for (const [, script] of jobs[index + 1].matchAll(/^\s*(?:run: )?npm (?:run )?(test(?::[\w:-]+)?)(?:\s|$)/gm)) {
+      assert(!runs.has(script), `${WORKFLOW} runs npm ${script} in two jobs`);
+      runs.set(script, jobs[index]);
+    }
   }
-  const started = new Set([...testScripts].flatMap(name => names(scripts[name])));
+  assert.deepEqual(Object.fromEntries([...runs].sort()), Object.fromEntries(Object.entries(CI_SCRIPTS).sort()),
+    `CI_SCRIPTS in src/scripts/named-tests-test.ts must name each npm test script ${WORKFLOW} runs in the indexer checkout, by job`);
 
-  // Every module those files load; a test file counts only where it runs its checks.
-  const ran = new Set<string>(), queue = [...started];
-  for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
-    if (ran.has(path)) continue;
-    ran.add(path);
-    for (const next of imports(path)) if (!ran.has(next) && (!isTest(next) || runsWhenImported(next, path))) queue.push(next);
-  }
+  /** The scripts `npm run <root>` runs (its pre script, itself and every script they start), the source files they
+   * name, and every module those files load; a test file counts only where it runs its checks. */
+  const reach = (root: string) => {
+    const testScripts = new Set<string>();
+    for (const queue = [`pre${root}`, root]; queue.length;) {
+      const name = queue.shift()!;
+      if (testScripts.has(name) || scripts[name] === undefined) continue;
+      testScripts.add(name);
+      queue.push(...[...scripts[name].matchAll(/\bnpm run ([\w:-]+)/g)].map(m => m[1]));
+    }
+    const started = new Set([...testScripts].flatMap(name => names(scripts[name])));
+    const ran = new Set<string>(), queue = [...started];
+    for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
+      if (ran.has(path)) continue;
+      ran.add(path);
+      for (const next of imports(path)) if (!ran.has(next) && (!isTest(next) || runsWhenImported(next, path))) queue.push(next);
+    }
+    return { started, ran };
+  };
+  const byJob = Object.fromEntries(Object.entries(CI_SCRIPTS).map(([root, job]) => [job, reach(root)]));
+  const ran = new Set(Object.values(byJob).flatMap(job => [...job.ran]));
 
   for (const [path, workflow] of Object.entries(CI_DIRECT)) {
     assert(existsSync(join(ROOT, path)), `CI_DIRECT names ${path}, which does not exist`);
@@ -93,13 +121,14 @@ function main() {
   const orphans = tests.filter(path => !ran.has(path) && !Object.hasOwn(CI_DIRECT, path) && !capture.has(path)).sort()
     .map(path => {
       const by = Object.entries(scripts).filter(([, command]) => names(command).includes(path)).map(([name]) => name);
-      return by.length ? `${path} (named only by ${by.join(', ')}, which npm test does not run)` : `${path} (named by no npm script)`;
+      return by.length ? `${path} (named only by ${by.join(', ')}, which no CI job runs)` : `${path} (named by no npm script)`;
     });
-  assert.deepEqual(orphans, [], 'npm test runs none of these test files. Name each in a script npm test runs (the one that covers its code), '
-    + 'run it from a test that does, or, if a CI workflow runs it directly, list it in CI_DIRECT in src/scripts/named-tests-test.ts.');
-  const direct = tests.filter(path => started.has(path)).length, imported = tests.filter(path => ran.has(path) && !started.has(path)).length;
+  assert.deepEqual(orphans, [], 'CI runs none of these test files. Name each in a script npm test runs (the one that covers its code), '
+    + 'in test:contracts if it needs the contracts checkout built, run it from a test that does, or, if a CI workflow runs it '
+    + 'directly, list it in CI_DIRECT in src/scripts/named-tests-test.ts.');
+  const jobCounts = Object.entries(byJob).map(([job, { ran: reached }]) => `${job} ${tests.filter(path => reached.has(path)).length}`);
   const captureOnly = tests.filter(path => !ran.has(path) && capture.has(path)).length;
-  console.log(`${tests.length} test files: npm test names ${direct} and runs ${imported} more from the tests that load them; `
+  console.log(`${tests.length} test files: CI scripts run ${tests.filter(path => ran.has(path)).length} (by job: ${jobCounts.join(', ')}); `
     + `CI runs ${Object.keys(CI_DIRECT).length} directly; ${captureOnly} replay a re-capture run's captures (:capture scripts).`);
 }
 

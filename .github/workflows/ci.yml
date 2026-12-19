@@ -18,6 +18,24 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    # The ledger, replay-store and market tests run their native PostgreSQL sections only when
+    # INDEXER_TEST_DATABASE_URL names a database; this job gives them one, so those sections gate a release.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: indexer_test_ci
+          POSTGRES_USER: indexer_test
+          POSTGRES_PASSWORD: indexer_test_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U indexer_test -d indexer_test_ci"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      INDEXER_TEST_DATABASE_URL: postgresql://indexer_test:indexer_test_ci@127.0.0.1:5432/indexer_test_ci
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -48,6 +66,20 @@ jobs:
         run: node --import tsx src/scripts/proxy-config-test.ts
       - name: Check CI readiness requirements
         run: node --import tsx src/scripts/ledger-readiness-ci-test.ts
+      - name: Require the native PostgreSQL 16 test database
+        run: |
+          node --input-type=module <<'NODE'
+          import pg from 'pg';
+          if (!process.env.INDEXER_TEST_DATABASE_URL) throw Error('INDEXER_TEST_DATABASE_URL is required.');
+          const client = new pg.Client({ connectionString: process.env.INDEXER_TEST_DATABASE_URL });
+          await client.connect();
+          try {
+            const { rows } = await client.query('SHOW server_version_num');
+            if (Math.floor(Number(rows[0].server_version_num) / 10000) !== 16)
+              throw Error('Indexer native verification requires PostgreSQL 16.');
+          } finally { await client.end(); }
+          NODE
+      # Tests that need a built contracts checkout run in contracts-validator (npm run test:contracts).
       - name: Run the indexer suite
         env:
           INDEXER_READINESS_SUITE: indexer
@@ -59,7 +91,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: contracts-readiness
     env:
-      TONSWAP_TOLK_REV: 283f39e62dea28840fabf3d9e24ae6ac3a4c95a8
+      TONSWAP_TOLK_REV: 80b03d4088ae3e558793665a9f9dbafbdbceccfe
     defaults:
       run:
         working-directory: ton-indexer
@@ -93,15 +125,19 @@ jobs:
             ton-indexer/package-lock.json
             tonswap_tolk/package-lock.json
       - run: npm ci
-      - name: Prepare the pinned contracts validator
+      # Every target, test harnesses included, as the indexer's retained capture build was compiled.
+      - name: Build the pinned contracts
         working-directory: tonswap_tolk
         run: |
           npm ci
           npm run generate:opcodes
-      - name: Validate the candidate indexer's readiness against the pinned contracts
+          npm run build -- --all
+      # The contracts' readiness validator, the pin against the recorded corpora, and the tests that read the
+      # compiled contracts or their wrappers.
+      - name: Validate the candidate indexer against the pinned contracts
         env:
           INDEXER_READINESS_SUITE: contracts
-        run: npm run test:ledger:readiness
+        run: npm run test:contracts
 
   contracts-readiness:
     needs: contracts-validator

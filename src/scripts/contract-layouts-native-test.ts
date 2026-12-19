@@ -591,7 +591,13 @@ async function main() {
   const mode = process.argv[2];
   if (mode === '--refresh') writeFileSync(fixturePath, gzipSync(JSON.stringify(await produce())));
   const fixture: Fixture = JSON.parse(gunzipSync(readFileSync(fixturePath)).toString());
-  if (mode === '--verify') assert.deepEqual(await produce(), fixture, 'retained cells differ from the contracts checkout');
+  // The checkout may be a later commit than the one the fixture names (CI checks out the pinned TONSWAP_TOLK_REV):
+  // what must agree is every cell it produces, not the commit's name.
+  if (mode === '--verify') {
+    const produced = await produce();
+    assert.deepEqual({ ...produced, contractsCommit: fixture.contractsCommit }, fixture,
+      `retained cells differ from the contracts checkout ${produced.contractsCommit}`);
+  }
   console.log(`Contract layout checks passed (${check(fixture)}) for contracts ${fixture.contractsCommit}`);
 }
 main().catch(error => { console.error(error); process.exit(1); });

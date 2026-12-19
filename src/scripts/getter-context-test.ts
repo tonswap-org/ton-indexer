@@ -13,6 +13,7 @@ import { getterMethodId } from '../data/localGetter';
  * release (TONSWAP_TOLK_DIR, default ../tonswap_tolk, built) and walks each get-method's reachable code: its body,
  * every nested continuation and every method it calls, transitively. It fails if any get-method reaches an
  * instruction that reads a field outside that set, changes its gas, or runs code the walk cannot see.
+ * CI runs it in the contracts-validator job (npm run test:contracts), which builds the pinned contracts.
  */
 const SUPPORTED = new Set(['now', 'balance', 'myself', 'config', 'unpacked_config', 'code']);
 const FIELD: Record<string, string> = {
