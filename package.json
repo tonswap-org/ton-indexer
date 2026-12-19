@@ -39,7 +39,7 @@
     "test:ledger:native-terminal": "tsx src/scripts/ledger-native-terminal-test.ts",
     "test:report": "tsx src/scripts/report-regression-test.ts && tsx src/scripts/metadata-test.ts && tsx src/scripts/transaction-evidence-test.ts && tsx src/scripts/dataflow-regression-test.ts && tsx src/scripts/market-candles-test.ts && tsx src/scripts/ledger-current-t3-test.ts",
     "test:runtime-manifest": "tsx src/scripts/runtime-manifest-test.ts && tsx src/scripts/runtime-t3-binding-test.ts",
-    "test:capture-build": "tsx src/scripts/current-capture-build-test.ts && tsx src/scripts/recapture-source-closure-test.ts && tsx src/scripts/vitest-log-test.ts",
+    "test:capture-build": "tsx src/scripts/current-capture-build-test.ts && tsx src/scripts/recapture-source-closure-test.ts && tsx src/scripts/vitest-log-test.ts && node --require tsx/cjs src/scripts/launchpad-recapture-review-test.cjs",
     "test:ledger:readiness": "npm run build && tsx src/scripts/ledger-readiness-test.ts",
     "test:ledger:wire": "tsx src/scripts/ledger-wire-summary-test.ts && tsx src/scripts/message-encoding-test.ts",
     "test:current-orders": "tsx src/scripts/current-order-runtime-test.ts && tsx src/scripts/current-order-list-test.ts && tsx src/scripts/current-release-routes-test.ts && tsx src/scripts/current-order-expired-evidence-test.ts && tsx src/scripts/order-deferred-debt-evidence-test.ts",

@@ -547,7 +547,7 @@ const CONSUMERS = [
   'current-options-operation-evidence-test.ts', 'ledger-current-options-test.ts', 'ledger-current-perps-test.ts', 'ledger-current-perps-range-test.ts',
   'current-perps-native-evidence-test.ts', 'current-wallet-transfer-evidence-test.ts', 'current-pool-tracker-test.ts', 'history-integrity-test.ts',
   'current-protocol-events-test.ts', 'current-protocol-native-test.ts', 'governance-pagination-test.ts', 'contract-layouts-native-test.ts',
-  'current-route-refund-capture-test.ts', 'ledger-launchpad-review-originals-test.cjs',
+  'current-route-refund-capture-test.ts', 'ledger-launchpad-review-originals-test.cjs', 'launchpad-recapture-review-test.cjs',
 ];
 /** Consumers that replay the run's own raw captures (the packed corpus keeps them compressed) take their directory. */
 const CONSUMER_ARGS: Record<string, () => string[]> = {
