@@ -99,7 +99,7 @@ async function main() {
         wallets: { ownerPay: request.owner, ownerReceive: request.owner, orderPay: request.order, poolPay: request.pool, poolReceive: request.pool } };
   } };
   const service = { async readFresh() {
-    return { network: 'testnet', readContext: { source: 'lite', head, queriedAt: Date.now() }, results: [] };
+    return { network: 'testnet', readContext: { source: 'proven', head, queriedAt: Date.now() }, results: [] };
   } } as unknown as IndexerService;
   const app = Fastify();
   registerRoutes(app, { network: 'testnet' }, service, undefined, undefined, undefined, undefined, bundle.contracts, bundle.metadata, { source, orders });

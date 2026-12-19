@@ -15,7 +15,9 @@ export type FreshReadResult =
   | { kind: 'getter'; address: string; exitCode: number; stack: TupleItem[] };
 export type FreshReadBatch = {
   network: Network;
-  readContext: { source: 'lite'; head: TonBlockIdExt & { utime?: number }; queriedAt: number };
+  /** `proven`: every account state was proven against `head`, and every get-method was run here on that state and on
+   * the configuration proven at `head` (`runProvenGetter`), never taken from a server's answer. */
+  readContext: { source: 'proven'; head: TonBlockIdExt & { utime?: number }; queriedAt: number };
   results: FreshReadResult[];
 };
 
@@ -67,7 +69,7 @@ function assertAccount(state: AccountStateResponse): void {
 /** A fresh provider must return one complete observation, never a merge of different heads. */
 export function assertFreshReadBatch(batch: FreshReadBatch, calls: FreshReadCall[], network: Network, startedAt: number): void {
   if (!batch || batch.network !== network || !batch.readContext
-    || batch.readContext.source !== 'lite'
+    || batch.readContext.source !== 'proven'
     || !Number.isSafeInteger(batch.readContext.queriedAt) || batch.readContext.queriedAt < startedAt
     || batch.readContext.queriedAt > Date.now() || batch.results?.length !== calls.length) throw new FreshReadUnavailableError();
   const head = batch.readContext.head;

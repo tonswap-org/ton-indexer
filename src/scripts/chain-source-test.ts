@@ -1,23 +1,26 @@
 import assert from 'node:assert/strict';
-import { beginCell, serializeTuple, type TupleItem } from '@ton/core';
+import { Address, beginCell, type TupleItem } from '@ton/core';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createLiteChainSource } from '../data/liteClientSource';
 import { ChainReadError, type ChainHead } from '../data/dataSource';
 import { HeadTracker } from '../data/headTracker';
-import { FakeLiteEngine, masterAnswer, proofBlock, proofMasterchain, provenBlock } from './support/fakeLiteEngine';
+import { FakeLiteEngine, masterAnswer, proofBlock, provenBlock } from './support/fakeLiteEngine';
+import { getterWorld } from './support/getterWorld';
 import { TEST_TRUST } from './support/signedChain';
 
 const currentTime = 1_700_000_100;
 const logger = { info() {}, debug() {}, error() {}, warn() {} };
 const address = `0:${'a'.repeat(64)}`;
-const shard = proofBlock(80, currentTime - 1), mc = proofMasterchain(100, currentTime, shard);
-const at: ChainHead = { workchain: -1, shard: mc.id.shard, seqno: mc.id.seqno, rootHashHex: mc.id.rootHash.toString('hex'),
-  fileHashHex: mc.id.fileHash.toString('hex'), utime: currentTime };
+// The account's get-methods all refuse (exit code 3001) with their arguments, as a tuple, for the exception argument:
+// DROP the method id, DEPTH TUPLEVAR, 3001 THROWARGANY.
+const deniedCode = beginCell().storeBuffer(Buffer.from('30686f80810bb9f2f1', 'hex')).endCell();
+const world = getterWorld({ accounts: [{ address: Address.parse(address), code: deniedCode, balance: 0n }],
+  seqno: 100, utime: currentTime, shardSeqno: 80, shardUtime: currentTime - 1 });
+const mc = world.master, at = world.head;
 function answer(req: any): unknown {
-  if (req.kind === 'liteServer.getMasterchainInfoExt') return masterAnswer(mc);
-  if (req.kind === 'liteServer.runSmcMethod') return { id: req.id, shardblk: shard.id, exitCode: 3001, result: serializeTuple([]).toBoc() };
-  if (req.kind === 'liteServer.getAccountState') return { id: req.id, shardblk: shard.id, state: Buffer.alloc(0), proof: shard.proof, shardProof: mc.proof };
-  throw new Error(`unexpected wire ${req.kind}`);
+  const honest = world.answer(req);
+  if (honest === undefined) throw new Error(`unexpected wire ${req.kind}`);
+  return honest;
 }
 const sourceFor = (...engines: FakeLiteEngine[]) => createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger,
   peers: engines.map((_, port) => ({ host: '127.0.0.1', port: 1000 + port, publicKey: Buffer.alloc(32) })),
@@ -39,7 +42,7 @@ async function main() {
   // Indexing failures bench a peer only on the shared lane; a user's current read keeps reaching it.
   let failGetters = true;
   const benchable = new FakeLiteEngine(async req => {
-    if (failGetters && req.kind === 'liteServer.runSmcMethod') throw new Error('peer unavailable');
+    if (failGetters && req.kind === 'liteServer.getAccountState') throw new Error('peer unavailable');
     return answer(req);
   });
   const laned = sourceFor(benchable);
@@ -76,17 +79,20 @@ async function main() {
     assert.equal(monotonic.health().head!.seqno, 101);
   } finally { await monotonic.close(); }
 
-  const peer = new FakeLiteEngine(async req => answer(req)), fallback = new FakeLiteEngine(async () => { throw new Error('VM denial must not fail over'); });
+  const peer = new FakeLiteEngine(async req => answer(req)), fallback = new FakeLiteEngine(async () => { throw new Error('a VM denial must not fail over'); });
   const source = sourceFor(peer, fallback);
   try {
     const cell = beginCell().storeUint(7, 8).endCell();
     const args: TupleItem[] = [{ type: 'slice', cell }, { type: 'cell', cell }];
     const result = await source.runGetMethod(address, 'denied', args, { at });
     assert.equal(result.exitCode, 3001);
+    const [denial] = result.stack;
+    assert.ok(result.stack.length === 1 && denial.type === 'tuple' && denial.items.length === 2 && denial.items[0].type === 'slice' && denial.items[1].type === 'cell'
+      && denial.items[0].cell.equals(cell) && denial.items[1].cell.equals(cell), 'the arguments reach the get-method exactly, in order and kind');
     assert.equal(fallback.requests.length, 0);
-    const call = peer.requests[0];
-    assert.ok(call.request.params.equals(serializeTuple(args).toBoc({ idx: false, crc32: false })));
+    const call = peer.requests.find(row => row.request.kind === 'liteServer.getAccountState')!;
     assert.equal(call.options.awaitSeqno, 100);
+    assert.equal(peer.requests.filter(row => row.request.kind === 'liteServer.runSmcMethod').length, 0, 'no lite server runs the get-method');
     const account = await source.getAccountState(address, { at });
     assert.equal(account.anchor!.genUtime, currentTime - 1);
     assert.equal(account.anchor!.shardBlock.seqno, 80);
@@ -135,7 +141,7 @@ async function main() {
     assert.equal(sharedPeer.active, 1, 'one caller cancellation leaves another subscriber alive');
     release();
     assert.equal((await live).exitCode, 3001);
-    assert.equal(sharedPeer.requests.length, 1);
+    assert.equal(sharedPeer.requests.filter(row => row.request.kind === 'liteServer.getAccountState').length, 1);
   } finally { release(); await sharedSource.close(); }
 
   const recovering = new FakeLiteEngine(async req => answer(req)); recovering.ready = false;

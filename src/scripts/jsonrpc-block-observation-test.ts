@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { serializeTuple } from '@ton/core';
+import { Address } from '@ton/core';
 import Fastify from 'fastify';
 import { registerRoutes } from '../api/routes';
 import { loadConfig } from '../config';
@@ -8,7 +8,8 @@ import { createLiteChainSource } from '../data/liteClientSource';
 import { IndexerService } from '../indexerService';
 import { MemoryStore } from '../store/memoryStore';
 import { loadOpcodes } from '../utils/opcodes';
-import { FakeLiteEngine, masterAnswer, proofBlock, proofMasterchain } from './support/fakeLiteEngine';
+import { FakeLiteEngine, masterAnswer } from './support/fakeLiteEngine';
+import { constantGetterCode, getterWorld } from './support/getterWorld';
 import { TEST_TRUST } from './support/signedChain';
 
 const address = '0:' + 'a'.repeat(64);
@@ -22,9 +23,11 @@ async function atMount(url: string, run: (f: ReturnType<typeof fixture>) => Prom
 function fixture(url: string) {
   const clock = { now: Date.now() };
   const start = Math.floor(clock.now / 1000);
+  // The account's get-method answers with the sequence number of the block whose state it runs on.
   const blocks = [100, 101].map((n, i) => {
-    const time = start + 2 * i, shard = proofBlock(n - 20, time - 8);
-    return { time, shard, master: proofMasterchain(n, time, shard) };
+    const time = start + 2 * i;
+    return { time, ...getterWorld({ seqno: n, utime: time, shardSeqno: n - 20, shardUtime: time - 8,
+      accounts: [{ address: Address.parse(address), code: constantGetterCode([{ type: 'int', value: BigInt(n) }]), balance: 0n }] }) };
   });
   let tip = 0, staleReply = false, wrongFile = false, readElapsedMs = 0;
   let badHeader: 'identity' | 'proof' | undefined;
@@ -38,15 +41,12 @@ function fixture(url: string) {
       id: badHeader === 'identity' ? blocks[tip].master.id : b.master.id,
       headerProof: badHeader === 'proof' ? blocks[tip].master.headerProof : b.master.headerProof,
     };
-    reads.push(req.id.seqno);
-    clock.now += readElapsedMs;
+    // The account state read is the read at a block (get-methods run on it); the configuration proof is per key-block epoch.
+    if (req.kind === 'liteServer.getAccountState') { reads.push(req.id.seqno); clock.now += readElapsedMs; }
     if (pruned.has(req.id.seqno)) throw Error('block state pruned');
-    const returnedId = wrongFile ? { ...b.master.id, fileHash: Buffer.alloc(32, 42) } : b.master.id;
-    if (req.kind === 'liteServer.runSmcMethod') return { id: returnedId, shardblk: b.shard.id, exitCode: 0,
-      result: serializeTuple([{ type: 'int', value: BigInt(b.master.id.seqno) }]).toBoc() };
-    if (req.kind === 'liteServer.getAccountState') return { id: returnedId, shardblk: b.shard.id,
-      state: Buffer.alloc(0), proof: b.shard.proof, shardProof: b.master.proof };
-    throw Error('unexpected query ' + req.kind);
+    const answer = b.answer({ ...req, id: b.master.id }) as object | undefined;
+    if (answer === undefined) throw Error('unexpected query ' + req.kind);
+    return wrongFile ? { ...answer, id: { ...b.master.id, fileHash: Buffer.alloc(32, 42) } } : answer;
   });
   const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, peers: [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }],
     logger: { info() {}, debug() {}, error() {}, warn() {} }, engineFactory: () => peer });

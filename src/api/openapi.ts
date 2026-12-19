@@ -139,7 +139,7 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
             release: { type: 'object', required: ['releaseId', 'manifestHash'], properties: {
               releaseId: { type: 'string' }, manifestHash: { type: 'string', pattern: '^[a-f0-9]{64}$' } } },
             readContext: { type: 'object', required: ['source', 'head', 'queriedAt'], properties: {
-              source: { type: 'string', enum: ['lite'] },
+              source: { type: 'string', enum: ['proven'], description: 'Every account state is proven against head; every get-method result was computed by the indexer from that state and the configuration proven at head, not taken from a lite server.' },
               queriedAt: { type: 'integer', description: 'Uncached masterchain query start in epoch milliseconds; not block creation time.' },
               head: { type: 'object', required: ['workchain', 'shard', 'seqno', 'rootHashHex', 'fileHashHex', 'utime'], properties: {
                 utime: {type:'integer',minimum:1}, workchain: { const: -1 }, shard: { const: '-9223372036854775808' }, seqno: { type: 'integer', minimum: 0 },

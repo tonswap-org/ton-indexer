@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
-import { serializeTuple } from '@ton/core';
+import { Address } from '@ton/core';
 import { loadConfig } from '../config';
 import { ChainReadError } from '../data/dataSource';
 import type { FreshReadCall } from '../data/freshRead';
@@ -9,7 +9,8 @@ import { createLiteChainSource } from '../data/liteClientSource';
 import { IndexerService } from '../indexerService';
 import { MemoryStore } from '../store/memoryStore';
 import { loadOpcodes } from '../utils/opcodes';
-import { FakeLiteEngine, masterAnswer, proofBlock, proofMasterchain } from './support/fakeLiteEngine';
+import { FakeLiteEngine } from './support/fakeLiteEngine';
+import { constantGetterCode, getterWorld } from './support/getterWorld';
 import { TEST_TRUST } from './support/signedChain';
 
 /** How a current user read (readFresh) behaves when lite peers are down, slow, hung, flapping or answer
@@ -20,14 +21,12 @@ const logger = { info() {}, debug() {}, error() {}, warn() {} };
 const now = Math.floor(Date.now() / 1_000);
 const address = `0:${'1'.repeat(64)}`;
 const calls: FreshReadCall[] = [{ kind: 'account', address }, { kind: 'getter', address, method: 'get_pool_info', args: [] }];
-const shard = proofBlock(80, now), master = proofMasterchain(101, now, shard);
+const world = getterWorld({ accounts: [{ address: Address.parse(address), code: constantGetterCode([{ type: 'int', value: 7n }]), balance: 0n }],
+  seqno: 101, utime: now, shardSeqno: 80, shardUtime: now });
 const answer = (request: any) => {
-  if (request.kind === 'liteServer.getMasterchainInfoExt') return masterAnswer(master);
-  if (request.kind === 'liteServer.getAccountState')
-    return { id: request.id, shardblk: shard.id, state: Buffer.alloc(0), proof: shard.proof, shardProof: master.proof };
-  if (request.kind === 'liteServer.runSmcMethod')
-    return { id: request.id, shardblk: shard.id, exitCode: 0, result: serializeTuple([{ type: 'int', value: 7n }]).toBoc() };
-  throw Error(`unexpected wire request ${request.kind}`);
+  const honest = world.answer(request);
+  if (honest === undefined) throw Error(`unexpected wire request ${request.kind}`);
+  return honest;
 };
 const peer = (wait: (request: any) => Promise<void> = async () => {}) => new FakeLiteEngine(async request => { await wait(request); return answer(request); });
 const sourceFor = (...peers: FakeLiteEngine[]) => createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger,
@@ -125,8 +124,8 @@ async function largeAnswerBlamesNoPeer() {
   } finally { await source.close(); }
 }
 
-/** Twenty users opening the same screen at once: one head query and one query per distinct call, through
- * the public service path, all answered from the same block. */
+/** Twenty users opening the same screen at once: one head query and one account answer per distinct account,
+ * through the public service path, all answered from the same block. */
 async function concurrentReadsShareLiteWork() {
   let gate!: () => void;
   const opened = new Promise<void>(resolve => { gate = resolve; });
@@ -139,8 +138,9 @@ async function concurrentReadsShareLiteWork() {
     await delay(20); gate();
     const results = await Promise.all(reads);
     assert.ok(results.every(result => result.readContext.head.seqno === 101));
-    assert.deepEqual([sent(only, 'liteServer.getMasterchainInfoExt'), sent(only, 'liteServer.getAccountState'), sent(only, 'liteServer.runSmcMethod')],
-      [1, 1, 1], 'concurrent identical reads share one head, one account and one getter query');
+    assert.ok(results.every(result => result.readContext.source === 'proven'), 'the answer says its get-methods ran here on proven state');
+    assert.deepEqual(['getMasterchainInfoExt', 'getAccountState', 'getConfigAll', 'runSmcMethod'].map(kind => sent(only, `liteServer.${kind}`)),
+      [1, 1, 1, 0], 'concurrent identical reads share one head, one account answer (for the account and its getter) and one configuration proof');
   } finally { await source.close(); }
 }
 
