@@ -32,6 +32,13 @@ export function createLedgerRuntime(deps: RuntimeDeps, options: {
   let stopped = false, started = false, failures = 0;
   let sizeTimer: NodeJS.Timeout | undefined, sizeWork: Promise<void> | undefined;
   let timer: NodeJS.Timeout | undefined, work: Promise<void> | undefined, lastError: string | undefined;
+  let unsubscribe: (() => void) | undefined;
+  /** The next attempt, once: on its backoff timer, or on the chain's first proven head when it failed before one. */
+  const retry = () => {
+    if (!timer) return;
+    clearTimeout(timer); timer = undefined; unsubscribe?.(); unsubscribe = undefined;
+    if (!stopped) work = attempt();
+  };
   const attempt = async () => {
     let candidate: LedgerSqlPool | undefined, readCandidate: LedgerSqlPool | undefined;
     try {
@@ -82,8 +89,12 @@ export function createLedgerRuntime(deps: RuntimeDeps, options: {
         'Release database namespace belongs to a different manifest', 'Running compiled build changed after authentication'].includes(message)
         || ['42703', '42804', '23514'].includes(String((error as { code?: unknown })?.code));
       if (!stopped && !terminal) {
-        timer = setTimeout(() => { timer = undefined; work = attempt(); }, Math.min(60_000, 2_000 * 2 ** Math.min(failures++, 5)));
+        timer = setTimeout(retry, Math.min(60_000, 2_000 * 2 ** Math.min(failures++, 5)));
         timer.unref();
+        // On a first start the source proves the chain of key blocks before it has any head, and every attempt until
+        // then fails while the backoff grows to a minute. The walk's end is the chain's first proven head: the next
+        // attempt runs then, not up to a minute later.
+        if (!deps.heads.current()) unsubscribe = deps.heads.subscribe(() => queueMicrotask(retry));
       }
     } finally { for (const value of new Set([candidate, readCandidate])) if (value) await value.end().catch(() => {}); }
   };
@@ -92,7 +103,7 @@ export function createLedgerRuntime(deps: RuntimeDeps, options: {
     ledger: () => ledger, market: () => market, readPool: () => readPool, status: () => status === 'ready' && !available() ? 'unavailable' : status,
     start() { if (started || stopped || !config.databaseUrl) return; started = true; work = attempt(); },
     async stop() {
-      stopped = true; clearTimeout(timer); clearInterval(sizeTimer); await work; await sizeWork;
+      stopped = true; clearTimeout(timer); timer = undefined; unsubscribe?.(); unsubscribe = undefined; clearInterval(sizeTimer); await work; await sizeWork;
       const limit = setTimeout(() => { void refresh?.stop(true); }, 15_000);
       try { await Promise.all([market?.stop(), ledger?.stop()]); }
       finally { clearTimeout(limit); await refresh?.stop(); }

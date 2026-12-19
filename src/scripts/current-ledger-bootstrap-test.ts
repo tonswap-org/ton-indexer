@@ -21,6 +21,8 @@ import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 import { currentT3Fixture } from './support/currentT3Fixture';
 import { fixtureHead } from './support/chainFixture';
 import { fakeChainSource } from './support/fakeChainSource';
+import { ChainReadError, type ChainHead } from '../data/dataSource';
+import type { HeadFeed } from '../runtime/headFeed';
 
 const log: Array<{ level: string; message: string; details?: unknown }> = [];
 const logger = Object.fromEntries(['info', 'warn', 'error', 'debug'].map(level => [level,
@@ -107,7 +109,16 @@ function currentT3BootstrapFixture() {
       throw Error('Bootstrap fixture has no getter observation for this dependency');
     },
   });
-  return { manifest, source, reads, native, reserves };
+  return { manifest, source, reads, native, reserves, head };
+}
+
+/** A head feed the test drives: no head until `prove`, as during a first start's walk along the key blocks. */
+function walkingHeads() {
+  let value: ChainHead | null = null;
+  const listeners = new Set<(head: ChainHead) => void>();
+  const feed: HeadFeed = { current: () => value,
+    subscribe(listener) { listeners.add(listener); if (value) listener(value); return () => { listeners.delete(listener); }; } };
+  return { feed, listeners, prove(head: ChainHead) { value = head; for (const listener of [...listeners]) listener(head); } };
 }
 
 async function database(manifestHash: string) {
@@ -173,8 +184,9 @@ async function main() {
     ledgerMaxWatchedAccounts: 4, ledgerMaxPagesPerSync: 1, ledgerMaxRelatedAccounts: 16 };
   // RuntimeDeps' source type is its concrete production adapter. This source
   // implements that existing ChainSource seam without replacing runtime classes.
+  const proven = walkingHeads(); proven.prove(fixture.head);
   const deps = { config, manifest: fixture.manifest, registry: fixture.manifest.contracts,
-    bindings, source: fixture.source, opcodes: loadOpcodes(), logger, metrics } as unknown as RuntimeDeps;
+    bindings, source: fixture.source, heads: proven.feed, opcodes: loadOpcodes(), logger, metrics } as unknown as RuntimeDeps;
 
   let refusedAllocations = 0;
   const refused = createLedgerRuntime({ ...deps, bindings: { ...bindings, currentLedgerDecodersQualified: false } }, {
@@ -231,7 +243,25 @@ async function main() {
     assert.equal(sql.queries.length, afterStop, 'real shutdown drains scheduling and database work');
     await runtime.stop(); assert.equal(sql.ended.length, 2, 'runtime shutdown is idempotent');
   } finally { await runtime.stop(); await sql.db.close(); }
+  // A first start: the source proves the key-block chain before it has a head, and head reads fail until then. The
+  // ledger starts as soon as the first head is proven, not after the retry delay its failures built up meanwhile.
+  const walk = walkingHeads(), walkSql = await database(fixture.manifest.manifestHash);
+  let walking = true, headReads = 0;
+  const walkSource = new Proxy(fixture.source, { get: (target, key, receiver) => key !== 'head' ? Reflect.get(target, key, receiver)
+    : async (options?: Parameters<typeof fixture.source.head>[0]) => { headReads++; if (walking) throw new ChainReadError('upstream_timeout'); return fixture.source.head(options); } });
+  const shared = (pool: LedgerSqlPool) => new Proxy(pool, { get: (target, key, receiver) => key === 'end' ? async () => {} : Reflect.get(target, key, receiver) });
+  const first = createLedgerRuntime({ ...deps, source: walkSource as RuntimeDeps['source'], heads: walk.feed }, { catalog: walkSql.catalog,
+    poolFactory: async (_url, _hash, options) => shared(options?.role === 'worker' ? walkSql.worker : walkSql.read) });
+  try {
+    first.start(); await until(() => headReads > 0 && first.status() === 'unavailable');
+    await delay(50); assert.equal(first.status(), 'unavailable'); assert.equal(headReads, 1, 'no attempt before its retry delay or the first head');
+    walking = false; const provenAt = performance.now(); walk.prove(fixture.head);
+    while (first.status() !== 'ready') { assert(performance.now() - provenAt < 1_000, 'the ledger waited out its retry delay after the walk'); await delay(5); }
+    assert.equal(walk.listeners.size, 0, 'the ready ledger no longer listens for heads');
+  } finally { await first.stop(); await walkSql.db.close(); }
+  assert.equal(walk.listeners.size, 0);
+
   console.log(JSON.stringify({ status: 'passed', poolRoles: allocations, ended: sql.ended, currentMarkets: bindings.currentMarketBindings.length, chainReads: fixture.reads.length, sqlQueries: sql.queries.length, falseBindingAllocations: refusedAllocations }));
-  console.log('Current runtime bootstrap passed: explicit false gate refusal, canonical SQL/catalog, native T3 binding, worker/read roles, current v2 market and real shutdown. Synthetic fixture transport is not deployment qualification.');
+  console.log('Current runtime bootstrap passed: explicit false gate refusal, canonical SQL/catalog, native T3 binding, worker/read roles, current v2 market, real shutdown and a start on the first proven head after the key-block walk. Synthetic fixture transport is not deployment qualification.');
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });
