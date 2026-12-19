@@ -21,7 +21,6 @@ export interface Price {
   observationDate: string | null; requestedDate: string | null;
   source: 'coingecko' | 'unavailable'; stale: boolean;
   status: 'available' | 'missing' | 'unavailable'; precision: 'daily' | 'spot';
-  change24h: string | null;
 }
 export interface RatesResponse { base: string; requestedAt: string; quotes: Quote[]; issues: string[];
   /** Dated fiat provider evidence only; absent for current rates and mathematical identity. */

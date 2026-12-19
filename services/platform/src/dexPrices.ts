@@ -33,7 +33,7 @@ export interface DexCatalogueEntry {
 }
 export interface DexPriceQuote {
   assetId: string; price: string | null; observedAt: string | null; source: 'tonswap-dex';
-  status: 'available' | 'unavailable'; stale: boolean; change24h: null;
+  status: 'available' | 'unavailable'; stale: boolean;
   evidence: Record<string, unknown>; issues: string[];
 }
 export interface DexPriceResponse {
@@ -370,7 +370,7 @@ const poolEvidence = (state: unknown[], release: DexReleaseBinding, market: DexM
 type Call = { kind: 'account'; address: string; code: 'hash' } | { kind: 'getter'; address: string; method: string; stack: Array<['num', string]> };
 const identity = (binding: DexReleaseBinding) => ({ releaseId: binding.releaseId, manifestHash: binding.manifestHash });
 const unavailable = (assetId: string, issue: string, stale = false): DexPriceQuote => ({
-  assetId, price: null, observedAt: null, source: 'tonswap-dex', status: 'unavailable', stale, change24h: null,
+  assetId, price: null, observedAt: null, source: 'tonswap-dex', status: 'unavailable', stale,
   evidence: {}, issues: [issue],
 });
 
@@ -443,7 +443,7 @@ export class DexPrices {
           requireValue(oracle.servedAt === BigInt(poolShard.utime), 'dex_oracle_head_mismatch');
           const observedAt = new Date(headMs).toISOString(), ratio = oracle.ratio;
           return { assetId: token.assetId, price: ratio.price, observedAt, source: 'tonswap-dex', status: 'available', stale: false,
-            change24h: null, issues: [], evidence: { method: 'pool_twap_median_v1', precision: 'indicative_display', network: release.network,
+            issues: [], evidence: { method: 'pool_twap_median_v1', precision: 'indicative_display', network: release.network,
               assetId: token.assetId, currency: 'T3', quoteAssetId: release.quoteAssetId, release: identity(release),
               marketKey: market.marketKey, marketAddress: market.address, codeHash: market.codeHash,
               observedAt, queriedAt: new Date(queriedAt).toISOString(), source: 'ton-indexer/lite',
