@@ -133,13 +133,34 @@ def checked_dir(p):
             and stat.S_IMODE(s.st_mode) == 0o755, 'unexpected directory ' + p.name)
 
 
-def put(p, data):
-    if not os.path.lexists(p):
-        with p.open('xb') as out:
-            out.write(data)
+def write_new(path, data):
+    """Create path holding data. A write killed halfway leaves only the partial sibling, which
+    the next attempt replaces, never a short file at path."""
+    partial = path.with_name('.' + path.name + '.partial')
+    if os.path.lexists(partial):
+        partial.unlink()
+    fd = os.open(partial, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, 'wb') as out:
+            out.write(data.encode() if isinstance(data, str) else data)
             out.flush()
             os.fchmod(out.fileno(), 0o444)
             os.fsync(out.fileno())
+        require(not os.path.lexists(path), 'file appeared during the stage: ' + path.name)
+        os.rename(partial, path)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+    directory = os.open(path.parent, os.O_DIRECTORY | os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def put(p, data):
+    if not os.path.lexists(p):
+        write_new(p, data)
     require(check_file(p) == sha256(data).hexdigest(), 'stage changed ' + p.name)
 
 

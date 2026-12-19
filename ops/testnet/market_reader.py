@@ -10,6 +10,8 @@ import sys
 import time
 
 SYSTEM = Path('/etc/systemd/system')
+# Every file and directory this script trusts belongs to root.
+OWNER = 0
 
 
 def load_site(path):
@@ -146,6 +148,31 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
+def write_new(path, data):
+    """Create path holding data. A write killed halfway leaves only the partial sibling, which
+    the next attempt replaces, never a short file at path."""
+    partial = path.with_name('.' + path.name + '.partial')
+    if os.path.lexists(partial):
+        partial.unlink()
+    fd = os.open(partial, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, 'wb') as out:
+            out.write(data.encode() if isinstance(data, str) else data)
+            out.flush()
+            os.fchmod(out.fileno(), 0o444)
+            os.fsync(out.fileno())
+        require(not os.path.lexists(path), 'file appeared during the stage: ' + path.name)
+        os.rename(partial, path)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+    directory = os.open(path.parent, os.O_DIRECTORY | os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
 def main(action):
     require(action in ('stage', 'inspect', 'remove'), 'invalid action')
     require(os.uname().nodename == NODENAME and os.geteuid() == 0, 'wrong host')
@@ -153,29 +180,30 @@ def main(action):
     lock = os.open(BASE, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     files = {SCRIPT: CHECKS, UNIT: SERVICE}
-    installed = any(os.path.lexists(path) for path in files)
+    # Files are written one at a time, each atomically: an interrupted stage leaves a subset.
+    present = [path for path in files if os.path.lexists(path)]
     for path, value in files.items():
-        require(path.parent.resolve() == path.parent and path.parent.stat().st_uid == 0
+        require(path.parent.resolve() == path.parent and path.parent.stat().st_uid == OWNER
                 and not path.parent.stat().st_mode & 0o022, 'unexpected directory')
-        if installed:
+        if path in present:
             st = path.lstat()
-            require(st.st_uid == 0 and st.st_nlink == 1 and stat.S_ISREG(st.st_mode)
+            require(st.st_uid == OWNER and st.st_nlink == 1 and stat.S_ISREG(st.st_mode)
                     and stat.S_IMODE(st.st_mode) == 0o444 and path.read_text() == value, 'files changed')
+    installed = len(present) == len(files)
     if action != 'inspect':
         require(sha256(ORIGIN.read_bytes()).hexdigest() == PREVIOUS, 'restore isolate policy first')
     if action == 'stage':
         run('systemctl', 'is-active', '--quiet', READER)
-        created = []
+        # The files of an interrupted stage belong to this one and go with it on failure.
+        created = [] if installed else list(present)
         try:
             if not installed:
                 require(not os.path.lexists(READY), 'unexpected marker directory')
                 for path, value in files.items():
-                    with path.open('x') as out:
-                        created.append(path)
-                        out.write(value)
-                        out.flush()
-                        os.fchmod(out.fileno(), 0o444)
-                        os.fsync(out.fileno())
+                    if path in present:
+                        continue
+                    write_new(path, value)
+                    created.append(path)
                 run('systemd-analyze', 'verify', str(UNIT))
                 run('systemctl', 'daemon-reload')
             run('systemctl', 'enable', '--now', NAME + '.service')
@@ -194,9 +222,10 @@ def main(action):
                     path.unlink()
                 run('systemctl', 'daemon-reload')
             raise
-    elif action == 'remove' and installed:
-        run('systemctl', 'disable', '--now', NAME + '.service')
-        for path in files:
+    elif action == 'remove' and present:
+        if UNIT in present:
+            run('systemctl', 'disable', '--now', NAME + '.service')
+        for path in present:
             path.unlink()
         run('systemctl', 'daemon-reload')
         installed = False

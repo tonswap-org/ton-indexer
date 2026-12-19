@@ -14,6 +14,8 @@ import sys
 import time
 
 SYSTEM = Path('/etc/systemd/system')
+# Every file and directory this script trusts belongs to root.
+OWNER = 0
 
 
 def load_site(path):
@@ -225,22 +227,34 @@ helper['materialize']({SERVICE_UID}, ['edge-key'], '{NAME}', Path('/run/{NAME}-s
     return files
 
 
-def write_new(path, text):
-    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+def write_new(path, data):
+    """Create path holding data. A write killed halfway leaves only the partial sibling, which
+    the next attempt replaces, never a short file at path."""
+    partial = path.with_name('.' + path.name + '.partial')
+    if os.path.lexists(partial):
+        partial.unlink()
+    fd = os.open(partial, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
     try:
-        with os.fdopen(fd, 'w') as out:
-            out.write(text)
+        with os.fdopen(fd, 'wb') as out:
+            out.write(data.encode() if isinstance(data, str) else data)
             out.flush()
             os.fchmod(out.fileno(), 0o444)
             os.fsync(out.fileno())
+        require(not os.path.lexists(path), 'file appeared during the stage: ' + path.name)
+        os.rename(partial, path)
     except BaseException:
-        path.unlink()
+        partial.unlink(missing_ok=True)
         raise
+    directory = os.open(path.parent, os.O_DIRECTORY | os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
 def validate(path, text):
     st = path.lstat()
-    require(path.resolve(strict=True) == path and st.st_uid == 0 and st.st_nlink == 1
+    require(path.resolve(strict=True) == path and st.st_uid == OWNER and st.st_nlink == 1
             and stat.S_ISREG(st.st_mode) and stat.S_IMODE(st.st_mode) == 0o444
             and path.read_text() == text, 'reader files changed')
 
@@ -253,9 +267,12 @@ def probe():
 
 
 def stop():
-    run('systemctl', 'stop', NAME + '.service')
-    run('systemctl', 'stop', LOOP + '.service')
-    run('/usr/bin/python3', '-I', '-B', str(RULES), 'down')
+    # An interrupted stage may have written only some files: act on those it wrote.
+    for name in (NAME, LOOP):
+        if os.path.lexists(SYSTEM / (name + '.service')):
+            run('systemctl', 'stop', name + '.service')
+    if os.path.lexists(RULES):
+        run('/usr/bin/python3', '-I', '-B', str(RULES), 'down')
 
 
 def main(action):
@@ -263,21 +280,23 @@ def main(action):
     require(os.geteuid() == 0 and os.uname().nodename == NODENAME, 'wrong host')
     os.umask(0o077)
     for path in (BASE, SYSTEM):
-        require(path.resolve(strict=True) == path and path.stat().st_uid == 0
+        require(path.resolve(strict=True) == path and path.stat().st_uid == OWNER
                 and not path.stat().st_mode & 0o022, 'unexpected directory')
     lock = os.open(BASE, os.O_DIRECTORY | os.O_RDONLY)
     fcntl.flock(lock, fcntl.LOCK_NB | fcntl.LOCK_EX)
     files = render_files()
-    installed = any(os.path.lexists(p) for p in files)
-    if installed:
-        for p, text in files.items():
-            validate(p, text)
+    # Files are written one at a time, each atomically: an interrupted stage leaves a subset.
+    present = [p for p in files if os.path.lexists(p)]
+    for p in present:
+        validate(p, files[p])
+    installed = len(present) == len(files)
     if action != 'inspect' and action != 'enable':
         require(sha256(ORIGIN.read_bytes()).hexdigest() == SHARED, 'restore shared origin first')
-    if action == 'remove' and installed:
-        run('systemctl', 'disable', NAME + '.service')
+    if action == 'remove' and present:
+        if os.path.lexists(SYSTEM / (NAME + '.service')):
+            run('systemctl', 'disable', NAME + '.service')
         stop()
-        for path in files:
+        for path in present:
             path.unlink()
         run('systemctl', 'daemon-reload')
         installed = False
@@ -287,10 +306,13 @@ def main(action):
                 'wrong manifest')
         if action == 'stage' and not installed:
             require(not run('ss', '-Hltn', f'sport = :{READER_PORT}'), 'reader socket busy')
-            made = []
+            # The files of an interrupted stage belong to this one and go with it on failure.
+            made = list(present)
             loaded = False
             try:
                 for p, text in files.items():
+                    if p in present:
+                        continue
                     write_new(p, text)
                     made.append(p)
                     validate(p, text)
