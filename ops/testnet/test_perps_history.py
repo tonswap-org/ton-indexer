@@ -73,10 +73,11 @@ class OriginTests(unittest.TestCase):
         cls.reader = listen('reader') if cls.isolated else source
         target = f'127.0.0.1:{cls.reader.server_port}' if cls.isolated else None
         if cls.offline:
-            refused = socket.socket()
-            refused.bind(('127.0.0.1', 0))
-            cls.addClassCleanup(refused.close)
-            target = f'127.0.0.1:{refused.getsockname()[1]}'
+            # A closed port refuses on every platform. A bound socket that never
+            # listens refuses on Linux but drops the SYN on macOS.
+            with socket.socket() as refused:
+                refused.bind(('127.0.0.1', 0))
+                target = f'127.0.0.1:{refused.getsockname()[1]}'
         backend = f'127.0.0.1:{source.server_port}'
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
