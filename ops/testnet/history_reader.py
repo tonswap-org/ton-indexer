@@ -20,7 +20,7 @@ OWNER = 0
 
 def load_site(path):
     site = json.loads(Path(path).read_bytes())
-    require(isinstance(site, dict) and site.get('schema') == 'tonswap-ops-site-v1', 'unknown site configuration')
+    require(isinstance(site, dict) and site.get('schema') == 'tonswap-ops-site-v2', 'unknown site configuration')
     return site
 
 
@@ -35,7 +35,8 @@ def configure(site):
     PRIMARY = f'tonswap-indexer-{deployment}-r{template}'
     NAME = f'tonswap-history-{deployment}-r{template}'
     LOOP = NAME + '-loopback'
-    RELEASE = site['release']['manifestHash']
+    # The template revision runs the previous release; qualified_indexer switches the ledger to site['release'].
+    RELEASE = site['previous']['manifestHash']
     ORIGIN = Path(site['paths']['origin'])
     SHARED = pins['origin']['shared']
     VERIFY = BASE / 'history-verify.cjs'

@@ -16,7 +16,7 @@ OWNER = 0
 
 def load_site(path):
     site = json.loads(Path(path).read_bytes())
-    require(isinstance(site, dict) and site.get('schema') == 'tonswap-ops-site-v1', 'unknown site configuration')
+    require(isinstance(site, dict) and site.get('schema') == 'tonswap-ops-site-v2', 'unknown site configuration')
     return site
 
 
@@ -37,7 +37,7 @@ def configure(site):
     # The layout of the original monitor, whose file digest the release pins.
     pools = '{\n' + ',\n'.join(f"    {symbol!r}: ({address!r}, {int(decimals)},\n{' ' * (len(repr(symbol)) + 7)}{candles!r})"
                                 for symbol, (address, decimals, candles) in markets['pools'].items()) + '\n}'
-    CHECKS = (CHECKS_SOURCE.replace('@READY@', str(READY)).replace('@RELEASE@', site['release']['manifestHash'])
+    CHECKS = (CHECKS_SOURCE.replace('@READY@', str(READY)).replace('@RELEASE@', site['previous']['manifestHash'])
               .replace('@THROUGH@', str(int(markets['through']))).replace('@MARKETS@', pools)
               .replace('@NETWORK@', site['network']).replace('@READER_PORT@', str(int(site['ports']['reader']))))
     SERVICE = SERVICE_SOURCE.format(NAME=NAME, READER=READER, SCRIPT=SCRIPT, WEB=site['users']['web'])
