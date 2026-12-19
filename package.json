@@ -21,7 +21,7 @@
     "dev:localnet": "TON_NETWORK=localnet tsx src/index.ts",
     "build": "node scripts/clean-dist.cjs && tsc && node dist/scripts/build-ledger-identity.js",
     "bench:endpoints": "tsx src/scripts/endpoint-bench.ts",
-    "test:account-replay-store": "tsx src/scripts/account-replay-cell-test.ts && tsx src/scripts/account-replay-store-test.ts && tsx src/scripts/account-replay-garbage-test.ts && tsx src/scripts/account-replay-invalidation-race-test.ts && tsx src/scripts/account-replay-statement-guard-test.ts && tsx src/scripts/account-replay-code-identity-test.ts && tsx src/scripts/account-replay-seeding-test.ts",
+    "test:account-replay-store": "tsx src/scripts/account-replay-cell-test.ts && tsx src/scripts/account-replay-store-test.ts && tsx src/scripts/account-replay-garbage-test.ts && tsx src/scripts/account-replay-invalidation-race-test.ts && tsx src/scripts/account-replay-statement-guard-test.ts && tsx src/scripts/account-replay-code-identity-test.ts && tsx src/scripts/account-replay-seeding-test.ts && tsx src/scripts/account-replay-concurrency-test.ts",
     "test:account-replay-differential": "tsx src/scripts/account-replay-differential-test.ts",
     "bench:account-replay-history": "tsx src/scripts/account-replay-history-bench.ts",
     "bench:account-replay-scale": "tsx src/scripts/account-replay-scale-bench.ts",
