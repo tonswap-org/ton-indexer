@@ -5,7 +5,14 @@ Run through the release host's existing authenticated deployment channel
 site configuration (site.example.json). The ledger, proxy, firewall,
 certificates, worker and platform API stay put.
 
-Usage: qualified_indexer.py SITE.json preflight|stage|verify|switch|rollback|status [binding-base64]
+A switch moves the ledger from the previous release manifest to the candidate's. Each
+manifest has its own ledger schema (tonswap_ + 55 hex digits of its hash) and snapshot
+file, so the candidate starts on an empty schema and the previous release's schema and
+snapshot stay untouched for a rollback (docs/ops/ROLLOUT.md). An indexer-only rollout
+on the same manifest is refused here: it must first set the previous build's schema
+aside, which needs the database credential this script never holds.
+
+Usage: qualified_indexer.py SITE.json preflight|stage|verify|switch|rollback|status [binding-base64 manifest-file]
 """
 from pathlib import Path
 from hashlib import sha256
@@ -27,12 +34,14 @@ LOADER = 'tonswap-materialize-systemd-credentials.py'
 PROFILE = '20-provider-egress.conf'
 DIGEST = re.compile('[a-f0-9]{64}')
 NAME = re.compile('[a-z0-9][a-z0-9.@_-]*')
+RELEASE_NAME = re.compile('[a-z]+-[A-Za-z0-9._-]+-[0-9a-f]{12}')
+ACCOUNT = re.compile('0:[0-9a-f]{64}')
 
 
 def load_site(path):
     """The site configuration, refused unless it names every value this script uses."""
     site = json.loads(Path(path).read_bytes())
-    require(isinstance(site, dict) and site.get('schema') == 'tonswap-ops-site-v1', 'unknown site configuration')
+    require(isinstance(site, dict) and site.get('schema') == 'tonswap-ops-site-v2', 'unknown site configuration')
     return site
 
 
@@ -41,9 +50,9 @@ def configure(site):
     global PREVIOUS, PRIOR_BUILD, TEMPLATE_COMMIT, COMMIT, TEMPLATE_BUILD, BUILD, SQL, TREE, ROSTER, BUILD_FILE
     global CANDIDATE, RECEIPT, BINDING_SHA, PUBLISHER, TEMPLATE, READY, ADMISSION, DROP, GUARDS, WATCHED, LOOPBACK
     global LEDGER, NODENAME, LOCK, SERVICE_USER, NODE, PRIMARY_PORT, READER_PORT, NETWORK, SERVICE_ID, PUBLIC_BASE
-    global PERPS, SYMBOLS, PINS, READINESS
+    global PINS, READINESS, PREVIOUS_RELEASE, MANIFEST_SHA, MARKETS, RUNS, GLOBAL_ID
     SITE = site
-    rel, tpl, paths, units, pins = site['release'], site['template'], site['paths'], site['units'], site['pins']
+    rel, prev, tpl, paths, units, pins = site['release'], site['previous'], site['template'], site['paths'], site['units'], site['pins']
     DEPLOYMENT = site['deployment']
     T, R, C = (site['revisions'][k] for k in ('template', 'rollback', 'candidate'))
     require(NAME.fullmatch(DEPLOYMENT) and len({T, R, C}) == 3 and all(type(v) is int and 0 < v < 100 for v in (T, R, C)),
@@ -52,9 +61,18 @@ def configure(site):
     ROOT = Path(paths['releases'])
     EDGE = Path(paths['origin'])
     EDGE_SHA = pins['origin']['binarySwitch']
-    RELEASE, RELEASE_ID, STAGE_SCHEMA = rel['manifestHash'], rel['releaseId'], rel['stageSchema']
-    PREVIOUS, PRIOR_BUILD = rel['previousCommit'], rel['previousBuild']
+    RELEASE, RELEASE_ID, STAGE_SCHEMA, MANIFEST_SHA = rel['manifestHash'], rel['releaseId'], rel['stageSchema'], rel['manifestSha256']
+    PREVIOUS_RELEASE, PREVIOUS, PRIOR_BUILD = prev['manifestHash'], prev['commit'], prev['build']
     COMMIT, BUILD, SQL, TREE, ROSTER, BUILD_FILE = (rel[k] for k in ('commit', 'build', 'sql', 'tree', 'roster', 'buildFile'))
+    require(RELEASE != PREVIOUS_RELEASE, 'the candidate has the previous release manifest: an indexer-only rollout must set '
+            'the previous schema aside first (docs/ops/ROLLOUT.md, "Same manifest"); this script switches release manifests')
+    # What each revision runs: the rollback revision the previous release (whose units the template revision
+    # models), the candidate the new one. Readiness, release headers, the schema and the reader checks follow it.
+    RUNS = {R: dict(manifestHash=PREVIOUS_RELEASE, releaseId=prev['releaseId'], commit=PREVIOUS, build=PRIOR_BUILD,
+                    sql=prev['sql'], perps=site['perpsEngine'], symbols=tuple(site['markets']['pools'])),
+            C: dict(manifestHash=RELEASE, releaseId=RELEASE_ID, commit=COMMIT, build=BUILD, sql=SQL,
+                    perps=rel['perpsEngine'], symbols=tuple(rel['markets']['pools']))}
+    MARKETS = rel['markets']
     # Filled only after both native CLI qualifications pass. No mock mode.
     CANDIDATE, RECEIPT, BINDING_SHA, PUBLISHER = (rel[k] for k in ('candidate', 'receipt', 'binding', 'publisher'))
     TEMPLATE = tpl
@@ -70,14 +88,17 @@ def configure(site):
     SERVICE_USER, NODE = site['users']['service'], paths['node']
     PRIMARY_PORT, READER_PORT = site['ports']['primary'], site['ports']['reader']
     NETWORK, SERVICE_ID, PUBLIC_BASE = site['network'], site['public']['serviceId'], site['public']['baseUrl']
-    PERPS, SYMBOLS = site['perpsEngine'], tuple(site['markets']['pools'])
+    GLOBAL_ID = {'testnet': -3, 'mainnet': -239}[NETWORK]
     # A cold indexer proves the key-block chain from its trust anchor before it has a head: about five minutes on
     # testnet. Readiness waits must cover that first start; once the trust state exists a start takes seconds.
     READINESS = site.get('readinessSeconds')
     require(type(READINESS) is int and 30 <= READINESS <= 3600, 'readinessSeconds must be 30..3600')
-    for value in (RELEASE, PRIOR_BUILD, TEMPLATE_BUILD, BUILD, SQL, TREE, ROSTER, BUILD_FILE, EDGE_SHA,
-                  *(tpl[k] for k in ('tree', 'buildFile', 'receipt', 'candidate'))):
+    for value in (RELEASE, PREVIOUS_RELEASE, MANIFEST_SHA, PRIOR_BUILD, prev['sql'], TEMPLATE_BUILD, BUILD, SQL, TREE, ROSTER,
+                  BUILD_FILE, EDGE_SHA, *(tpl[k] for k in ('tree', 'buildFile', 'receipt', 'candidate'))):
         require(DIGEST.fullmatch(value), 'invalid release digest')
+    for run in RUNS.values():
+        require(RELEASE_NAME.fullmatch(run['releaseId']) and ACCOUNT.fullmatch(run['perps']) and run['symbols']
+                and type(MARKETS['through']) is int, 'invalid release identity')
     named = {
         'rollbackStage': ROLLBACK/'indexer-stage.json',
         'admission': ADMISSION,
@@ -111,6 +132,46 @@ def other(rev):
 def require(ok, message):
     if not ok:
         raise RuntimeError(message)
+
+
+def schema(manifest_hash):
+    """The ledger schema a release manifest owns: PostgreSQL identifiers are at most 63 bytes."""
+    return 'tonswap_' + manifest_hash[:55]
+
+
+def for_candidate(text):
+    """A template file of the previous release, bound to the candidate's manifest instead (the expected manifest
+    hash, and the disk guard path that ends in it)."""
+    return text.replace(PREVIOUS_RELEASE, RELEASE)
+
+
+def market_settings(release, markets):
+    """The release, interval end and pinned markets of a chart coverage monitor, in market_reader's layout."""
+    pools = '{\n' + ',\n'.join(f"    {symbol!r}: ({address!r}, {int(decimals)},\n{' ' * (len(repr(symbol)) + 7)}{candles!r})"
+                                for symbol, (address, decimals, candles) in markets['pools'].items()) + '\n}'
+    return f"release = '{release}'\nthrough = {int(markets['through'])}\nmarkets = {pools}\n"
+
+
+MARKET_SETTINGS = re.compile(r"^release = '[0-9a-f]{64}'\nthrough = \d+\nmarkets = \{\n.*?\n\}\n", re.M | re.S)
+
+
+def markets_script():
+    """The candidate's chart coverage monitor: the template's program, checking the candidate release's markets."""
+    text = (OLD/'history-markets.py').read_text()
+    require(len(MARKET_SETTINGS.findall(text)) == 1 and f"release = '{PREVIOUS_RELEASE}'\n" in text, 'unrecognized chart monitor')
+    return MARKET_SETTINGS.sub(lambda _: market_settings(RELEASE, MARKETS), text)
+
+
+def candidate_manifest(data):
+    """The candidate's release manifest: exactly the bytes the site pins, naming the candidate release."""
+    require(sha256(data).hexdigest() == MANIFEST_SHA, 'release manifest digest changed')
+    try:
+        m = json.loads(data)
+        named = (m['manifestHash'], m['releaseId'], m['globalId'], m['contracts']['PerpsEngine']['address'])
+    except (ValueError, KeyError, TypeError):
+        named = None
+    require(named == (RELEASE, RELEASE_ID, GLOBAL_ID, RUNS[C]['perps']), 'release manifest does not name the candidate release')
+    return data
 
 
 def run(*args, timeout=120):
@@ -190,8 +251,9 @@ def role_text(kind):
         text = text.replace(unit('history',T), unit('history'))
     else:
         text = text.replace(TEMPLATE_COMMIT, COMMIT).replace(f'-r{T}-secrets', f'-r{C}-secrets')
-        require('WorkingDirectory=' + str(ROOT/COMMIT) in text and 'Environment=EXPECTED_MANIFEST_HASH=' + RELEASE in text,
+        require('WorkingDirectory=' + str(ROOT/COMMIT) in text and 'Environment=EXPECTED_MANIFEST_HASH=' + PREVIOUS_RELEASE in text,
                 'release settings changed')
+        text = for_candidate(text)
         if kind == 'indexer':
             text = replace_once(text, '[Service]', f'Requires={LOOPBACK}\nAfter={LOOPBACK}\n[Service]')
         else:
@@ -216,7 +278,7 @@ def stage_verifier():
     for a,b in [(TEMPLATE_COMMIT, COMMIT), (TEMPLATE_BUILD, BUILD), (TEMPLATE['tree'], TREE),
                 (TEMPLATE['buildFile'], BUILD_FILE), (TEMPLATE['receipt'], RECEIPT), (TEMPLATE['candidate'], CANDIDATE)]:
         text = replace_once(text, a, b)
-    text = text.replace(f'{DEPLOYMENT}-r{T}', f'{DEPLOYMENT}-r{C}')
+    text = for_candidate(text.replace(f'{DEPLOYMENT}-r{T}', f'{DEPLOYMENT}-r{C}'))
     return replace_once(text, 'def verify(k):', "def verify(k):\n assert k=='indexer'")
 
 
@@ -224,29 +286,31 @@ def require_qualification():
     require(all(re.fullmatch('[a-f0-9]{64}', s) for s in (CANDIDATE, RECEIPT, BINDING_SHA, PUBLISHER)), 'qualification pending')
 
 
-def templates(binding):
+def templates(binding, manifest):
     require_qualification()
     require(sha256(binding).hexdigest() == BINDING_SHA, 'binding digest changed')
     supplied = json.loads(binding)
     prior = json.loads((OLD/'ledger-binding.json').read_bytes())
     prior.update(receiptSha256=RECEIPT, candidateHash=CANDIDATE, indexerCommit=COMMIT,
                  build={'sha256': BUILD, 'sqlSha256': SQL})
+    # A binding that names its release names the candidate's.
+    prior.update({k: v for k, v in (('manifestHash', RELEASE), ('releaseId', RELEASE_ID)) if k in prior})
     require(prior == supplied, 'release or qualification mismatch')
     files = {
         NEW/'ledger-binding.json': binding,
-        NEW/'release-manifest.json': (OLD/'release-manifest.json').read_bytes(),
+        NEW/'release-manifest.json': candidate_manifest(manifest),
         NEW/VERIFIER: stage_verifier().encode(),
         NEW/LOADER: replace_once((OLD/LOADER).read_text(), unit('indexer',T)[:-8],unit('indexer')[:-8]).encode(),
-        NEW/'history-markets.py': (OLD/'history-markets.py').read_bytes(),
+        NEW/'history-markets.py': markets_script().encode(),
     }
     for name in ('verify-runtime.cjs', 'history-verify.cjs'):
-        files[NEW/name] = replace_once((OLD/name).read_text(), TEMPLATE_BUILD, BUILD).encode()
+        files[NEW/name] = for_candidate(replace_once((OLD/name).read_text(), TEMPLATE_BUILD, BUILD)).encode()
     for role in ('indexer','history','market'):
         files[SYS/unit(role)] = role_text(role).encode()
     pins = {str(p): sha256(data).hexdigest() for p,data in files.items()}
     pins.update({str(p): check_file(p) for p in (ADMISSION,DROP,SYS/LEDGER,
                                                  OLD/'history-loopback.py',SYS/(unit('history',T)[:-8]+'-loopback.service'))})
-    seal = (OLD/'history-seal.py').read_text().replace(str(OLD), str(NEW))
+    seal = for_candidate((OLD/'history-seal.py').read_text().replace(str(OLD), str(NEW)))
     seal = seal.replace(unit('history',T)[:-8], unit('history')[:-8])
     line, = [s for s in seal.splitlines() if s.startswith('for name, h in ')]
     seal = replace_once(seal, line, f'for name, h in {pins!r}.items():')
@@ -262,8 +326,9 @@ def validate_sources():
     for p,h in PINS.items():
         require(check_file(p) == h, 'pinned input changed ' + p.name)
     require(check_file(EDGE) == EDGE_SHA, 'origin routing changed')
-    require(json.loads((OLD/'release-manifest.json').read_bytes())['manifestHash'] == RELEASE, 'unexpected release')
     for source in (OLD,ROLLBACK):
+        # The template's units and the rollback revision both run the previous release.
+        require(json.loads((source/'release-manifest.json').read_bytes())['manifestHash'] == PREVIOUS_RELEASE, 'unexpected previous release')
         for name,digest in json.loads((source/'indexer-stage.json').read_bytes())['files'].items():
             require(check_file(Path(name)) == digest,'previous stage changed')
     for kind in ('history','indexer','market'):
@@ -287,19 +352,16 @@ def stop_seconds(value):
 
 
 def runtime_settings(texts):
-    """The candidate primary and reader must share chain trust state, so the reader's first start proves the
-    key-block chain once and the primary adopts it instead of walking it again while the ledger is down; and their
-    stop timeout must outlast a ready indexer's orderly stop (about 15 s, worker deadline 20 s, supervisor 30 s)."""
-    dirs = set()
+    """The candidate primary keeps chain trust state (in the directory of SNAPSHOT_PATH), so only its first start
+    proves the key-block chain; the reader is stateless by design (no snapshot or writable path, which its verifier
+    enforces) and proves it on every start. Both stop timeouts must outlast a ready indexer's orderly stop (about
+    15 s, worker deadline 20 s, supervisor 30 s)."""
+    found = re.findall(r'^Environment=.*?\bSNAPSHOT_PATH=([^\s"]+)', texts['indexer'], re.M)
+    require(len(found) == 1 and found[0].startswith('/'),
+            'indexer unit keeps no chain trust state (SNAPSHOT_PATH): each start would prove the key-block chain again')
     for role in ('indexer', 'history'):
-        found = re.findall(r'^Environment=.*?\bSNAPSHOT_PATH=([^\s"]+)', texts[role], re.M)
-        require(len(found) == 1 and found[0].startswith('/'),
-                role + ' unit keeps no chain trust state (SNAPSHOT_PATH): each start would prove the key-block chain again')
-        dirs.add(os.path.dirname(found[0]))
         for value in re.findall(r'^TimeoutStopSec=(\S+)$', texts[role], re.M):
             require(stop_seconds(value) >= 35, role + ' unit stops a ready indexer too early (TimeoutStopSec=' + value + ', needs 35 s)')
-    require(len(dirs) == 1, 'primary and reader keep chain trust state in different directories: '
-            'the primary would prove the key-block chain again while the ledger is down')
 
 
 def preflight():
@@ -321,14 +383,14 @@ b.assertCurrent(); console.log(b.identity.sha256);"""
     require(service_run(runner,'-e',code,cwd=ROOT/COMMIT).strip()==BUILD,'compiled artifact rejected')
 
 
-def install_or_verify(install=False, binding=None):
+def install_or_verify(install=False, binding=None, manifest=None):
     require_qualification()
     if install:
         import base64
-        data = base64.b64decode(binding, validate=True)
+        data, release = base64.b64decode(binding, validate=True), Path(manifest).read_bytes()
     else:
-        data = (NEW/'ledger-binding.json').read_bytes()
-    files = templates(data)
+        data, release = (NEW/'ledger-binding.json').read_bytes(), (NEW/'release-manifest.json').read_bytes()
+    files = templates(data, release)
     if install:
         checked_dir(NEW)
         for p,content in files.items():
@@ -372,7 +434,7 @@ def protected():
             for s in GUARDS+WATCHED}
 
 
-def wait_for(check, seconds=None):
+def wait_for(check, seconds=None, what=None):
     until = time.monotonic()+(READINESS if seconds is None else seconds)
     while True:
         try:
@@ -382,21 +444,22 @@ def wait_for(check, seconds=None):
         except (http.client.HTTPException, OSError, ValueError):
             pass
         if time.monotonic() >= until:
-            raise RuntimeError('no readiness for '+check.__name__)
+            raise RuntimeError('no readiness for '+(what or check.__name__))
         time.sleep(1)
 
 
-def request(port, path, body=None):
+def request(port, path, release, body=None):
+    """One indexer answer for this release. Another release's indexer answers 409, which stops the caller."""
     c=http.client.HTTPConnection('127.0.0.1',port,timeout=15)
     try:
         method = 'GET' if body is None else 'POST'
         c.request(method, '/api/indexer/v1/'+path, body=None if body is None else json.dumps(body),
-                  headers={'x-tonswap-release':RELEASE,'Content-Type':'application/json'})
+                  headers={'x-tonswap-release':release,'Content-Type':'application/json'})
         response=c.getresponse()
         raw=response.read()
         if response.status in (503,504):
             return None
-        require(response.status==200 and response.getheader('x-tonswap-release')==RELEASE,
+        require(response.status==200 and response.getheader('x-tonswap-release')==release,
                 'indexer status or manifest mismatch')
         return json.loads(raw)
     finally:
@@ -404,8 +467,9 @@ def request(port, path, body=None):
 
 
 def assert_ledger(rev):
+    run=RUNS[rev]
     def ledger():
-        value=request(PRIMARY_PORT,'ledger/readiness')
+        value=request(PRIMARY_PORT,'ledger/readiness',run['manifestHash'])
         if not value:
             return False
         stamp=datetime.datetime.fromisoformat(value['checkedAt'].replace('Z','+00:00'))
@@ -416,45 +480,46 @@ def assert_ledger(rev):
                 and value['chainId']=='ton:'+NETWORK and value['ecosystem']=='ton'
                 and value['serviceId']==SERVICE_ID
                 and value['publicBaseUrl']==PUBLIC_BASE
-                and value['release']=={'manifestHash':RELEASE,'releaseId':RELEASE_ID}
-                and value['build']=={'sha256': BUILD if rev==C else PRIOR_BUILD, 'sqlSha256':SQL}
-                and value['database']=={'manifestHash':RELEASE,'schema':'tonswap_'+RELEASE[:55]}
+                and value['release']=={'manifestHash':run['manifestHash'],'releaseId':run['releaseId']}
+                and value['build']=={'sha256':run['build'],'sqlSha256':run['sql']}
+                and value['database']=={'manifestHash':run['manifestHash'],'schema':schema(run['manifestHash'])}
                 and value['checkedAt']==stamp.isoformat(timespec='milliseconds').replace('+00:00','Z')
                 and value['checkedAt'].endswith('Z') and -5<=age<=60, 'ledger identity, schema or timestamp changed')
         return value
     return wait_for(ledger)
 
 
-def history_at(port):
+def history_at(port, rev):
     from urllib.parse import urlencode
-    address = PERPS
-    state=request(port,'readFresh',{'calls':[{'kind':'account','address':address}]})
+    run=RUNS[rev]
+    address = run['perps']
+    state=request(port,'readFresh',run['manifestHash'],{'calls':[{'kind':'account','address':address}]})
     if not state:
         return False
-    require(state['release']['manifestHash']==RELEASE and state['network']==NETWORK
+    require(state['release']['manifestHash']==run['manifestHash'] and state['network']==NETWORK
             and state['readContext']['source']=='lite','incorrect reader release')
     row,=state['results']
     require(row['address']==address and row['account_state']=='active','unexpected engine')
     key={'lt':row['last_tx_lt'],'hash':row['last_tx_hash']}
-    page=request(port,'accounts/'+address.replace(':','%3A')+'/original-transactions?'+urlencode({'limit':32,**key}))
+    page=request(port,'accounts/'+address.replace(':','%3A')+'/original-transactions?'+urlencode({'limit':32,**key}),run['manifestHash'])
     if page is None:
         return False
     require(1<=len(page)<=32 and page[0]['transaction_id']==key,'original page head mismatch')
     return {'block':state['readContext']['head']['seqno'],'rows':len(page)}
 
 
-def reader():
-    return history_at(READER_PORT)
+def reader(rev):
+    return history_at(READER_PORT, rev)
 
 
-def backup():
+def backup(rev):
     # This route receives public traffic on reader failure. A healthy database
     # alone cannot demonstrate that the primary has connected to a lite peer.
-    return history_at(PRIMARY_PORT)
+    return history_at(PRIMARY_PORT, rev)
 
 
-def covered():
-    return all((READY / symbol).is_file() for symbol in SYMBOLS)
+def covered(rev):
+    return all((READY / symbol).is_file() for symbol in RUNS[rev]['symbols'])
 
 
 def assert_process(kind,rev):
@@ -462,7 +527,7 @@ def assert_process(kind,rev):
     require(field(name,'ActiveState')=='active' and field(name,'SubState')=='running', name+' is unavailable')
     if kind!='market':
         pid=int(field(name,'MainPID'))
-        require(pid>1 and Path(f'/proc/{pid}/cwd').resolve(strict=True)==ROOT/(COMMIT if rev==C else PREVIOUS),
+        require(pid>1 and Path(f'/proc/{pid}/cwd').resolve(strict=True)==ROOT/RUNS[rev]['commit'],
                 'running release directory mismatch')
 
 
@@ -477,8 +542,9 @@ def status():
         assert_process(k,rev)
         require(field(unit(k,other(rev)),'ActiveState') in ('inactive','failed'), 'release overlap')
     db=assert_ledger(rev)
-    print(json.dumps({'reader':wait_for(reader),'backup':wait_for(backup),'markets':wait_for(covered),'ledger':db,
-                      'runningCommit':COMMIT if rev==C else PREVIOUS}),flush=True)
+    print(json.dumps({'reader':wait_for(lambda: reader(rev),what='reader'),'backup':wait_for(lambda: backup(rev),what='backup'),
+                      'markets':wait_for(lambda: covered(rev),what='markets'),'ledger':db,
+                      'runningCommit':RUNS[rev]['commit'],'release':RUNS[rev]['manifestHash']}),flush=True)
 
 
 def persist(rev):
@@ -500,8 +566,8 @@ def start_reader(rev):
         require(not READY.exists(), 'unexpected prior coverage markers')
     system('start',unit('history',rev))
     system('start',unit('market',rev))
-    observation=wait_for(reader)
-    wait_for(covered,150)
+    observation=wait_for(lambda: reader(rev),what='reader')
+    wait_for(lambda: covered(rev),150,'markets')
     for kind in ('market','history'):
         assert_process(kind,rev)
     print(json.dumps({'readerReady':rev,**observation}),flush=True)
@@ -513,7 +579,8 @@ def stopped(name):
 
 
 def start_primary(rev):
-    # Both workers use the same snapshot and database. Never run both.
+    # Never run both primaries: they serve the same port. Their releases differ, so each keeps its own schema
+    # and snapshot, and the one stopped here restarts on its own state unchanged.
     old=unit('indexer',other(rev))
     system('stop',old)
     require(stopped(old), 'previous ledger owner still running')
@@ -538,7 +605,7 @@ def switch(rev):
                 print(json.dumps({'resetFailed':name}),flush=True)
             assert_process(k,previous)
         assert_ledger(previous)
-        wait_for(covered)
+        wait_for(lambda: covered(previous),what='markets')
     if rev==R:
         # Leave the candidate reader available until the rollback ledger is ready.
         # The original reader sandbox does not cover the candidate primary.
@@ -554,9 +621,9 @@ def switch(rev):
         require(protected()==prior,'unrelated unit changed before ledger switch')
         changed_primary=True
         start_primary(rev)
-        wait_for(backup)
-        wait_for(reader)
-        wait_for(covered)
+        wait_for(lambda: backup(rev),what='backup')
+        wait_for(lambda: reader(rev),what='reader')
+        wait_for(lambda: covered(rev),what='markets')
         require(protected()==prior,'unrelated service changed during update')
         persist(rev)
         status()
@@ -572,26 +639,27 @@ def switch(rev):
 
 
 
-def main(action, binding=None):
+def main(action, binding=None, manifest=None):
     require(action in ('preflight','stage','verify','switch','rollback','status'), 'unknown action')
-    require((binding is not None) == (action == 'stage'), 'only stage takes the ledger binding')
+    require((binding is not None) == (manifest is not None) == (action == 'stage'),
+            'only stage takes the ledger binding and the release manifest')
     lock()
     validate_sources()
     if action in ('preflight','stage'):
         preflight()
     if action in ('stage','verify','switch'):
-        install_or_verify(action=='stage', binding)
+        install_or_verify(action=='stage', binding, manifest)
     if action in ('switch','rollback'):
         switch(C if action=='switch' else R)
     if action=='status':
         status()
-    print(json.dumps({'action':action,'manifest':RELEASE,'candidateBuild':BUILD,'candidateCommit':COMMIT,
+    print(json.dumps({'action':action,'manifest':RELEASE,'previousManifest':PREVIOUS_RELEASE,'candidateBuild':BUILD,'candidateCommit':COMMIT,
                       'deploymentReceiptSha256':RECEIPT,'publisherReceiptSha256':PUBLISHER,'time':
                       datetime.datetime.now(datetime.timezone.utc).isoformat()}),flush=True)
 
 
 if __name__=='__main__':
-    require(len(sys.argv) in (3, 4), 'usage: qualified_indexer.py SITE.json ACTION [binding-base64]')
+    require(len(sys.argv) in (3, 5), 'usage: qualified_indexer.py SITE.json ACTION [binding-base64 manifest-file]')
     configure(load_site(sys.argv[1]))
     main(*sys.argv[2:])
 

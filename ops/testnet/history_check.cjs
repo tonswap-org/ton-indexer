@@ -9,13 +9,15 @@ const { setTimeout: pause } = require('node:timers/promises');
 const { Cell, loadTransaction } = require('@ton/core');
 
 let manifest, manifestHash, network, address, endpoint;
-/** Bind the check to the site's release: its manifest, public indexer and PerpsEngine. */
+/** Bind the check to one of the site's releases (the previous one or the candidate): its manifest, public indexer
+ * and PerpsEngine. */
 function configure(site, release) {
-  assert.equal(site.schema, 'tonswap-ops-site-v1');
+  assert.equal(site.schema, 'tonswap-ops-site-v2');
   assert.equal(release.globalId, { testnet: -3, mainnet: -239 }[site.network]);
-  assert.equal(release.manifestHash, site.release.manifestHash);
+  const engine = { [site.previous.manifestHash]: site.perpsEngine, [site.release.manifestHash]: site.release.perpsEngine }[release.manifestHash];
+  assert(engine, 'the manifest is neither the previous release nor the candidate');
   assert.equal(release.services.indexer, site.public.baseUrl);
-  assert.equal(release.contracts.PerpsEngine.address, site.perpsEngine);
+  assert.equal(release.contracts.PerpsEngine.address, engine);
   manifest = release;
   manifestHash = release.manifestHash;
   network = site.network;

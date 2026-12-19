@@ -7,7 +7,7 @@ const { Blockchain } = require('@ton/sandbox');
 const site = require('./site.example.json');
 const { configure, validate } = require('./history_check.cjs');
 
-const release = (engine) => ({ globalId: -3, manifestHash: site.release.manifestHash,
+const release = (engine, manifestHash = site.previous.manifestHash) => ({ globalId: -3, manifestHash,
   services: { indexer: site.public.baseUrl }, contracts: { PerpsEngine: { address: engine } } });
 const row = (tx) => {
   const cell = beginCell().store(storeTransaction(tx)).endCell();
@@ -33,11 +33,13 @@ test('accepts linked pages to genesis and refuses a gap, a foreign row or a wron
   assert.throws(() => validate([{ ...rows[0], transaction_id: { ...rows[0].transaction_id, lt: '1' } }], null, 1));
 });
 
-test('binds to the site release and refuses another network, manifest or engine', () => {
-  const engine = site.perpsEngine;
+test('binds to either site release and refuses another network, manifest or engine', () => {
+  const engine = site.perpsEngine, candidate = site.release.perpsEngine;
   configure(site, release(engine));
+  configure(site, release(candidate, site.release.manifestHash));
   for (const changed of [{ ...release(engine), globalId: -239 }, { ...release(engine), manifestHash: '0'.repeat(64) },
-    { ...release(engine), services: { indexer: 'https://other.example/api/indexer' } }, release('0:' + '9'.repeat(64))]) {
+    { ...release(engine), services: { indexer: 'https://other.example/api/indexer' } }, release('0:' + '9'.repeat(64)),
+    release(candidate), release(engine, site.release.manifestHash)]) {
     assert.throws(() => configure(site, changed));
   }
 });

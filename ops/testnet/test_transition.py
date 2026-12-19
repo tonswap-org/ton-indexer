@@ -8,6 +8,7 @@ from pathlib import Path, PosixPath
 import pathlib
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -62,11 +63,12 @@ class TransitionScriptTests(unittest.TestCase):
         self.assertEqual(install['argv'][:-1], ['-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=20', host])
         command = shlex.split(install['argv'][-1])
         self.assertEqual(command[:6], ['sudo', '-n', 'python3', '-I', '-B', '-'])
-        run_id, action, digest, site_digest = command[6:]
+        run_id, action, digest, site_digest, manifest_digest = command[6:]
         self.assertRegex(run_id, '^tonswap-' + re.escape(site_fixture.SITE['deployment']) + r'-qualified-indexer-switch-\d{8}T\d{6}Z-\d+$')
         self.assertEqual(action, 'switch')
         self.assertEqual(digest, sha256((HERE / 'qualified_indexer.py').read_bytes()).hexdigest())
         self.assertEqual(site_digest, sha256(self.site.read_bytes()).hexdigest())
+        self.assertEqual(manifest_digest, 'none')
         self.assertIn(base64.b64encode((HERE / 'qualified_indexer.py').read_bytes()).decode(), install['stdin'])
         self.assertIn(base64.b64encode(self.site.read_bytes()).decode(), install['stdin'])
         compile(install['stdin'], 'install', 'exec')
@@ -74,9 +76,13 @@ class TransitionScriptTests(unittest.TestCase):
         self.assertIn('Host job ' + run_id, result.stdout)
 
     def test_refuses_before_any_connection(self):
+        manifest = self.root / 'manifest.json'
+        manifest.write_text('{}')
+        binding = base64.b64encode(b'{}').decode()
         for args in (('qualified_indexer', 'deploy'), ('history_reader', 'switch'), ('other', 'inspect'),
-                     ('qualified_indexer', 'stage'), ('qualified_indexer', 'stage', 'not base64!'),
-                     ('perps_history', 'inspect', 'extra')):
+                     ('qualified_indexer', 'stage'), ('qualified_indexer', 'stage', 'not base64!', str(manifest)),
+                     ('qualified_indexer', 'stage', binding), ('qualified_indexer', 'stage', binding, str(self.root / 'absent.json')),
+                     ('qualified_indexer', 'switch', binding, str(manifest)), ('perps_history', 'inspect', 'extra')):
             with self.subTest(args=args):
                 result = self.transition(str(self.site), *args)
                 self.assertEqual(result.returncode, 2, result.stderr)
@@ -95,11 +101,23 @@ class TransitionScriptTests(unittest.TestCase):
         self.assertNotEqual(self.transition(str(self.site), 'perps_history', 'inspect').returncode, 0)
         self.assertEqual(self.calls(), [])
 
-    def test_stage_passes_the_public_binding(self):
+    def test_stage_passes_the_public_binding_and_ships_the_manifest(self):
         binding = base64.b64encode(b'{"binding":1}').decode()
-        result = self.transition(str(self.site), 'qualified_indexer', 'stage', binding)
+        manifest = self.root / 'manifest.json'
+        manifest.write_bytes(b'{"manifestHash": "candidate"}\n')
+        result = self.transition(str(self.site), 'qualified_indexer', 'stage', binding, str(manifest))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(shlex.split(self.calls()[0]['argv'][-1])[-1], binding)
+        install = self.calls()[0]
+        command = shlex.split(install['argv'][-1])
+        self.assertEqual(command[-2:], [sha256(manifest.read_bytes()).hexdigest(), binding])
+        self.assertIn(base64.b64encode(manifest.read_bytes()).decode(), install['stdin'])
+        # On the host the manifest becomes a file of the job, passed after the binding.
+        folder, started = self.host_half(site_fixture.SITE['host']['nodename'], install=install)
+        self.assertEqual((folder / 'manifest.json').read_bytes(), manifest.read_bytes())
+        (job,) = started
+        self.assertEqual(job[-5:], [str(folder / 'run.py'), str(folder / 'site.json'), 'stage', binding, str(folder / 'manifest.json')])
+        with self.assertRaises(AssertionError):
+            self.host_half(site_fixture.SITE['host']['nodename'], install=install, tamper=4)
 
     def follow(self, lines):
         """Run the shipped follow program on a finished job whose result holds lines."""
@@ -125,15 +143,18 @@ class TransitionScriptTests(unittest.TestCase):
             with self.subTest(lines=lines), self.assertRaises((SystemExit, ValueError)):
                 self.follow(lines)
 
-    def host_half(self, nodename, tamper=None):
+    def host_half(self, nodename, tamper=None, install=None):
         """Run the shipped host program against a temporary /run, recording systemd-run."""
-        self.assertEqual(self.transition(str(self.site), 'market_reader', 'inspect').returncode, 0)
-        install = self.calls()[-2]
+        if install is None:
+            self.assertEqual(self.transition(str(self.site), 'market_reader', 'inspect').returncode, 0)
+            install = self.calls()[-2]
         argv = shlex.split(install['argv'][-1])[6:]
         if tamper:
             argv[tamper] = '0' * 64
         run = self.root / 'run'
         run.mkdir(exist_ok=True)
+        if (run / argv[0]).exists():
+            shutil.rmtree(run / argv[0])
 
         class Redirected(PosixPath):
             def __new__(cls, *parts):
@@ -157,7 +178,7 @@ class TransitionScriptTests(unittest.TestCase):
     def test_host_half_refuses_another_host_or_changed_payload(self):
         with self.assertRaises(AssertionError):
             self.host_half('another-host')
-        for index in (2, 3):
+        for index in (2, 3, 4):
             with self.subTest(index=index), self.assertRaises(AssertionError):
                 self.host_half(site_fixture.SITE['host']['nodename'], tamper=index)
 

@@ -1,5 +1,5 @@
 {
-  "schema": "tonswap-ops-site-v1",
+  "schema": "tonswap-ops-site-v2",
   "network": "testnet",
   "host": {
     "ssh": "release-host.example",
@@ -73,18 +73,45 @@
       ]
     }
   },
-  "release": {
+  "previous": {
     "manifestHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "releaseId": "testnet-example-20260101-000000000000",
+    "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "build": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "sql": "dededededededededededededededededededededededededededededededede"
+  },
+  "release": {
+    "manifestHash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "releaseId": "testnet-example-20260102-cccccccccccc",
+    "manifestSha256": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
     "stageSchema": "tonswap-example-private-stage-v1",
-    "previousCommit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    "previousBuild": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "commit": "cccccccccccccccccccccccccccccccccccccccc",
     "build": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
     "sql": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
     "tree": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
     "roster": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
     "buildFile": "1111111111111111111111111111111111111111111111111111111111111111",
+    "perpsEngine": "0:0000000000000000000000000000000000000000000000000000000000000011",
+    "markets": {
+      "through": 1767312000,
+      "pools": {
+        "USDT": [
+          "0:0000000000000000000000000000000000000000000000000000000000000012",
+          6,
+          "1212121212121212121212121212121212121212121212121212121212121212"
+        ],
+        "USDC": [
+          "0:0000000000000000000000000000000000000000000000000000000000000013",
+          6,
+          "1313131313131313131313131313131313131313131313131313131313131313"
+        ],
+        "TS": [
+          "0:0000000000000000000000000000000000000000000000000000000000000014",
+          9,
+          "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        ]
+      }
+    },
     "candidate": "pending",
     "receipt": "pending",
     "binding": "pending",
@@ -92,7 +119,7 @@
   },
   "template": {
     "commit": "9999999999999999999999999999999999999999",
-    "build": "9999999999999999999999999999999999999999999999999999999999999999",
+    "build": "9898989898989898989898989898989898989898989898989898989898989898",
     "tree": "8888888888888888888888888888888888888888888888888888888888888888",
     "buildFile": "7777777777777777777777777777777777777777777777777777777777777777",
     "receipt": "6666666666666666666666666666666666666666666666666666666666666666",

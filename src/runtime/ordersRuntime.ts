@@ -22,6 +22,7 @@ import { collectOptionsOperationEvidence, type CurrentOptionsOperationEvidence, 
 import { collectFaucetOperationEvidence, type CurrentFaucetOperationEvidence, type readFaucetOperationRequest } from './faucetOperationEvidence';
 import { collectFaucetRecoveryEvidence, type CurrentFaucetRecoveryEvidence, type readFaucetRecoveryRequest } from './faucetRecoveryEvidence';
 import { collectFaucetProofSession, type FaucetProofSessionEvidence, type readFaucetProofSessionRequest } from './t3ProofSession';
+import { collectT3ProofMaterial, type T3ProofMaterialEvidence, type T3ProofMaterialRequest } from './t3ProofMaterial';
 import { collectLaunchpadOperationEvidence, type CurrentLaunchpadOperationEvidence, type readLaunchpadOperationRequest } from './launchpadOperationEvidence';
 import { collectLaunchpadSalesEvidence, type CurrentLaunchpadSalesEvidence, type CurrentLaunchpadSalesRequest } from './launchpadSalesEvidence';
 import { collectPoolExecutionEvidence, type CurrentPoolExecutionEvidence, collectPoolOperationEvidence, type CurrentPoolOperationEvidence, type readPoolOperationRequest } from './poolOperationEvidence';
@@ -58,6 +59,7 @@ export type CurrentOrdersRuntime = { start(): void; stop(): Promise<void>; statu
   optionsOperationEvidence(request: ReturnType<typeof readOptionsOperationRequest>, signal?: AbortSignal, client?: string): Promise<CurrentOptionsOperationEvidence>;
   faucetOperationEvidence(request: ReturnType<typeof readFaucetOperationRequest>, signal?: AbortSignal, client?: string): Promise<CurrentFaucetOperationEvidence>;
   faucetProofSession(request: ReturnType<typeof readFaucetProofSessionRequest>, signal?: AbortSignal, client?: string): Promise<FaucetProofSessionEvidence>;
+  t3ProofMaterial(request: T3ProofMaterialRequest, signal?: AbortSignal, client?: string): Promise<T3ProofMaterialEvidence>;
   faucetRecoveryEvidence(request: ReturnType<typeof readFaucetRecoveryRequest>, signal?: AbortSignal, client?: string): Promise<CurrentFaucetRecoveryEvidence>;
   spotOperationEvidence(request: ParsedSpotOperationRequest, signal?: AbortSignal, client?: string): Promise<CurrentSpotOperationEvidence> };
 function cursorSnapshot(cursor: string): string {
@@ -236,6 +238,10 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
     },
     faucetProofSession(request, signal, client) {
       return evidence((store, active) => collectFaucetProofSession(native, source, store, request, active),
+        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
+    },
+    t3ProofMaterial(request, signal, client) {
+      return evidence((_store, active) => collectT3ProofMaterial(native, source, request, active),
         () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
     },
     faucetRecoveryEvidence(request, signal, client) {

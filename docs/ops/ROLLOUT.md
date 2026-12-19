@@ -38,6 +38,12 @@ The code enforces this order:
 The platform's `migrations/001_init.sql` is unchanged since `be137640`; the previous and the new platform
 can use the same platform database.
 
+On the testnet release host, `ops/testnet/qualified_indexer.py` (run through `ops/testnet/transition.sh`)
+does step 1 and its rollback: `stage` installs the candidate revision with the new manifest, `switch` starts
+its reader, then moves the ledger from the previous primary to the new one and checks both through their own
+release headers, and `rollback` restarts the previous release on its untouched schema and snapshot. It
+refuses a switch between builds of the same manifest (below). See `ops/testnet/README.md`.
+
 ## Starting the new indexer
 
 Same environment as the previous release except `INDEXER_RELEASE_MANIFEST` and the build directory. Keep
@@ -108,9 +114,12 @@ While the indexer is not ready: ledger pages answer 503 `ledger_unavailable`, `r
 five minutes above). Do it before the switch, not during it: run the new build once on a spare loopback
 port with the same `LITESERVER_POOL_<NETWORK>`, the same `SNAPSHOT_PATH` directory and the new manifest,
 wait until `/health` answers 200, and stop it. With a new manifest this run may be the new release itself,
-beside the previous one: their schemas and snapshots are separate. Every unit that serves (primary and
-reader) must have `SNAPSHOT_PATH` in a directory it can write; a unit without it keeps no trust state and
-walks again on every restart. A newer reviewed `init_block` in the pool file also shortens the walk.
+beside the previous one: their schemas and snapshots are separate. A primary must have `SNAPSHOT_PATH` in a
+directory it can write; a unit without it keeps no trust state and walks again on every restart. The testnet
+reader is stateless by design (no snapshot path, which its verifier refuses, and nothing writable), so it walks
+on every start; `qualified_indexer switch` starts it while the previous release still serves. Without the run
+above, the new primary's first start walks once more while the ledger answers 503. A newer reviewed
+`init_block` in the pool file shortens every walk.
 
 ## Rollback
 

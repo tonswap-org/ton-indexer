@@ -19,7 +19,7 @@ FRESH = '/api/indexer/v1/readFresh'
 
 def load_site(path):
     site = json.loads(Path(path).read_bytes())
-    require(isinstance(site, dict) and site.get('schema') == 'tonswap-ops-site-v1', 'unknown site configuration')
+    require(isinstance(site, dict) and site.get('schema') == 'tonswap-ops-site-v2', 'unknown site configuration')
     return site
 
 
@@ -33,7 +33,8 @@ def configure(site):
     BASE = Path(f'/etc/tonswap-{DEPLOYMENT}-r{T}')
     CONFIG = Path(site['paths']['origin'])
     ORIGINAL = site['pins']['origin']['original']
-    RELEASE = site['release']['manifestHash']
+    # The template revision runs the previous release; qualified_indexer switches the ledger to site['release'].
+    RELEASE = site['previous']['manifestHash']
     PERPS = site['perpsEngine']
     PREFIX = site['public']['originPrefix']
     HISTORY = '/api/indexer/v1/accounts/' + PERPS + '/original-transactions'
