@@ -34,11 +34,14 @@ export function packOrderOriginals(run: string, output: string) {
     sourceLockSha256: r.sourceLockSha256, strings, cases: pooled });
 }
 
-/** order-bounce-originals.json.gz: the two X-side Orders of the same suite whose own input wallet refused a slice transfer
- * (bounced-order-1-bounced-{default,x6}.json); kept apart so the twelve ordinary Orders stay the market and bucket inputs. */
+/** order-bounce-originals.json.gz: the Orders of the same suite whose own input wallet refused a slice transfer, X side
+ * (bounced-order-1-bounced) and T3 side, the bounce heard (bounced-order-0-t3-bounced) or never sent (bounced-order-0-t3-unheard),
+ * and the T3-side Order a pool answered after it closed (bounced-order-0-late-executed), default and x6; kept apart so the
+ * twelve ordinary Orders stay the market and bucket inputs. */
 export function packOrderBounceOriginals(run: string, output: string) {
   const r = runReceipt(run), rows = readCaptures(capturesOf(run), f => f.startsWith('bounced-order-'));
-  assert.deepEqual(rows.map(x => x.file).sort(), ['bounced-order-1-bounced-default.json', 'bounced-order-1-bounced-x6.json'], 'the two bounced Order captures');
+  assert.deepEqual(rows.map(x => x.file).sort(), ['t3-bounced', 't3-unheard', 'late-executed', 'bounced'].flatMap(mode =>
+    ['default', 'x6'].map(config => `bounced-order-${mode === 'bounced' ? 1 : 0}-${mode}-${config}.json`)).sort(), 'the eight refused or late Order captures');
   const { strings, pooled } = poolStrings(rows.map(x => ({ ...x.capture, file: x.file, sourcePath: x.path, sourceSha256: x.sha256 })));
   return writeGzipJson(output, { schema: 'tonswap-current-dlmm-order-originals-pooled-v1', sourceReceiptSha256: r.sourceReceiptSha256,
     sourceLockSha256: r.sourceLockSha256, strings, cases: pooled });
