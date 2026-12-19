@@ -54,6 +54,8 @@ class AdmissionTests(unittest.TestCase):
         first, second, third = origin.REVISIONS
         for states,rev in [(('active','inactive','inactive'),first), (('inactive','active','inactive'),second),
                            (('inactive','inactive','active'),third), (('active','active','inactive'),0),
+                           (('inactive','active','failed'),second), (('failed','inactive','active'),third),
+                           (('failed','failed','inactive'),0),
                            (('inactive','inactive','inactive'),0), (('deactivating','inactive','active'),0)]:
             with self.subTest(states=states), patch.object(origin,'run',side_effect=states):
                 if rev:

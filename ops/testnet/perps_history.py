@@ -189,7 +189,8 @@ def revision():
     for rev in REVISIONS:
         state = run('systemctl', 'show', f'tonswap-indexer-{DEPLOYMENT}-r{rev}.service',
                     '-p', 'ActiveState', '--value').strip()
-        require(state in ('active', 'inactive'), 'ledger owner is changing or unavailable')
+        # A crashed revision stays 'failed' after it is stopped; it owns nothing.
+        require(state in ('active', 'inactive', 'failed'), 'ledger owner is changing or unavailable')
         if state == 'active':
             active.append(rev)
     require(len(active) == 1, 'expected one active ledger owner')
