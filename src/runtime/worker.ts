@@ -12,7 +12,7 @@ import type { ChainTrustOptions } from '../data/chainTrust';
 import type { HeadFeed } from './headFeed';
 import { releaseSnapshotPath } from '../releaseState';
 import { createChainRuntime } from './chainRuntime';
-import { ReplayThreadExecutor } from './replayExecutor';
+import { EmulatorThreadExecutor } from './emulatorExecutor';
 import { createLedgerRuntime } from './ledgerRuntime';
 import { createApiRuntime } from './apiRuntime';
 import { createOrdersRuntime } from './ordersRuntime';
@@ -30,8 +30,8 @@ export async function startWorker(manifest: LoadedManifest, options: {
   if (config.snapshotAutosaveEnabled && !config.snapshotPath) throw new Error('SNAPSHOT_PATH is required when SNAPSHOT_AUTOSAVE_ENABLED=true.');
   const metrics = createRuntimeMetrics();
   const bindings = deriveRuntimeManifestBindings(manifest.runtime), opcodes = loadOpcodes();
-  // This thread serves HTTP: historical replay runs its TVM transactions on a thread of its own.
-  const chain = createChainRuntime(config, logger, metrics, { engineFactory: options.engineFactory, replayExecutor: new ReplayThreadExecutor(), trust: options.trust });
+  // This thread serves HTTP: the TVM emulator (historical replay, get-methods) runs on a thread of its own.
+  const chain = createChainRuntime(config, logger, metrics, { engineFactory: options.engineFactory, executor: new EmulatorThreadExecutor(), trust: options.trust });
   const disk = createDiskGuard({ paths: [config.diskGuardPath], softFloorBytes: config.diskSoftFloorBytes, hardFloorBytes: config.diskHardFloorBytes,
     onChange: (state, path, freeBytes) => { metrics.gauge('disk_free_bytes', freeBytes); logger.info('disk state changed', { state, path, freeBytes }); } });
   const deps: RuntimeDeps = { config, manifest, registry: manifest.contracts, bindings,

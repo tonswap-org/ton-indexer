@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { TLFunction } from 'ton-tl';
 import { BoundedLiteEngine, BoundedLiteQueryError, LiteServerAnswerError, answeredUnavailable } from '../data/boundedLiteEngine';
 import { createLiteChainSource } from '../data/liteClientSource';
-import { FakeLiteEngine, proofBlock, proofMasterchain } from './support/fakeLiteEngine';
+import { FakeLiteEngine, masterAnswer, proofBlock, proofMasterchain } from './support/fakeLiteEngine';
 import { TEST_TRUST } from './support/signedChain';
 
 const method: TLFunction<{ kind?: string }, number> = { encodeRequest() {}, decodeResponse: r => r.readInt32() };
@@ -145,13 +145,15 @@ async function freshLaneWhileSharedIsFull() {
     peers: [{ host: 'unused', port: 1000, publicKey: Buffer.alloc(32, 1) }], engineFactory() {
       const shared = lanes.length === 0;
       const lane = new FakeLiteEngine(async req => {
+        if (req.kind === 'liteServer.getMasterchainInfoExt') return masterAnswer(mc);
         if (shared) await gate;
-        return { id: req.id, shardblk: shard.id, exitCode: 0, result: null };
+        return { id: req.id, shardblk: shard.id, state: Buffer.alloc(0), proof: shard.proof, shardProof: mc.proof };
       });
       lanes.push(lane);
       return lane;
     } });
-  const calls = Array.from({ length: 16 }, (_, i) => ({ kind: 'getter' as const, address: '0:' + 'a'.repeat(64), method: 'sample' + i, args: [] }));
+  // Get-methods of sixteen (absent) accounts: each one proven account read.
+  const calls = Array.from({ length: 16 }, (_, i) => ({ kind: 'getter' as const, address: '0:' + (i + 1).toString(16).padStart(64, '0'), method: 'sample' + i, args: [] }));
   const background = source.read(calls, { at });
   try {
     await new Promise<void>(resolve => setImmediate(resolve));

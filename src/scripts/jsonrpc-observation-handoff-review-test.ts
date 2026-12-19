@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { serializeTuple } from '@ton/core';
+import { Address } from '@ton/core';
 import Fastify from 'fastify';
 import { registerRoutes } from '../api/routes';
 import { loadConfig } from '../config';
@@ -8,7 +8,8 @@ import { createLiteChainSource } from '../data/liteClientSource';
 import { IndexerService } from '../indexerService';
 import { MemoryStore } from '../store/memoryStore';
 import { loadOpcodes } from '../utils/opcodes';
-import { FakeLiteEngine, masterAnswer, proofBlock, proofMasterchain } from './support/fakeLiteEngine';
+import { FakeLiteEngine, masterAnswer } from './support/fakeLiteEngine';
+import { constantGetterCode, getterWorld } from './support/getterWorld';
 import { TEST_TRUST } from './support/signedChain';
 
 const methods = ['runGetMethod', 'getAddressInformation', 'getAddressBalance'];
@@ -17,10 +18,9 @@ const address = '0:' + 'a'.repeat(64);
 for (const url of ['/jsonRPC', '/api/v2/jsonRPC']) {
   test(url + ' continues an observation on a worker that recently saw the preceding head', async () => {
     const epoch = Math.floor(Date.now() / 1000);
-    const blocks = [100, 101].map((seqno, i) => {
-      const shard = proofBlock(60 + i, epoch - 3 + i);
-      return { master: proofMasterchain(seqno, epoch - 1 + i, shard), shard };
-    });
+    // The account's get-method answers with the sequence number of the block whose state it runs on.
+    const blocks = [100, 101].map((seqno, i) => getterWorld({ seqno, utime: epoch - 1 + i, shardSeqno: 60 + i, shardUtime: epoch - 3 + i,
+      accounts: [{ address: Address.parse(address), code: constantGetterCode([{ type: 'int', value: BigInt(seqno) }]) }] }));
     let tip = 0;
     let elapsedMs = 0;
     const realNow = Date.now;
@@ -35,13 +35,10 @@ for (const url of ['/jsonRPC', '/api/v2/jsonRPC']) {
         if (req.kind === 'liteServer.getMasterchainInfoExt') return masterAnswer(blocks[tip].master);
         const block = blocks.slice(0, tip + 1).find(b => b.master.id.seqno === req.id.seqno);
         if (!block) throw Error('unavailable sequence');
-        const { master, shard } = block;
-        if (req.kind === 'liteServer.lookupBlock') return { id: master.id, headerProof: master.headerProof };
-        if (req.kind === 'liteServer.runSmcMethod') return { id: master.id, shardblk: shard.id, exitCode: 0,
-          result: serializeTuple([{ type: 'int', value: BigInt(master.id.seqno) }]).toBoc() };
-        if (req.kind === 'liteServer.getAccountState') return { id: master.id, shardblk: shard.id,
-          state: Buffer.alloc(0), proof: shard.proof, shardProof: master.proof };
-        throw Error('unexpected query ' + req.kind);
+        if (req.kind === 'liteServer.lookupBlock') return { id: block.master.id, headerProof: block.master.headerProof };
+        const answer = block.answer(req);
+        if (answer === undefined) throw Error('unexpected query ' + req.kind);
+        return answer;
       });
       const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, peers: [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }],
         logger: { info() {}, debug() {}, error() {}, warn() {} }, engineFactory: () => peer });

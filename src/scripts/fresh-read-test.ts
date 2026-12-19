@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { Address, beginCell, serializeTuple } from '@ton/core';
+import { Address, beginCell } from '@ton/core';
 import Fastify from 'fastify';
 import { registerRoutes } from '../api/routes';
 import { loadConfig } from '../config';
 import type { ChainSource } from '../data/dataSource';
 import { fakeChainSource } from './support/fakeChainSource';
 import { FakeLiteEngine, headProof, isHeadProofRequest, masterAnswer, proofBlock, proofMasterchain } from './support/fakeLiteEngine';
+import { constantGetterCode, getterWorld } from './support/getterWorld';
 import { encodeBlockProof, signedChain, testValidator, TEST_CHAIN, TEST_TRUST } from './support/signedChain';
 
 import { assertFreshReadBatch, FRESH_READ_CONCURRENCY, type FreshReadBatch, type FreshReadCall } from '../data/freshRead';
@@ -24,7 +25,7 @@ const calls: FreshReadCall[] = [{ kind: 'account', address },
 const logger = { info() {}, debug() {}, error() {}, warn() {} };
 const state = (balance = '101') => ({ balance, accountState: 'active' as const, codeBoc: boc, dataBoc: boc });
 const batch = (queriedAt = Date.now()): FreshReadBatch => ({ network: 'testnet',
-  readContext: { source: 'lite', queriedAt, head: { workchain: -1, shard: '-9223372036854775808', seqno: 101,
+  readContext: { source: 'proven', queriedAt, head: { workchain: -1, shard: '-9223372036854775808', seqno: 101,
     rootHashHex: 'a'.repeat(64), fileHashHex: 'b'.repeat(64) } },
   results: [{ kind: 'account', address, state: state() }, { kind: 'getter', address, exitCode: 0, stack: [] }] });
 const stub = (readBatch?: () => Promise<FreshReadBatch>): ChainSource => fakeChainSource({ network: 'testnet',
@@ -39,14 +40,15 @@ const makeService = (source: ChainSource) => {
 
 async function liteCases() {
   let wrongBlock = false;
-  const shard = proofBlock(80, currentTime), master = proofMasterchain(101, currentTime + 1, shard);
+  // The getter's contract answers with the block's sequence number and a denial (exit code 17).
+  const world = getterWorld({ accounts: [{ address: Address.parse(address), code: constantGetterCode([{ type: 'int', value: 101n }], 17), balance: 0n }],
+    seqno: 101, utime: currentTime + 1, shardSeqno: 80, shardUtime: currentTime });
+  const { master } = world;
   const engine = new FakeLiteEngine(async request => {
-    if (request.kind === 'liteServer.getMasterchainInfoExt') return masterAnswer(master);
-    if (request.kind === 'liteServer.getAccountState') return { id: wrongBlock ? proofBlock(100, currentTime, -1).id : request.id,
-      shardblk: shard.id, state: Buffer.alloc(0), proof: shard.proof, shardProof: master.proof };
-    if (request.kind === 'liteServer.runSmcMethod') return { id: wrongBlock ? proofBlock(100, currentTime, -1).id : request.id,
-      shardblk: shard.id, exitCode: 17, result: serializeTuple([{ type: 'int', value: BigInt(request.id.seqno) }]).toBoc() };
-    throw Error('unexpected wire request');
+    if (request.kind === 'liteServer.getAccountState' && wrongBlock) return { ...world.answer(request) as object, id: proofBlock(100, currentTime, -1).id };
+    const answer = world.answer(request);
+    if (answer === undefined) throw Error(`unexpected wire request ${request.kind}`);
+    return answer;
   });
   const create = (peer: FakeLiteEngine) => createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger,
     peers: [{ host: '127.0.0.1', port: 1, publicKey: Buffer.alloc(32) }], engineFactory: () => peer });
@@ -93,14 +95,15 @@ async function batchRoundTrips(peerCount: number) {
     await new Promise<void>(release => outstanding.push(release));
     if (request.kind === 'liteServer.getMasterchainInfoExt') return masterAnswer(master);
     if (request.kind === 'liteServer.getAccountState') return { id: request.id, shardblk: shard.id, state: Buffer.alloc(0), proof: shard.proof, shardProof: master.proof };
-    return { id: request.id, shardblk: shard.id, exitCode: 0, result: serializeTuple([]).toBoc() };
+    throw Error(`unexpected wire request ${request.kind}`);
   });
   const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger,
     peers: Array.from({ length: peerCount }, (_, i) => ({ host: '127.0.0.1', port: i + 1, publicKey: Buffer.alloc(32, i) })), engineFactory });
   try {
     for (const size of [13, FRESH_READ_CONCURRENCY + 1]) {
       const batch: FreshReadCall[] = Array.from({ length: size }, (_, index) => index % 4 === 0 ? { kind: 'account', address: `0:${(index + 1).toString(16).padStart(64, '0')}` }
-        : { kind: 'getter', address, method: `read_${index}`, args: [] });
+        // Each getter of another (absent) account: one proven account query, answered without the configuration.
+        : { kind: 'getter', address: `0:${(index + 1).toString(16).padStart(64, '0')}`, method: `read_${index}`, args: [] });
       let settled = false;
       const reading = source.read(batch, { lane: 'fresh' });
       void reading.finally(() => { settled = true; });

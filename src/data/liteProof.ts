@@ -58,12 +58,12 @@ function stateParts(root: Cell, expected: ProofBlockId) {
     || BigInt.asIntN(64, shard.shardPrefix | (1n << BigInt(63 - shard.shardPrefixBits))).toString() !== expected.shard) {
     throw new Error('Proven shard state identity mismatch.');
   }
-  s.loadUint(32); const utime = s.loadUint(32);
-  s.loadUintBig(64); s.loadUint(32); s.loadRef(); s.loadBit();
+  s.loadUint(32); const utime = s.loadUint(32), lt = s.loadUintBig(64);
+  s.loadUint(32); s.loadRef(); s.loadBit();
   const accounts = s.loadRef(); s.loadRef();
   const extras = s.loadBit() ? s.loadRef() : null;
   s.endParse();
-  return { utime, accounts, extras };
+  return { utime, lt, accounts, extras };
 }
 
 export function boundState(block: Cell, state: Cell, expected: ProofBlockId) {
@@ -128,20 +128,31 @@ function bindShardToMasterchain(shard: ProofBlockId, proof: Buffer, head: ChainH
   }
 }
 
+export type AccountStateAnswer = { block: ProofBlockId; shardBlock: ProofBlockId; proof: Buffer; shardProof: Buffer; raw: Buffer };
+/** An account as the chain holds it at a proven masterchain block: its original ShardAccount (null when the
+ * account is proven absent) and the generation time and logical time of the shard state that holds it, which
+ * are the `now` and logical time a lite server gives a get-method run on that account at that block. */
+export type ProvenAccount = { shardAccount: Cell | null; genUtime: number; genLt: bigint };
+
 /** `proofCells`, when given, are the already parsed roots of exactly `response.proof`. */
-export function provenShardAccount(response: { block: ProofBlockId; shardBlock: ProofBlockId; proof: Buffer; shardProof: Buffer; raw: Buffer },
-  head: ChainHead, address: Address, proofCells?: readonly Cell[]): Cell | null {
+export function provenShardAccount(response: AccountStateAnswer, head: ChainHead, address: Address, proofCells?: readonly Cell[]): Cell | null {
+  return provenAccount(response, head, address, proofCells).shardAccount;
+}
+
+/** `response` (one `liteServer.getAccountState` answer at `head`) proven: the shard block is the one `head`'s state
+ * selects, the shard state is the one that block commits, and the account is that state's dictionary entry. */
+export function provenAccount(response: AccountStateAnswer, head: ChainHead, address: Address, proofCells?: readonly Cell[]): ProvenAccount {
   if (!sameProofBlock(response.block, headProofBlock(head))) throw new Error('Account masterchain head mismatch.');
   if (!shardContainsAccount(response.shardBlock, address)) throw new Error('Account is outside the proven shard.');
   bindShardToMasterchain(response.shardBlock, response.shardProof, head);
   const [block, root] = proofRoots(proofCells ?? response.proof, 2);
-  const { accounts, utime } = boundState(block, root, response.shardBlock);
+  const { accounts, utime, lt } = boundState(block, root, response.shardBlock);
   if (utime > head.utime || (address.workChain === -1 && utime !== head.utime)) throw new Error('Account proof time mismatch.');
   const map = accounts.beginParse();
   const leaf = map.loadBit() ? provenDictionaryValue(map.loadRef(), BigInt(`0x${address.hash.toString('hex')}`), 256) : null;
   if (!leaf) {
     if (response.raw.length) throw new Error('Account bytes supplied for a proven absent account.');
-    return null;
+    return { shardAccount: null, genUtime: utime, genLt: lt };
   }
   loadDepthBalanceInfo(leaf);
   const original = leaf.asCell();
@@ -165,5 +176,5 @@ export function provenShardAccount(response: { block: ProofBlockId; shardBlock: 
   // committed Account reference; never rebuild ShardAccount from SDK summaries.
   const expanded = new Cell({ bits: original.bits, refs: [account] });
   if (!expanded.hash(0).equals(original.hash(0)) || expanded.depth(0) !== original.depth(0)) throw new Error('Account expansion changed its proven envelope.');
-  return expanded;
+  return { shardAccount: expanded, genUtime: utime, genLt: lt };
 }

@@ -4,12 +4,13 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { PGlite } from '@electric-sql/pglite';
-import { serializeTuple } from '@ton/core';
+import { Address } from '@ton/core';
 import { startWorker } from '../runtime/worker';
 import { loadConfig } from '../config';
 import { parseCanonicalReleaseManifest } from '../config/releaseManifest';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
-import { FakeLiteEngine, masterAnswer, proofBlock } from './support/fakeLiteEngine';
+import { FakeLiteEngine } from './support/fakeLiteEngine';
+import { constantGetterCode, getterWorld } from './support/getterWorld';
 import { TEST_TRUST } from './support/signedChain';
 import { releaseDatabaseSchema } from '../releaseState';
 import { assertLedgerDatabaseReady, readLedgerCatalog, RELEASE_IDENTITY_DDL } from '../ledger/schemaReadiness';
@@ -43,12 +44,12 @@ async function main() {
   const config = { ...loadConfig(), port: 0, host: '127.0.0.1', databaseUrl: 'postgres://offline.invalid/indexer',
     snapshotPath: undefined, snapshotOnExit: false, snapshotAutosaveEnabled: false, diskGuardPath: directory,
     liteserverPool: poolPath, blockPollMs: 100, rateLimitEnabled: false };
-  const head = proofBlock(100, currentTime, -1);
+  const world = getterWorld({ accounts: [{ address: Address.parse(base.tokens[0].root), code: constantGetterCode([{ type: 'int', value: 42n }]) }],
+    seqno: 100, utime: currentTime });
   const peer = new FakeLiteEngine(async req => {
-    if (req.kind === 'liteServer.getMasterchainInfoExt') return masterAnswer(head);
-    if (req.kind === 'liteServer.runSmcMethod') return { id: req.id, shardblk: head.id, exitCode: 0,
-      result: serializeTuple([{ type: 'int', value: 42n }]).toBoc() };
-    throw new Error(`Unexpected offline-startup query ${req.kind}`);
+    const answer = world.answer(req);
+    if (answer === undefined) throw new Error(`Unexpected offline-startup query ${req.kind}`);
+    return answer;
   });
   peer.ready = false;
   let listened = false, databaseAttempts = 0, orderDatabaseAttempts = 0;
@@ -92,6 +93,7 @@ async function main() {
     const getter = await worker.api.app.inject({ method: 'POST', url: '/api/indexer/v1/runGetMethod',
       payload: { address: base.tokens[0].root, method: 'current_value', stack: [] } });
     assert.equal(getter.statusCode, 200); assert.equal(getter.json().exit_code, 0);
+    assert.equal(peer.requests.filter(row => row.request.kind === 'liteServer.runSmcMethod').length, 0, 'the get-method ran here, on the emulator thread');
     await until(() => worker!.ledger.status() === 'unavailable');
     assert.equal(worker.bindings.currentLedgerDecodersQualified, true);
     assert.equal(worker.ledger.ledger(), undefined); assert(databaseAttempts > 1);

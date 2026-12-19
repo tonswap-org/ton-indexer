@@ -378,7 +378,7 @@ export class IndexerService {
       { ...call, args: parseTuple(serializeTuple(call.args)) });
     // A user's current read runs on its own lite lane: indexing load or failures cannot leave it without a peer.
     const read = await withReadDeadline(options, 18_000, signal => this.source.read(captured, { signal, lane: 'fresh' }));
-    const batch = { network: this.source.network, readContext: { source: 'lite' as const, head: read.head, queriedAt: startedAt }, results: read.results };
+    const batch = { network: this.source.network, readContext: { source: 'proven' as const, head: read.head, queriedAt: startedAt }, results: read.results };
     assertFreshReadBatch(batch, captured, this.network, startedAt);
     return { network: batch.network, readContext: batch.readContext, results: batch.results.map((result, index) => {
       if (result.kind === 'getter') return { kind: result.kind, address: result.address,

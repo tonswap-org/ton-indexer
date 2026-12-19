@@ -111,14 +111,15 @@ async function sourceCancellation() {
       reads++;
       if (reads === expectedReads) entered.resolve();
       await gate.promise;
-      return { id: request.id, shardblk: request.id, exitCode: 17, result: null };
+      throw new Error('late answer');
     });
     const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger,
       peers: Array.from({ length: peers }, (_, i) => ({ host: '127.0.0.1', port: i + 1, publicKey: Buffer.alloc(32, i) })),
       engineFactory: () => { const peer = createPeer(); connections.push(peer); return peer; } });
     const owner = new AbortController();
     try {
-      const operation = source.read(calls, { signal: owner.signal });
+      // Get-methods of distinct accounts: each needs a proven account read of its own first.
+      const operation = source.read(calls.map((call, index) => ({ ...call, address: `0:${(index + 1).toString(16).padStart(64, '0')}` })), { signal: owner.signal });
       const rejected = assert.rejects(operation, ChainReadError);
       await within(entered.promise, 'owned source entry');
       owner.abort(); await rejected; await tick();
