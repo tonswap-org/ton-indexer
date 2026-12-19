@@ -152,8 +152,10 @@ export function decodeCurrentProtocolBody(role: CurrentProtocolRole, body: Cell,
         fields = { queryId: uint(s, 64), status: s.loadUint(8), reason: s.loadUint(8), amountRaw: coins(s),
           pool: s.loadMaybeAddress()?.toRawString() ?? null, beneficiary: address(s) };
       } else if (role === 'BuybackExecutor' && op === 0x42424556) {
+        // The executor numbers each dispatch with its own transaction's logical time (no caller chooses it); the
+        // T3 transfer to the pool carries the same number, so a refund matches only the dispatch that sent it.
         name = 'buyback-dispatch';
-        fields = { queryId: uint(s, 64), amountRaw: coins(s), minOutRaw: coins(s), referencePriceE9: uint(s, 128) };
+        fields = { dispatchLt: uint(s, 64), amountRaw: coins(s), minOutRaw: coins(s), referencePriceE9: uint(s, 128) };
       } else if (HOLDERS.has(role) && op === 0x4a4f5743) {
         // OwedCredited (jetton_slots.tolk): the debt account the holder opened for a payout it could not deliver.
         name = 'owed-accounting';
@@ -299,6 +301,8 @@ export async function projectCurrentProtocolObservations(
         return body ? [{ ...body, source: entry.source, bodyHash: entry.body.hash().toString('hex') }] : [];
       });
       if (pin.role === 'Governance') decoded.push(...executedGuardianChanges(n.account, before.data, after.data, decoded));
+      // A buyback dispatch names the logical time of the transaction that made it; any other number is not this release's.
+      if (decoded.some(d => d.name === 'buyback-dispatch' && d.fields.dispatchLt !== t.tx.lt.toString())) continue;
       if (!decoded.length || decoded.length > 64 || count + decoded.length > 256) continue;
       const owner = await ownedAncestor(n, t);
       if (!owner) continue;
