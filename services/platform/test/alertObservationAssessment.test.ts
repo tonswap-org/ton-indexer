@@ -5,7 +5,7 @@ import { dexQuote, token, quoteRoot } from './dexAlertFixtures.js';
 import { oracleFixture } from './dexFixtures.js';
 const now = Date.parse('2026-09-26T10:00:00.000Z');
 const quote = (overrides: Partial<AlertQuote> = {}) => dexQuote(overrides, now);
-const assess = (value = quote(), at = now) => assessPriceObservation(token, 'target', value, 'T3', at, quoteRoot);
+const assess = (value = quote(), at = now) => assessPriceObservation(token, value, 'T3', at, quoteRoot);
 
 describe('DEX alert observation identity and denomination', () => {
   it('accepts an exact positive T3 price with current release/getter evidence', () => {
@@ -16,8 +16,8 @@ describe('DEX alert observation identity and denomination', () => {
     expect(assess(quote({ asset: { kind: 'listed', coinGeckoId: 'bitcoin' } }))).toMatchObject({ issue: 'quote_scope_invalid' });
     expect(assess(quote({ currency: 'USD' }))).toMatchObject({ issue: 'currency_mismatch' });
     expect(assess(quote({ quoteAssetId: `0:${'9'.repeat(64)}` }))).toMatchObject({ issue: 'currency_mismatch' });
-    expect(assessPriceObservation(token, 'target', quote(), 'T3', now)).toMatchObject({ issue: 'currency_mismatch' });
-    expect(assessPriceObservation(token, 'target', quote(), 'USD', now, quoteRoot)).toMatchObject({ issue: 'currency_mismatch' });
+    expect(assessPriceObservation(token, quote(), 'T3', now)).toMatchObject({ issue: 'currency_mismatch' });
+    expect(assessPriceObservation(token, quote(), 'USD', now, quoteRoot)).toMatchObject({ issue: 'currency_mismatch' });
   });
   it.each([
     { method: 'coingecko-utc-daily-snapshot' }, { precision: 'daily' }, { quoteAssetId: 'native' },
@@ -26,10 +26,8 @@ describe('DEX alert observation identity and denomination', () => {
   ])('rejects incomplete or foreign evidence %#', evidence => {
     expect(assess(quote({ evidence: { ...quote().evidence, ...evidence } }))).toMatchObject({ outcome: 'unavailable', issue: 'quote_scope_invalid' });
   });
-  it('never accepts CoinGecko source or synthesizes 24-hour changes from a current state', () => {
+  it('never accepts a CoinGecko source', () => {
     expect(assess(quote({ source: 'coingecko' as AlertQuote['source'] }))).toMatchObject({ outcome: 'unavailable', source: null });
-    for (const change24h of [null, '5']) expect(assessPriceObservation(token, 'percent', quote({ change24h }), 'T3', now, quoteRoot))
-      .toMatchObject({ outcome: 'unavailable', issue: 'change_unavailable' });
   });
   it('binds pool flags to the market: ready and unpaused, with the seed lock only on the USDT and USDC reserve pools', () => {
     const original = quote(), pool = original.evidence.pool as Record<string, unknown>;

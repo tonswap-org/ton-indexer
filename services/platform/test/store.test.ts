@@ -13,7 +13,7 @@ describe('PostgreSQL durable storage', () => {
     const owner = await session(store, `0:${'2'.repeat(64)}`);
     await store.setPreferences(owner, { priceAlerts: true });
     const base = { currency: 'T3', quoteAssetId: secondAddress, releaseManifestHash: 'a'.repeat(64), enabled: true,
-      kind: 'target', thresholdPercent: null, targetPrice: '1.000000000000000001', direction: 'above' } as const;
+      targetPrice: '1.000000000000000001', direction: 'above' } as const;
     const token = await store.saveRule(owner, { ...base, asset: { kind: 'ton', network: 'testnet', assetId: Address.parse(address).toString() } });
     expect(token).toMatchObject({ currency: 'T3', quoteAssetId: secondAddress, releaseManifestHash: base.releaseManifestHash,
       asset: { kind: 'ton', network: 'testnet', assetId: address }, targetPrice: base.targetPrice });
@@ -25,7 +25,7 @@ describe('PostgreSQL durable storage', () => {
   });
   it('rejects missing pair identities and constrains persisted denomination', async () => {
     const owner = await session(store, `0:${'3'.repeat(64)}`);
-    const base = { enabled: true, kind: 'target', thresholdPercent: null, targetPrice: '1', direction: 'above' } as const;
+    const base = { enabled: true, targetPrice: '1', direction: 'above' } as const;
     await expect(store.saveRule(owner, { ...base, asset: { kind: 'ton', network: 'testnet', assetId: address } } as PriceRuleInput)).rejects.toThrow();
     const rule = await store.saveRule(owner, { ...base, currency: 'T3', quoteAssetId: secondAddress, releaseManifestHash: 'a'.repeat(64),
       asset: { kind: 'ton', network: 'testnet', assetId: address } });

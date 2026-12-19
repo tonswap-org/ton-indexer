@@ -14,7 +14,7 @@ const hash = (value: unknown): value is string => typeof value === 'string' && /
 const address = (value: unknown): value is string => typeof value === 'string' && /^(-1|0):[a-f0-9]{64}$/.test(value);
 const positiveInteger = (value: unknown): value is string => typeof value === 'string' && /^[1-9][0-9]{0,155}$/.test(value);
 
-export function assessPriceObservation(asset: AlertAsset, kind: 'percent' | 'target', quote: AlertQuote | null,
+export function assessPriceObservation(asset: AlertAsset, quote: AlertQuote | null,
   currency: string, now: number, expectedQuoteAssetId: string | null = null): Pick<PriceMonitoringRecord, 'outcome' | 'observed_at' | 'source' | 'issue'> {
   const result = (outcome: PriceMonitoringRecord['outcome'], issue: string | null, observedAt: string | null = null) =>
     ({ outcome, issue, observed_at: observedAt, source: quote?.source === 'tonswap-dex' ? quote.source : null });
@@ -62,8 +62,6 @@ export function assessPriceObservation(asset: AlertAsset, kind: 'percent' | 'tar
   } catch { return result('unavailable', 'quote_invalid', observedAt); }
   if (quote.stale || now - observed > PRICE_OBSERVATION_MAX_AGE_MS || now - queried > PRICE_OBSERVATION_MAX_AGE_MS)
     return result('stale', 'quote_stale', observedAt);
-  // A current pool state does not establish a comparable observed state 24 hours earlier.
-  if (kind === 'percent') return result('unavailable', 'change_unavailable', observedAt);
   return result('observed', null, observedAt);
 }
 

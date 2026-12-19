@@ -20,8 +20,7 @@ it('resolves witnessed DEX prices through a leased scan into a durable scoped in
   const mainnet = await store.createSession(challenge.payload, address, 'mainnet');
   for (const owner of [current, mainnet]) await store.setPreferences(owner, { priceAlerts: true });
   const target = (asset: AlertAsset): PriceRuleInput => ({ asset, currency: 'T3', quoteAssetId: T3,
-    releaseManifestHash: cfg.dexRelease!.manifestHash, kind: 'target', targetPrice: '1.500000000000000001',
-    thresholdPercent: null, direction: 'above', enabled: true });
+    releaseManifestHash: cfg.dexRelease!.manifestHash, targetPrice: '1.500000000000000001', direction: 'above', enabled: true });
   const rule = await store.saveRule(current, target(token));
   await store.saveRule(mainnet, target({ ...token, network: 'mainnet' }));
   let observed = Date.now() - 3_000, priceE9 = 1_000_000_000n;
@@ -47,7 +46,7 @@ it('resolves witnessed DEX prices through a leased scan into a durable scoped in
   await replacement.scanPrices(job);
   const events = (await store.inbox(current, 100)).notifications;
   expect(events).toHaveLength(1);
-  expect(events[0]?.evidence).toMatchObject({ asset: token, price: '2', currency: 'T3', quoteAssetId: T3, change24h: null,
+  expect(events[0]?.evidence).toMatchObject({ asset: token, price: '2', currency: 'T3', quoteAssetId: T3,
     source: 'tonswap-dex', valuationEvidence: { method: 'pool_twap_median_v1', marketKey: 'spot:USDT-T3', release: { manifestHash: cfg.dexRelease!.manifestHash } } });
   expect((await store.inbox(mainnet, 100)).notifications).toHaveLength(0);
   await replacement.scanPrices(job);

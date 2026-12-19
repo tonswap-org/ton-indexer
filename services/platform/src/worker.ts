@@ -13,6 +13,7 @@ import { AlertObservations } from './alertObservations.js';
 import { alertAssetKey } from './alertAssets.js';
 import { Store, normalizeAddress, iso, type NewNotification, type WatchedPriceRule } from './store.js';
 import { assessPriceObservation } from './priceMonitoring.js';
+import { PRICE_ALERT_COOLDOWN_MS } from './alertTerms.js';
 import { Providers } from './providers.js';
 import { PushSender, validateApplicationServerKey } from './push.js';
 import { ApiError } from './errors.js';
@@ -52,15 +53,11 @@ export function ledgerNotifications(event: LedgerEvent): NewNotification[] {
   const notice = ledgerNotification(event);
   return notice ? [notice] : [];
 }
-export function priceDirection(change24h: string, threshold = '5', direction = 'both'): 'up' | 'down' | 'inside' {
-  const change = new Decimal(change24h);
-  if (direction !== 'below' && change.gte(threshold)) return 'up';
-  if (direction !== 'above' && change.lte(new Decimal(threshold).neg())) return 'down'; return 'inside';
-}
+/** A crossing notifies when the side changed to a crossed one and the rule's last notice is at least one cooldown old. */
 export function shouldNotifyCrossing(input: { previous: string | null; next: string;
   lastNotifiedAt: string | null; observedAt: string }): boolean {
   return input.previous !== null && input.next !== 'inside' && input.next !== input.previous &&
-    (!input.lastNotifiedAt || Date.parse(input.observedAt) - Date.parse(input.lastNotifiedAt) >= 24 * 3600_000);
+    (!input.lastNotifiedAt || Date.parse(input.observedAt) - Date.parse(input.lastNotifiedAt) >= PRICE_ALERT_COOLDOWN_MS);
 }
 type WalletCheckpoint = { since: string; afterRevision: string; cursor: string | null;
   throughRevision?: string; generation?: string; publishedAt?: string; headObservedAt?: string; checkedAt?: string };
@@ -256,7 +253,7 @@ export class Worker {
       try { response = await this.observations.prices(batchAssets); }
       catch { response = { currency: 'T3', quoteAssetId: null, requestedAt: this.clock().toISOString(), issues: ['provider_unavailable'],
         quotes: batchAssets.map(asset => ({ asset, currency: null, quoteAssetId: null, price: null, observedAt: null, source: null,
-          stale: true, status: 'unavailable', change24h: null, evidence: {}, issue: 'provider_unavailable' })) }; }
+          stale: true, status: 'unavailable', evidence: {}, issue: 'provider_unavailable' })) }; }
       for (const rule of rules.filter(rule => batchKeys.has(alertAssetKey(rule.asset)))) {
         const quotes = response.quotes.filter(quote => alertAssetKey(quote.asset) === alertAssetKey(rule.asset));
         await this.applyPrice(rule, quotes.length === 1 ? quotes[0]! : null,
@@ -272,18 +269,18 @@ export class Worker {
         FROM platform_preferences WHERE wallet_address=$1 AND network=$2 FOR UPDATE`, [watched.walletAddress, watched.network])).rows[0];
       if (!consent?.enabled) return;
       const rule = (await sql.query<{ wallet_address: string; network: Network; enabled: boolean; last_direction: string | null;
-        currency: string; quote_asset_id: string; release_manifest_hash: string; kind: 'percent' | 'target'; threshold_percent: string | null; target_price: string | null; direction: 'above' | 'below' | 'both';
+        currency: string; quote_asset_id: string; release_manifest_hash: string; target_price: string; direction: 'above' | 'below';
         last_notified_at: Date | string | null; last_observed_at: Date | string | null; revision: string }>(`SELECT *,updated_at::text AS revision
         FROM platform_price_rules WHERE id=$1 AND wallet_address=$2 AND network=$3 AND asset_kind=$4 AND asset_id=$5 FOR UPDATE`,
       [watched.id, watched.walletAddress, watched.network, watched.asset.kind,
         watched.asset.kind === 'listed' ? watched.asset.coinGeckoId : watched.asset.assetId])).rows[0];
       if (watched.asset.kind === 'ton' && watched.asset.network !== watched.network) return;
-      if (!rule?.enabled || rule.revision !== watched.revision || rule.kind !== watched.kind) return;
+      if (!rule?.enabled || rule.revision !== watched.revision) return;
       const checkedAt = this.clock().toISOString(), started = Date.parse(scan.startedAt);
       if (!Number.isFinite(started) || started > Date.parse(checkedAt)) throw new Error('price_scan_time_invalid');
       const previous = (await sql.query<{ started_at: Date | string }>('SELECT started_at FROM platform_price_rule_monitoring WHERE rule_id=$1 AND definition_revision=$2', [watched.id, watched.revision])).rows[0];
       if (previous && Date.parse(iso(previous.started_at)) > started) return;
-      let observation = assessPriceObservation(watched.asset, watched.kind, quote, scan.currency, Date.parse(checkedAt), rule.quote_asset_id);
+      let observation = assessPriceObservation(watched.asset, quote, scan.currency, Date.parse(checkedAt), rule.quote_asset_id);
       if (this.config.dexRelease?.network !== watched.network || scan.currency !== rule.currency || (quote?.status === 'available' && record(quote.evidence.release).manifestHash !== rule.release_manifest_hash) ||
           rule.release_manifest_hash !== this.config.dexRelease?.manifestHash)
         observation = { ...observation, outcome: 'unavailable', issue: 'dex_rule_binding_mismatch' };
@@ -296,22 +293,18 @@ export class Worker {
       // Repeated cached observations refresh check time, never the crossing
       // baseline or its market timestamp. Failures preserve the same baseline.
       if (observation.outcome !== 'observed' || !quote || rule.last_observed_at && Date.parse(iso(rule.last_observed_at)) === Date.parse(quote.observedAt!)) return;
-      const next = rule.kind === 'percent' ? priceDirection(quote.change24h!, rule.threshold_percent!, rule.direction) :
-        rule.direction === 'above' ? (new Decimal(quote.price!).gte(rule.target_price!) ? 'up' : 'inside') :
-          (new Decimal(quote.price!).lte(rule.target_price!) ? 'down' : 'inside');
+      const next = rule.direction === 'above' ? (new Decimal(quote.price!).gte(rule.target_price) ? 'up' : 'inside') :
+        (new Decimal(quote.price!).lte(rule.target_price) ? 'down' : 'inside');
       const notify = shouldNotifyCrossing({ previous: rule.last_direction, next,
         lastNotifiedAt: rule.last_notified_at ? iso(rule.last_notified_at) : null, observedAt: quote.observedAt! });
       const assetLabel = watched.asset.kind === 'listed' ? watched.asset.coinGeckoId :
         watched.asset.assetId === 'native' ? `GRAM (${watched.asset.network})` : `TONSwap asset ${watched.asset.assetId}`;
       const emitted = notify ? await this.store.emit(rule.wallet_address, rule.network, { category: 'priceAlerts',
-        sourceEventId: `price:${watched.id}:${quote.observedAt}:${next}`, title: rule.kind === 'percent'
-          ? `${assetLabel} moved ${next === 'up' ? 'up' : 'down'} ${rule.threshold_percent}%`
-          : `${assetLabel} crossed your target price`,
-        body: rule.kind === 'percent' ? `${new Decimal(quote.change24h!).abs().toFixed(2)}% over the last 24 hours. Open TONSWAP to review.`
-          : `The price crossed ${rule.direction} ${rule.target_price} ${rule.currency}. Open TONSWAP to review.`,
+        sourceEventId: `price:${watched.id}:${quote.observedAt}:${next}`, title: `${assetLabel} crossed your target price`,
+        body: `The price crossed ${rule.direction} ${rule.target_price} ${rule.currency}. Open TONSWAP to review.`,
         href: NOTIFICATION_DESTINATIONS.swap, occurredAt: quote.observedAt!, evidence: { source: quote.source, asset: quote.asset, valuationEvidence: quote.evidence,
-          observedAt: quote.observedAt, change24h: quote.change24h, price: quote.price, currency: rule.currency, quoteAssetId: rule.quote_asset_id, manifestHash: rule.release_manifest_hash,
-          ruleKind: rule.kind, thresholdPercent: rule.threshold_percent, targetPrice: rule.target_price } }, { sql }) : null;
+          observedAt: quote.observedAt, price: quote.price, currency: rule.currency, quoteAssetId: rule.quote_asset_id, manifestHash: rule.release_manifest_hash,
+          targetPrice: rule.target_price } }, { sql }) : null;
       await sql.query(`UPDATE platform_price_rules SET last_direction=$2,last_observed_at=$3,
         last_notified_at=CASE WHEN $4::boolean THEN $3::timestamptz ELSE last_notified_at END WHERE id=$1`,
       [watched.id, next, quote.observedAt, Boolean(emitted)]);

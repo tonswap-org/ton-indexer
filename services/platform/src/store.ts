@@ -7,6 +7,7 @@ import { decrypt, encrypt, hash, token } from './crypto.js';
 import { priceMonitoring, type PriceMonitoringRecord } from './priceMonitoring.js';
 import { alertAssetSchema } from './alertAssetSchema.js';
 import { alertCapabilities } from './alertCapabilities.js';
+import { PRICE_ALERT_COOLDOWN_HOURS } from './alertTerms.js';
 import { governanceBinding } from './governanceObservations.js';
 import { DEFAULT_PREFERENCES, type AlertAsset, type Category, type Job, type Network, type Notification, type Preferences,
   type PriceRule, type PriceRuleInput, type PushSubscriptionRecord, type Session, type SubscriptionInput } from './types.js';
@@ -30,18 +31,18 @@ export type NewNotification = Pick<Notification, 'category' | 'title' | 'body' |
 export type WalletMonitoring = { activity: string | null; walletProtocol: string | null };
 type PreferenceRow = { preferences: Preferences; activity_enabled_at: Date | string | null; wallet_protocol_enabled_at: Date | string | null };
 type RuleRow = { currency: 'T3'; quote_asset_id: string; release_manifest_hash: string; id: string; wallet_address: string; network: Network; asset_kind: AlertAsset['kind']; asset_id: string; enabled: boolean;
-  kind: 'percent' | 'target'; threshold_percent: string | null; target_price: string | null; direction: 'above' | 'below' | 'both';
+  target_price: string; direction: 'above' | 'below';
   last_direction: 'up' | 'down' | 'inside' | null; last_notified_at: Date | string | null; last_observed_at: Date | string | null };
 function ruleAsset(row: Pick<RuleRow, 'asset_kind' | 'asset_id' | 'network'>): AlertAsset {
   if (row.asset_kind === 'listed') return { kind: 'listed', coinGeckoId: row.asset_id };
   if (row.asset_kind === 'ton') return { kind: 'ton', network: row.network, assetId: row.asset_id };
   throw new Error('price_rule_asset_kind_invalid');
 }
-export interface WatchedPriceRule { id: string; asset: AlertAsset; kind: 'percent' | 'target'; revision: string; walletAddress: string; network: Network }
+export interface WatchedPriceRule { id: string; asset: AlertAsset; revision: string; walletAddress: string; network: Network }
 export const priceRule = (row: RuleRow, monitoring: PriceMonitoringRecord | null, categoryEnabled: boolean, config: Config): PriceRule => ({ id: row.id, asset: ruleAsset(row), enabled: row.enabled,
   capabilities: alertCapabilities(config, ruleAsset(row)),
-  kind: row.kind, thresholdPercent: row.threshold_percent, targetPrice: row.target_price, direction: row.direction,
-  currency: row.currency, quoteAssetId: row.quote_asset_id, releaseManifestHash: row.release_manifest_hash, windowHours: 24, cooldownHours: 24,
+  targetPrice: row.target_price, direction: row.direction,
+  currency: row.currency, quoteAssetId: row.quote_asset_id, releaseManifestHash: row.release_manifest_hash, cooldownHours: PRICE_ALERT_COOLDOWN_HOURS,
   lastNotifiedAt: row.last_notified_at ? iso(row.last_notified_at) : null, lastDirection: row.last_direction,
   monitoring: priceMonitoring({ enabled: row.enabled, categoryEnabled, record: monitoring, scanIntervalSeconds: config.priceSeconds,
     lastEvaluatedAt: row.last_observed_at ? iso(row.last_observed_at) : null, now: Date.now() }) });
@@ -222,11 +223,11 @@ export class Store {
       const total = await sql.query<{ count: string }>('SELECT count(*) FROM platform_price_rules WHERE wallet_address=$1 AND network=$2', [session.walletAddress, session.network]);
       const existing = await sql.query('SELECT id FROM platform_price_rules WHERE wallet_address=$1 AND network=$2 AND asset_kind=$3 AND asset_id=$4', [session.walletAddress, session.network, asset.kind, assetId]);
       if (!existing.rows.length && Number(total.rows[0]?.count) >= 30) throw new ApiError(409, 'rule_limit', 'Up to 30 watched assets are supported.');
-      const result = await sql.query<RuleRow>(`INSERT INTO platform_price_rules(id,wallet_address,network,asset_kind,asset_id,enabled,kind,threshold_percent,target_price,direction,currency,quote_asset_id,release_manifest_hash)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT(network,wallet_address,asset_kind,asset_id) DO UPDATE SET enabled=EXCLUDED.enabled,
-        kind=EXCLUDED.kind,threshold_percent=EXCLUDED.threshold_percent,target_price=EXCLUDED.target_price,direction=EXCLUDED.direction,currency=EXCLUDED.currency,quote_asset_id=EXCLUDED.quote_asset_id,release_manifest_hash=EXCLUDED.release_manifest_hash,
+      const result = await sql.query<RuleRow>(`INSERT INTO platform_price_rules(id,wallet_address,network,asset_kind,asset_id,enabled,target_price,direction,currency,quote_asset_id,release_manifest_hash)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(network,wallet_address,asset_kind,asset_id) DO UPDATE SET enabled=EXCLUDED.enabled,
+        target_price=EXCLUDED.target_price,direction=EXCLUDED.direction,currency=EXCLUDED.currency,quote_asset_id=EXCLUDED.quote_asset_id,release_manifest_hash=EXCLUDED.release_manifest_hash,
         last_direction=NULL,last_observed_at=NULL,updated_at=GREATEST(clock_timestamp(),platform_price_rules.updated_at+interval '1 microsecond') RETURNING *`,
-      [randomUUID(), session.walletAddress, session.network, asset.kind, assetId, enabled, input.kind, input.thresholdPercent, input.targetPrice, input.direction, input.currency, input.quoteAssetId, input.releaseManifestHash]);
+      [randomUUID(), session.walletAddress, session.network, asset.kind, assetId, enabled, input.targetPrice, input.direction, input.currency, input.quoteAssetId, input.releaseManifestHash]);
       await this.enqueue(sql, 'price_scan', 'prices', {}, true);
       return priceRule(result.rows[0]!, null, (await this.preferences(session.walletAddress, session.network, sql)).priceAlerts, this.config);
     });
@@ -235,7 +236,7 @@ export class Store {
     await this.db.query('DELETE FROM platform_price_rules WHERE id=$1 AND wallet_address=$2 AND network=$3', [id, session.walletAddress, session.network]);
   }
   async watchedRules(): Promise<WatchedPriceRule[]> {
-    return (await this.db.query<Omit<WatchedPriceRule, 'asset'> & Pick<RuleRow, 'asset_kind' | 'asset_id'>>(`SELECT r.id,r.asset_kind,r.asset_id,r.kind,r.updated_at::text AS revision,r.wallet_address AS "walletAddress",r.network FROM platform_price_rules r JOIN platform_preferences p
+    return (await this.db.query<Omit<WatchedPriceRule, 'asset'> & Pick<RuleRow, 'asset_kind' | 'asset_id'>>(`SELECT r.id,r.asset_kind,r.asset_id,r.updated_at::text AS revision,r.wallet_address AS "walletAddress",r.network FROM platform_price_rules r JOIN platform_preferences p
       USING(network,wallet_address) WHERE r.enabled AND p.preferences->>'priceAlerts'='true' ORDER BY r.asset_kind,r.asset_id`)).rows
       .map(({ asset_kind, asset_id, ...row }) => ({ ...row, asset: ruleAsset({ asset_kind, asset_id, network: row.network }) }));
   }
