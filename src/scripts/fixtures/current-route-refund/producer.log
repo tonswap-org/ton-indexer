@@ -1,17 +1,17 @@
-Capture timeout scale: 3 (every Jest test and hook time limit x3)
-61 targets, 0 compiled, buildHash 0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb
-PASS default tests/dex/RouteRefundCapture.spec.ts (60.21 s)
-  ✓ refuses the second hop at the coordinator on deadline and refunds the first hop T3 to refundTo: default (7721 ms)
-  ✓ refuses the second hop at the coordinator on deadline and refunds the first hop T3 to refundTo: x6 (7272 ms)
-  ✓ refuses the second hop at the coordinator on value and refunds the first hop T3 to refundTo: default (7338 ms)
-  ✓ refuses the second hop at the coordinator on value and refunds the first hop T3 to refundTo: x6 (7283 ms)
-  ✓ refuses the second hop at the coordinator on address and refunds the first hop T3 to refundTo: default (7350 ms)
-  ✓ refuses the second hop at the coordinator on address and refunds the first hop T3 to refundTo: x6 (7265 ms)
-  ✓ refuses the second hop at the coordinator on plain and refunds the first hop T3 to refundTo: default (7281 ms)
-  ✓ refuses the second hop at the coordinator on plain and refunds the first hop T3 to refundTo: x6 (7307 ms)
+Capture timeout scale: 4 (every Jest test and hook time limit x4)
+61 targets, 0 compiled, buildHash 06fdbdfe557a614283075ffc6e06ec2baeca1570169896ce5336cd304d7b3756
+PASS default tests/dex/RouteRefundCapture.spec.ts (91.089 s)
+  ✓ refuses the second hop at the coordinator on deadline and refunds the first hop T3 to refundTo: default (10623 ms)
+  ✓ refuses the second hop at the coordinator on deadline and refunds the first hop T3 to refundTo: x6 (10570 ms)
+  ✓ refuses the second hop at the coordinator on value and refunds the first hop T3 to refundTo: default (14678 ms)
+  ✓ refuses the second hop at the coordinator on value and refunds the first hop T3 to refundTo: x6 (12028 ms)
+  ✓ refuses the second hop at the coordinator on address and refunds the first hop T3 to refundTo: default (12316 ms)
+  ✓ refuses the second hop at the coordinator on address and refunds the first hop T3 to refundTo: x6 (10432 ms)
+  ✓ refuses the second hop at the coordinator on plain and refunds the first hop T3 to refundTo: default (8702 ms)
+  ✓ refuses the second hop at the coordinator on plain and refunds the first hop T3 to refundTo: x6 (9701 ms)
 
 Test Suites: 1 passed, 1 total
 Tests:       8 passed, 8 total
 Snapshots:   0 total
-Time:        60.245 s
+Time:        91.151 s
 Ran all test suites within paths "tests/dex/RouteRefundCapture.spec.ts".

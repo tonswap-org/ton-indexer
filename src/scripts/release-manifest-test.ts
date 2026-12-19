@@ -48,7 +48,7 @@ try {
   assert.equal(nativeBindings.network, 'localnet');
   assert.equal(nativeBindings.currentSpotMarkets.length, native.runtime.spotMarkets.length);
   assert.equal(nativeBindings.t3Hub, native.runtime.contracts.T3Hub!.address);
-  assert.equal(native.manifestHash, '3395bd0b4f8b057ac402436c04d7965fd3b4d606174e1b303a92ecdcebee8796');
+  assert.equal(native.manifestHash, '33bf579e80015d5322ff6accc950dd1f5f3e5919588023f16e4875fb00fb72bc');
   // A release without code templates is refused.
   const { templates: _templates, manifestHash: _nativeHash, ...untemplated } = JSON.parse(nativeLocalnetManifestText);
   assert.throws(() => parseCanonicalReleaseManifest({ ...untemplated, manifestHash: hashReleaseManifest(untemplated) }, 'localnet'), /templates/);

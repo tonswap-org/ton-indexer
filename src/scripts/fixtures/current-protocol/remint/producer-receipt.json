@@ -3,19 +3,19 @@
   "producer": "remint",
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/run-1/contracts/remint",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/runs/final/contracts/remint",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "ca1f75c4c28e1cc2d101033d73f9e612f8263031870652bb24b33a27a0d8ad88",
+  "logSha256": "5e6426c1cba56ffc13ad0da716c6278934b5e18bc14dc0778358c6fa0fde6e9c",
   "build": {
     "file": "build-binding.json",
-    "sha256": "9f46575d1c75e18f280e77b58f3c7c658842ebb7babe75fcc7cead52fae96c8e",
-    "manifestSha256": "cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939",
-    "buildHash": "0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb"
+    "sha256": "3e43351d5b52b96cd4564162f9b64619fd0cc0631b4a192080b9a05b48e0d634",
+    "manifestSha256": "a20e6f8693e4a50a0278c365f195c11cbef65a88b40618367ecfb6470c090499",
+    "buildHash": "06fdbdfe557a614283075ffc6e06ec2baeca1570169896ce5336cd304d7b3756"
   },
   "compiled": {
     "JettonV21Minter": {
@@ -48,9 +48,9 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "9f46575d1c75e18f280e77b58f3c7c658842ebb7babe75fcc7cead52fae96c8e",
-    "case-01.json": "06f612a0acb9a40568b5b6a5d8eb2ddfbfe1d406637ec345918243b9662f97e3",
-    "case-02.json": "c0e7bd5bd3140a2339a3d5a19f544049da0527db4b51bd6a6effe303fc8ad6cd",
+    "build-binding.json": "3e43351d5b52b96cd4564162f9b64619fd0cc0631b4a192080b9a05b48e0d634",
+    "case-01.json": "ab16184bc1299e65b35a68bdde8e093e90e885a448d769deb18dd272def56555",
+    "case-02.json": "5ab149b587fca88f87c8717d97fac7dd193cbf440522a0efd50a0ed332e47924",
     "compiler/JettonV21Minter.boc": "e6e9ca2348b06b4414b966592fd895f4fcd7bbfc0ca3290bf9ad3c0722292234",
     "compiler/JettonV21Wallet.boc": "332b673ea75b5d30f7b467299ea8c6b8814dc6f439f573184843ee3ed640152c",
     "compiler/Remint.boc": "2661319fedcecc612f6f3ae3927b6b2e6053f4636b647a2cc09d8d249309402d",

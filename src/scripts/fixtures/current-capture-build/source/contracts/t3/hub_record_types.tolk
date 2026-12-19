@@ -55,10 +55,13 @@ fun t3_hub_record_geometry(code: cell): (int,int) {
 fun t3_hub_record_rent(codeCells: int, codeBits: int): coins {
     return calculateStorageFee(0,T3_HUB_RECORD_RENT_SECONDS,codeBits + T3_HUB_RECORD_DATA_BITS,codeCells + T3_HUB_RECORD_DATA_CELLS);
 }
-// Hub -> record: the deposit's pending credit (slot and key let the hub authenticate a refusal's bounce).
-fun t3_hub_record_open_body(slot: int, key: uint64, credit: Cell<T3ReserveCredit>): cell {
-    return beginCell().storeUint(OP_T3_HUB_RECORD_OPEN,32).storeUint(slot,2).storeUint(key,64).storeRef(credit).endCell();
+// Hub -> record: the deposit's pending credit (slot and key let the hub authenticate a refusal's bounce). counted
+// says whether this send counted the deposit (a registration) or not (a reopening after a certified failure of an
+// earlier send); sentAt dates the send for a failure certificate's evidence window.
+fun t3_hub_record_open_body(slot: int, key: uint64, counted: bool, sentAt: uint32, credit: Cell<T3ReserveCredit>): cell {
+    return beginCell().storeUint(OP_T3_HUB_RECORD_OPEN,32).storeUint(slot,2).storeUint(key,64).storeBool(counted).storeUint(sentAt,32).storeRef(credit).endCell();
 }
+const T3_HUB_RECORD_OPEN_BITS = 131;
 // Hub -> record: authenticated failure of the leg's attempt sent at sentAt with these terms.
 fun t3_hub_record_fail_body(attempt: uint64, sentAt: uint32, terms: Cell<T3HubLegTerms>): cell {
     return beginCell().storeUint(OP_T3_HUB_RECORD_FAIL,32).storeUint(attempt,64).storeUint(sentAt,32).storeRef(terms).endCell();

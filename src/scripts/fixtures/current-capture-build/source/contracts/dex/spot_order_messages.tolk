@@ -69,7 +69,8 @@ struct OrderNums {
     forwardGas: uint32;
     walletGas: uint32;
     walletGram: coins;
-    executor: address?;
+    // The keeper that may dispatch slices besides the owner; the factory itself for an automated order.
+    executor: address;
     walletBudget: Cell<JettonWalletBudget>;
 }
 struct OrderTerms { inputMaster: address; pool: address; sellIndex: uint1; recipient: address; nums: Cell<OrderNums> }
@@ -166,7 +167,7 @@ fun order_tick_value(pokes: int): coins {
 }
 // Prepaid factory rent for one queue row; the factory retains it at creation.
 fun order_enroll_fee(): coins { return calculateStorageFee(BASECHAIN,ORDER_ENTRY_SECONDS,ORDER_ENTRY_BITS,ORDER_ENTRY_CELLS); }
-fun order_auto(n: OrderNums,factory: address): bool { return n.executor!=null && n.executor!.bitsEqual(factory); }
+fun order_auto(n: OrderNums,factory: address): bool { return n.executor==factory; }
 // Gross native value one automated attempt must hold; unused transport returns to the order.
 fun order_auto_dispatch(n: OrderNums): coins { return order_leg(n,order_forward_floor(n),972,1,ORDER_BOUNCE_GAS)+order_exec_fee(); }
 // Row rent and insertion, the closing dequeue, one poke, one reserved final poke and one gross attempt.
@@ -202,7 +203,7 @@ fun order_validate(terms: Cell<OrderTerms>, owner: address): OrderTerms {
     val profile=jetton_budget_try_parse(n.walletBudget as cell);
     assert (owner.getWorkchain()==0 && t.inputMaster.getWorkchain()==0 && t.pool.getWorkchain()==0
         && t.recipient.getWorkchain()==0 && t.pool!=t.inputMaster && t.recipient!=t.pool
-        && (n.executor==null || n.executor!.getWorkchain()==0)) throw ERR_ORDER_TERMS;
+        && n.executor.getWorkchain()==0) throw ERR_ORDER_TERMS;
     val now=blockchain.now(); val start=max(n.startAt,now);
     assert (n.slices>=1 && n.slices<=50 && n.amountIn>=n.slices && n.minOutTotal>0
         && ((n.slices==1 && n.interval==0) || (n.slices>1 && n.interval>=120 && n.interval<=86400))

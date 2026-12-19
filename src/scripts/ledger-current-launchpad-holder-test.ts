@@ -11,7 +11,7 @@ import { assertNoFailedOrSkippedTests } from './support/vitestLog';
 
 async function main() {
   const root = join(__dirname, 'fixtures/current-launchpad-holder-native'), indexBytes = readFileSync(join(root, 'index.json'));
-  assert.equal(sha(indexBytes), 'a2c81a4dbf20e60d2dfd81681c07b8fc7039f3257a0725f01e642972978b3cb9');
+  assert.equal(sha(indexBytes), 'edf50a382d63db427e620e0ed9652db83fb250aab2d8a0e20eea15a3f349ab41');
   const index = JSON.parse(indexBytes.toString()); assert.equal(index.schema, 'tonswap-current-launchpad-holder-fixtures-v1');
   const read = (file: string) => {
     const entry = index.files.find((f: any) => f.file === file); assert(entry);
@@ -27,7 +27,7 @@ async function main() {
     assert.match(log.toString(), /^\s+Tests\s+4 passed \(4\)$/m); assertNoFailedOrSkippedTests(log.toString());
     for (const output of receipt.outputs) assert.equal(sha(read(`${kind}/${output.path}.gz`)), output.sha256);
   }
-  const build = join(__dirname, 'fixtures/current-capture-build'), snapshot = readCurrentCaptureManifest({ nativeRoot: join(build, 'source'), artifactRoot: join(build, 'artifacts'), manifestPath: join(build, 'manifest.json'), expectedManifestSha256: 'cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939' });
+  const build = join(__dirname, 'fixtures/current-capture-build'), snapshot = readCurrentCaptureManifest({ nativeRoot: join(build, 'source'), artifactRoot: join(build, 'artifacts'), manifestPath: join(build, 'manifest.json'), expectedManifestSha256: 'a20e6f8693e4a50a0278c365f195c11cbef65a88b40618367ecfb6470c090499' });
   assertCurrentCaptureTargets(snapshot, ['T3Hub', 'T3Wallet', 'T3RecoveryProof', 'SaleFactory', 'SaleFixed']);
   const corpus = JSON.parse(read('collector.json.gz').toString()); let checks = 0;
   for (const c of corpus.cases) {

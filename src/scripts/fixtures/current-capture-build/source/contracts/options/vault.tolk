@@ -40,6 +40,15 @@ fun vault_refuse(value:coins,to:address){
     vault_reserve(value,0);
     vault_return(to);
 }
+// An accepted continuation paid by a third party: the payer gets back its value less any shortfall the record's
+// prepaid native left for this step, and the record's owner gets the rest of that native.
+fun vault_return_paid(value:coins,payValue:coins,kept:coins,payer:address,owner:address){
+    val refund=value-max(payValue-kept,0);
+    if(payer!=owner&&refund>0){
+        createMessage({bounce:BounceMode.NoBounce,dest:payer,value:refund}).send(SEND_MODE_REGULAR|SEND_MODE_IGNORE_ERRORS);
+    }
+    vault_return(owner);
+}
 // Ordinary option traffic reports activity: accepted funding and buys, writer withdrawals and settlements
 // the holder pays for. Due work, resends and recovery never do, and a notice can never undo its action.
 fun vault_activity(feeSink:address,refundTo:address){
@@ -86,6 +95,9 @@ fun vault_min(l:JettonLedger,op:int):coins{
     }
     if(op==OP_OPTION_WITHDRAW_RESEND){
         return calculateGasFee(BASECHAIN,OV_ADMIN_GAS)+6*calculateForwardFee(BASECHAIN,1400,2)+of_min_value(OP_OPTION_WITHDRAW_REQUEST);
+    }
+    if(op==OP_OV_PURGE){
+        return calculateGasFee(BASECHAIN,OV_ADMIN_GAS)+2*calculateForwardFee(BASECHAIN,1400,2)+of_min_value(OP_OF_PURGE);
     }
     if(op==OP_WRITER_WITHDRAW){
         return vault_withdraw_value(vault_pay_value(l));
@@ -312,24 +324,25 @@ fun onInternalMessage(in:InMessage){
         return;
     }
     if(op==OP_OV_COMMIT||op==OP_OV_REJECT||op==OP_OV_SETTLE||op==OP_VOID_REFUND||op==OP_OPTION_WITHDRAW_ACK){
-        // A refused continuation never keeps the value it carried: a stranger's bounces, and the factory's returns
-        // to the party its record names. Only a continuation for a record that no longer exists names nobody.
+        // A continuation never keeps the value it carried: a stranger's bounces, and the factory's goes back to the
+        // payer it names when it finds no record or is refused.
         assert(peers.factory!=null&&in.senderAddress==peers.factory!) throw ERR_OPTIONS_CONFIG;
         if(op==OP_OV_COMMIT){
             val m=OvCommit.fromSlice(in.body);
             val found=b.intents.get(m.intentId);
             if(!found.isFound){
+                vault_refuse(in.valueCoins,m.payer);
                 return;
             }
             val i=found.loadValue();
             if(i.kind!=m.kind||i.seriesId!=m.seriesId){
-                vault_refuse(in.valueCoins,i.owner);
+                vault_refuse(in.valueCoins,m.payer);
                 return;
             }
             val w=b.writers.get(m.seriesId);
             if(m.kind==1){
                 if(w.isFound||b.writerCount>=OV_MAX_WRITERS||in.valueCoins+i.kept<vault_pay_value(l)){
-                    vault_refuse(in.valueCoins,i.owner);
+                    vault_refuse(in.valueCoins,m.payer);
                     return;
                 }
                 b.writers.set(m.seriesId,WriterReserve{
@@ -346,13 +359,13 @@ fun onInternalMessage(in:InMessage){
             else{
                 if(!w.isFound||b.escrowCount>=OV_MAX_ESCROWS||m.net+m.fee!=i.amount||m.lock==0){
                     vault_log(i.queryId,7,i.seriesId,0,m.intentId,i.amount,i.owner);
-                    vault_refuse(in.valueCoins,i.owner);
+                    vault_refuse(in.valueCoins,m.payer);
                     return;
                 }
                 var writer=w.loadValue();
                 var a=writer.amounts.load();
                 if(m.expiry!=writer.expiry||m.lock>a.available||in.valueCoins<calculateGasFee(BASECHAIN,OV_PAY_GAS)+3*calculateForwardFee(BASECHAIN,1300,2)){
-                    vault_refuse(in.valueCoins,i.owner);
+                    vault_refuse(in.valueCoins,m.payer);
                     return;
                 }
                 a.available-=m.lock;
@@ -377,19 +390,23 @@ fun onInternalMessage(in:InMessage){
             st.save();
             vault_reserve(in.valueCoins,m.kind==1?-i.kept:0);
             vault_log(i.queryId,m.kind==1?1:2,m.seriesId,m.kind==1?0:m.intentId,m.intentId,i.amount,i.owner);
-            vault_activity(peers.feeSink,i.owner);
-            vault_return(i.owner);
+            if(m.payer==i.owner){
+                vault_activity(peers.feeSink,i.owner);
+            }
+            // A funding commit releases the intent's prepaid native; a buy's moves into its escrow.
+            vault_return_paid(in.valueCoins,vault_pay_value(l),m.kind==1?i.kept:0,m.payer,m.kind==1?i.owner:m.payer);
             return;
         }
         if(op==OP_OV_REJECT){
             val m=OvReject.fromSlice(in.body);
             val found=b.intents.get(m.intentId);
             if(!found.isFound){
+                vault_refuse(in.valueCoins,m.payer);
                 return;
             }
             val i=found.loadValue();
             if(in.valueCoins+i.kept<vault_pay_value(l)){
-                vault_refuse(in.valueCoins,i.owner);
+                vault_refuse(in.valueCoins,m.payer);
                 return;
             }
             if(i.kind==2){
@@ -406,7 +423,7 @@ fun onInternalMessage(in:InMessage){
             vault_reserve(in.valueCoins,-i.kept);
             vault_log(i.queryId,3,i.seriesId,0,m.intentId,i.amount,i.owner);
             vault_send(l,i.queryId,i.amount,i.owner,i.owner,l.legValue(0,0,0,0,OV_BOUNCE_GAS),1,0);
-            vault_return(i.owner);
+            vault_return_paid(in.valueCoins,vault_pay_value(l),i.kept,m.payer,i.owner);
             return;
         }
         // Only the current cumulative release can consume this reserved pair.
@@ -414,16 +431,17 @@ fun onInternalMessage(in:InMessage){
             val m=OptionWithdrawAck.fromSlice(in.body);
             val found=b.writers.get(m.seriesId);
             if(!found.isFound){
+                vault_refuse(in.valueCoins,m.payer);
                 return;
             }
             var w=found.loadValue();
             if(w.pending==null){
-                vault_refuse(in.valueCoins,w.owner);
+                vault_refuse(in.valueCoins,m.payer);
                 return;
             }
             val p=w.pending!.load();
             if(m.cumulativeBacking!=w.released+p.backing||in.valueCoins+p.kept<vault_pay_value(l)){
-                vault_refuse(in.valueCoins,w.owner);
+                vault_refuse(in.valueCoins,m.payer);
                 return;
             }
             w.released=m.cumulativeBacking;
@@ -439,7 +457,7 @@ fun onInternalMessage(in:InMessage){
             vault_reserve(in.valueCoins,-p.kept);
             vault_log(p.queryId,6,m.seriesId,0,0,amount,w.owner);
             vault_send(l,p.queryId,amount,w.owner,w.owner,l.legValue(0,0,0,0,OV_BOUNCE_GAS),1,0);
-            vault_return(w.owner);
+            vault_return_paid(in.valueCoins,vault_pay_value(l),p.kept,m.payer,w.owner);
             return;
         }
         var series:uint64=0;
@@ -539,7 +557,7 @@ fun onInternalMessage(in:InMessage){
             vault_activity(peers.feeSink,w.owner);
             createMessage({
                 bounce:BounceMode.Only256BitsOfBody,dest:peers.factory!,value:0,body:OptionWithdrawRequest{
-                    seriesId:m.seriesId,cumulativeBacking:w.released+backing
+                    seriesId:m.seriesId,cumulativeBacking:w.released+backing,payer:w.owner
                 }
             }
             ).send(128|16);
@@ -588,7 +606,7 @@ fun onInternalMessage(in:InMessage){
         st.save();
         createMessage({
             bounce:BounceMode.Only256BitsOfBody,dest:peers.factory!,value:0,body:OvCancel{
-                intentId:m.intentId,kind:i.kind,seriesId:i.seriesId
+                intentId:m.intentId,kind:i.kind,seriesId:i.seriesId,payer:in.senderAddress
             }
         }
         ).send(64|16);
@@ -600,7 +618,20 @@ fun onInternalMessage(in:InMessage){
         assert(w.pending!=null) throw ERR_OPTIONS_CLAIM;
         createMessage({
             bounce:BounceMode.Only256BitsOfBody,dest:peers.factory!,value:0,body:OptionWithdrawRequest{
-                seriesId:m.seriesId,cumulativeBacking:w.released+w.pending!.load().backing
+                seriesId:m.seriesId,cumulativeBacking:w.released+w.pending!.load().backing,payer:in.senderAddress
+            }
+        }
+        ).send(64|16);
+        return;
+    }
+    // Purging discards the factory's position records, so it waits until no buy of the series is unresolved here:
+    // a buyer whose commit is still owed can always have it committed by OVXP first.
+    if(op==OP_OV_PURGE){
+        val m=OvPurge.fromSlice(in.body);
+        assert(peers.factory!=null&&vault_pending(totals,m.seriesId)==0) throw ERR_OPTIONS_CLAIM;
+        createMessage({
+            bounce:BounceMode.Only256BitsOfBody,dest:peers.factory!,value:0,body:OfPurge{
+                queryId:m.queryId,seriesId:m.seriesId,payer:in.senderAddress
             }
         }
         ).send(64|16);

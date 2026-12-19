@@ -28,10 +28,10 @@ fun of_send(dest: address,body: cell) {
 fun of_change(dest: address) {
     createMessage({bounce:BounceMode.NoBounce,dest:dest,value:0}).send(SEND_MODE_CARRY_ALL_BALANCE | SEND_MODE_IGNORE_ERRORS);
 }
-fun of_commit(dest: address,id: uint64,kind: uint8,seriesId: uint64,net: coins,fee: coins,lock: coins,expiry: uint32) {
-    of_send(dest,OvCommit{intentId:id,kind,seriesId,net,fee,lock,expiry}.toCell());
+fun of_commit(dest: address,id: uint64,kind: uint8,seriesId: uint64,net: coins,fee: coins,lock: coins,expiry: uint32,payer: address) {
+    of_send(dest,OvCommit{intentId:id,kind,seriesId,net,fee,lock,expiry,payer}.toCell());
 }
-fun of_reject(dest: address,id: uint64,reason: int) {of_send(dest,OvReject{intentId:id,reason:reason as uint16}.toCell());}
+fun of_reject(dest: address,id: uint64,reason: int,payer: address) {of_send(dest,OvReject{intentId:id,reason:reason as uint16,payer}.toCell());}
 fun of_child(code: cell,id: uint64): AutoDeployAddress {
     val data=option_initial_child_data(contract.getAddress(),id);
     return {stateInit:{code,data}};
@@ -111,13 +111,14 @@ fun of_terminal(mutate st: FactoryStorage,sender: address,msg: OxTerminal) {
     of_reindex(mutate policy.due,oldKey,of_due_key(msg.seriesId,s));of_store(mutate st,policy,msg.seriesId,s);
     of_change(msg.caller);
 }
-fun of_buy_reject(mutate st: FactoryStorage,tokenId: uint64,reason: int) {
+// payer is the cancellation's sender; null when the admission's own value answers, which the buyer paid.
+fun of_buy_reject(mutate st: FactoryStorage,tokenId: uint64,reason: int,payer: address?) {
     val found=st.pending.get(tokenId);if(!found.isFound){return;}
     val p=found.loadValue();var s=st.series.mustGet(p.seriesId);var policy=st.policy.load();
     if(s.terminal!=0 && s.pendingNotional+s.openNotional==p.notional){policy.due.delete(of_due_key(p.seriesId,s));}
     of_release_pending(mutate policy,mutate s,p,false);st.pending.delete(tokenId);
     of_store(mutate st,policy,p.seriesId,s);
-    of_reject(st.peers.load().vault,tokenId,reason);
+    of_reject(st.peers.load().vault,tokenId,reason,payer==null?p.buyer:payer!);
 }
 fun of_create(mutate st: FactoryStorage,sender: address,value: coins,body: slice) {
     val peers=st.peers.load();assert(peers.manager!=null && sender==peers.manager!) throw ERR_GOVERNANCE_UNAUTHORIZED;
@@ -149,16 +150,16 @@ fun of_create(mutate st: FactoryStorage,sender: address,value: coins,body: slice
 }
 fun of_admit(mutate st: FactoryStorage,msg: OvAdmit,value: coins) {
     val vault=st.peers.load().vault;val found=st.series.get(msg.seriesId);
-    if(!found.isFound || msg.intentId==0 || (msg.kind!=1 && msg.kind!=2)){of_reject(vault,msg.intentId,1);return;}
+    if(!found.isFound || msg.intentId==0 || (msg.kind!=1 && msg.kind!=2)){of_reject(vault,msg.intentId,1,msg.from);return;}
     var s=found.loadValue();val t=s.terms.load();var policy=st.policy.load();
     if(msg.kind==1 && s.fundIntent==msg.intentId && msg.from==t.writer && msg.amount==t.requiredReserve){
-        of_commit(vault,msg.intentId,1,msg.seriesId,0,0,0,t.expiry);return;
+        of_commit(vault,msg.intentId,1,msg.seriesId,0,0,0,t.expiry,msg.from);return;
     }
     val committed=s.positions.get(msg.intentId);
     if(msg.kind==2 && committed.isFound){
         val p=committed.loadValue();
         assert(p.buyer==msg.from && p.notional==msg.notional && p.net+p.fee==msg.amount) throw ERR_OPTIONS_CONFIG;
-        of_commit(vault,msg.intentId,2,msg.seriesId,p.net,p.fee,p.lock,t.expiry);return;
+        of_commit(vault,msg.intentId,2,msg.seriesId,p.net,p.fee,p.lock,t.expiry,msg.from);return;
     }
     val pending=st.pending.get(msg.intentId);
     if(pending.isFound){
@@ -166,17 +167,17 @@ fun of_admit(mutate st: FactoryStorage,msg: OvAdmit,value: coins) {
             && p.notional==msg.notional && p.net+p.fee==msg.amount) throw ERR_OPTIONS_CONFIG;
         of_send(t.child,OxBuy{tokenId:msg.intentId,owner:p.buyer,notional:p.notional,net:p.net,lock:p.lock}.toCell());return;
     }
-    if(st.gate.withdrawalsOnly || s.purged){of_reject(vault,msg.intentId,2);return;}
+    if(st.gate.withdrawalsOnly || s.purged){of_reject(vault,msg.intentId,2,msg.from);return;}
     if(msg.kind==1){
         if(s.fundIntent!=0 || msg.from!=t.writer || msg.amount!=t.requiredReserve
-            || blockchain.now()>=t.expiry-OPTION_BUY_CUTOFF){of_reject(vault,msg.intentId,3);return;}
+            || blockchain.now()>=t.expiry-OPTION_BUY_CUTOFF){of_reject(vault,msg.intentId,3,msg.from);return;}
         s.fundIntent=msg.intentId;s.funded=msg.amount;policy.fundedTotal+=msg.amount;
         policy.bumpActive=of_bump(policy,of_utilisation(policy.lockedTotal,policy.fundedTotal));
-        of_store(mutate st,policy,msg.seriesId,s);of_commit(vault,msg.intentId,1,msg.seriesId,0,0,0,t.expiry);return;
+        of_store(mutate st,policy,msg.seriesId,s);of_commit(vault,msg.intentId,1,msg.seriesId,0,0,0,t.expiry,msg.from);return;
     }
     val q=of_quote(policy,s,msg.notional);
-    if(q.status!=0 || q.net+q.fee!=msg.amount){of_reject(vault,msg.intentId,q.status==0?8:q.status);return;}
-    if(value<of_local_value()+child_min_value(t.kind,OP_OX_BUY)+of_record_rent()){of_reject(vault,msg.intentId,5);return;}
+    if(q.status!=0 || q.net+q.fee!=msg.amount){of_reject(vault,msg.intentId,q.status==0?8:q.status,msg.from);return;}
+    if(value<of_local_value()+child_min_value(t.kind,OP_OX_BUY)+of_record_rent()){of_reject(vault,msg.intentId,5,msg.from);return;}
     val p=PendingBuy{seriesId:msg.seriesId,buyer:msg.from,notional:msg.notional,net:q.net,fee:q.fee,lock:q.lock};
     policy.cap=cap_add(policy.cap,msg.notional);policy.pendingNotional+=msg.notional;policy.lockedTotal+=q.lock;
     policy.recordCount+=1;policy.bumpActive=q.bump;s.recordCount+=1;s.pendingLock+=q.lock;s.pendingNotional+=msg.notional;
@@ -190,21 +191,33 @@ fun of_buy_answer(mutate st: FactoryStorage,sender: address,seriesId: uint64,tok
         // A duplicate ACK must never erase an already committed child's outcome.
         if(accepted && !s.positions.exists(tokenId) && !s.purged){of_send(sender,OxBuyAbort{tokenId}.toCell());}return;
     }
-    if(!accepted){of_buy_reject(mutate st,tokenId,reason);return;}
+    if(!accepted){of_buy_reject(mutate st,tokenId,reason,null);return;}
     val p=pending.loadValue();var policy=st.policy.load();of_release_pending(mutate policy,mutate s,p,true);
     s.positions.set(tokenId,FactoryPosition{buyer:p.buyer,notional:p.notional,net:p.net,fee:p.fee,lock:p.lock,released:false});
     st.pending.delete(tokenId);of_store(mutate st,policy,seriesId,s);
-    of_commit(st.peers.load().vault,tokenId,2,seriesId,p.net,p.fee,p.lock,t.expiry);
+    of_commit(st.peers.load().vault,tokenId,2,seriesId,p.net,p.fee,p.lock,t.expiry,p.buyer);
 }
 fun of_cancel(mutate st: FactoryStorage,msg: OvCancel) {
     val vault=st.peers.load().vault;val found=st.series.get(msg.seriesId);
-    if(!found.isFound){of_reject(vault,msg.intentId,1);return;}val s=found.loadValue();val t=s.terms.load();
+    if(!found.isFound){of_reject(vault,msg.intentId,1,msg.payer);return;}val s=found.loadValue();val t=s.terms.load();
     val pending=st.pending.get(msg.intentId);
-    if(pending.isFound && msg.kind==2 && pending.loadValue().seriesId==msg.seriesId){of_buy_reject(mutate st,msg.intentId,5);return;}
+    if(pending.isFound && msg.kind==2 && pending.loadValue().seriesId==msg.seriesId){of_buy_reject(mutate st,msg.intentId,5,msg.payer);return;}
     val p=s.positions.get(msg.intentId);
-    if(msg.kind==2 && !s.purged && p.isFound){val v=p.loadValue();of_commit(vault,msg.intentId,2,msg.seriesId,v.net,v.fee,v.lock,t.expiry);return;}
-    if(msg.kind==1 && s.fundIntent==msg.intentId){of_commit(vault,msg.intentId,1,msg.seriesId,0,0,0,t.expiry);return;}
-    of_reject(vault,msg.intentId,1);
+    if(msg.kind==2 && !s.purged && p.isFound){val v=p.loadValue();of_commit(vault,msg.intentId,2,msg.seriesId,v.net,v.fee,v.lock,t.expiry,msg.payer);return;}
+    if(msg.kind==1 && s.fundIntent==msg.intentId){of_commit(vault,msg.intentId,1,msg.seriesId,0,0,0,t.expiry,msg.payer);return;}
+    of_reject(vault,msg.intentId,1,msg.payer);
+}
+// Only the vault sends a purge, and only while it holds no unresolved buy of the series. A series not yet purgeable
+// stays as it is; the payer gets the change either way.
+fun of_purge(mutate st: FactoryStorage,msg: OfPurge) {
+    val found=st.series.get(msg.seriesId);
+    if(found.isFound){
+        var s=found.loadValue();
+        if(!s.purged && blockchain.now()>=s.terms.load().expiry+OPTION_BUY_CUTOFF+2592000 && s.openNotional==0 && s.pendingLock==0){
+            var p=st.policy.load();p.recordCount-=s.recordCount;s.recordCount=0;s.positions=createEmptyMap();s.purged=true;of_store(mutate st,p,msg.seriesId,s);
+        }
+    }
+    of_change(msg.payer);
 }
 fun of_settle(mutate st: FactoryStorage,sender: address,msg: OxSettleR) {
     val found=st.series.get(msg.seriesId);if(!found.isFound){return;}var s=found.loadValue();val t=lazy s.terms.load();
@@ -230,17 +243,18 @@ fun onBouncedMessage(in: InMessageBounced) {
     var body=in.bouncedBody;if(body.remainingBitsCount()<128 || body.loadUint(32)!=0xffffffff
         || body.loadUint(32)!=OP_OX_BUY){return;}val id=body.loadUint(64);var st=FactoryStorage.load();val p=st.pending.get(id);
     if(!p.isFound || st.series.mustGet(p.loadValue().seriesId).terms.load().child!=in.senderAddress){return;}
-    of_reserve(in.valueCoins,0);of_buy_reject(mutate st,id,5);
+    of_reserve(in.valueCoins,0);of_buy_reject(mutate st,id,5,null);
 }
 fun onInternalMessage(in: InMessage) {
     if(in.body.isEmpty()){return;}assert(in.body.remainingBitsCount()>=32) throw ERR_OPTIONS_CONFIG;
     var st=FactoryStorage.load();val op=in.body.preloadUint(32);val peers=lazy st.peers.load();of_reserve(in.valueCoins,0);
     if(gate_handle(mutate st.gate,in.senderAddress,in.body)){st.save();of_change(in.senderAddress);return;}
     if(op==OP_OS_CREATE){of_create(mutate st,in.senderAddress,in.valueCoins,in.body);return;}
-    if(op==OP_OV_ADMIT || op==OP_OV_CANCEL || op==OP_OPTION_WITHDRAW_REQUEST){
+    if(op==OP_OV_ADMIT || op==OP_OV_CANCEL || op==OP_OPTION_WITHDRAW_REQUEST || op==OP_OF_PURGE){
         assert(in.senderAddress==peers.vault) throw ERR_GOVERNANCE_UNAUTHORIZED;
         if(op==OP_OV_ADMIT){of_admit(mutate st,OvAdmit.fromSlice(in.body),in.valueCoins);return;}
         if(op==OP_OV_CANCEL){of_cancel(mutate st,OvCancel.fromSlice(in.body));return;}
+        if(op==OP_OF_PURGE){of_purge(mutate st,OfPurge.fromSlice(in.body));return;}
         val msg=OptionWithdrawRequest.fromSlice(in.body);var s=st.series.mustGet(msg.seriesId);var policy=st.policy.load();
         assert(blockchain.now()>=s.terms.load().expiry && s.fundIntent!=0) throw ERR_OPTIONS_CONFIG;
         if(msg.cumulativeBacking>s.withdrawnBacking){val delta=msg.cumulativeBacking-s.withdrawnBacking;
@@ -248,7 +262,7 @@ fun onInternalMessage(in: InMessage) {
             s.funded-=delta;policy.fundedTotal-=delta;s.withdrawnBacking=msg.cumulativeBacking;
             policy.bumpActive=of_bump(policy,of_utilisation(policy.lockedTotal,policy.fundedTotal));of_store(mutate st,policy,msg.seriesId,s);
         }
-        of_send(peers.vault,OptionWithdrawAck{seriesId:msg.seriesId,cumulativeBacking:s.withdrawnBacking}.toCell());return;
+        of_send(peers.vault,OptionWithdrawAck{seriesId:msg.seriesId,cumulativeBacking:s.withdrawnBacking,payer:msg.payer}.toCell());return;
     }
     if(op==OP_OX_BUY_OK){val msg=OxBuyOk.fromSlice(in.body);of_buy_answer(mutate st,in.senderAddress,msg.seriesId,msg.tokenId,true,0);return;}
     if(op==OP_OX_BUY_NO){val msg=OxBuyNo.fromSlice(in.body);of_buy_answer(mutate st,in.senderAddress,msg.seriesId,msg.tokenId,false,msg.reason);return;}
@@ -262,12 +276,6 @@ fun onInternalMessage(in: InMessage) {
         val s=st.series.mustGet(id);val t=s.terms.load();assert(in.valueCoins>=of_min_value(op)
             && (op==OP_FACTORY_EXERCISE || blockchain.now()<t.expiry)) throw ERR_OPTIONS_CONFIG;
         of_send(t.child,OxSettleQ{tokenId:token,caller:in.senderAddress,minPayout:minimum}.toCell());return;
-    }
-    if(op==OP_OF_PURGE){val msg=OfPurge.fromSlice(in.body);var s=st.series.mustGet(msg.seriesId);var p=st.policy.load();
-        assert(in.valueCoins>=of_min_value(op) && blockchain.now()>=s.terms.load().expiry+OPTION_BUY_CUTOFF+2592000
-            && s.openNotional==0 && s.pendingLock==0) throw ERR_OPTIONS_CONFIG;
-        if(!s.purged){p.recordCount-=s.recordCount;s.recordCount=0;s.positions=createEmptyMap();s.purged=true;of_store(mutate st,p,msg.seriesId,s);}
-        of_change(in.senderAddress);return;
     }
     gate_require_governance(st.gate,in.senderAddress);assert(in.valueCoins>=of_min_value(op)) throw ERR_OPTIONS_CONFIG;
     var policy=st.policy.load();

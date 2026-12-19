@@ -3,19 +3,19 @@
   "producer": "routeRefund",
   "suite": "tests/dex/RouteRefundCapture.spec.ts",
   "tests": 8,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/run-1/contracts/routeRefund",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/runs/final/contracts/routeRefund",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "d3990d1bb7f64a31b8e9ce9247be945ac00e56a1f68cc7bc8e89ebb0d728453b",
+  "logSha256": "72e856b05dfd96446c4751ec8d20caa6e4fb5476b72dbb6a6444cfae6277151b",
   "build": {
     "file": "build-binding.json",
-    "sha256": "78dc9e0cd53d08a22dec3f3672b8643526ad09ee8ed653c60eff4ca958fc6f5d",
-    "manifestSha256": "cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939",
-    "buildHash": "0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb"
+    "sha256": "8184bbac07e5bfc29fe68353915f715760faba2e8e859ed90e636b0317ddf685",
+    "manifestSha256": "a20e6f8693e4a50a0278c365f195c11cbef65a88b40618367ecfb6470c090499",
+    "buildHash": "06fdbdfe557a614283075ffc6e06ec2baeca1570169896ce5336cd304d7b3756"
   },
   "compiled": {
     "DlmmPool": {
@@ -55,15 +55,15 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "78dc9e0cd53d08a22dec3f3672b8643526ad09ee8ed653c60eff4ca958fc6f5d",
-    "case-01.json": "f4a2d8f5c83b6628fd58197aab27e79ffbee257909f1adb3409a6fde28a561f8",
-    "case-02.json": "25a6a20a2ff342f0104d5895fa0f258270090a8c1c610d4fc86c448d62f4b67f",
-    "case-03.json": "8b54ba07d7a9a808c4e2518ef8d817a7422fa42ff28b36dff371762a3a7655c8",
-    "case-04.json": "6309be947bae84fd97a2f2c3ccd892d92cf6bf267aa85963b4a56b826ff18794",
-    "case-05.json": "46f8442636ace3c3dd4ebd876c9a2b0b70d77c2a56bf5c406c4dee19af59ed9c",
-    "case-06.json": "b7def1d977deed1de971ce92dff8d662ac6917cde5680919cd2985a231acd24d",
-    "case-07.json": "b62d5faa8672b6409b272afcdf5552cbfc8ed84d0b21f516f1d8df2b3a140819",
-    "case-08.json": "c103b5c96851da596dc99e0c323c63245316890a9c54b624eeff7db97ebc228f",
+    "build-binding.json": "8184bbac07e5bfc29fe68353915f715760faba2e8e859ed90e636b0317ddf685",
+    "case-01.json": "2aecb2859149b183949377f8a333eb637b1342e6174849ab178875f9f58f23bd",
+    "case-02.json": "baba38f29a30bcfa5a46ff3bf580966c6ad26caf733d174066fe98028301ece1",
+    "case-03.json": "68cbf55b0a224416fd66cff5b3b92725c8e6e5342d07d6a36d28bc8dab8654b0",
+    "case-04.json": "a842624080a3beea6f82e9f689087e39ac2298501741979e0cbf3fd11b4c6b0c",
+    "case-05.json": "672a3b7baa643cfd5f758f3cf45320a620c35e6391b0bf95bc137d2ec815c922",
+    "case-06.json": "34c85806b3046bb7889747a56cc753ca76c7ae499e4eba92e00450664d3e1932",
+    "case-07.json": "5d81c346fc6333805545fce72f47854f115cbbbde504d6ba7b14bd36fab67c20",
+    "case-08.json": "b301351365e46c2111a9c65ae215ff29792dbb1814fb2bb609d1b2c1b0101255",
     "compiler/DlmmPool.boc": "d86d20276cf9aef7c38f7b66504592b46e4b01663d97d918609087ec3fcb3950",
     "compiler/JettonV21Minter.boc": "e6e9ca2348b06b4414b966592fd895f4fcd7bbfc0ca3290bf9ad3c0722292234",
     "compiler/JettonV21Wallet.boc": "332b673ea75b5d30f7b467299ea8c6b8814dc6f439f573184843ee3ed640152c",

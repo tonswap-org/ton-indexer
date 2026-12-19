@@ -10,7 +10,7 @@ import type { OrderTransactionEvidence } from '../../orders/evidence';
 
 export function automaticSeedFixture() {
   const original=brotliDecompressSync(readFileSync(join(__dirname,'../fixtures/current-launchpad-lp-v2/ordinary.json.br')));
-  assert.equal(createHash('sha256').update(original).digest('hex'),'2c9dfb06c34aabd8e44de798aa1c7faba47ab98b533fc4c0d1a72c8f06430c00');
+  assert.equal(createHash('sha256').update(original).digest('hex'),'4d540542ccb9995ef4412b49c5267c506424b596e49cf1c1ad5f7079fd6593d7');
   const snapshot=JSON.parse(original.toString()) as {schema:string;accounts:Record<string,string>;records:OrderTransactionEvidence[]};
   assert.equal(snapshot.schema,'tonswap.native-lp-seed.v1');
   const a=snapshot.accounts,ev=snapshot.records,txs=ev.map(verifyLaunchpadTransaction);

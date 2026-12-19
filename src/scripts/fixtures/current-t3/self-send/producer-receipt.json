@@ -3,34 +3,34 @@
   "producer": "t3SelfSend",
   "suite": "tests/system/T3SelfSendCapture.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/run-1/contracts/t3SelfSend",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/runs/final/contracts/t3SelfSend",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "fa6f8d7be8b02b384257a5434076330353f10920fdef33699314c03b6baafc92",
+  "logSha256": "2bb930650f8e1702f5d4cae302fd787ec81599ffe59523c212470aa2fc181c39",
   "build": {
     "file": "build-binding.json",
-    "sha256": "69b2140c7dae7bcfc36347f34b120155860da09d5150ea05cdf31154c6635986",
-    "manifestSha256": "cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939",
-    "buildHash": "0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb"
+    "sha256": "f7560e4312341300e61f308c9e63412ce30420a233f92c8142f052582c4c3a2f",
+    "manifestSha256": "a20e6f8693e4a50a0278c365f195c11cbef65a88b40618367ecfb6470c090499",
+    "buildHash": "06fdbdfe557a614283075ffc6e06ec2baeca1570169896ce5336cd304d7b3756"
   },
   "compiled": {
     "T3Hub": {
       "file": "current-compiled/T3Hub.json",
-      "sha256": "6a2cfd376d230348e57b220ada136fa21d35d51b7e235ffcb216ac83b064058b",
-      "codeHash": "52b60eee310ca9712cdf8756e0c3dfd88e4aa1958da974f1743815775ee45fc4",
+      "sha256": "4893fd466d2e40394fb292e4715858fc1cdf6b85b486f85f0f7bd2d07343ce7e",
+      "codeHash": "9fbb90de1b0ffe44aead69d69a073c59356728fa784018a9662189f8f0b6a3ae",
       "boc": "compiler/T3Hub.boc",
-      "bocSha256": "9592e4560c5af1c19dd2e379a70169cd9e6331e060d99022ce3e832f4f677505"
+      "bocSha256": "a9197a383b1cd38d009fc68d3c494bc7ce66c4446dc544c0a82c5d7ee87eedeb"
     },
     "T3HubRecord": {
       "file": "current-compiled/T3HubRecord.json",
-      "sha256": "000f0f5bfd221d200126bfa1314461480177b0ffd7fd5e678ab80f6cfb826164",
-      "codeHash": "b2aa0b3b42978cf81f87749858988016bab064530304ed890aaa75ee02e6c630",
+      "sha256": "3858bc4cadd3e88e173c6b6fd82a328edef9d5290aa785be0b47c472309afd65",
+      "codeHash": "945695309ce75170d2cf423a77590ebbab21000a3d6e1128d03d6a49b09f6357",
       "boc": "compiler/T3HubRecord.boc",
-      "bocSha256": "b81b8545e8e20821a4bbde97b46b9d7cdd6dafdbb602ec5a6b4077fbb6317d25"
+      "bocSha256": "894231bd41cf9eef9bdbddca1c00df9cc93dda0d9ea922ac97c0f986eaa02f89"
     },
     "T3Wallet": {
       "file": "current-compiled/T3Wallet.json",
@@ -41,14 +41,14 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "69b2140c7dae7bcfc36347f34b120155860da09d5150ea05cdf31154c6635986",
-    "case-01.json": "23233256b18b009b6dfddd7081a95caf9bb6c05e554ff0d6a6315bada7b4af2c",
-    "case-02.json": "c69b5e607cad77630830c8809b4468dc32cb36c0799af968538843e5513f1ef9",
-    "compiler/T3Hub.boc": "9592e4560c5af1c19dd2e379a70169cd9e6331e060d99022ce3e832f4f677505",
-    "compiler/T3HubRecord.boc": "b81b8545e8e20821a4bbde97b46b9d7cdd6dafdbb602ec5a6b4077fbb6317d25",
+    "build-binding.json": "f7560e4312341300e61f308c9e63412ce30420a233f92c8142f052582c4c3a2f",
+    "case-01.json": "f80cdf71c2e1f07f0c8fec2b7603f13bb4d5fa25935cfebfc97f40e9a23b5a8b",
+    "case-02.json": "36b0b9cbd8f32ab6104e0f6cc9ff1ee766d52d18f135c9e081335248291dec31",
+    "compiler/T3Hub.boc": "a9197a383b1cd38d009fc68d3c494bc7ce66c4446dc544c0a82c5d7ee87eedeb",
+    "compiler/T3HubRecord.boc": "894231bd41cf9eef9bdbddca1c00df9cc93dda0d9ea922ac97c0f986eaa02f89",
     "compiler/T3Wallet.boc": "319bc74cad854cb6637b3d52c33a41eb1e1b68a0088e0179b749d6fd37104e00",
-    "current-compiled/T3Hub.json": "6a2cfd376d230348e57b220ada136fa21d35d51b7e235ffcb216ac83b064058b",
-    "current-compiled/T3HubRecord.json": "000f0f5bfd221d200126bfa1314461480177b0ffd7fd5e678ab80f6cfb826164",
+    "current-compiled/T3Hub.json": "4893fd466d2e40394fb292e4715858fc1cdf6b85b486f85f0f7bd2d07343ce7e",
+    "current-compiled/T3HubRecord.json": "3858bc4cadd3e88e173c6b6fd82a328edef9d5290aa785be0b47c472309afd65",
     "current-compiled/T3Wallet.json": "fad9c6eb7d6be9c56a192c22b5ecab78c4d53409affc2d1113787b0b1b09b2df"
   }
 }

@@ -96,12 +96,12 @@ fun T3HubState.send_payout(self,slot:int,key:uint64,owner:address,recipient:addr
     repeat(3){val amount=p.at(i);if(amount>0){self.send_leg(slot,key,i,0,sentAt,t3_hub_leg_terms(amount,recipient,owner,queryId));}i+=1;}
 }
 // Opening a pending credit's record: a year of its rent, its compute, and the hub's compute of a refusal's bounce.
-fun T3HubState.open_plan(self,slot:int,key:uint64,credit:Cell<T3ReserveCredit>): (coins,OutMessage) {
+fun T3HubState.open_plan(self,slot:int,key:uint64,counted:bool,credit:Cell<T3ReserveCredit>): (coins,OutMessage) {
     val code=self.config.load().recordCode;val(cells,bits)=t3_hub_record_geometry(code);
     val value=t3_hub_record_rent(cells,bits)+calculateGasFee(0,T3_HUB_RECORD_GAS)+calculateGasFee(0,T3_HUB_BOUNCE_GAS)
         +calculateForwardFee(0,T3_HUB_RECORD_DATA_BITS+256,T3_HUB_RECORD_DATA_CELLS+2);
     val message=createMessage({bounce:BounceMode.RichBounce,dest:t3_hub_record_init(contract.getAddress(),slot,key,T3_HUB_LEG_CREDIT,code),
-        value,body:t3_hub_record_open_body(slot,key,credit)});
+        value,body:t3_hub_record_open_body(slot,key,counted,blockchain.now() as uint32,credit)});
     return (value+message.estimateFeeWithoutSending(SEND_MODE_PAY_FEES_SEPARATELY),message);
 }
 // Handing a failure to its leg's record: a year of its rent and its compute; the rest of the value goes along.

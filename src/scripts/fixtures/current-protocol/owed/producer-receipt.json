@@ -3,19 +3,19 @@
   "producer": "owed",
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/run-1/contracts/owed",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/runs/final/contracts/owed",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "780ae1858e11a8db49236f17763ac0bcae30bbf30d3ab49c105ffcbcfaea0d4f",
+  "logSha256": "5d6a958739d218238ebb4802682c0296e0a2b817842cdb9ea9956769397894b7",
   "build": {
     "file": "build-binding.json",
-    "sha256": "65168f7bd542721ce2aa49eac74df225966eed59050e1bfcf1e27f6d3fee1f05",
-    "manifestSha256": "cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939",
-    "buildHash": "0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb"
+    "sha256": "8252c5ac624a7e8a3b06a049938e5609e9e3ccb434e1dbaec8996369800e6e49",
+    "manifestSha256": "a20e6f8693e4a50a0278c365f195c11cbef65a88b40618367ecfb6470c090499",
+    "buildHash": "06fdbdfe557a614283075ffc6e06ec2baeca1570169896ce5336cd304d7b3756"
   },
   "compiled": {
     "DlmmPool": {
@@ -34,9 +34,9 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "65168f7bd542721ce2aa49eac74df225966eed59050e1bfcf1e27f6d3fee1f05",
-    "case-01.json": "1440f48620a399276a1b8d9ec346ee66aa32109705384f97a2fde1397e1ab72b",
-    "case-02.json": "e9578a6f0bdb4ed762d1e46c4e1939d8f513b4085ca2c2c158cc7e30b09efc1e",
+    "build-binding.json": "8252c5ac624a7e8a3b06a049938e5609e9e3ccb434e1dbaec8996369800e6e49",
+    "case-01.json": "5784c88e71bfc9ec9b3df3fd519d0212305534acf87b4eada3cd962c4a877f4e",
+    "case-02.json": "c4769a2638273982cb247dbe2626ba3f6d59a9c03636017f39f57e8511cd544f",
     "compiler/DlmmPool.boc": "d86d20276cf9aef7c38f7b66504592b46e4b01663d97d918609087ec3fcb3950",
     "compiler/JettonOwedAccount.boc": "7705ad549184894a83507760d10bd2175050ce0a2d8de9575b2591bdd52bacfd",
     "current-compiled/DlmmPool.json": "3aafdece26edb68dd9bde77ac83f4801419ab6c14a99f2040190865e27acd300",

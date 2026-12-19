@@ -10,9 +10,9 @@ export function* currentLaunchpadCaptures(): Generator<{ file: string; capture: 
   const root = join(__dirname, '../fixtures/current-launchpad-native');
   const build = join(__dirname, '../fixtures/current-capture-build');
   const bytes = readFileSync(join(root, 'index.json')), index = JSON.parse(bytes.toString());
-  assert.equal(sha(bytes), 'af7bc0264aadd9333c8afe6e49ee02761dc2e032ee29ede00e300359c5045907');
+  assert.equal(sha(bytes), 'a20ba647fa25b25c6b49b1baf2b34c1d5c21856377dc0131d20f691239faa1c5');
   assert.equal(index.schema, 'tonswap-current-launchpad-fixtures-v1');
-  const snapshot = readCurrentCaptureManifest({ nativeRoot: join(build, 'source'), artifactRoot: join(build, 'artifacts'), manifestPath: join(build, 'manifest.json'), expectedManifestSha256: 'cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939' });
+  const snapshot = readCurrentCaptureManifest({ nativeRoot: join(build, 'source'), artifactRoot: join(build, 'artifacts'), manifestPath: join(build, 'manifest.json'), expectedManifestSha256: 'a20e6f8693e4a50a0278c365f195c11cbef65a88b40618367ecfb6470c090499' });
   assertCurrentCaptureTargets(snapshot, index.buildTargets);
   assert.equal(index.manifestSha256, snapshot.sha256);
   const receiptBytes = readFileSync(join(root, 'producer-receipt.json')), receipt = JSON.parse(receiptBytes.toString());

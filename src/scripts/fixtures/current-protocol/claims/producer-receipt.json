@@ -3,19 +3,19 @@
   "producer": "claims",
   "suite": "tests/system/ReleaseGovernance.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/run-1/contracts/claims",
+  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/finish-20261219/xi/runs/final/contracts/claims",
   "exitCode": 0,
   "runtime": {
     "node": "v22.23.5",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "9c7d96ea71e913e24e40116a7e94039fc5b0c4d7715241cac335a045aab273c7",
+  "logSha256": "1c8c6e2b20182dc447cf7015b1b6ee4bdc936133ef008d998df65fa1644eab83",
   "build": {
     "file": "build-binding.json",
-    "sha256": "f7cd171671f2cd1bb2d1ca6aac4cbb52b6aac9c3ee7cd2884b99d52c1416a37a",
-    "manifestSha256": "cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939",
-    "buildHash": "0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb"
+    "sha256": "da42e6d69daa6480fd5cac494003b562d981e537489941bc26cfe3ffad5964ff",
+    "manifestSha256": "a20e6f8693e4a50a0278c365f195c11cbef65a88b40618367ecfb6470c090499",
+    "buildHash": "06fdbdfe557a614283075ffc6e06ec2baeca1570169896ce5336cd304d7b3756"
   },
   "compiled": {
     "EmissionsSplitter": {
@@ -41,9 +41,9 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "f7cd171671f2cd1bb2d1ca6aac4cbb52b6aac9c3ee7cd2884b99d52c1416a37a",
-    "case-01.json": "df88050949b28209725a45319c2e6ab8dc48db7760b68b1bc1aba82c74868780",
-    "case-02.json": "1e4a5bcedc67c4aecbfcc0fdf5b1785abf320bd4c07ff9bd1099e9380691e39a",
+    "build-binding.json": "da42e6d69daa6480fd5cac494003b562d981e537489941bc26cfe3ffad5964ff",
+    "case-01.json": "09297eb7e3fe6eb70f147d24a8732b20533e4e0c544dbb4bd700810cdb4822ad",
+    "case-02.json": "84b1c897cb9e3934d57261728fdc5f0660240f9cc27172029b2ecf85600c86d4",
     "compiler/EmissionsSplitter.boc": "ca63d3b553a13512557793d808115a6102e44e68cd252e90fa69dedb9b648759",
     "compiler/MerkleClaim.boc": "dd3efb9740bbe594a47f6744504ff8b690447c82c18d90038dcb5d1e7e618738",
     "compiler/Treasury.boc": "9c2c5f83d36af6f30065faa97e7ef0178fa70ae7c702d395fd8dc8053d32c4b3",

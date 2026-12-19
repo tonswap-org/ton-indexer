@@ -1,15 +1,15 @@
-Capture timeout scale: 3 (every Jest test and hook time limit x3)
-61 targets, 0 compiled, buildHash 0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb
-PASS default tests/system/T3RecoveryCapture.spec.ts (37.297 s)
-  ✓ captures initialization, real mint, transfer, redeem, refund and verified burn cancellation (default) (4790 ms)
-  ✓ captures initialization, real mint, transfer, redeem, refund and verified burn cancellation (x6) (4687 ms)
-  ✓ keeps each redeemed reserve leg fixed through source and downstream refusal (default) (6828 ms)
-  ✓ keeps each redeemed reserve leg fixed through source and downstream refusal (x6) (6732 ms)
-  ✓ isolates a failed A mint while B mints and redeems, then permits one public same-recipient retry (default) (6421 ms)
-  ✓ isolates a failed A mint while B mints and redeems, then permits one public same-recipient retry (x6) (6357 ms)
+Capture timeout scale: 4 (every Jest test and hook time limit x4)
+61 targets, 0 compiled, buildHash 06fdbdfe557a614283075ffc6e06ec2baeca1570169896ce5336cd304d7b3756
+PASS default tests/system/T3RecoveryCapture.spec.ts (46.441 s)
+  ✓ captures initialization, real mint, transfer, redeem, refund and verified burn cancellation (default) (5733 ms)
+  ✓ captures initialization, real mint, transfer, redeem, refund and verified burn cancellation (x6) (5236 ms)
+  ✓ keeps each redeemed reserve leg fixed through source and downstream refusal (default) (10051 ms)
+  ✓ keeps each redeemed reserve leg fixed through source and downstream refusal (x6) (8896 ms)
+  ✓ isolates a failed A mint while B mints and redeems, then permits one public same-recipient retry (default) (7440 ms)
+  ✓ isolates a failed A mint while B mints and redeems, then permits one public same-recipient retry (x6) (7310 ms)
 
 Test Suites: 1 passed, 1 total
 Tests:       6 passed, 6 total
 Snapshots:   0 total
-Time:        37.334 s
+Time:        46.519 s
 Ran all test suites within paths "tests/system/T3RecoveryCapture.spec.ts".

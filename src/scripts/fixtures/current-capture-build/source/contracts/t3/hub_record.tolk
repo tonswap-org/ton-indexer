@@ -96,7 +96,7 @@ fun onInternalMessage(in: InMessage) {
         // funded this record by the record's own formula; were the value judged again here, at prices that may
         // have moved since, a refusal would leave the deposit counted with no record to execute or refund it.
         // The record keeps what it got, and each later step tops its rent up.
-        val slot = body.loadUint(2); val key = body.loadUint(64); val credit = body.loadRef() as Cell<T3ReserveCredit>; body.assertEnd();
+        val slot = body.loadUint(2); val key = body.loadUint(64); body.skipBits(33); val credit = body.loadRef() as Cell<T3ReserveCredit>; body.assertEnd();
         assert (in.senderAddress == st.hub && st.leg == T3_HUB_LEG_CREDIT && slot == st.slot && key == st.key) throw 1061;
         assert (st.phase == T3_HUB_RECORD_EMPTY) throw T3_HUB_RECORD_HELD;
         t3_hub_record_keep(in.valueCoins);

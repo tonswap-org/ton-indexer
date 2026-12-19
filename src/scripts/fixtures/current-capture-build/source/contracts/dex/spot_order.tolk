@@ -317,7 +317,7 @@ fun onInternalMessage(in: InMessage){
     if(op==OP_EXECUTE_SLICE){
         val msg=ExecuteSlice.fromSlice(in.body);assert(b.state==ORDER_ACTIVE && !b.cancelRequested && b.execId<4294967295) throw ERR_ORDER_STATE;
         assert(peers.inputWallet!=null) throw ERR_ORDER_SLOT;
-        assert(n.executor==null || in.senderAddress==n.executor! || in.senderAddress==st.owner) throw ERR_ORDER_AUTH;
+        assert(in.senderAddress==n.executor || in.senderAddress==st.owner) throw ERR_ORDER_AUTH;
         val now=blockchain.now();assert(b.execId==0 || now>=b.attemptAt+ORDER_ATTEMPT_GAP) throw ERR_ORDER_GAP;
         assert(now>=(b.executedSlices==0?(n.startAt as int):b.lastExecutedAt+n.interval) && now<n.expiresAt) throw ERR_ORDER_ELIGIBLE;
         assert(msg.forwardGram>=order_forward_floor(n)) throw ERR_ORDER_FORWARD;
