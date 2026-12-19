@@ -12,6 +12,14 @@ const FILE_VERSION = 2;
 const WRITE_CHARS = 1 << 20;
 const READ_BYTES = 1 << 20;
 const NEWLINE = 10;
+/** A version-2 header is under 80 bytes. An earlier build saved the whole store as one line, which can be
+ * hundreds of megabytes: it is recognised by this bound and never read into memory. */
+const HEADER_BYTES = 256;
+
+/** Why an existing snapshot file was not loaded: written by an earlier build (`not-version-2`), or a save
+ * that was cut short or damaged (`incomplete`). The next save replaces it. */
+export type SnapshotRefusal = 'not-version-2' | 'incomplete';
+class HeaderTooLong extends Error {}
 
 // A fixed temporary path requires serialization, including callers that use
 // different spellings of the same target. No unbounded files accumulate on ENOSPC.
@@ -19,44 +27,50 @@ const pendingWrites = new Map<string, Promise<void>>();
 
 function* lines(fd: number): Generator<string> {
   const chunk = Buffer.allocUnsafe(READ_BYTES);
-  let carry: Buffer[] = [];
+  let carry: Buffer[] = [], carried = 0, header = true;
   for (let read = readSync(fd, chunk, 0, chunk.length, null); read > 0; read = readSync(fd, chunk, 0, chunk.length, null)) {
     const view = chunk.subarray(0, read);
     let start = 0;
     for (let end = view.indexOf(NEWLINE); end !== -1; end = view.indexOf(NEWLINE, start)) {
+      if (header && carried + end - start > HEADER_BYTES) throw new HeaderTooLong();
       yield Buffer.concat([...carry, view.subarray(start, end)]).toString('utf8');
-      carry = []; start = end + 1;
+      carry = []; carried = 0; start = end + 1; header = false;
     }
-    if (start < read) carry.push(Buffer.from(view.subarray(start)));
+    if (start < read) { carry.push(Buffer.from(view.subarray(start))); carried += read - start; }
+    if (header && carried > HEADER_BYTES) throw new HeaderTooLong();
   }
   // The writer ends every line; anything left is a save that was cut short and does not parse.
   if (carry.length) yield Buffer.concat(carry).toString('utf8');
 }
 
-/** The saved store, or null when there is no file or it is not a complete snapshot. Synchronous: it
+/** The saved store, or null when there is no file or it is not a complete snapshot. An existing file that is
+ * not loaded is reported to `refused`, so the operator learns why the store starts empty. Synchronous: it
  * runs at startup before the server listens, and for the operator's explicit restore. */
-export const loadSnapshotFile = (path: string): StoreSnapshot | null => {
+export const loadSnapshotFile = (path: string, refused?: (reason: SnapshotRefusal) => void): StoreSnapshot | null => {
   const target = resolve(path);
   if (!pendingWrites.has(target)) {
     try { rmSync(`${target}.tmp`, { force: true }); } catch { /* Reading the durable file can still succeed. */ }
   }
   if (!existsSync(target)) return null;
-  let fd: number | undefined;
+  let fd: number | undefined, reason: SnapshotRefusal = 'not-version-2';
+  const refuse = () => { refused?.(reason); return null; };
   try {
     fd = openSync(target, 'r');
     const rows = lines(fd), first = rows.next();
     const header = first.done ? null : JSON.parse(first.value);
     if (!header || header.version !== FILE_VERSION || typeof header.createdAt !== 'number'
-      || !Number.isSafeInteger(header.entries) || header.entries < 0) return null;
+      || !Number.isSafeInteger(header.entries) || header.entries < 0) return refuse();
+    reason = 'incomplete';
     const entries: StoreSnapshot['entries'] = [];
     for (const row of rows) {
-      if (entries.length === header.entries) return null;
+      if (entries.length === header.entries) return refuse();
       entries.push(JSON.parse(row));
     }
     // The header counts the lines that follow, so a file cut at a line boundary is refused too.
-    return entries.length === header.entries ? { version: 1, createdAt: header.createdAt, entries } : null;
-  } catch {
-    return null;
+    return entries.length === header.entries ? { version: 1, createdAt: header.createdAt, entries } : refuse();
+  } catch (error) {
+    if (error instanceof HeaderTooLong) reason = 'not-version-2';
+    return refuse();
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
