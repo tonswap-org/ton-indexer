@@ -90,8 +90,12 @@ map $request_method $tonswap_perps_peer {{
 log_format tonswap_perps_timing '$msec $status "$upstream_status" "$upstream_response_time"';
 
 """
-    # Only the exact GET may retry 503. A refused connection can fail over.
-    # The POST has no response retry. In particular, never set non_idempotent.
+    # Only the exact GET may retry 503. A refused connection can fail over, and so can
+    # a connection the reader never accepts (a full accept queue or a stopped process):
+    # nginx counts that as 'timeout', after its own 60 s default. The POST has no
+    # response retry. In particular, never set non_idempotent. The retry budget of
+    # 4.1 s still keeps a slow response from being sent again.
+    connect = '            proxy_connect_timeout 1s;\n' if reader else ''
     if reader:
         http = http.rstrip() + f"""
 map $request_method $tonswap_fresh_peer {{
@@ -106,7 +110,7 @@ map $request_method $tonswap_fresh_peer {{
             access_log {standard};
             access_log {timing} tonswap_perps_timing;
             proxy_pass http://$tonswap_perps_peer{HISTORY.replace(':', '%3A')}$is_args$args;
-            proxy_next_upstream {'error ' if reader else ''}http_503;
+{connect}            proxy_next_upstream {'error timeout ' if reader else ''}http_503;
             proxy_next_upstream_tries 2;
             proxy_next_upstream_timeout 4100ms;
         }}
@@ -116,7 +120,7 @@ map $request_method $tonswap_fresh_peer {{
             {guards[0]}
             {guards[1]}
             proxy_pass http://$tonswap_fresh_peer{FRESH}$is_args$args;
-            proxy_next_upstream error;
+{connect}            proxy_next_upstream error timeout;
             proxy_next_upstream_tries 2;
             proxy_next_upstream_timeout 4100ms;
         }}
@@ -133,7 +137,7 @@ map $request_method $tonswap_fresh_peer {{
             set $tonswap_chart_peer {backend};
             if (-f {ready}/{symbol}) {{ set $tonswap_chart_peer $tonswap_perps_peer; }}
             proxy_pass http://$tonswap_chart_peer{path.replace(':', '%3A')}$is_args$args;
-            proxy_next_upstream error;
+{connect}            proxy_next_upstream error timeout;
             proxy_next_upstream_tries 2;
             proxy_next_upstream_timeout 4100ms;
         }}

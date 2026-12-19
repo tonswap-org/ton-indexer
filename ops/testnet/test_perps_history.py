@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -51,6 +52,28 @@ class Source(http.server.BaseHTTPRequestHandler):
         pass
 
 
+def silent_port(cls):
+    """A loopback port that drops connection attempts, as a reader whose accept queue is
+    full or whose process is stopped. macOS drops SYNs to a bound socket that never
+    listens; Linux drops SYNs to a listener whose accept queue is full."""
+    silent = socket.socket()
+    cls.addClassCleanup(silent.close)
+    silent.bind(('127.0.0.1', 0))
+    port = silent.getsockname()[1]
+    if sys.platform == 'darwin':
+        return port
+    silent.listen(0)
+    for _ in range(64):
+        probe = socket.socket()
+        cls.addClassCleanup(probe.close)
+        probe.settimeout(.3)
+        try:
+            probe.connect(('127.0.0.1', port))
+        except socket.timeout:
+            return port
+    raise RuntimeError('could not make a loopback port that drops connection attempts')
+
+
 class OriginTests(unittest.TestCase):
     isolated = False
     offline = False
@@ -72,7 +95,9 @@ class OriginTests(unittest.TestCase):
         cls.source = source = listen('shared')
         cls.reader = listen('reader') if cls.isolated else source
         target = f'127.0.0.1:{cls.reader.server_port}' if cls.isolated else None
-        if cls.offline:
+        if cls.offline and getattr(cls, 'blackhole', False):
+            target = f'127.0.0.1:{silent_port(cls)}'
+        elif cls.offline:
             # A closed port refuses on every platform. A bound socket that never
             # listens refuses on Linux but drops the SYN on macOS.
             with socket.socket() as refused:
@@ -128,8 +153,17 @@ http {{
 """)
         binary = shutil.which('nginx') or '/usr/sbin/nginx'
         proc = subprocess.Popen([binary, '-p', str(root), '-c', str(config), '-e', 'stderr'])
-        cls.addClassCleanup(proc.wait, timeout=6)
-        cls.addClassCleanup(proc.terminate)
+
+        def stop():
+            # Never leave a private nginx behind, even one that ignores SIGTERM.
+            proc.terminate()
+            try:
+                proc.wait(timeout=6)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=6)
+                raise
+        cls.addClassCleanup(stop)
         for _ in range(100):
             if proc.poll() is not None:
                 raise RuntimeError('isolated nginx failed to start')
@@ -216,7 +250,7 @@ http {{
             charts = policy.render(original, reader=policy.READER, ready=policy.READY)
             self.assertEqual(policy.versions(charts), (original, patched))
             for bad in (original + '# drift', patched + '# drift', patched.replace('tries 2', 'tries 3'),
-                        isolated.replace(policy.READER, policy.READER + '1'), isolated.replace('upstream error;', 'upstream http_503;')):
+                        isolated.replace(policy.READER, policy.READER + '1'), isolated.replace('upstream error timeout;', 'upstream http_503;'), isolated.replace('proxy_connect_timeout 1s', 'proxy_connect_timeout 60s')):
                 with self.assertRaises(RuntimeError):
                     policy.versions(bad)
 
@@ -260,6 +294,29 @@ class OfflineTests(unittest.TestCase):
         self.send([200], 200, 1)
         self.send([503, 200], 503, 1)
         self.send([200], 200, 1, method='POST', address=MOUNT + policy.FRESH, body=b'{"calls":[]}')
+
+
+class SilentReaderTests(unittest.TestCase):
+    """A reader that never answers the connection must fail over within the retry budget."""
+    isolated = offline = blackhole = True
+    setUpClass = classmethod(OriginTests.setUpClass.__func__)
+    send = OriginTests.send
+
+    def timed(self, *args, **kwargs):
+        start = time.monotonic()
+        self.send(*args, **kwargs)
+        return time.monotonic() - start
+
+    def test_fails_over_within_the_retry_budget(self):
+        self.assertLess(self.timed([200], 200, 1), 4.1)
+        self.assertLess(self.timed([200], 200, 1, method='POST', address=MOUNT + policy.FRESH, body=b'{"calls":[]}'), 4.1)
+        marker = self.ready / policy.SYMBOLS[0]
+        marker.touch()
+        try:
+            url = MOUNT + '/api/indexer/v1/markets/spot%3A' + policy.SYMBOLS[0] + '-T3/candles?interval=1h&limit=320'
+            self.assertLess(self.timed([200], 200, 1, address=url), 4.1)
+        finally:
+            marker.unlink()
 
 
 if __name__ == '__main__':
