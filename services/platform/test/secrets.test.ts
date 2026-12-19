@@ -131,10 +131,12 @@ describe('database-only migration selection', () => {
   it('does not normalize the existing database string or require unrelated service secrets', async () => {
     const value = ' postgres://public-dummy:public-dummy@localhost/fixture\n', path = file(value);
     expect(readDatabaseUrl({ DATABASE_URL_FILE: path })).toBe(value);
-    const query = vi.fn(async () => []), close = vi.fn(async () => {});
+    // A database with no platform objects in either schema the shape check describes, so the check finds no difference.
+    const query = vi.fn(async (text: string) => ({ rows: text.startsWith('SELECT current_schema()') ? [{ schema: 'public' }] : [] })), close = vi.fn(async () => {});
     mockPostgres.mockReturnValue({ transaction: async (run: (db: { query: typeof query }) => Promise<void>) => run({ query }), close });
     await migrateFromEnvironment({ DATABASE_URL_FILE: path, DATA_ENCRYPTION_KEY: 'not-a-key', DATA_ENCRYPTION_KEY_FILE: 'conflict', VAPID_PRIVATE_KEY: '' });
-    expect(mockPostgres).toHaveBeenCalledExactlyOnceWith(value); expect(query).toHaveBeenCalledTimes(2); expect(close).toHaveBeenCalledOnce();
+    expect(mockPostgres).toHaveBeenCalledExactlyOnceWith(value); expect(close).toHaveBeenCalledOnce();
+    expect(query.mock.calls[0]![0]).toMatch(/^CREATE TABLE IF NOT EXISTS platform_migrations/); expect(query.mock.calls.at(-1)![0]).toMatch(/^INSERT INTO platform_migrations/);
   });
   it('applies the indexer TLS rule: verify for a database on another host, clear only on this host or when the operator says so', async () => {
     const remote = 'postgres://public-dummy@db.example.test:5432/fixture', local = 'postgres://public-dummy@127.0.0.1/fixture';

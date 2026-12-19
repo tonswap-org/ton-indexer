@@ -1,6 +1,7 @@
 import { writeSync } from 'node:fs';
 import { loadConfig } from './config.js';
 import { postgres } from './db.js';
+import { verifyPlatformSchema } from './schemaShape.js';
 import { Store } from './store.js';
 import { Providers } from './providers.js';
 import { PushSender } from './push.js';
@@ -16,10 +17,15 @@ function startConfig() {
 }
 const config = startConfig();
 const db = postgres(config.databaseUrl, config.mode === 'api' ? 0 : config.workerConcurrency);
-// Migrations are a deployment step; API and worker processes never race schema creation.
-await db.query('SELECT id FROM platform_migrations LIMIT 1');
-await db.query('SELECT asset_kind,asset_id,network,currency,quote_asset_id,release_manifest_hash FROM platform_price_rules LIMIT 0');
-await db.query('SELECT rule_id,definition_revision,started_at,checked_at,observed_at,source,outcome,issue FROM platform_price_rule_monitoring LIMIT 0');
+/** Migrations are a deployment step; API and worker processes never create schema. They run only on a database whose
+ * platform tables are exactly the schema's, and otherwise stop with the sentence that names each table and difference. */
+async function startSchema() {
+  try { await db.transaction(verifyPlatformSchema); } catch (error) {
+    writeSync(2, `platform database refused: ${error instanceof Error ? error.message : String(error)}\n`);
+    await db.close(); return process.exit(1);
+  }
+}
+await startSchema();
 const store = new Store(db, config); const providers = new Providers(db, config); const push = new PushSender(config);
 const server = config.mode !== 'worker' ? await createServer(config, db, { store, providers, push }) : null;
 const worker = config.mode !== 'api' ? new Worker(config, store, providers, push) : null;
