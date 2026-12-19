@@ -36,7 +36,8 @@ export function currentDlmmSpotOriginals(){
  return expand(d.cases) as any[];
 }
 
-/** order-originals: the twelve ordinary Orders; order-bounce-originals: the two whose own input wallet refused a slice. */
+/** order-originals: the twelve ordinary Orders; order-bounce-originals: the eight (default and x6) whose own X or T3 input
+ * wallet refused a slice, heard or never heard by the order, or whose pool answered after the order closed. */
 export function currentDlmmOrderOriginals(name:'order-originals'|'order-bounce-originals'='order-originals'){
  const d=JSON.parse(gunzipSync(readFileSync(join(__dirname,`../fixtures/current-dlmm-native/${name}.json.gz`))).toString());
  if(d.schema!=='tonswap-current-dlmm-order-originals-pooled-v1')throw Error('Current DLMM Order fixture schema');
