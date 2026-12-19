@@ -771,11 +771,12 @@ HTTP 503 and never substitutes the bounded cache.
 
 Run `npm run build` to typecheck and compile. For focused projection checks, run
 `npm run test:ledger:scope` for exact owner/custody fee representation and
-`npx tsx src/scripts/ledger-test.ts` for PGlite persistence, scope-only refresh,
-immutable cursor scope, invalid metadata suppression, and transaction rollback.
-The native PostgreSQL test uses the actual `pg` driver and a separately provisioned,
-disposable empty database; set `INDEXER_TEST_DATABASE_URL` in that test
-process, then run `npx tsx src/scripts/ledger-projection-scope-postgres-test.ts`.
+scope persistence, and `npx tsx src/scripts/ledger-test.ts` for PGlite persistence,
+scope-only refresh, immutable cursor scope, invalid metadata suppression, and
+transaction rollback. `ledger-projection-scope-postgres-test.ts` (in
+`test:ledger:scope`) runs its persistence checks on PGlite and, when
+`INDEXER_TEST_DATABASE_URL` names a separately provisioned loopback instance, again
+with the actual `pg` driver in a random schema it creates and drops.
 Never point this test at an application database. The test does not establish
 production archive availability or change the ledger's explicit decoding limits.
 

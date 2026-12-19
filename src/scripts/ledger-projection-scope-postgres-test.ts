@@ -1,18 +1,15 @@
 import { encodeBindings } from '../ledger/publication';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { PGlite } from '@electric-sql/pglite';
 import { Pool } from 'pg';
-import { LEDGER_SCHEMA_MISMATCH, PostgresLedgerStore, projectionFingerprint } from '../ledger/store';
+import { LEDGER_SCHEMA_MISMATCH, PostgresLedgerStore, projectionFingerprint, type LedgerSqlPool } from '../ledger/store';
 import type { LedgerEvent, LedgerProjection, LedgerProjectionScope } from '../ledger/types';
 
-/** Native-driver transaction checks. Every run owns one random, disposable schema. */
-async function main() {
-  const connectionString = process.env.INDEXER_TEST_DATABASE_URL;
-  if (!connectionString) throw new Error('Set INDEXER_TEST_DATABASE_URL to an isolated PostgreSQL test database.');
-  const schema = 'scope_' + randomUUID().replace(/-/g, '');
-  const admin = new Pool({ connectionString, max: 1 });
-  let pool: Pool | undefined;
-  let created = false;
+/** Projection scope persistence and transaction checks on one empty ledger schema: embedded
+ * PostgreSQL (PGlite) always, and node-postgres on INDEXER_TEST_DATABASE_URL (an isolated
+ * loopback instance) when it is set, in a random schema the run creates and drops. */
+async function suite(pool: LedgerSqlPool, schema: string) {
   const checks: string[] = [];
   const account = '0:' + '1'.repeat(64), custody = '0:' + '2'.repeat(64), quiet = '0:' + '3'.repeat(64);
   const hash = (lt: number) => Buffer.alloc(32, lt).toString('base64');
@@ -25,9 +22,7 @@ async function main() {
       evidence: { kind: 'transaction_fee', transactionStatus: 'success', transactions: [{ account: physical, lt: String(lt), hash: hash(lt), utime: 1_735_689_600 + lt }] } }],
   });
   const projection: LedgerProjection = { events: [event(10, '10', account), event(12, '5', custody)], projectionScope: scope() };
-  try {
-    await admin.query(`CREATE SCHEMA ${schema}`); created = true;
-    pool = new Pool({ connectionString, options: `-c search_path=${schema}`, max: 3 });
+  {
     const store = new PostgresLedgerStore(pool);
     await store.initialize();
     const column = (await pool.query("SELECT is_nullable FROM information_schema.columns WHERE table_schema=$1 AND table_name='ledger_projection_coverage' AND column_name='projection_scope'", [schema])).rows[0];
@@ -51,7 +46,7 @@ async function main() {
     const fees = [...page.events, ...tail.events].flatMap(row => row.movements).reduce((sum, row) => sum + BigInt(row.amountRaw), 0n);
     assert.equal(fees, 15n);
     assert.deepEqual(tail.coverage.projectionScope, projection.projectionScope);
-    checks.push('exact physical fees and scope survive native cursor retrieval');
+    checks.push('exact physical fees and scope survive cursor retrieval');
 
     const expanded: LedgerProjection = { events: structuredClone(projection.events), projectionScope: scope([account, custody, quiet]) };
     assert.notEqual(projectionFingerprint(projection, [], []), projectionFingerprint(expanded, [], []));
@@ -96,8 +91,8 @@ async function main() {
     await store.begin('testnet', account, third, { lt: '12', hash: hash(12) });
     await store.project(third, projection, [], []);
     const persisted = async () => ({
-      coverage: (await pool!.query('SELECT projection_scope,fingerprint FROM ledger_projection_coverage WHERE generation=$1', [third])).rows,
-      events: (await pool!.query('SELECT event FROM ledger_projection_events WHERE generation=$1 ORDER BY event_id', [third])).rows,
+      coverage: (await pool.query('SELECT projection_scope,fingerprint FROM ledger_projection_coverage WHERE generation=$1', [third])).rows,
+      events: (await pool.query('SELECT event FROM ledger_projection_events WHERE generation=$1 ORDER BY event_id', [third])).rows,
     });
     const beforeFailure = await persisted();
     await assert.rejects(store.project(third, { ...projection, events: [projection.events[0], projection.events[0]] }, [], []), /duplicate key/);
@@ -106,7 +101,7 @@ async function main() {
     await assert.rejects(store.project(third, { ...projection, events: projection.events.map(row => ({ ...row, network: 'mainnet' })) }, [], []), /network/);
     await assert.rejects(store.complete('mainnet', account, third), /identity|network|owner/i);
     assert.deepEqual(await persisted(), beforeFailure);
-    checks.push('native rollback preserves the previous projection after partial insert; owner/network and immutability enforced');
+    checks.push('rollback preserves the previous projection after partial insert; owner/network and immutability enforced');
 
     await store.project(third, projection, [{ account: custody, role: 'owned_jetton_wallet', generation: null, historyComplete: false }], ['related_account_history_incomplete']);
     await store.complete('testnet', account, third);
@@ -148,7 +143,28 @@ async function main() {
     const missing = await pool.query("SELECT 1 FROM information_schema.columns WHERE table_schema=$1 AND table_name='ledger_projection_coverage' AND column_name='projection_scope'", [schema]);
     assert.equal(missing.rows.length, 0, 'initialization must not invent a scope for an obsolete schema');
     checks.push('obsolete schema is rejected without an inferred scope or compatibility migration');
-    console.log(JSON.stringify({ passed: checks.length, checks, engine: 'native PostgreSQL via node-postgres', scope: 'isolated random test schema; synthetic projection persistence, no live chain reads' }, null, 2));
+  }
+  return checks;
+}
+
+async function main() {
+  const report = (engine: string, checks: string[]) => console.log(JSON.stringify({ passed: checks.length, checks, engine,
+    scope: 'empty test schema; synthetic projection persistence, no live chain reads' }, null, 2));
+  const db = new PGlite();
+  const embedded: LedgerSqlPool = { query: async (sql, params) => !params && sql.includes(';') ? { rows: (await db.exec(sql)).at(-1)?.rows ?? [] } : db.query(sql, params),
+    connect: async () => embedded, end: () => db.close() };
+  try { report('embedded PostgreSQL (PGlite)', await suite(embedded, 'public')); } finally { await embedded.end(); }
+  const connectionString = process.env.INDEXER_TEST_DATABASE_URL;
+  if (!connectionString) { console.log('Native PostgreSQL not requested.'); return; }
+  assert(['127.0.0.1', 'localhost', '[::1]'].includes(new URL(connectionString).hostname), 'native ledger tests require loopback PostgreSQL');
+  const schema = 'scope_' + randomUUID().replace(/-/g, '');
+  const admin = new Pool({ connectionString, max: 1 });
+  let pool: Pool | undefined;
+  let created = false;
+  try {
+    await admin.query(`CREATE SCHEMA ${schema}`); created = true;
+    pool = new Pool({ connectionString, options: `-c search_path=${schema}`, max: 3 });
+    report('native PostgreSQL via node-postgres', await suite(pool as unknown as LedgerSqlPool, schema));
   } finally {
     if (pool) await pool.end();
     if (created) await admin.query(`DROP SCHEMA ${schema} CASCADE`);

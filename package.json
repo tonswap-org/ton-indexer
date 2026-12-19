@@ -32,7 +32,7 @@
     "test:ledger:discovery:native": "node -e \"if (!process.env.INDEXER_TEST_DATABASE_URL) throw Error('Set INDEXER_TEST_DATABASE_URL to an isolated loopback PostgreSQL instance')\" && tsx src/scripts/ledger-discovery-postgres-test.ts",
     "test:ledger:discovery": "tsx src/scripts/ledger-discovery-test.ts && tsx src/scripts/ledger-discovery-unsolicited-message-test.ts",
     "test:historical-replay": "tsx src/scripts/historical-replay-test.ts",
-    "test:ledger:scope": "tsx src/scripts/ledger-projection-scope-test.ts && tsx src/scripts/ledger-shared-history-test.ts",
+    "test:ledger:scope": "tsx src/scripts/ledger-projection-scope-test.ts && tsx src/scripts/ledger-projection-scope-postgres-test.ts && tsx src/scripts/ledger-shared-history-test.ts",
     "test:ledger:launchpad": "tsx src/scripts/ledger-current-launchpad-test.ts && tsx src/scripts/ledger-current-launchpad-discovery-test.ts && tsx src/scripts/ledger-current-launchpad-holder-test.ts && tsx src/scripts/ledger-current-launchpad-recovery-test.ts && node --require tsx/cjs src/scripts/ledger-launchpad-review-originals-test.cjs",
     "test:ledger:market": "tsx src/scripts/ledger-current-dlmm-swap-test.ts && tsx src/scripts/ledger-current-dlmm-market-test.ts && tsx src/scripts/current-market-store-test.ts && tsx src/scripts/current-market-service-test.ts",
     "test:ledger:liquidity": "tsx src/scripts/ledger-current-dlmm-test.ts && tsx src/scripts/ledger-current-dlmm-projection-test.ts && tsx src/scripts/ledger-current-dlmm-history-test.ts && tsx src/scripts/ledger-current-dlmm-buckets-test.ts && tsx src/scripts/ledger-current-launchpad-liquidity-test.ts && tsx src/scripts/ledger-current-launchpad-automatic-test.ts",
