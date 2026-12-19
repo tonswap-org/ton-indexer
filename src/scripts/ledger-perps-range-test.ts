@@ -2,7 +2,7 @@ import { fixtureChainSource } from './support/chainFixture';
 import { Address, beginCell } from '@ton/core';
 import { PGlite } from '@electric-sql/pglite';
 import { readFileSync } from 'node:fs';
-import { PostgresLedgerStore, type LedgerSqlPool } from '../ledger/store';
+import { LEDGER_SCHEMA_MISMATCH, PostgresLedgerStore, type LedgerSqlPool } from '../ledger/store';
 import assert from 'node:assert/strict';
 import { findTransactionState } from '../ledger/archive';
 import { capturePerpsRangeChain, ledgerFailureCode } from '../ledger/perpsRange';
@@ -168,7 +168,8 @@ async function main() {
     assert.deepEqual((await db.query('SELECT * FROM ledger_runs')).rows, before, 'canonical schema initialization is idempotent');
     await db.query('SELECT generation,generation_order,status,snapshot,backoff_seconds,retry_after FROM ledger_perps_ranges LIMIT 0');
     await db.query('ALTER TABLE ledger_perps_ranges DROP COLUMN retry_after');
-    await assert.rejects(store.initialize(), /retry_after/, 'an obsolete range schema fails instead of defaulting missing retry metadata');
+    await assert.rejects(store.initialize(), (error: Error) => error.message === LEDGER_SCHEMA_MISMATCH
+      && /retry_after/.test(String((error.cause as Error | undefined)?.message)), 'an obsolete range schema fails instead of defaulting missing retry metadata');
   } finally { await db.close(); }
   console.log('Perps interval head, boundary, chain, capacity and storage failure regressions passed.');
 }

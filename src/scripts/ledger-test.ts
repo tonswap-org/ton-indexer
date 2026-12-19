@@ -13,6 +13,7 @@ import fastify from 'fastify';
 import type {RawTransaction} from '../data/dataSource';
 import { normalizeLedgerEvent } from '../ledger/normalize';
 import {
+  LEDGER_SCHEMA_MISMATCH,
   PostgresLedgerStore,
   projectionFingerprint,
   LedgerCursorError,
@@ -847,7 +848,8 @@ async function testUnscopedSchemaRejected() {
       generation uuid PRIMARY KEY, fingerprint text NOT NULL,
       related_accounts jsonb NOT NULL, issues jsonb NOT NULL
     );`);
-    await assert.rejects(() => new PostgresLedgerStore(pool).initialize(), /projection_scope.*does not exist/,
+    await assert.rejects(() => new PostgresLedgerStore(pool).initialize(), (error: Error) => error.message === LEDGER_SCHEMA_MISMATCH
+      && /projection_scope.*does not exist/.test(String((error.cause as Error | undefined)?.message)),
       'bootstrap must fail instead of inferring or migrating an unscoped schema');
     const columns = await db.query<{ column_name: string }>("SELECT column_name FROM information_schema.columns WHERE table_name='ledger_projection_coverage' ORDER BY ordinal_position");
     assert.deepEqual(columns.rows.map(row => row.column_name), ['generation', 'fingerprint', 'related_accounts', 'issues'],

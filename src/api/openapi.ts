@@ -795,7 +795,7 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
     if (!responses[409]) responses[409] = { description: 'Release mismatch', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } };
     for (const [status, description] of [[429, 'Rate limit exceeded'], [503, 'Read unavailable'], [504, 'Read deadline exceeded']] as const) {
       if (status === 503 && path === spec.paths['/api/indexer/v1/health']) {
-        responses[status] = {description:'Runtime dependency unavailable',headers:{'Retry-After':{schema:{type:'integer',minimum:1}}},content:{'application/json':{schema:{$ref:'#/components/schemas/HealthStatus'}}}};
+        responses[status] = {description:'No ready peer, no proven chain head yet (a first start proves the key-block chain first), or critical disk',headers:{'Retry-After':{schema:{type:'integer',minimum:1}}},content:{'application/json':{schema:{$ref:'#/components/schemas/HealthStatus'}}}};
       } else responses[status] = {description,headers:{'Retry-After':{schema:{type:'integer',minimum:1}}},content:{'application/json':{schema:{$ref:'#/components/schemas/ErrorResponse'}}}};
     }
   }

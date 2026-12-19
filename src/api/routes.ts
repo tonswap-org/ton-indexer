@@ -467,7 +467,8 @@ export const registerRoutes = (
 
   app.get('/api/indexer/v1/health', async (_request, reply) => {
     const health = service.getHealth();
-    if (!health.chain.peersReady || health.disk === 'critical') reply.status(503);
+    // No proven head yet (a first start proves the key-block chain for several minutes first): nothing can be read.
+    if (!health.chain.peersReady || health.chain.headSeqno === null || health.disk === 'critical') reply.status(503);
     return {
       ...health,
       ...serviceIdentity

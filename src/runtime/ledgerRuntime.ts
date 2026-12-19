@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { deriveT3RedemptionBinding } from '../ledger/runtimeT3Binding';
 import { createReleaseLedgerPool, type ReleasePoolOptions } from '../ledger/releasePool';
-import { PostgresLedgerStore, type LedgerSqlPool } from '../ledger/store';
+import { LEDGER_SCHEMA_ACTION, LEDGER_SCHEMA_MISMATCH, PostgresLedgerStore, type LedgerSqlPool } from '../ledger/store';
 import { LedgerService } from '../ledger/service';
 import { DlmmMarketService } from '../ledger/marketService';
 import { RefreshClient } from './refreshClient';
@@ -13,6 +13,7 @@ import { registerLedgerReadinessRoute } from '../ledger/readiness';
 import { runningLedgerBuild } from '../ledger/buildIdentity';
 import { assertLedgerDatabaseReady, type LedgerCatalog } from '../ledger/schemaReadiness';
 import { errorDiagnostic } from '../utils/logger';
+import { releaseDatabaseSchema } from '../releaseState';
 import type { RuntimeDeps } from './worker';
 
 export type LedgerRuntime = { ledger(): LedgerService | undefined; market(): DlmmMarketService | undefined; readPool(): LedgerSqlPool | undefined;
@@ -68,10 +69,14 @@ export function createLedgerRuntime(deps: RuntimeDeps, options: {
       if (refresh) { await refresh.stop(true); refresh = undefined; }
       status = 'unavailable';
       const message = error instanceof Error ? error.message : String(error);
-      if (message !== lastError) logger.warn('durable ledger unavailable', { error: errorDiagnostic(error) });
+      if (message !== lastError) {
+        logger.warn('durable ledger unavailable', { error: errorDiagnostic(error) });
+        if (message === LEDGER_SCHEMA_MISMATCH) logger.error('ledger schema was not created by this build', {
+          schema: releaseDatabaseSchema(manifest.runtime.manifestHash), action: LEDGER_SCHEMA_ACTION });
+      }
       lastError = message;
       // An incompatible first-release catalog cannot be repaired by a reconnect.
-      const terminal = ['Current contract ledger decoders are not qualified', 'Durable ledger catalog differs from the canonical SQL schema',
+      const terminal = ['Current contract ledger decoders are not qualified', LEDGER_SCHEMA_MISMATCH,
         'Durable ledger namespace differs from the release', 'Durable ledger full release identity differs',
         'Canonical compiled ledger catalog is unavailable', 'Release database search path does not match the manifest namespace',
         'Release database namespace belongs to a different manifest', 'Running compiled build changed after authentication'].includes(message)

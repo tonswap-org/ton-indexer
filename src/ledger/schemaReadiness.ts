@@ -1,4 +1,4 @@
-import { ledgerTransaction, type LedgerSqlClient, type LedgerSqlPool } from './store';
+import { LEDGER_SCHEMA_MISMATCH, ledgerTransaction, type LedgerSqlClient, type LedgerSqlPool } from './store';
 import { releaseDatabaseSchema } from '../releaseState';
 
 export const RELEASE_IDENTITY_DDL = 'CREATE TABLE IF NOT EXISTS release_identity (singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton), manifest_hash text NOT NULL)';
@@ -86,7 +86,7 @@ export async function readLedgerCatalog(client: LedgerSqlClient, schema: string)
 }
 
 export function assertCanonicalLedgerCatalog(actual: LedgerCatalog, expected: LedgerCatalog): void {
-  if (JSON.stringify(actual) !== JSON.stringify(expected)) throw Error('Durable ledger catalog differs from the canonical SQL schema');
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) throw Error(LEDGER_SCHEMA_MISMATCH);
 }
 
 /** Check the configured durable namespace without bootstrapping or repairing it. */

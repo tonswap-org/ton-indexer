@@ -2,7 +2,7 @@ import { encodeBindings } from '../ledger/publication';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
-import { PostgresLedgerStore, projectionFingerprint } from '../ledger/store';
+import { LEDGER_SCHEMA_MISMATCH, PostgresLedgerStore, projectionFingerprint } from '../ledger/store';
 import type { LedgerEvent, LedgerProjection, LedgerProjectionScope } from '../ledger/types';
 
 /** Native-driver transaction checks. Every run owns one random, disposable schema. */
@@ -143,7 +143,8 @@ async function main() {
     checks.push('internal completed raw chains remain unavailable until owner projection');
 
     await pool.query('ALTER TABLE ledger_projection_coverage DROP COLUMN projection_scope');
-    await assert.rejects(store.initialize(), /projection_scope/);
+    await assert.rejects(store.initialize(), (error: Error) => error.message === LEDGER_SCHEMA_MISMATCH
+      && /projection_scope/.test(String((error.cause as Error | undefined)?.message)));
     const missing = await pool.query("SELECT 1 FROM information_schema.columns WHERE table_schema=$1 AND table_name='ledger_projection_coverage' AND column_name='projection_scope'", [schema]);
     assert.equal(missing.rows.length, 0, 'initialization must not invent a scope for an obsolete schema');
     checks.push('obsolete schema is rejected without an inferred scope or compatibility migration');
