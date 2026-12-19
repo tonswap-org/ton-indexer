@@ -15,7 +15,9 @@ export type OrderTerms = {
   inputMaster: Address; pool: Address; sellIndex: 0 | 1; recipient: Address;
   amountIn: bigint; minOutTotal: bigint; slices: number; interval: number;
   startAt: number; expiresAt: number; tipPerSlice: bigint; forwardGas: number;
-  walletGas: number; walletGram: bigint; executor: Address | null;
+  walletGas: number; walletGram: bigint;
+  /** Who may execute slices besides the owner: the factory (automated), a named keeper, or the owner. Never absent. */
+  executor: Address;
   budget: OrderWalletBudget;
 };
 
@@ -70,7 +72,7 @@ function validateTermsShape(t: OrderTerms): void {
   }
   for (const key of ['amountIn', 'minOutTotal', 'tipPerSlice', 'walletGram'] as const) coins(t[key], key);
   if (t.inputMaster.workChain !== 0 || t.pool.workChain !== 0 || t.recipient.workChain !== 0 ||
-      (t.executor !== null && t.executor.workChain !== 0) || t.pool.equals(t.inputMaster) ||
+      t.executor.workChain !== 0 || t.pool.equals(t.inputMaster) ||
       t.recipient.equals(t.pool) || t.slices < 1 || t.slices > 50 || t.amountIn < BigInt(t.slices) ||
       t.minOutTotal === 0n || (t.slices === 1 ? t.interval !== 0 : t.interval < 120 || t.interval > 86400) ||
       t.startAt + (t.slices - 1) * t.interval >= t.expiresAt || t.tipPerSlice < 20_000_000n ||
@@ -98,7 +100,7 @@ export function parseOrderTerms(cell: Cell): OrderTerms {
   const amountIn = n.loadCoins(), minOutTotal = n.loadCoins(), slices = n.loadUint(8);
   const interval = n.loadUint(32), startAt = n.loadUint(32), expiresAt = n.loadUint(32);
   const tipPerSlice = n.loadCoins(), forwardGas = n.loadUint(32), walletGas = n.loadUint(32);
-  const walletGram = n.loadCoins(), executor = n.loadMaybeAddress();
+  const walletGram = n.loadCoins(), executor = n.loadAddress();
   const p = ordinary(n.loadRef(), 'wallet budget');
   n.endParse();
   if (p.remainingBits !== 345 || p.remainingRefs !== 0) throw Error('Invalid order wallet budget layout');
@@ -182,13 +184,13 @@ export function decodeOrderState(data: Cell): OrderState {
   const pendingClose = awaitingDiscovery && cancelRequested && (closeReason === 2 || closeReason === 3);
   const closedAfterDiscovery = queuedKey === 0n && state === 3 && inputWallet !== null
     && (closeReason === 2 || closeReason === 3) && cancelRequested;
-  const discoveryRetry = awaitingDiscovery && terms.executor?.equals(factory) && queuedKey !== 0n && attemptAt >= terms.startAt;
+  const discoveryRetry = awaitingDiscovery && terms.executor.equals(factory) && queuedKey !== 0n && attemptAt >= terms.startAt;
   if (state === 0 || refundKind > 2 || refusal > 2 || refundSeen !== (refundKind !== 0) ||
       (state === 3 ? closeReason === 0 : closeReason !== 0 && !pendingClose) || executedSlices > terms.slices ||
       executedSlices > execId || ((executedSlices === terms.slices) !== (state === 3 && closeReason === 1))) {
     throw Error('Invalid order execution state');
   }
-  const refusedBeforeDiscovery = queuedKey === 0n && terms.executor?.equals(factory) && (state === 1 && !inputWallet || state === 3 && closeReason === 2);
+  const refusedBeforeDiscovery = queuedKey === 0n && terms.executor.equals(factory) && (state === 1 && !inputWallet || state === 3 && closeReason === 2);
   if (execId === 0 ? (executedSlices !== 0 || lastExecutedAt !== 0 || (attemptAt !== 0 && !discoveryRetry) ||
       (cancelRequested && !refusedBeforeDiscovery && !pendingClose && !closedAfterDiscovery) || refundSeen || refusal !== 0 || keeper !== null || prevKeeper !== null || state === 2) :
       (inputWallet === null || keeper === null || (execId === 1 ? prevKeeper !== null : prevKeeper === null))) {

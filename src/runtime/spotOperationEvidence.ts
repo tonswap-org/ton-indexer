@@ -233,7 +233,7 @@ export async function collectSpotOperationEvidence(manifest: RuntimeReleaseManif
     const body = message.body.beginParse(); if (body.loadUint(32) !== 0x4f435254) throw unavailable();
     const query = body.loadUintBig(64); if (body.loadUintBig(64).toString() !== request.nonce || !body.loadRef().equals(creation.termsCell)) throw unavailable(); body.endParse();
     const actual = canonicalOrderTerms(creation.termsCell, Address.parse(request.owner), tx.tx.now);
-    const terms = parseOrderTerms(actual), automated = terms.executor?.toRawString() === request.factory;
+    const terms = parseOrderTerms(actual), automated = terms.executor.toRawString() === request.factory;
     const factoryCodeHash = manifest.contracts.SpotOrderFactory!.codeHash;
     const key = orderCreationKey(activeOrderAccount(tx.before, factoryCodeHash).data, activeOrderAccount(tx.after, factoryCodeHash).data,
       automated, terms.startAt, Address.parse(request.order));
@@ -323,8 +323,8 @@ export async function collectSpotOperationEvidence(manifest: RuntimeReleaseManif
         }
       }
     }
-    // Current peers and historical permissionless executors come only from
-    // this pinned child's authenticated state, never request expansion fields.
+    // Current peers and the named executor come only from this pinned child's
+    // authenticated state, never request expansion fields.
     for (const keeper of [currentOrder.keeper, currentOrder.prevKeeper, creation.terms.executor]) if (keeper) allowed.add(keeper.toRawString());
     for (const row of childHistory) {
       try {
@@ -342,7 +342,7 @@ export async function collectSpotOperationEvidence(manifest: RuntimeReleaseManif
         if (op === 0x4f455845 && before.state === 1 && after.state === 2 && !before.cancelRequested
           && after.execId === before.execId + 1 && after.executedSlices === before.executedSlices
           && after.keeper?.equals(sender) && after.prevKeeper?.toRawString() === before.keeper?.toRawString()
-          && (!creation.terms.executor || creation.terms.executor.equals(sender) || sender.toRawString() === request.owner)) allowed.add(sender.toRawString());
+          && (creation.terms.executor.equals(sender) || sender.toRawString() === request.owner)) allowed.add(sender.toRawString());
         if (op === 0x4f434c53 && before.state !== 3 && after.state === 3 && after.closeReason === 3
           && tx.tx.now >= creation.terms.expiresAt) allowed.add(sender.toRawString());
       } catch { /* An unrelated or malformed input grants no graph identity. */ }

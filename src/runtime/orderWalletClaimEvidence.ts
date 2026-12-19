@@ -139,7 +139,7 @@ export async function collectOrderWalletClaimEvidence(manifest: RuntimeReleaseMa
     const b = message.body.beginParse(); if (b.loadUint(32) !== 0x4f435254) throw unavailable();
     const query = b.loadUintBig(64); if (String(b.loadUintBig(64)) !== request.nonce || !b.loadRef().equals(termsCell)) throw unavailable(); b.endParse();
     const actual = canonicalOrderTerms(termsCell, Address.parse(request.owner), f.tx.now), init = c.tx.inMessage!;
-    const terms = parseOrderTerms(actual), automated = terms.executor?.toRawString() === request.factory;
+    const terms = parseOrderTerms(actual), automated = terms.executor.toRawString() === request.factory;
     const factoryCodeHash = manifest.contracts.SpotOrderFactory!.codeHash;
     const key = orderCreationKey(activeOrderAccount(f.before, factoryCodeHash).data, activeOrderAccount(f.after, factoryCodeHash).data,
       automated, terms.startAt, Address.parse(request.order));
