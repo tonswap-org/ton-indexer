@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { RECAPTURE_RUN_ENV, recordedPath, resolveRecorded } from './support/recordedPath';
@@ -57,6 +57,12 @@ except AssertionError:
 print(json.dumps(out))`, runner, scratch, INDEXER]).toString());
   assert.deepEqual(named, { web: '<web>/tests/wire/a.test.ts', webRoot: '<web>', run: '<run>/runs/market/captures/x.json',
     indexer: '<indexer>/package.json', log: ' RUN  v5.0.5 <web>\n', home: '/opt/home-like/x ~/.nvm/node', outside: 'refused' });
+
+  // The re-capture runs the committed-path guards of both repositories over the files it rewrote, so a packer that
+  // records a machine directory fails the run instead of reaching a commit.
+  const recapture = readFileSync(join(__dirname, 'recapture/recapture.ts'), 'utf8');
+  assert.match(/const CONSUMERS = \[([\s\S]*?)\n\];/.exec(recapture)?.[1] ?? '', /'committed-paths-test\.ts'/, 'the re-capture runs committed-paths-test');
+  assert.match(/const WEB = \[([\s\S]*?)\]\.map/.exec(recapture)?.[1] ?? '', /'committedPaths'/, 'the re-capture runs the web committedPaths test');
 } finally {
   if (previous === undefined) delete process.env[RECAPTURE_RUN_ENV]; else process.env[RECAPTURE_RUN_ENV] = previous;
   rmSync(scratch, { recursive: true, force: true });

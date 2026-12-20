@@ -6,6 +6,7 @@ import { sha256 } from './pool';
 import { RUNNER, copyInto, json, readRun, resetFixture, writeSourceTar } from './packRun';
 import { repin } from './pins';
 import { verifyLaunchpadTransaction, type CurrentLaunchpadTransaction } from '../../ledger/currentLaunchpadProof';
+import { recordedPath } from '../support/recordedPath';
 
 /** current-launchpad-native: tests/wire/currentLaunchpad.test.ts + launchpadRecovery.wire.test.ts (captures, complete, refund). */
 export function packLaunchpadNative(run: string, fixture: string, capture: { manifestSha256: string; targets: string[] }) {
@@ -109,7 +110,8 @@ export function packLaunchpadRecovery(holderRun: string, fixture: string) {
     const file = join(holderRun, output.path), bytes = readFileSync(file), rows: Row[] = JSON.parse(bytes.toString('utf8')).transactions;
     assert.equal(sha256(bytes), output.sha256);
     const txs = rows.map(row => verifyLaunchpadTransaction(row)), claim = one(txs.filter(t => t.succeeded && inOp(t) === JRCM), `${name} JRCM`);
-    cases.push({ file, sourceSha256: sha256(bytes), kind: 'holder', evidence: rows[txs.indexOf(claim)] });
+    // The case names its capture under <run> (support/recordedPath.ts), never by this machine's directory.
+    cases.push({ file: recordedPath(file), sourceSha256: sha256(bytes), kind: 'holder', evidence: rows[txs.indexOf(claim)] });
   }
   const zipped = gzipSync(Buffer.from(JSON.stringify({ schema: 'tonswap-launchpad-recovery-accounting-originals-v1',
     qualification: 'Exact selected original transaction and before/after account cells from production-holder JRCM. Helper-only accounting qualification; source heads and proof masterchain wrappers remain sandbox mocks. No cash qualification.',

@@ -552,6 +552,8 @@ const CONSUMERS = [
   'current-perps-native-evidence-test.ts', 'current-wallet-transfer-evidence-test.ts', 'current-pool-tracker-test.ts', 'history-integrity-test.ts',
   'current-protocol-events-test.ts', 'current-protocol-native-test.ts', 'governance-pagination-test.ts', 'contract-layouts-native-test.ts',
   'current-route-refund-capture-test.ts', 'ledger-launchpad-review-originals-test.cjs', 'launchpad-recapture-review-test.cjs',
+  // The guards over every rewritten file: no machine directory in a record, and only the contracts' pinned worker named.
+  'committed-paths-test.ts', 'corpus-worker-test.ts',
 ];
 /** Consumers that replay the run's own raw captures (the packed corpus keeps them compressed) take their directory. */
 const CONSUMER_ARGS: Record<string, () => string[]> = {
@@ -567,7 +569,7 @@ const WEB = ['currentOrderExpiredRecovery', 'currentOrderHistory', 'currentT3Bas
   'uiT3RedemptionOutcome', 'launchpadCreationState', 'launchpadContractLayouts', 'launchpadHolderRecovery',
   'launchpadHolderProofSession', 'launchpadHolderProofStore', 'faucetEvidence', 'faucetStore', 'testnetFaucet', 'testnetFaucetEvidence', 'uiTestnetFaucet',
   'evidenceTooLargeFaucet', 'evidenceReview2.expansion', 'faucetRecovery', 'faucetRecoveryStore', 'faucetProofOutcome', 'faucetProofStore', 't3ProofSession',
-  'launchpadHolderProofOutcome', 'fullStackCurrentReleaseChainState'].map(name => `tests/${name}.test.ts`);
+  'launchpadHolderProofOutcome', 'fullStackCurrentReleaseChainState', 'committedPaths', 'committedWorker'].map(name => `tests/${name}.test.ts`);
 
 async function consumers() {
   const lines: string[] = [];

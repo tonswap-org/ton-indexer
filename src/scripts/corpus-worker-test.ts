@@ -151,6 +151,10 @@ function selfTest() {
 }
 
 function main() {
+  // The re-capture runs this guard and the web one over the corpora it rewrote, so it never ends on another worker.
+  const recapture = readFileSync(join(__dirname, 'recapture/recapture.ts'), 'utf8');
+  assert.match(/const CONSUMERS = \[([\s\S]*?)\n\];/.exec(recapture)?.[1] ?? '', /'corpus-worker-test\.ts'/, 'the re-capture runs corpus-worker-test');
+  assert.match(/const WEB = \[([\s\S]*?)\]\.map/.exec(recapture)?.[1] ?? '', /'committedWorker'/, 'the re-capture runs the web committedWorker test');
   selfTest();
   const tolk = resolve(process.env.TONSWAP_TOLK_DIR ?? join(ROOT, '../tonswap_tolk'));
   const recordPath = join(tolk, 'tests/fixtures/native/transaction-worker-build.json');
