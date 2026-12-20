@@ -15,6 +15,8 @@ import { liteEngineSchedulingTests } from './lite-engine-scheduling-test';
 import { exactReadAdmissionTest } from './lite-client-source-census-test';
 
 const method: TLFunction<{}, number> = { encodeRequest: (_req, writer) => { writer.writeInt32(1); }, decodeResponse: reader => reader.readInt32() };
+/** Hold the event loop for `ms`, as a loaded host or a long synchronous task does: no timer and no socket callback runs meanwhile. */
+const busyFor = (ms: number) => { const until = performance.now() + ms; while (performance.now() < until) { /* the process is busy */ } };
 async function main() {
   await liteEngineSchedulingTests();
   await exactReadAdmissionTest();
@@ -71,10 +73,11 @@ async function main() {
   } finally { hedged.close(); }
 
   // A lost hedge race bounds the loser's answer time from below. A preferred peer that stops answering in
-  // time moves behind the winner; a bound below an estimate (or below the unknown-peer default) is no sample.
+  // time moves behind the winner, also when the host was busy while the winner's answer was read (on a loaded
+  // host every sample is stretched); a bound below an estimate (or below the unknown-peer default) is no sample.
   let stalls = false;
-  const degrading = new FakeLiteEngine(async () => { await delay(stalls ? 1_000 : 2); return 1; });
-  const standby = new FakeLiteEngine(async () => { await delay(30); return 2; });
+  const degrading = new FakeLiteEngine(async () => { if (stalls) await delay(1_000); return 1; });
+  const standby = new FakeLiteEngine(async () => { busyFor(200); return 2; });
   const raced = new BoundedLiteEngine([degrading, standby]);
   try {
     for (let round = 0; round < 3; round++) assert.equal(await raced.query(method, {}), 1);
@@ -86,8 +89,12 @@ async function main() {
     assert.equal(degrading.requests.length, 4, 'the stalled peer is not asked first again');
     assert.deepEqual(raced.health().map(row => [row.failures, row.open]), [[0, false], [0, false]], 'losing a race is not a failure');
   } finally { raced.close(); }
-  const answersLate = new FakeLiteEngine(async () => { await delay(stalls ? 200 : 2); return 3; });
-  const unknown = new FakeLiteEngine(async () => new Promise(() => {}));
+  // Stalled, the primary answers as soon as the hedge reaches the other peer, so the hedge ran briefly by the
+  // event order and not only on a fast host.
+  let hedgeArrived!: () => void;
+  const hedgeSent = new Promise<void>(resolve => { hedgeArrived = resolve; });
+  const answersLate = new FakeLiteEngine(async () => { if (stalls) await hedgeSent; return 3; });
+  const unknown = new FakeLiteEngine(async () => { hedgeArrived(); return new Promise(() => {}); });
   const lowerBound = new BoundedLiteEngine([answersLate, unknown]);
   try {
     stalls = false;
@@ -304,7 +311,6 @@ async function main() {
   // The same holds for the verdict: an error answer read only after the process was busy past the query's whole
   // budget is still the peer's answer. Reading the clock after the last answer called it a timeout, so a census
   // vote became unknown, a pruned history read became an outage and a catch-up walk benched the peer that answered.
-  const busyFor = (ms: number) => { const until = performance.now() + ms; while (performance.now() < until) { /* the process is busy */ } };
   const lateRefusal = () => new FakeLiteEngine(async () => { busyFor(150); throw new LiteServerAnswerError(-400, 'transaction hash mismatch'); });
   const late = [lateRefusal(), lateRefusal()];
   for (const [label, engine, read] of [
@@ -328,11 +334,19 @@ async function main() {
   } finally { twoPeers.close(); }
   // An account-state answer takes several round trips, and a small answer queued behind it on the same
   // connection waits for it. Neither may be timed out at three small-answer latencies and blamed on the peer.
-  const sized = new FakeLiteEngine(async request => { await delay(request.kind === 'liteServer.getAccountState' || request.queued ? 600 : 5); return 1; });
+  // The budgets are checked as the engine hands them to the peer, so the check does not depend on how long the
+  // host takes to run a timer.
+  const sized = new FakeLiteEngine(async request => {
+    if (request.lone) return new Promise(() => {});
+    if (request.kind === 'liteServer.getAccountState' || request.queued) await delay(600);
+    return 1;
+  });
   const sizedPool = new BoundedLiteEngine([sized]);
+  const budget = (index: number) => sized.requests[index].options.timeout;
   try {
     for (let round = 0; round < 3; round++) assert.equal(await sizedPool.query(method, {}), 1);
-    assert.ok(sizedPool.health()[0].latencyMs! < 100, 'the peer latency is learned from small answers');
+    const learned = sizedPool.health()[0].latencyMs;
+    assert.ok(learned !== null, 'the peer latency is learned from small answers');
     const heavyStart = performance.now();
     const heavy = sizedPool.query(method, { kind: 'liteServer.getAccountState' });
     await delay(20);
@@ -341,9 +355,11 @@ async function main() {
     assert.ok(performance.now() - heavyStart >= 590);
     assert.deepEqual(sizedPool.health().map(row => [row.failures, row.open]), [[0, false]], 'a slow large answer blames no peer');
     assert.equal(sized.requests.length, 5, 'neither answer was resent');
-    assert.ok(sizedPool.health()[0].latencyMs! < 100, 'large and queued answers do not stretch the small-answer latency');
-    const slowSmall = await sizedPool.query(method, { queued: true }).then(() => undefined, (caught: unknown) => caught);
-    assert.ok(slowSmall instanceof BoundedLiteQueryError, 'a small answer alone keeps its latency-derived budget');
+    assert.deepEqual([budget(3), budget(4)], [1_500, 1_500], 'the large answer and the one queued behind it get the whole attempt budget');
+    assert.equal(sizedPool.health()[0].latencyMs, learned, 'large and queued answers do not stretch the small-answer latency');
+    const slowSmall = await sizedPool.query(method, { lone: true }).then(() => undefined, (caught: unknown) => caught);
+    assert.ok(slowSmall instanceof BoundedLiteQueryError);
+    assert.equal(budget(5), Math.max(400, Math.min(1_500, Math.round(3 * learned!))), 'a small answer alone keeps its latency-derived budget');
     assert.ok(sizedPool.health()[0].failures > 0);
   } finally { sizedPool.close(); }
   console.log('Lite engine: health ordering, circuit exclusion, delayed single hedge, cancellation and owned ADNL lifecycle passed');

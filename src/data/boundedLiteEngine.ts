@@ -367,9 +367,12 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
           // Another peer answered first. That is no fault, but this peer's small-answer time is at least
           // what it has taken so far. Without raising its latency a peer that stopped answering in time
           // (overloaded, or a half-open connection) stayed first, and every later query waited a hedge
-          // delay for it. A bound below the current estimate says nothing and is not sampled.
+          // delay for it. A bound below the current estimate says nothing and is not sampled. A bound above it
+          // is the estimate: averaging it into older fast samples left the loser below the winner whenever the
+          // host's load stretched the winner's own sample, and the slow peer stayed first. The bound runs from
+          // an earlier start to after the winner's answer, so it always exceeds the winner's sample.
           const floor = performance.now() - start;
-          if (!sized && floor > (state.latencyMs ?? 500)) state.latencyMs = state.latencyMs === null ? floor : state.latencyMs * 0.75 + floor * 0.25;
+          if (!sized && floor > (state.latencyMs ?? 500)) state.latencyMs = floor;
         } else if (!signal.aborted) {
           if (!targeted) {
             state.failures++;

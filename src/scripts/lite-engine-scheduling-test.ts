@@ -24,7 +24,12 @@ async function refusalAfterTransportFailure() {
 }
 
 async function censusBudget() {
+  // The peer answers its first probe after longer than one attempt's budget and the later ones not at all, so the
+  // short census deadlines below expire by the event order whatever the host's speed (a timed answer could be read
+  // first after a stall, and the engine rightly takes an answer that is there).
+  let answers = true;
   const peer = new FakeLiteEngine(async (_r, options) => {
+    if (!answers) return new Promise(() => {});
     await delay(120, undefined, { signal: options.signal });
     throw new LiteServerAnswerError(-400, 'transaction hash mismatch');
   });
@@ -32,6 +37,7 @@ async function censusBudget() {
   try {
     await assert.rejects(engine.query(method, history, { peer: 0 }), answeredUnavailable,
       'the selected peer has the census budget to return its own answer');
+    answers = false;
     for (let i = 0; i < 2; i++) {
       await assert.rejects(engine.query(method, history, { peer: 0, timeout: 25 }),
         err => err instanceof BoundedLiteQueryError && err.timedOut);
