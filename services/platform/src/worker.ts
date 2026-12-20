@@ -100,17 +100,24 @@ export class Worker {
     const running = new Set<Promise<void>>();
     while (!this.stopped) {
       const free = this.config.workerConcurrency - running.size;
+      // Whether the lease found fewer due jobs than places, or failed: only then is there reason to wait.
+      let short = false;
       if (free > 0) {
         try {
-          for (const job of await this.store.lease(this.id, free)) {
+          const jobs = await this.store.lease(this.id, free);
+          for (const job of jobs) {
             const work: Promise<void> = this.work(job).catch(() => this.cycleFailed()).finally(() => { running.delete(work); });
             running.add(work);
           }
-        } catch { await this.cycleFailed(); }
+          short = jobs.length < free;
+        } catch { await this.cycleFailed(); short = true; }
       }
       if (this.stopped) break;
       // Every place is taken, so more is due than fits: go on as soon as one job ends.
       if (running.size >= this.config.workerConcurrency) await Promise.race(running);
+      // The lease filled every place it asked for, and jobs ended while it ran (a slow database on a loaded host):
+      // more may be due, so lease again at once. Waiting here held the worker to a few jobs a second.
+      else if (!short) continue;
       else await new Promise<void>(resolve => {
         const timer = setTimeout(done, IDLE_POLL_MS);
         function done() { clearTimeout(timer); resolve(); }
