@@ -475,6 +475,10 @@ export class LiteClientDataSource implements ChainSource {
         if (this.closed) throw new ChainReadError('upstream_unavailable', { cause });
         // Asking the same peers again at once decides nothing more: the next head read walks again.
         if (cause === undecided) throw cause;
+        // With no configured peer connected there is nobody to give a moment to (the engine already waited for
+        // one to connect). The backoff below spent about four seconds of every waiting read's five-second
+        // budget, so on a loaded host a read with no peer at all ended as a timeout instead of being refused.
+        if (!engine.health().some(row => row.ready)) throw new ChainReadError('upstream_unavailable', { cause });
         // Keep what is proven; give the peers a moment and go on from there.
         if (++failures >= 5) throw new ChainReadError('upstream_unavailable', { cause });
         await new Promise<void>(resolve => { afterIo(250 * failures, resolve); });
