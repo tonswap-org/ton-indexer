@@ -21,7 +21,7 @@ describe('DEX denominations and monetary display boundary', () => {
     const dex = { network: 'testnet', currency: 'T3', quoteAssetId: secondAddress, requestedAt: new Date().toISOString(),
       release: { releaseId: 'test-release', manifestHash: 'a'.repeat(64) }, issues: [], quotes: [
         { assetId: address, price: '1.234567891', observedAt: new Date().toISOString(), source: 'tonswap-dex',
-          status: 'available', stale: false, change24h: null, evidence: { method: 'pool_twap_median_v1' }, issues: [] },
+          status: 'available', stale: false, evidence: { method: 'pool_twap_median_v1' }, issues: [] },
       ] };
     const mock = vi.spyOn(DexPrices.prototype, 'prices').mockResolvedValue(dex as never);
     try {

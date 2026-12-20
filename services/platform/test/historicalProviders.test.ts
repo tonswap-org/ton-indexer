@@ -12,7 +12,7 @@ const key = historicalDailyCacheKey(historicalDailyRequest('bitcoin', 'USD', dat
 const originalPrice = '9007199254740993.123456789123456789';
 const response = (id: unknown = 'bitcoin', price = originalPrice) => new Response(`{"id":${JSON.stringify(id)},"market_data":{"current_price":{"usd":${price}}}}`);
 const legacyQuote = () => ({ assetId: 'bitcoin', price: '999', observedAt: `${date}T00:00:00.000Z`, observationDate: date,
-  requestedDate: date, source: 'coingecko', stale: false, status: 'available', precision: 'daily', change24h: null });
+  requestedDate: date, source: 'coingecko', stale: false, status: 'available', precision: 'daily' });
 const provider = (fetcher: typeof fetch, clock = () => now, tier: 'demo' | 'pro' = 'demo') =>
   new Providers(db, config({ coingeckoKey: 'synthetic-test-key', coingeckoTier: tier }), fetcher, clock);
 const seed = async (cacheKey: string, value: unknown, expiresAt = '2027-09-11T00:00:00Z') => {
@@ -31,6 +31,8 @@ describe('historical CoinGecko response identity and verified cache', () => {
     const result = await service.prices(['bitcoin'], 'usd', date);
     expect(result).toMatchObject({ currency: 'USD', quotes: [{ assetId: 'bitcoin', price: originalPrice, requestedDate: date,
       observationDate: date, observedAt: `${date}T00:00:00.000Z`, source: 'coingecko', precision: 'daily', status: 'available', stale: false }] });
+    // No provider answers a 24-hour change; a quote carries no field for one.
+    expect(Object.keys(result.quotes[0]!).sort()).toEqual(['assetId', 'observationDate', 'observedAt', 'precision', 'price', 'requestedDate', 'source', 'stale', 'status']);
     const url = new URL(String(fetcher.mock.calls[0]![0]));
     expect(url.origin).toBe(tier === 'pro' ? 'https://pro-api.coingecko.com' : 'https://api.coingecko.com');
     expect(url.pathname).toBe('/api/v3/coins/bitcoin/history');

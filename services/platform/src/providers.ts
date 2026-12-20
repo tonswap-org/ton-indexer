@@ -27,7 +27,7 @@ const emptyRate = (symbol: string, date?: string): Quote => ({ symbol, rate: nul
   stale: true, status: 'missing', precision: 'daily' });
 const emptyPrice = (assetId: string, date?: string): Price => ({ assetId, price: null, observedAt: null,
   observationDate: null, requestedDate: date ?? null, source: 'coingecko', stale: true,
-  status: 'missing', precision: date ? 'daily' : 'spot', change24h: null });
+  status: 'missing', precision: date ? 'daily' : 'spot' });
 /** Public, wallet-independent provider queries only. Sources: frankfurter.dev and docs.coingecko.com. */
 export class Providers {
   private inFlight = new Map<string, Promise<{ value: unknown; expired: boolean }>>();

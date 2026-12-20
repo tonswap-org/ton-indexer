@@ -31,7 +31,7 @@ import { Network } from '../models';
 import {
   AccountStateResponse,
   RawTransaction,
-  ChainReadError, type ChainSource, type ChainHead, type ReadOptions,
+  ChainReadError, type ChainSource, type ChainHead, type ReadOptions, type TonBlockIdExt,
   TransactionCursor, TransactionNotHeldError,
   type RecoveryProofAnchor, type RecoveryProofHistory,
 } from './dataSource';
@@ -110,6 +110,9 @@ const ANCESTOR_ATTEMPTS = 3;
 const SETTLED_TIP_SECONDS = 10, STALE_TIP_SECONDS = 60;
 /** Proven masterchain blocks kept by sequence number. */
 const PROVEN_BLOCKS = 4_096;
+/** A client's pinned block further than this many blocks from the head is not current (blocks come every few
+ * seconds and a current read allows 30 s), so it is refused without a lite query. */
+const PINNED_BLOCK_WINDOW = 64;
 /** Get-method configurations kept, one per key-block epoch: the current one and the one before it. */
 const GETTER_CONFIGS = 2;
 const MASTER_SHARD = '-9223372036854775808';
@@ -684,7 +687,7 @@ export class LiteClientDataSource implements ChainSource {
   }
   async read(calls: FreshReadCall[], options: ReadOptions = {}) {
     const run = () => this.scope(options, async signal => {
-      const head = options.at ?? await this.head({ signal, current: true });
+      const head = options.at ?? (options.pin ? await this.pinnedHead(options.pin, signal) : await this.head({ signal, current: true }));
       const results = await executeFreshCalls(calls, async (call, ownedSignal) => {
         if (ownedSignal.aborted) throw new ChainReadError('upstream_timeout');
         const address = Address.parse(call.address).toRawString();
@@ -692,12 +695,29 @@ export class LiteClientDataSource implements ChainSource {
         return { kind: 'getter', address, ...await this.runGetMethod(address, call.method, call.args, { at: head, signal: ownedSignal }) };
       }, signal);
       // Unpinned reads are current preflight batches. Explicit historical/cycle
-      // boundaries retain their original block identity without wall-time reuse.
-      if (!options.at) this.heads.assertCurrent(head);
+      // boundaries retain their original block identity without wall-time reuse;
+      // a client's pinned block was checked current before anything was read.
+      if (!options.at && !options.pin) this.heads.assertCurrent(head);
       return { head, results };
     }, 18_000);
     // Everything this read does, including its head, runs on the fresh lane's connections and health.
     return options.lane === 'fresh' ? this.lane.run('fresh', run) : run();
+  }
+  /** The block a client named for the rest of a read that one request cannot hold (`ReadOptions.pin`). It must be
+   * a masterchain block this source has proven, or proves one link back from its head, with the very hashes named,
+   * and still current (`assertFreshHeadTime`). A block more than `PINNED_BLOCK_WINDOW` from the head cannot be
+   * current and is refused before any lite query, so a pin never makes this source read history. */
+  private async pinnedHead(pin: TonBlockIdExt, signal: AbortSignal): Promise<ChainHead> {
+    const tip = this.tip;
+    if (pin.workchain !== -1 || pin.shard !== MASTER_SHARD || !Number.isSafeInteger(pin.seqno) || pin.seqno < 1
+      || (!this.provenBlocks.has(pin.seqno) && tip && Math.abs(tip.id.seqno - pin.seqno) > PINNED_BLOCK_WINDOW))
+      throw new FreshReadUnavailableError(new Error('The named block is not a current block of this chain.'));
+    const block = await this.masterchainBlock(pin.seqno, signal);
+    const head: ChainHead = { ...freshMasterchainBlock(block.id), utime: block.utime };
+    if (head.rootHashHex !== pin.rootHashHex || head.fileHashHex !== pin.fileHashHex)
+      throw new FreshReadUnavailableError(new Error('The named block is not the chain\'s block at that sequence number.'));
+    assertFreshHeadTime(head.utime);
+    return head;
   }
   async getMasterchainSeqnoAtTime(utime: number, options: { signal?: AbortSignal } = {}): Promise<number> {
     return this.scope({ ...options, archive: true }, async () => {

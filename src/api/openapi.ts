@@ -122,7 +122,12 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
         },
         FreshReadRequest: {
           type: 'object', additionalProperties: false, required: ['calls'],
-          properties: { includeFundingPrices: { const: true }, calls: { type: 'array', minItems: 1, maxItems: 32, items: { oneOf: [
+          properties: { includeFundingPrices: { const: true },
+            at: { type: 'object', additionalProperties: false, required: ['seqno', 'rootHashHex', 'fileHashHex'],
+              description: 'The masterchain block of an earlier current read by this client, so that a read too large for one request continues at that block. Served only while the service proves the block current; otherwise 503.',
+              properties: { seqno: { type: 'integer', minimum: 1, maximum: 4294967295 },
+                rootHashHex: { type: 'string', pattern: '^[0-9a-f]{64}$' }, fileHashHex: { type: 'string', pattern: '^[0-9a-f]{64}$' } } },
+            calls: { type: 'array', minItems: 1, maxItems: 32, items: { oneOf: [
             { type: 'object', additionalProperties: false, required: ['kind', 'address'],
               properties: { kind: { const: 'account' }, address: { type: 'string' },
                 code: { const: 'hash', description: 'Return code_hash (lowercase hex representation hash of the code root of the same proven state) instead of code_boc.' } } },

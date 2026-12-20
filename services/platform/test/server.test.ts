@@ -60,7 +60,7 @@ describe('credentialed API boundaries', () => {
     const providers = new Providers(db, cfg);
     vi.spyOn(providers, 'prices').mockResolvedValue({ currency: 'USD', requestedAt: new Date().toISOString(), issues: [],
       quotes: [{ assetId: 'test-observed-native', price: '2', source: 'coingecko', observedAt: new Date().toISOString(),
-        observationDate: null, requestedDate: null, status: 'available', stale: false, precision: 'spot', change24h: null }] });
+        observationDate: null, requestedDate: null, status: 'available', stale: false, precision: 'spot' }] });
     const scoped = await createServer(cfg, db, { providers, logger: false });
     try {
       expect((await injectRelease(scoped, { url: '/v1/rates?symbols=GRAM&network=testnet' })).json().quotes[0]).toMatchObject({ rate: null, status: 'unavailable' });
