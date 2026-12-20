@@ -9,6 +9,7 @@ export function scaledHookTimeout(milliseconds: number): number {
 export default defineConfig({
   test: {
     fsModuleCache: false,
+    globalSetup: ['test/globalSetup.ts'],
     hookTimeout: scaledHookTimeout(10_000),
   },
 });

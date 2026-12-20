@@ -1,13 +1,15 @@
+import { readFileSync } from 'node:fs';
 import webpush from 'web-push';
+import { inject } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { WalletContractV4 } from '@ton/ton';
 import { beginCell, storeStateInit } from '@ton/core';
 import { keyPairFromSeed, sign } from '@ton/crypto';
 import type { Config } from '../src/config.js';
-import type { Database, Sql } from '../src/db.js';
-import { migrate } from '../src/migrate.js';
+import type { Database } from '../src/db.js';
 import { Store } from '../src/store.js';
 import { proofDigest, type TonProofInput } from '../src/tonProof.js';
+import { pgliteDatabase } from './pglite.js';
 
 export const config = (overrides: Partial<Config> = {}): Config => ({
   host: '127.0.0.1', port: 8787, mode: 'all', databaseUrl: 'postgres://unused',
@@ -19,18 +21,10 @@ export const config = (overrides: Partial<Config> = {}): Config => ({
   trustLoopbackProxy: false,
   ...overrides,
 });
+/** A migrated database of its own: a copy of the one test/globalSetup.ts migrated for the run. */
 export async function database(): Promise<Database> {
-  const pg = new PGlite();
-  const adapter = (client: Pick<PGlite, 'query' | 'exec'>): Sql => ({
-    async query<T>(sql: string, values?: unknown[]) {
-      if (!values && sql.split(';').filter(value => value.trim()).length > 1) {
-        const results = await client.exec(sql); return { rows: (results.at(-1)?.rows ?? []) as T[] };
-      }
-      const result = await client.query<T>(sql, values); return { rows: result.rows, rowCount: result.affectedRows };
-    },
-  });
-  const db: Database = { ...adapter(pg), transaction: fn => pg.transaction(tx => fn(adapter(tx as typeof pg))), close: () => pg.close() };
-  await migrate(db); return db;
+  const pg = new PGlite({ loadDataDir: new Blob([readFileSync(inject('migratedDatabase'))]) });
+  await pg.waitReady; return pgliteDatabase(pg);
 }
 export const keys = keyPairFromSeed(Buffer.alloc(32, 7));
 export const wallet = WalletContractV4.create({ workchain: 0, publicKey: keys.publicKey });
