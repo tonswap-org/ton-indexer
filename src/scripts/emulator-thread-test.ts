@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Address, beginCell, Cell, storeMessage, storeShardAccount, toNano, type TupleItem } from '@ton/core';
 import { createShardAccount, defaultConfig, Executor, internal, type ExecutorGetMethodArgs, type ExecutorRunTransactionArgs } from '@ton/sandbox';
-import { decodeGetterArgs, EmulatorThreadExecutor, encodeGetterArgs, type EmulatorReply, type EmulatorRequest } from '../runtime/emulatorExecutor';
+import { decodeGetterArgs, EMULATOR_RUN_TIMEOUT_MS, EmulatorThreadExecutor, encodeGetterArgs, type EmulatorReply, type EmulatorRequest } from '../runtime/emulatorExecutor';
 
 const account = new Address(0, Buffer.alloc(32, 5)), sender = new Address(0, Buffer.alloc(32, 6));
 const shardAccount = beginCell().store(storeShardAccount(createShardAccount({ address: account, code: Cell.EMPTY, data: Cell.EMPTY, balance: toNano('1') }))).endCell();
@@ -16,11 +16,14 @@ const transaction = (lt: bigint): ExecutorRunTransactionArgs => ({
 const getter = (stack: TupleItem[]): ExecutorGetMethodArgs => ({ code: beginCell().storeUint(0xf827, 16).storeUint(0x6f10, 16).storeUint(0xa0, 8).endCell(),
   data: Cell.EMPTY, methodId: 0x10000, stack, config: defaultConfig, verbosity: 'short', address: account, unixTime: 1_700_000_000,
   balance: 5n, randomSeed: Buffer.alloc(32), gasLimit: 300_000n, debugEnabled: false });
-/** The longest the event loop was held while `work` ran: the longest gap between runs of a 1 ms timer. */
+/** The longest the event loop was held while `work` ran: the most CPU time this thread spent between two runs of a
+ * 1 ms timer. It counts this thread's own CPU time, so time the host gave to other processes (which delays the
+ * timer just as much on a loaded machine) is not counted as a hold. */
+const threadCpuMs = () => { const { user, system } = process.threadCpuUsage(); return (user + system) / 1_000; };
 const longestHold = async (work: () => Promise<unknown>) => {
-  let last = performance.now(), longest = 0;
-  const probe = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, 1);
-  await delay(20); longest = 0; last = performance.now();
+  let last = threadCpuMs(), longest = 0;
+  const probe = setInterval(() => { const now = threadCpuMs(); longest = Math.max(longest, now - last); last = now; }, 1);
+  await delay(20); longest = 0; last = threadCpuMs();
   // The timer gets one more turn after the work, so a hold that lasted to the very end is counted.
   try { await work(); await delay(2); } finally { clearInterval(probe); }
   return longest;
@@ -42,7 +45,7 @@ async function sameAnswerOffTheThread() {
 
     const steps = 96, run = (executor: { runTransaction: typeof inline.runTransaction }) => async () => { for (let i = 0; i < steps; i++) await executor.runTransaction(transaction(BigInt(10_000 + i))); };
     const onThread = await longestHold(run(inline)), offThread = await longestHold(run(threaded));
-    console.log(`${steps} transactions: run on the calling thread they hold its event loop up to ${onThread.toFixed(1)} ms at a time; on the emulator thread ${offThread.toFixed(1)} ms`);
+    console.log(`${steps} transactions: run on the calling thread they hold its event loop up to ${onThread.toFixed(1)} ms of its CPU at a time; on the emulator thread ${offThread.toFixed(1)} ms`);
     assert(offThread < onThread / 3, `the emulator thread still held the event loop ${offThread.toFixed(1)} ms (${onThread.toFixed(1)} ms inline)`);
     // Get-methods cross as BOCs and come back exactly as the emulator answers them, interleaved with transactions.
     const [threadedGetter, replay] = await Promise.all([threaded.runGetMethod(getter([{ type: 'int', value: 7n }])), threaded.runTransaction(transaction(4_000n))]);
@@ -52,7 +55,7 @@ async function sameAnswerOffTheThread() {
     const getterSteps = 256, getters = (executor: { runGetMethod: typeof inline.runGetMethod }) => async () => {
       await Promise.all(Array.from({ length: getterSteps }, (_, i) => executor.runGetMethod(getter([{ type: 'int', value: BigInt(i) }])))); };
     const gettersOnThread = await longestHold(getters(inline)), gettersOffThread = await longestHold(getters(threaded));
-    console.log(`${getterSteps} get-methods: inline hold ${gettersOnThread.toFixed(1)} ms, emulator thread ${gettersOffThread.toFixed(1)} ms`);
+    console.log(`${getterSteps} get-methods: inline hold ${gettersOnThread.toFixed(1)} ms of CPU, emulator thread ${gettersOffThread.toFixed(1)} ms`);
     assert(gettersOffThread < gettersOnThread, 'get-methods leave the event loop free');
     // One account's code and data cross as the same BOC for every get-method and are not serialized again on
     // either side; the cell the thread hands the emulator is the one sent, and its BOC is the bytes it came as.
@@ -96,7 +99,8 @@ async function failuresAreBounded() {
   assert.equal(threads[1].terminated, 1);
   // A transaction that never comes back is abandoned with its thread.
   const stuck = executor.runTransaction(transaction(5n)); assert.equal(threads.length, 3);
-  const started = Date.now(); await assert.rejects(stuck, /timed out/); assert(Date.now() - started < 1_000); assert.equal(threads[2].terminated, 1);
+  // Its own 40 ms limit ended it, not the ten-second default (a bound far from any host's timer delay).
+  const started = Date.now(); await assert.rejects(stuck, /timed out/); assert(Date.now() - started < EMULATOR_RUN_TIMEOUT_MS); assert.equal(threads[2].terminated, 1);
   threads[2].answer({ result: ok }, 0);   // a late answer from the abandoned thread is ignored
   const sixth = executor.runTransaction(transaction(6n)); assert.equal(threads.length, 4);
   await executor.close(); await assert.rejects(sixth, /stopped/); assert.equal(threads[3].terminated, 1);
