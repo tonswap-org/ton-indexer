@@ -5,11 +5,11 @@
   "tests": 8,
   "exitCode": 0,
   "runtime": {
-    "node": "v22.23.5",
+    "node": "v22.24.0",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "16b68e82e7ec4c071c1a29221593c90ff5af27631d7ad2ea28d22040243c8131",
+  "logSha256": "c379cdd2c54086d25f07a5521e01c08fcf65e22d8c6f89bb6166991dce3e82b9",
   "build": {
     "file": "build-binding.json",
     "sha256": "4b3663bdabcafa915a7bb20b381e55cae430cc6a61c68a8637c3ad7ea7c3de36",

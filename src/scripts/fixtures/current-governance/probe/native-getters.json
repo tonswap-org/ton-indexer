@@ -1,6 +1,6 @@
 {
   "schema": "tonswap-governance-native-getters-v1",
-  "node": "v22.23.5",
+  "node": "v22.24.0",
   "transactions": 0,
   "rows": [
     {

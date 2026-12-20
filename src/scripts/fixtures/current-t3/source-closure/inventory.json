@@ -2,7 +2,7 @@
   "schema": "tonswap-current-t3-source-closure-v1",
   "originalManifestSha256": "a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e",
   "originalBuildHash": "3c4c4c9479fc07507d27ebf140d219ea4ab4ec6f335aa9e3c7ba47eaa2f5372a",
-  "contractsCommit": "afbdec3e0feadd5acff529889f54f6567b641051",
+  "contractsCommit": "5dea495fe3608dad37f3189dbf9d43a1d4f0564a",
   "targets": [
     "CoverVault",
     "DlmmPool",

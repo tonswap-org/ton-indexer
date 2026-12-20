@@ -5,11 +5,11 @@
   "tests": 2,
   "exitCode": 0,
   "runtime": {
-    "node": "v22.23.5",
+    "node": "v22.24.0",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "31d7526cc46f719a953c250b9442166008316a09de42c4e585f294afd0e3a28a",
+  "logSha256": "e7a536fc3c4fe762eab204fca72699865157a7f3ebcc1799e306873d7e9b4de1",
   "build": {
     "file": "build-binding.json",
     "sha256": "8eb49dae56e78c5897e2b6e08844a9758b08ae4a8c208c9cdc451b55152ce07a",
@@ -34,8 +34,8 @@
   },
   "artifacts": {
     "build-binding.json": "8eb49dae56e78c5897e2b6e08844a9758b08ae4a8c208c9cdc451b55152ce07a",
-    "case-01.json": "a4e1ff6a03e8b95e2eb6fa9267649f51815ab36d1842cd09acc260ac46e5405a",
-    "case-02.json": "ee6aa3dace5d0551ad5e8f99763ca57465620d56c37339bbb1dc59adecadf457",
+    "case-01.json": "4e67c095754c70ca39c1157f4a14ee19b956751df2b65d95ae1f29622a8eef9b",
+    "case-02.json": "81ebecb87699c4d37478b1079b773b8a02d0e1efa85c34f798e7637c1c1d3a25",
     "compiler/FeeRouter.boc": "7e98c79cb11a266d1b159d1948aee98ec45cf9d54eaf626c08b25d7a32e4c065",
     "compiler/GasVault.boc": "ef28eb9d7ce2236af73380a5dc1910fc9e9bd910a7f7da2577ad8c571a661a07",
     "current-compiled/FeeRouter.json": "61eda9ddf4a560ba5e52c31b03ba9c67852140e41098ec9feb4c561002251c90",

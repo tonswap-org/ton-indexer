@@ -12,7 +12,7 @@ export function currentGovernanceFixture() {
     manifestPath: join(closure, 'manifest.json'), expectedManifestSha256: 'a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e' });
   const { binding } = assertCurrentCaptureProducer(snapshot, { producer: 'governance', suite: 'tests/system/ReleaseGovernance.spec.ts', tests: 2,
     directory: join(root, 'producer'), log: readFileSync(join(root, 'producer.log')),
-    receiptSha256: 'c7f542ef41e02fa58f589f2423e773db289d62649cb413913aa269aab45bb637',
+    receiptSha256: 'd9fbe78b1c9a6d326ee9acf1f598979c8893eb800b24d9c0136f6cc1b3a8ffa8',
     bindingSha256: '343ca90f39e488c35ecb2607757e5fd664fefd015d83f69f16c930c38754c936' });
   const cases = Object.keys(binding.captures).map(name => {
     const captured = JSON.parse(readFileSync(join(root, 'producer', name), 'utf8'));
@@ -30,7 +30,7 @@ export function currentGovernanceFixture() {
     });
     return { name, testName: captured.testName, rows };
   });
-  for (const [file, expected] of Object.entries({'native-getters.ts.txt': 'b2282713957e8c8b411acab80d0367dee4a40250c2844b8b3c15a9a1b477c26a', 'native-getters.json': 'bcea2716504da3f90abe7d99e0ce9a99d3e51dfa7e7fbdf144d9fe064110c821', 'native-getters.log': '7763510a7eb9b56f89cb70c8af05265e3ab8c99f33eb25291652239a04ae5057'}))
+  for (const [file, expected] of Object.entries({'native-getters.ts.txt': 'b2282713957e8c8b411acab80d0367dee4a40250c2844b8b3c15a9a1b477c26a', 'native-getters.json': 'daae9acf4714405823f2be2682f9359492df474abb01e0d796a480b7225e7247', 'native-getters.log': '7763510a7eb9b56f89cb70c8af05265e3ab8c99f33eb25291652239a04ae5057'}))
     assert.equal(currentCaptureSha256(readFileSync(join(root, 'probe', file))), expected, `Original native getter probe differs: ${file}`);
   const probe = JSON.parse(readFileSync(join(root, 'probe/native-getters.json'), 'utf8'));
   assert.equal(probe.transactions, 0); assert.equal(probe.node, CURRENT_CAPTURE_RUNTIME.node);

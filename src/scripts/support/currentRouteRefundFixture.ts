@@ -15,7 +15,7 @@ export function currentRouteRefundFixture(root = join(__dirname, '../fixtures/cu
     manifestPath: join(closure, 'manifest.json'), expectedManifestSha256: manifestSha256 });
   const { binding } = assertCurrentCaptureProducer(snapshot, { producer: 'routeRefund', suite: 'tests/dex/RouteRefundCapture.spec.ts', tests: 8,
     directory: join(root, 'producer'), log: readFileSync(join(root, 'producer.log')),
-    receiptSha256: 'f120d85d71da1a7b1ed971157d026e4e4d5e60ccb4f2748b2d5b5e5716d8bd80',
+    receiptSha256: 'ae0103616f09b8ce3bf7f6aba916e25631a728166caa7dbc06a9003b1015e70e',
     bindingSha256: '4b3663bdabcafa915a7bb20b381e55cae430cc6a61c68a8637c3ad7ea7c3de36' });
   const opcodes = JSON.parse(readFileSync(join(closure, 'source/config/opcodes.json'), 'utf8'));
   const cases = Object.keys(binding.captures).map(name => {

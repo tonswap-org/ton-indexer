@@ -1,4 +1,4 @@
-Capture timeout scale: 4 (every Jest test and hook time limit x4)
+Capture timeout scale: 8 (every Jest test and hook time limit x8)
 61 targets, 0 compiled, buildHash 3c4c4c9479fc07507d27ebf140d219ea4ab4ec6f335aa9e3c7ba47eaa2f5372a
   console.info
     fresh T3 route {
@@ -139,18 +139,18 @@ Capture timeout scale: 4 (every Jest test and hook time limit x4)
 
       at tests/dex/FreshT3Route.spec.ts:137:277
 
-PASS default tests/dex/FreshT3Route.spec.ts (48.667 s)
-  ✓ uses the fresh T3 wallet and exact caller funding through two real pools: default (6846 ms)
-  ✓ uses the fresh T3 wallet and exact caller funding through two real pools: stress (6452 ms)
-  ✓ uses the fresh T3 wallet and exact caller funding through two real pools: x6 (6433 ms)
-  ✓ measures the amount-aware route floor with current pool funding guards (7394 ms)
-  ✓ refunds fresh T3 after a real second-hop notification is delayed beyond its deadline: default (4762 ms)
-  ✓ refunds fresh T3 after a real second-hop notification is delayed beyond its deadline: x6 (4751 ms)
-  ✓ bounds coordinator execution with its complete seven-cell inner request and pending probe false (5238 ms)
-  ✓ bounds coordinator execution with its complete seven-cell inner request and pending probe true (5668 ms)
+PASS default tests/dex/FreshT3Route.spec.ts (131.164 s)
+  ✓ uses the fresh T3 wallet and exact caller funding through two real pools: default (17532 ms)
+  ✓ uses the fresh T3 wallet and exact caller funding through two real pools: stress (20485 ms)
+  ✓ uses the fresh T3 wallet and exact caller funding through two real pools: x6 (19625 ms)
+  ✓ measures the amount-aware route floor with current pool funding guards (18688 ms)
+  ✓ refunds fresh T3 after a real second-hop notification is delayed beyond its deadline: default (11363 ms)
+  ✓ refunds fresh T3 after a real second-hop notification is delayed beyond its deadline: x6 (13824 ms)
+  ✓ bounds coordinator execution with its complete seven-cell inner request and pending probe false (13667 ms)
+  ✓ bounds coordinator execution with its complete seven-cell inner request and pending probe true (11960 ms)
 
 Test Suites: 1 passed, 1 total
 Tests:       8 passed, 8 total
 Snapshots:   0 total
-Time:        48.701 s, estimated 89 s
+Time:        131.375 s
 Ran all test suites within paths "tests/dex/FreshT3Route.spec.ts".

@@ -5,11 +5,11 @@
   "tests": 2,
   "exitCode": 0,
   "runtime": {
-    "node": "v22.23.5",
+    "node": "v22.24.0",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "9b4b5bf57c865e2be2510c29db1077ea77b12b93a1661fb06b0618a767474314",
+  "logSha256": "f3886ccaf3227fac7d6786c664635e2179f0884b16c3b62e827759955cfae9b4",
   "build": {
     "file": "build-binding.json",
     "sha256": "8cdc2439cee92f18a72a19845f5c7004bbc7343a5793131bae956ef04ec3094e",
@@ -181,8 +181,8 @@
   },
   "artifacts": {
     "build-binding.json": "8cdc2439cee92f18a72a19845f5c7004bbc7343a5793131bae956ef04ec3094e",
-    "case-01.json": "f4848700d6d7e92baed4b950f2215d6c4397010fcb18e805d9c00f934080a46c",
-    "case-02.json": "3a27d90e36981779482a64f3d1c31200b5887c0e40257ead2387ad67fedb1f58",
+    "case-01.json": "595fc2b52c2682ccf523eeb482a682ef5ec6f343cbd360540685ac12ed3edd80",
+    "case-02.json": "f505690f8d3cd1b29d09cad6f0fb8bad8408474058dad32c0d54f42d73b98e7f",
     "compiler/CoverVault.boc": "3ed95c2614093363724b88ef6ff594b6e9ca4de1aab61e737aee454819207b4f",
     "compiler/DlmmPool.boc": "d86d20276cf9aef7c38f7b66504592b46e4b01663d97d918609087ec3fcb3950",
     "compiler/EmissionsSplitter.boc": "ca63d3b553a13512557793d808115a6102e44e68cd252e90fa69dedb9b648759",

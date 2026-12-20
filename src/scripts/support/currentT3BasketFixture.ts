@@ -9,7 +9,7 @@ import { assertLockedFiles } from './producerLock';
 
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const root = join(__dirname, '../fixtures/current-t3-basket');
-const sourceHash = 'eca03812992e0bf3fc3f3898fb7a5bf378adcb848f963ce228b43d5b251b60e2';
+const sourceHash = '29065a9c3b3465b0e3537920055d9f8052bb1a19d8c4a64be3b6a1669e42703e';
 const originalsHash = '52215b55e42e2eda13d45c72de6a536df59a6a86f12148b11858a2c6e2da59bd';
 
 /** The full immutable producer source, the original worker's build manifest and
