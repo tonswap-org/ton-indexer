@@ -1,15 +1,15 @@
 
  RUN  v5.0.5 <web>
 
- ✓ tests/wire/launchpadHolderCapture.wire.test.ts (4 tests) 25184ms
+ ✓ tests/wire/launchpadHolderCapture.wire.test.ts (4 tests) 61891ms
    ✓ current Launchpad holder loss evidence (4)
-     ✓ notification retains exact original and current holder recovery state (default) 5593ms
-     ✓ notification retains exact original and current holder recovery state (x6) 5181ms
-     ✓ lost-bounce retains exact original and current holder recovery state (default) 7186ms
-     ✓ lost-bounce retains exact original and current holder recovery state (x6) 7222ms
+     ✓ notification retains exact original and current holder recovery state (default) 15266ms
+     ✓ notification retains exact original and current holder recovery state (x6) 13912ms
+     ✓ lost-bounce retains exact original and current holder recovery state (default) 17297ms
+     ✓ lost-bounce retains exact original and current holder recovery state (x6) 15413ms
 
  Test Files  1 passed (1)
       Tests  4 passed (4)
-   Start at  03:06:58
-   Duration  25.92s (tests 98%, transform 2%)
+   Start at  11:24:40
+   Duration  69.01s (tests 90%, transform 9%, setup 1%, import 1%)
 

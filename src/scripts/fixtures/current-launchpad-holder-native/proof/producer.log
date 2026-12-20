@@ -1,15 +1,15 @@
 
  RUN  v5.0.5 <web>
 
- ✓ tests/wire/launchpadHolderProof.native.test.ts (4 tests) 5890ms
+ ✓ tests/wire/launchpadHolderProof.native.test.ts (4 tests) 24039ms
    ✓ native Launchpad holder proof sessions on unchanged originals (4)
-     ✓ verifies both source and target, funds certificate and consumes receipt (0) 1686ms
-     ✓ verifies both source and target, funds certificate and consumes receipt (1) 1434ms
-     ✓ verifies both source and target, funds certificate and consumes receipt (2) 1382ms
-     ✓ verifies both source and target, funds certificate and consumes receipt (3) 1387ms
+     ✓ verifies both source and target, funds certificate and consumes receipt (0) 7001ms
+     ✓ verifies both source and target, funds certificate and consumes receipt (1) 4960ms
+     ✓ verifies both source and target, funds certificate and consumes receipt (2) 6358ms
+     ✓ verifies both source and target, funds certificate and consumes receipt (3) 5713ms
 
  Test Files  1 passed (1)
       Tests  4 passed (4)
-   Start at  03:13:37
-   Duration  6.79s (tests 88%, transform 8%, import 3%, setup 1%)
+   Start at  11:42:31
+   Duration  33.11s (tests 74%, transform 22%, import 2%, setup 1%)
 

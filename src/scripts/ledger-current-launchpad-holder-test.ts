@@ -11,7 +11,7 @@ import { assertNoFailedOrSkippedTests } from './support/vitestLog';
 
 async function main() {
   const root = join(__dirname, 'fixtures/current-launchpad-holder-native'), indexBytes = readFileSync(join(root, 'index.json'));
-  assert.equal(sha(indexBytes), '0ed2c93354b6dfe87922fa7f86c7354d89cd2eadbce9646607546a980548bd86');
+  assert.equal(sha(indexBytes), '625a32c696da54c146b66ecace678596fcd44f5e5e59100171ad2b2a6d48fc7e');
   const index = JSON.parse(indexBytes.toString()); assert.equal(index.schema, 'tonswap-current-launchpad-holder-fixtures-v1');
   const read = (file: string) => {
     const entry = index.files.find((f: any) => f.file === file); assert(entry);

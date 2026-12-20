@@ -1,6 +1,6 @@
 {
   "schema": "launchpad-ledger-source-lock-v1",
-  "startedAt": "2026-12-19T18:06:58.124506+00:00",
+  "startedAt": "2026-12-20T02:24:38.228486+00:00",
   "scope": "Relative import closure, package locks, the contracts build directory and its exact compiler inputs, and the pinned native worker. Installed npm dependency bytes are not reconstructed from package locks. Native sandbox evidence, not deployment qualification.",
   "files": [
     {
@@ -1403,14 +1403,14 @@
     },
     {
       "path": "<contracts>/tests/fixtures/native/ton-transaction-worker",
-      "bytes": 7816008,
-      "sha256": "04db0a783a40f74ffae1d3c895f9bc30a1f2fd053eb853c4b1de59f1e4dcc42b"
+      "bytes": 7799496,
+      "sha256": "53b92d2a6736c2ca3df03e6bc1eb57540c6b202d6aa45e21f000eafa6367938d"
     },
     {
       "path": "<contracts>/tests/fixtures/native/transaction-worker-build.json",
       "snapshot": "source/contracts/tests/fixtures/native/transaction-worker-build.json",
-      "bytes": 12412,
-      "sha256": "a7bbf140137455c5a3916900e0bf943e792e9d84f859d34f919a7bf9bc37e549"
+      "bytes": 12259,
+      "sha256": "4ccdfb657153502eac3d89bfa47ca4e9301aa90aedbfcf645279d3af3791a700"
     },
     {
       "path": "<contracts>/tests/fixtures/native/transaction-worker.cpp",
@@ -1577,8 +1577,8 @@
     {
       "path": "<web>/constants.ts",
       "snapshot": "source/web/constants.ts",
-      "bytes": 4366,
-      "sha256": "34e79bd486c4957d34b8fee7fa3fb85c436cb14992c6be42bb3260cbe80e5d34"
+      "bytes": 4270,
+      "sha256": "5743f5f5bb27e1d0044a4ece3780439905fc2a0f021ecc03ea4f5701fa39a968"
     },
     {
       "path": "<web>/i18n/format.ts",
@@ -1595,8 +1595,8 @@
     {
       "path": "<web>/i18n/locales/en/review.ts",
       "snapshot": "source/web/i18n/locales/en/review.ts",
-      "bytes": 18069,
-      "sha256": "26b75e2eba4f809b242d6121a5fd241d47cf84dae8b81a95038533f5d6d64ed0"
+      "bytes": 17145,
+      "sha256": "638bfd24b560cfd866ee7f9e805be577792d4139bf969141945f5b8d5b1e39d0"
     },
     {
       "path": "<web>/i18n/message.ts",
@@ -1673,8 +1673,8 @@
     {
       "path": "<web>/services/assetValuations.ts",
       "snapshot": "source/web/services/assetValuations.ts",
-      "bytes": 15265,
-      "sha256": "42aedfa62978c6f6725ea21f9b546602c2057b6c7ea59400bbe0f6560a186e40"
+      "bytes": 15220,
+      "sha256": "5ca82ae6de2410e3dd10362a50edfec52f4f8271c4981a1a2db562a68a43ef1d"
     },
     {
       "path": "<web>/services/chainClock.ts",
@@ -1709,8 +1709,8 @@
     {
       "path": "<web>/services/dlmmBinPrice.ts",
       "snapshot": "source/web/services/dlmmBinPrice.ts",
-      "bytes": 1940,
-      "sha256": "d1a54622eb65c9be71a3f1ac0a6cec4cc5815c40f0e49c0d8c202e88ea558ebb"
+      "bytes": 2124,
+      "sha256": "882f35bb266a6288c0443d7171e9e33308883a49947b80f293d1ba10e8d92cd1"
     },
     {
       "path": "<web>/services/embeddedContractCode.ts",
@@ -1785,10 +1785,16 @@
       "sha256": "47278525c3741b69201a484ef56553f1de3c3e5dad50d91062f7a972c369d184"
     },
     {
+      "path": "<web>/services/freshReadLimits.ts",
+      "snapshot": "source/web/services/freshReadLimits.ts",
+      "bytes": 496,
+      "sha256": "e93d9f4b8c2a62b08b9c43d5da5262b7999c6059a56cbe38b4ead834a0027786"
+    },
+    {
       "path": "<web>/services/indexer.ts",
       "snapshot": "source/web/services/indexer.ts",
-      "bytes": 52541,
-      "sha256": "ef52cc6642bc80d0f2438ad28f281cfd47163cc31f20ec555ba2642f5aca36ca"
+      "bytes": 53277,
+      "sha256": "107a2a6d3078d969e063ac1b6d6c3ed965b532a85fa856b611b870671f23d8f0"
     },
     {
       "path": "<web>/services/indexerHistory.ts",
@@ -1823,8 +1829,8 @@
     {
       "path": "<web>/services/launchpadActions.ts",
       "snapshot": "source/web/services/launchpadActions.ts",
-      "bytes": 13889,
-      "sha256": "dbe619e7c0dbf3a26ad6bb7dd1acab93025f7c680787408fc0ee3d4f89da3f44"
+      "bytes": 13930,
+      "sha256": "4c32d1f0fc1ad22ea3664c9d995f56d1cc83f57b9592c6f4cbe18c39751a3867"
     },
     {
       "path": "<web>/services/launchpadCheck.ts",
@@ -1835,14 +1841,14 @@
     {
       "path": "<web>/services/launchpadContracts.ts",
       "snapshot": "source/web/services/launchpadContracts.ts",
-      "bytes": 62366,
-      "sha256": "e5c774f349cc4880e87d07d6f40d6442627ba5ddee8fb78ec7479adc9a9a47bf"
+      "bytes": 62504,
+      "sha256": "541275cccd3e537ddea15f8c3e2de6758b5b6f47cabb4dd7ebe64d63b57b3a1a"
     },
     {
       "path": "<web>/services/launchpadCreationState.ts",
       "snapshot": "source/web/services/launchpadCreationState.ts",
-      "bytes": 10152,
-      "sha256": "dcd7d093f71533a782b2400f4827b07a5f29892d37faaf84a0f2584596cac254"
+      "bytes": 10246,
+      "sha256": "94462591a39a52d3c3b7ca8eb5fd8b8088b57f5f1d93dfcd96fdb027c220d4c9"
     },
     {
       "path": "<web>/services/launchpadFundingCeiling.ts",
@@ -1907,8 +1913,8 @@
     {
       "path": "<web>/services/liquidityContracts.ts",
       "snapshot": "source/web/services/liquidityContracts.ts",
-      "bytes": 23543,
-      "sha256": "dd8cdaa24dbf0979cf3e8040ff5ba6b7083fd503e56222763ed67177af00ca9d"
+      "bytes": 23737,
+      "sha256": "d5dd263c3ff66e384ffccf783daf7af066822a11fc1004ce49259437a0823898"
     },
     {
       "path": "<web>/services/liquidityDistribution.ts",
@@ -1919,8 +1925,8 @@
     {
       "path": "<web>/services/liquidityEconomics.ts",
       "snapshot": "source/web/services/liquidityEconomics.ts",
-      "bytes": 5295,
-      "sha256": "6ef35a8dcb50a6efb7d4a98eddffb4df66507a481005a745382d0f7d798c70d1"
+      "bytes": 5427,
+      "sha256": "bcf1da8408719f58446645f74707249c51445fd834677a218888438078240c8d"
     },
     {
       "path": "<web>/services/liquidityError.ts",
@@ -1967,8 +1973,8 @@
     {
       "path": "<web>/services/perpsOracleEvidence.ts",
       "snapshot": "source/web/services/perpsOracleEvidence.ts",
-      "bytes": 2667,
-      "sha256": "00fe06d8d6825f5e9829cc39fe6b48dd989f7fdfdf0aecc5c08c9c591cc3c547"
+      "bytes": 2854,
+      "sha256": "0353198ac6e8d6fd9613e1499e73557187dc99fd73472fb54e1978369038915a"
     },
     {
       "path": "<web>/services/platformApi.ts",
@@ -2001,6 +2007,12 @@
       "sha256": "9d81838e9034b5818619536638b51bdd5d9a2fa8405a72f05099fa3beeadba24"
     },
     {
+      "path": "<web>/services/saleModels.ts",
+      "snapshot": "source/web/services/saleModels.ts",
+      "bytes": 3201,
+      "sha256": "7aefc20a3e045e52877b417a81dfdf0571ee1a61503d3371b8912f809e3724bd"
+    },
+    {
       "path": "<web>/services/spotContracts.ts",
       "snapshot": "source/web/services/spotContracts.ts",
       "bytes": 22975,
@@ -2011,6 +2023,12 @@
       "snapshot": "source/web/services/spotDirectSwapReceipt.ts",
       "bytes": 994,
       "sha256": "1dc73af7b7af9c067281054a1be6e78189cb35885322b9c00ceb4a4f2a3858c9"
+    },
+    {
+      "path": "<web>/services/spotErrorCopy.ts",
+      "snapshot": "source/web/services/spotErrorCopy.ts",
+      "bytes": 2263,
+      "sha256": "7f9d007f3062fc035999025f798ef7c765a4892e32a68e2bf3e9521e1b0fb87d"
     },
     {
       "path": "<web>/services/spotFundingCeiling.ts",
@@ -2027,8 +2045,8 @@
     {
       "path": "<web>/services/spotPoolWallets.ts",
       "snapshot": "source/web/services/spotPoolWallets.ts",
-      "bytes": 6757,
-      "sha256": "1e22088363a267ee470815c8ed19e4cc2cbd498eeeecf8d13f6df73679ab8c65"
+      "bytes": 7559,
+      "sha256": "8322e023c1fe08badc759a0d759113f56d1dc9341e61b94ae4149ed56d0f5005"
     },
     {
       "path": "<web>/services/spotQuote.ts",
@@ -2039,8 +2057,8 @@
     {
       "path": "<web>/services/spotRoute.ts",
       "snapshot": "source/web/services/spotRoute.ts",
-      "bytes": 17956,
-      "sha256": "e78413d2470addf1eaeaa4a2e278dc38db387edc2c428d45133d1a86db9f8a6c"
+      "bytes": 17963,
+      "sha256": "9d22fe7e92b0613c026a2824e1939d29f6a8b8e6cc30ab1db22df28e526b8bc5"
     },
     {
       "path": "<web>/services/spotRouteProof.ts",
@@ -2081,8 +2099,8 @@
     {
       "path": "<web>/services/t3Contracts.ts",
       "snapshot": "source/web/services/t3Contracts.ts",
-      "bytes": 50647,
-      "sha256": "064da8de07d4677128b6b6cf3225542f416ecd28ac5c8766efef3d46660d1015"
+      "bytes": 50794,
+      "sha256": "cfea81f0f00ba1a069a610087800c0896d6f0b34be11a925df968449b3e0aeb2"
     },
     {
       "path": "<web>/services/t3CurrentEvidence.ts",
@@ -2093,8 +2111,8 @@
     {
       "path": "<web>/services/t3CurrentOperation.ts",
       "snapshot": "source/web/services/t3CurrentOperation.ts",
-      "bytes": 8925,
-      "sha256": "a86e4c388259ca05745e4aa4979830cec0846192730a0dce49495e7b23d6f813"
+      "bytes": 9034,
+      "sha256": "5ce31d83de76322b15e0ee41e6515a853ffb9a8149c65f37e6a2b0ae311c6522"
     },
     {
       "path": "<web>/services/t3ProofBundle.ts",
@@ -2153,8 +2171,8 @@
     {
       "path": "<web>/services/toncenter.ts",
       "snapshot": "source/web/services/toncenter.ts",
-      "bytes": 82770,
-      "sha256": "ee5922731dab2204ce7eadaf8a236e2db610a549a8ad8f5821f7a8e18c133bf7"
+      "bytes": 83881,
+      "sha256": "de68018de6583cefcaa15e3c608d0737b10f3a65c707253ca577b25a11ff0c5f"
     },
     {
       "path": "<web>/services/transactionId.ts",
@@ -2177,8 +2195,8 @@
     {
       "path": "<web>/services/walletAction.ts",
       "snapshot": "source/web/services/walletAction.ts",
-      "bytes": 20788,
-      "sha256": "2f72e936f516538353c14ef8f7fc95db84a90f9f812d7c24c1be587760de71bd"
+      "bytes": 20993,
+      "sha256": "8ef77693b8f10c43900c06e33834f71b8daf785d8466cac6bfb2e98009343a54"
     },
     {
       "path": "<web>/services/walletRequest.ts",
@@ -2273,8 +2291,8 @@
     {
       "path": "<web>/types.ts",
       "snapshot": "source/web/types.ts",
-      "bytes": 2180,
-      "sha256": "a7bdb1afbb146a89ff19bca2a1d0cd576dffad21b6962128fbc73d3665229320"
+      "bytes": 2112,
+      "sha256": "34887dc1db79b57a79e870956f87c994f16ed0f7bc59ee2b98f2f4cbf2142618"
     },
     {
       "path": "<web>/urlSecurity.ts",

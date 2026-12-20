@@ -1,7 +1,7 @@
 {
   "schema": "launchpad-ledger-native-run-v1",
   "command": [
-    "/opt/homebrew/Cellar/node@22/22.23.5_2/bin/node",
+    "/opt/homebrew/Cellar/node@22/22.24.0/bin/node",
     "./node_modules/vitest/vitest.mjs",
     "--configLoader",
     "runner",
@@ -14,10 +14,10 @@
     "--hookTimeout=3600000"
   ],
   "cwd": "<web>",
-  "startedAt": "2026-12-19T18:04:48.561120+00:00",
-  "completedAt": "2026-12-19T18:05:45.392403+00:00",
+  "startedAt": "2026-12-20T02:20:11.589892+00:00",
+  "completedAt": "2026-12-20T02:23:12.428909+00:00",
   "exitCode": 0,
-  "sourceLockSha256": "89f32f4d890e79874f45d0bed666194819682914dd56b85189bcf4dd332c9312",
+  "sourceLockSha256": "6455fbe713e208cf1c3135e976ea776c7c21013ab83cfe20289689c49855b52b",
   "changedSources": [],
   "outputs": [
     {
@@ -241,7 +241,7 @@
       "sha256": "13ef7607656bc417fef25a1f924b3052498f45fd4bb6c73add3431b5429c50e7"
     }
   ],
-  "logSha256": "8cff02c0be6331a70e28f659e848cde1866017c0aa2b3f07dfbe107c949b6cbb",
+  "logSha256": "c9b41dc7dc7c81fef18292224080e4ab15540eee1ddd5656d2af1f999dba5eec",
   "patches": [],
-  "timeoutScale": 4
+  "timeoutScale": 8
 }

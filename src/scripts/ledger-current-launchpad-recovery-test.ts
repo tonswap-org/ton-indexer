@@ -10,7 +10,7 @@ import { verifyLaunchpadHolderClaim } from '../ledger/currentLaunchpadRecovery';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 
 const bytes = readFileSync(join(__dirname, 'fixtures/current-launchpad-native/recovery-accounting-originals.json.gz'));
-assert.equal(createHash('sha256').update(bytes).digest('hex'), 'a433a4ab622902c04d28cc131bc87491d103195c955a1705a313aeed25dd5ec7');
+assert.equal(createHash('sha256').update(bytes).digest('hex'), '83a77077ec1fb00c079667e26d933510e63c8582afcfc29b01369801639e0fdc');
 const fixture = JSON.parse(gunzipSync(bytes).toString());
 assert.equal(fixture.schema, 'tonswap-launchpad-recovery-accounting-originals-v1');
 const manifest = runtimeManifestFixture();
