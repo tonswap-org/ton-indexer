@@ -37,6 +37,10 @@ function bulk(kib: number, seed: number): Cell {
   }
   return level[0];
 }
+// A head that is current whenever the collector checks it: these checks bound answer size, not head freshness, and a
+// slow machine must not turn a size check into a stale-head refusal (assertFreshHeadTime allows 30 s).
+const currentHead = () => ({ get utime() { return Math.floor(Date.now() / 1000); } });
+
 function chainRow(at: Address, data: Cell, lt: bigint, inMessage: Message, outMessages: Message[]): PhysicalBoundary {
   const account = (lastTransLt: bigint): Account => ({ addr: at, storageStats: { used: { cells: 1n, bits: 1n }, storageExtra: null, lastPaid: 0, duePayment: null },
     storage: { lastTransLt, balance: { coins: 1_000_000_000n }, state: { type: 'active', state: { code: beginCell().storeUint(0xc0de, 16).endCell(), data } } } });
@@ -98,19 +102,19 @@ async function main() {
   const input = { owner: o.toRawString(), target: t.toRawString(), body, pins: new Map<string, string>(), reader: reader as never,
     dispatch: { lt: '100', hash: dispatched.hash, valueNano: '1000000' } };
   await check('a graph within the work limits but over one answer is collected whole without a bound', async () => {
-    const graph = await collectProductPhysicalGraph({} as never, {} as never, { utime: Math.floor(Date.now() / 1000) } as never, input);
+    const graph = await collectProductPhysicalGraph({} as never, {} as never, currentHead() as never, input);
     assert.equal(graph.coverage.complete, true, JSON.stringify(graph.coverage)); assert.equal(graph.transactions.length, 3); assert.equal(consumers, 2);
     assert(evidenceAnswerBytes({ ...envelope, ...graph }) > EVIDENCE_ANSWER_BYTES);
     assert.throws(() => boundProductResponse({ ...envelope, ...graph }), refusal);
   });
   await check('with the answer bound, collection stops at the row that passes it and reads nothing further', async () => {
     consumers = 0;
-    await assert.rejects(collectProductPhysicalGraph({} as never, {} as never, { utime: Math.floor(Date.now() / 1000) } as never,
+    await assert.rejects(collectProductPhysicalGraph({} as never, {} as never, currentHead() as never,
       { ...input, answerBytes: EVIDENCE_ANSWER_BYTES }), refusal);
     assert.equal(consumers, 1, 'the target consumer is read; the next account is not');
   });
   const executionAnswer = async (provesExecution: (evidence: OrderTransactionEvidence[]) => boolean, boundaries = reader) => {
-    const graph = await collectProductExecutionGraph({} as never, {} as never, { utime: Math.floor(Date.now() / 1000) } as never,
+    const graph = await collectProductExecutionGraph({} as never, {} as never, currentHead() as never,
       { ...input, reader: boundaries as never, provesExecution });
     return boundProductResponse({ ...envelope, schema: 'tonswap-perps-execution-evidence-v1', ...graph });
   };
