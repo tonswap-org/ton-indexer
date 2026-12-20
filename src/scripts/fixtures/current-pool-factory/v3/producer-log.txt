@@ -1,13 +1,13 @@
 
  RUN  v5.0.5 <web>
 
- ✓ tests/wire/parity.liquidity.test.ts (14 tests | 12 skipped) 11220ms
+ ✓ tests/wire/parity.liquidity.test.ts (14 tests | 12 skipped) 49545ms
    ✓ current native liquidity and farming (14)
-     ✓ executes a canonical public pool for an outside-manifest V21 token (default) 5830ms
-     ✓ executes a canonical public pool for an outside-manifest V21 token (x6) 5389ms
+     ✓ executes a canonical public pool for an outside-manifest V21 token (default) 26932ms
+     ✓ executes a canonical public pool for an outside-manifest V21 token (x6) 22612ms
 
  Test Files  1 passed (1)
       Tests  2 passed | 12 skipped (14)
-   Start at  03:11:56
-   Duration  11.98s (tests 94%, transform 4%, import 1%, setup 1%)
+   Start at  11:37:19
+   Duration  63.36s (tests 79%, transform 19%, import 1%, setup 1%)
 
