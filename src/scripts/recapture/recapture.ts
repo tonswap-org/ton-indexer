@@ -6,7 +6,8 @@
  * 1. Capture build: current-capture-build-producer.ts builds every target in the contracts checkout and retains the
  *    build; it replaces fixtures/current-capture-build, and the manifest digest is re-pinned in every loader. With
  *    RECAPTURE_BUILD_HASH set, the run stops before anything is recorded unless the build's buildHash equals it (a
- *    different hash is a contract change nobody named).
+ *    different hash is a contract change nobody named). It also stops unless the captures would record the toolchain the
+ *    capture verifier pins (Node, Tolk, @ton/sandbox: recapture/toolchain.ts), which packing requires.
  * 2. Producers: every web and contracts capture suite runs once against that build through producer-runner.py (or the
  *    contracts' own `npm run capture`, in two chains: the protocol producers and `orders`; governance, `hub`, `t3Recovery`,
  *    `t3SelfSend` and `routeRefund`), with the indexer collectors the holder, pool, Launchpad wallet-claim, Launchpad archive, TWAP,
@@ -64,6 +65,7 @@ import { FAUCET_COLLECTORS, FAUCET_WORLDS } from './packWebFaucet';
 import { spotPhysical } from './packWebNative';
 import { SCRIPTS, repin, repinArchiveLoader, repinCount, repinDigest, repinLiteral, repinTests } from './pins';
 import { sha256 } from './pool';
+import { assertCaptureToolchain, captureToolchain } from './toolchain';
 import { RECAPTURE_RUN_ENV } from '../support/recordedPath';
 
 const INDEXER = resolve(SCRIPTS, '../..'), FIXTURES = join(SCRIPTS, 'fixtures'), RUNNER = join(__dirname, 'producer-runner.py');
@@ -357,8 +359,10 @@ async function captureBuild() {
   rmSync(out, { recursive: true, force: true });
   await must('capture build', tsx('current-capture-build-producer.ts', contracts, out), INDEXER, join(root, 'logs', 'capture-build.log'));
   const before = sha256(readFileSync(join(fixture, 'manifest.json'))), after = sha256(readFileSync(join(out, 'manifest.json')));
-  const buildHash = JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8')).buildHash, expected = process.env.RECAPTURE_BUILD_HASH;
+  const { buildHash, tolkVersion } = JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8')), expected = process.env.RECAPTURE_BUILD_HASH;
   if (expected !== undefined) assert.equal(buildHash, expected, `the capture build's buildHash ${buildHash} is not RECAPTURE_BUILD_HASH; nothing was recorded`);
+  // Every capture records this toolchain, and packing refuses another than the verifier's pin: stop now, not after them.
+  assertCaptureToolchain(captureToolchain(contracts, tolkVersion));
   say(`capture build buildHash ${buildHash}${expected === undefined ? ' (RECAPTURE_BUILD_HASH unset: not asserted)' : ' = RECAPTURE_BUILD_HASH'}`);
   rmSync(fixture, { recursive: true }); cpSync(out, fixture, { recursive: true });
   const changed = before === after ? [] : repinLiteral(MANIFEST_LOADERS(), before, after);

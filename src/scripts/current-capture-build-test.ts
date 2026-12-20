@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beginCell } from '@ton/core';
 import { assertCurrentCaptureBinding, assertCurrentCaptureCode, assertCurrentCaptureTargets, assertCurrentCaptureProducer, currentCaptureSha256 as sha,
-  CURRENT_CAPTURE_COMPILER, readCurrentCaptureManifest, type CurrentCaptureManifest, type CurrentCaptureBinding } from './current-capture-build';
+  CURRENT_CAPTURE_COMPILER, CURRENT_CAPTURE_RUNTIME, readCurrentCaptureManifest, type CurrentCaptureManifest, type CurrentCaptureBinding } from './current-capture-build';
 
 // Synthetic adversarial metadata exercises the verifier. It never qualifies a
 // native execution, business decoder or deployment. Real capture runs are separate.
@@ -88,7 +88,7 @@ try {
   const artifacts={'build-binding.json':bindingBytes,'current-compiled/Engine.json':compiledBytes,'compiler/Engine.boc':bocs.Engine,'case-01.json':'{"original":"fixture"}\n'};
   for(const [name,bytes]of Object.entries(artifacts))write(join(capture,name),bytes);
   const receipt={schema:'tonswap-capture-producer-v1',producer:'fixture',suite:'tests/Fixture.spec.ts',tests:1,exitCode:0,
-    runtime:{node:'v22.23.5',tolk:'1.5.0',sandbox:'0.45.0'},logSha256:sha(log),
+    runtime:{...CURRENT_CAPTURE_RUNTIME},logSha256:sha(log),
     build:{file:'build-binding.json',sha256:sha(bindingBytes),manifestSha256:valid.sha256,buildHash:manifest.buildHash},
     compiled:{Engine:{file:'current-compiled/Engine.json',sha256:sha(compiledBytes),codeHash:manifest.targets.Engine.codeHash,boc:'compiler/Engine.boc',bocSha256:sha(bocs.Engine)}},
     artifacts:Object.fromEntries(Object.entries(artifacts).map(([file,bytes])=>[file,sha(bytes)]))};
@@ -98,7 +98,7 @@ try {
   // The receipt names no directory of the recording machine.
   badReceipt(r=>r.captureDirectory='/retained/original/producer',/Current producer receipt/);
   badReceipt(r=>r.exitCode=1,/completion/);badReceipt(r=>r.tests=2,/completion/);
-  badReceipt(r=>r.runtime.tolk='1.4.2',/runtime/);badReceipt(r=>r.runtime.sandbox='0.40.0',/runtime/);badReceipt(r=>r.build.manifestSha256='0'.repeat(64),/build binding/);
+  badReceipt(r=>r.runtime.node='v0.0.0',/runtime/);badReceipt(r=>r.runtime.tolk='1.4.2',/runtime/);badReceipt(r=>r.runtime.sandbox='0.40.0',/runtime/);badReceipt(r=>r.build.manifestSha256='0'.repeat(64),/build binding/);
   badReceipt(r=>delete r.artifacts['case-01.json'],/capture is absent/);badReceipt(r=>delete r.compiled.Engine,/compiled target coverage/);
   badReceipt(r=>r.compiled.Engine.bocSha256='0'.repeat(64),/compiled receipt identity/);
   for(const malformed of [log.toString().replace('1 passed, 1 total','1 failed, 1 total'),log.toString().replace('Tests: 1 passed, 1 total\n',''),log.toString()+'Tests: 1 passed, 1 total\n',log.toString().replace('Time: 1.25 s','Time: incomplete')]) {

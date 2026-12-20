@@ -78,9 +78,10 @@ export type CurrentCaptureSnapshot = {
 };
 /** The toolchain of the current capture build's producers: contracts tests/helpers/captureRun.ts records it in each
  * receipt (`runtime`) and binding (`tolkVersion`, `sandboxVersion`). Every corpus is on the current capture build, so
- * the check is exact against this one toolchain. */
+ * the check is exact against this one toolchain. A re-capture records on it or stops before recording anything
+ * (recapture/toolchain.ts); moving it is a decision, made here before the run. */
 export type CaptureRuntime = { node: string; tolk: string; sandbox: string };
-export const CURRENT_CAPTURE_RUNTIME: CaptureRuntime = { node: 'v22.23.5', tolk: '1.5.0', sandbox: '0.45.0' };
+export const CURRENT_CAPTURE_RUNTIME: CaptureRuntime = { node: 'v22.24.0', tolk: '1.5.0', sandbox: '0.45.0' };
 export type CurrentCaptureBinding = {
   schema: 'tonswap-capture-build-v1'; producer: string; suite: string; tolkVersion: string; sandboxVersion: string;
   manifestSha256: string; buildHash: string; targets: Record<string, CaptureBoundTarget>;
