@@ -1,13 +1,13 @@
 
  RUN  v5.0.5 <web>
 
- ✓ tests/wire/currentOrderLedgerRecovery.native.test.ts (2 tests) 43659ms
+ ✓ tests/wire/currentOrderLedgerRecovery.native.test.ts (2 tests) 151869ms
    ✓ current production Hub Order recovery ledger boundaries (2)
-     ✓ retains unfunded closure and exact failed T3 delivery recovery (default) 22053ms
-     ✓ retains unfunded closure and exact failed T3 delivery recovery (x6) 21605ms
+     ✓ retains unfunded closure and exact failed T3 delivery recovery (default) 77418ms
+     ✓ retains unfunded closure and exact failed T3 delivery recovery (x6) 74450ms
 
  Test Files  1 passed (1)
       Tests  2 passed (2)
-   Start at  03:04:03
-   Duration  44.39s (tests 99%, transform 1%)
+   Start at  11:17:32
+   Duration  156.42s (tests 97%, transform 2%)
 
