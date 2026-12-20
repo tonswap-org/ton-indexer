@@ -41,7 +41,7 @@
     "test:runtime-manifest": "tsx src/scripts/runtime-manifest-test.ts && tsx src/scripts/runtime-t3-binding-test.ts",
     "test:capture-build": "tsx src/scripts/current-capture-build-test.ts && tsx src/scripts/recapture-source-closure-test.ts && tsx src/scripts/vitest-log-test.ts && node --require tsx/cjs src/scripts/launchpad-recapture-review-test.cjs",
     "test:ledger:readiness": "npm run build && tsx src/scripts/ledger-readiness-test.ts",
-    "test:contracts": "npm run test:ledger:readiness && tsx src/scripts/contracts-pin-test.ts && tsx src/scripts/getter-context-test.ts && npm run test:contract-layouts:verify && tsx src/scripts/classifier-test.ts --verify",
+    "test:contracts": "npm run test:ledger:readiness && tsx src/scripts/contracts-pin-test.ts && tsx src/scripts/corpus-worker-test.ts && tsx src/scripts/getter-context-test.ts && npm run test:contract-layouts:verify && tsx src/scripts/classifier-test.ts --verify",
     "test:ledger:wire": "tsx src/scripts/ledger-wire-summary-test.ts && tsx src/scripts/message-encoding-test.ts",
     "test:current-orders": "tsx src/scripts/current-order-runtime-test.ts && tsx src/scripts/current-order-list-test.ts && tsx src/scripts/current-release-routes-test.ts && tsx src/scripts/current-order-expired-evidence-test.ts && tsx src/scripts/order-deferred-debt-evidence-test.ts",
     "test:authenticated-proof": "tsx src/scripts/chain-proof-test.ts && tsx src/scripts/lite-proof-test.ts && tsx src/scripts/config-prices-test.ts && tsx src/scripts/historical-genesis-test.ts && tsx src/scripts/historical-block-proof-test.ts && tsx src/scripts/chain-catch-up-test.ts",

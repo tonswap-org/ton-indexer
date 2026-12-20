@@ -132,8 +132,8 @@ jobs:
           npm ci
           npm run generate:opcodes
           npm run build -- --all
-      # The contracts' readiness validator, the pin against the recorded corpora, and the tests that read the
-      # compiled contracts or their wrappers.
+      # The contracts' readiness validator, the pin and the pinned native worker against the recorded corpora, and the
+      # tests that read the compiled contracts or their wrappers.
       - name: Validate the candidate indexer against the pinned contracts
         env:
           INDEXER_READINESS_SUITE: contracts
