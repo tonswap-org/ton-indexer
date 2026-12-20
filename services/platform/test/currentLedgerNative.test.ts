@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 const { Address } = createRequire(resolve(__dirname, '../../../package.json'))('@ton/core');
 import { ledgerEventSchema, type LedgerEvent } from '../src/ledger.js';
 import { ledgerNotification } from '../src/worker.js';
-import { scaledHookTimeout } from '../vitest.config.js';
+import { workTimeout } from '../vitest.config.js';
 import { projectOwnerLedger } from '../../../src/ledger/project';
 import { currentT3MintFixture } from '../../../src/scripts/support/currentT3Fixture';
 import { currentDlmmHistoryOriginals, currentDlmmRecoveryOriginals, currentDlmmFixtureBinding } from '../../../src/scripts/support/currentDlmmFixture';
@@ -115,7 +115,8 @@ describe('current native ledger platform consumption', () => {
       await add(`launchpad:${owner}`, currentLaunchpadProjectionFixture({ binding, request: { owner },
         completeTransactions: capture.completeTransactions }));
     vi.mocked(Date.now).mockReturnValue((Math.max(...samples.flatMap(s => [s.event.utime, ...(s.event.settlement?.evidence ?? []).map(r => r.utime)])) + 3600) * 1000);
-  }, scaledHookTimeout(120_000));
+    // Projecting and proving every capture spends about 31 s of CPU.
+  }, workTimeout(32_000));
   afterAll(() => vi.restoreAllMocks());
 
   it('preserves every current economics object without dropping its fields', () => {
@@ -343,5 +344,5 @@ describe('current native ledger platform consumption', () => {
       expect(retained[0]!.readAt).not.toBeNull();
       expect(await store.checkpoint(checkpoint)).toMatchObject({ afterRevision: '3' });
     } finally { await cleanup(); }
-  }, 30_000);
+  });
 });

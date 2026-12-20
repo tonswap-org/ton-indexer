@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { workTimeout } from '../vitest.config.js';
 import { DexPrices } from '../src/dexPrices.js';
 import { config } from './helpers.js';
 import { nativeDexFixtures } from './nativeDexFixtures.js';
@@ -20,5 +21,6 @@ describe('source-qualified current native DEX getters', () => {
       count++;
     }
     expect(count).toBe(2);
-  },60000);
+    // Both pool snapshots' proofs spend about 2.7 s of CPU.
+  }, workTimeout(3_000));
 });

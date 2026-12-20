@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { afterEach, describe, expect, it } from 'vitest';
+import { workTimeout } from '../vitest.config.js';
 import { postgres, type Database, type Sql } from '../src/db.js';
 import { migrate } from '../src/migrate.js';
 import { PlatformSchemaMismatch, platformSchemaSql, verifyPlatformSchema } from '../src/schemaShape.js';
@@ -49,7 +50,8 @@ describe('the platform refuses a database whose tables are not the schema\'s', (
     db = bare(); await migrate(db); await migrate(db); await verify(db);
     expect((await db.query<{ id: string }>('SELECT id FROM platform_migrations')).rows).toEqual([{ id: '001_init' }]);
     expect((await db.query("SELECT nspname FROM pg_namespace WHERE nspname LIKE 'platform\\_expected\\_%'")).rows).toEqual([]);
-  });
+    // A new cluster, two migrations and three verifications, each against a scratch copy of the schema: about 2.4 s of CPU.
+  }, workTimeout(3_000));
   it('names the price rules table and its old columns, default and checks, and changes nothing', async () => {
     const schema = await platformSchemaSql();
     expect(schema).toContain(CURRENT_RULE_COLUMNS);

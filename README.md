@@ -1525,11 +1525,17 @@ to publish only on the host's loopback interface for a reverse proxy.
 ```
 
 The native platform test runs PostgreSQL child processes with the C locale.
-Under load, set `TONSWAP_CAPTURE_TIMEOUT_SCALE` to an integer from 1 to 100
-to multiply Vitest's default 10-second hook timeout. The scale defaults to 1.
+Each platform test and hook is bounded by 20 times the CPU time of its work
+(`workTimeout` in `services/platform/vitest.config.ts`; 40 seconds unless a test
+states more), which holds on a shared host at load ~950. On a slower host, set
+`TONSWAP_CAPTURE_TIMEOUT_SCALE` to an integer from 1 to 100 to multiply every
+bound. The scale defaults to 1.
 プラットフォームのネイティブテストでは PostgreSQL の子プロセスを C ロケールで
-実行します。高負荷時は `TONSWAP_CAPTURE_TIMEOUT_SCALE` に1～100の整数を指定すると、
-Vitest のフックの既定の制限時間（10秒）がその倍数になります。倍率の既定値は1です。
+実行します。プラットフォームの各テストとフックの制限時間は、その処理の CPU 時間の
+20倍です（`services/platform/vitest.config.ts` の `workTimeout`。テストが別に
+指定しない限り40秒）。負荷平均 ~950 の共有ホストでも収まります。さらに遅いホストでは
+`TONSWAP_CAPTURE_TIMEOUT_SCALE` に1～100の整数を指定すると、すべての制限時間が
+その倍数になります。倍率の既定値は1です。
 
 Platform Governance notifications use the same manifest's Governance address/code
 pins and matching configured indexer endpoint. The sole consumer format is

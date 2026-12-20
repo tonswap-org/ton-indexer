@@ -168,7 +168,7 @@ describe('independent durable wallet-event activation epochs', () => {
     expect(queries[0]).toContain('pg_advisory_xact_lock');
     expect(queries.findIndex(q => q.includes('FROM platform_preferences'))).toBeGreaterThan(0);
     expect(await inbox()).toHaveLength(1); expect((await store.preferences(address, 'testnet')).priceAlerts).toBe(true);
-  }, 8000);
+  });
   it.skipIf(!process.env.PLATFORM_TEST_DATABASE_URL)('locks a missing recurring job identity before consent so a concurrent creator cannot invert the worker lock order', async () => {
     const held = deferred(), release = deferred();
     const editingDb: Database = { ...db, transaction: fn => db.transaction(sql => fn({ query: async <T>(text: string, values?: unknown[]) => {
@@ -189,6 +189,6 @@ describe('independent durable wallet-event activation epochs', () => {
     } finally { release.resolve(); await Promise.all([edit, competitor]); }
     expect((await db.query('SELECT id FROM platform_jobs WHERE dedupe_key=$1', ['prices'])).rows).toHaveLength(1);
     expect((await store.preferences(address, 'testnet')).priceAlerts).toBe(true);
-  }, 8000);
+  });
 
 });

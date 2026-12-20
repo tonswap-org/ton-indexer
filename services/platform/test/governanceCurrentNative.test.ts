@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { workTimeout } from '../vitest.config.js';
 import type { Database } from '../src/db.js';
 import { Store } from '../src/store.js';
 import { Providers } from '../src/providers.js';
@@ -61,4 +62,5 @@ it.each([0, 1])('consumes current native Governance world %s and retains exact r
   const queued = (await store.inbox(owner, 100)).notifications.find(value => value.evidence.proposalId === proposal.id && value.evidence.status === 'queued')!;
   expect(queued).toMatchObject({ evidence: { previousStatus: 'closed', status: 'queued', targetExecution: 'unverified' } });
   expect(queued.body).toBe('The proposal is queued. Execution of its target actions remains unverified.');
-}, 90_000);
+  // Each world's projection and proofs spend 3.8 to 4.6 s of CPU.
+}, workTimeout(5_000));

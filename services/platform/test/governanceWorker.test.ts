@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { workTimeout } from '../vitest.config.js';
 import type { Database } from '../src/db.js';
 import type { Job } from '../src/types.js';
 import { Store } from '../src/store.js';
@@ -18,7 +19,8 @@ beforeAll(async () => {
   base = await fixture.page(); cfg = fixture.cfg;
   checkpoint = `governance:testnet:${cfg.dexRelease!.manifestHash}:${base.governance}`;
   db = await database(); store = new Store(db, cfg);
-}, 90_000);
+  // Building the recorded Governance page proves its world: about 5.4 s of CPU.
+}, workTimeout(6_000));
 afterAll(async () => { await db.close(); vi.restoreAllMocks(); });
 afterEach(() => { vi.mocked(Date.now).mockReturnValue(base.asOf.utime * 1000); });
 beforeEach(async () => {
