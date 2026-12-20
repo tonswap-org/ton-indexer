@@ -444,8 +444,10 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
       throw new BoundedLiteQueryError([], signal.aborted || outOfTime, true);
     }
     if (args.signal?.aborted) throw args.signal.reason ?? cancelled();
-    throw new BoundedLiteQueryError(failures, timedOut || (attempts > 0 || waitedForCapacity)
-      && (deadlineController.signal.aborted || outOfTime));
+    // A query that ran out of time with a peer to ask timed out, even when a host stall spent the whole budget before
+    // its first request: it is no evidence that no peer can serve.
+    throw new BoundedLiteQueryError(failures, timedOut || outOfTime || (attempts > 0 || waitedForCapacity)
+      && deadlineController.signal.aborted);
   }
   close(): void {
     if (this.closed) return;

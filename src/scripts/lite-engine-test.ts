@@ -11,6 +11,7 @@ import { AbortableLitePeer, answeredUnavailable, BoundedLiteEngine, BoundedLiteQ
   UnusableLiteAnswer } from '../data/boundedLiteEngine';
 import { ChainReadError } from '../data/dataSource';
 import { FakeLiteEngine } from './support/fakeLiteEngine';
+import { startOnHeldClock } from './support/testClock';
 import { liteEngineSchedulingTests } from './lite-engine-scheduling-test';
 import { exactReadAdmissionTest } from './lite-client-source-census-test';
 
@@ -318,7 +319,9 @@ async function main() {
     ['the only peer', new BoundedLiteEngine([late[1]], { timeoutMs: 100, attemptTimeoutMs: 50, maxAttempts: 3 }), {}],
   ] as const) {
     try {
-      const verdict = await engine.query(method, {}, read).then(() => undefined, (caught: unknown) => caught);
+      // The query starts on a held clock: the peer must be asked, and a host stall longer than the 100 ms budget
+      // before the first request rightly ends a query without asking (below).
+      const verdict = await startOnHeldClock(() => engine.query(method, {}, read)).then(() => undefined, (caught: unknown) => caught);
       assert.ok(verdict instanceof BoundedLiteQueryError && !verdict.timedOut && answeredUnavailable(verdict),
         `${label}: an answer read late by a busy process is the peer's answer, not a timeout`);
       assert.deepEqual(engine.health().map(row => [row.failures, row.open]), [[0, false]]);
@@ -332,6 +335,22 @@ async function main() {
     assert.ok(verdict instanceof BoundedLiteQueryError && verdict.timedOut && !answeredUnavailable(verdict), 'out of time with a peer left to ask');
     assert.equal(unheard.requests.length, 0);
   } finally { twoPeers.close(); }
+  // When a host stall spends the whole budget after the query reads its deadline and before it sends, it asks no
+  // peer and has timed out: no peer refused it. It was called not timed out (an outage) because it made no attempt.
+  const neverAsked = new FakeLiteEngine(async () => 5);
+  const stalledStart = new BoundedLiteEngine([neverAsked], { timeoutMs: 500, attemptTimeoutMs: 100, maxAttempts: 1 });
+  const host = performance.now.bind(performance);
+  let readings = 0;
+  performance.now = () => host() + (++readings > 1 ? 600 : 0);
+  let stalledQuery: Promise<number>;
+  try { stalledQuery = stalledStart.query(method, {}); } finally { delete (performance as { now?: unknown }).now; }
+  try {
+    const verdict = await stalledQuery.then(() => undefined, (caught: unknown) => caught);
+    assert.ok(verdict instanceof BoundedLiteQueryError && verdict.timedOut && !answeredUnavailable(verdict),
+      'a query whose budget a stall spent before it asked anyone timed out');
+    assert.equal(neverAsked.requests.length, 0, 'no request is sent without time to answer it');
+    assert.deepEqual(stalledStart.health().map(row => [row.failures, row.open]), [[0, false]], 'the stall blames no peer');
+  } finally { stalledStart.close(); }
   // An account-state answer takes several round trips, and a small answer queued behind it on the same
   // connection waits for it. Neither may be timed out at three small-answer latencies and blamed on the peer.
   // The budgets are checked as the engine hands them to the peer, so the check does not depend on how long the

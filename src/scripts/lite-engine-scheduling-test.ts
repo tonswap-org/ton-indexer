@@ -4,6 +4,7 @@ import type { TLFunction } from 'ton-tl';
 import { BoundedLiteEngine, BoundedLiteQueryError, LiteServerAnswerError, answeredUnavailable } from '../data/boundedLiteEngine';
 import { createLiteChainSource } from '../data/liteClientSource';
 import { FakeLiteEngine, masterAnswer, proofBlock, proofMasterchain } from './support/fakeLiteEngine';
+import { startOnHeldClock } from './support/testClock';
 import { TEST_TRUST } from './support/signedChain';
 
 const method: TLFunction<{ kind?: string }, number> = { encodeRequest() {}, decodeResponse: r => r.readInt32() };
@@ -13,30 +14,35 @@ async function refusalAfterTransportFailure() {
   const peer = new FakeLiteEngine(async () => { throw Error('socket reset'); });
   const engine = new BoundedLiteEngine([peer], { timeoutMs: 500, attemptTimeoutMs: 100, maxAttempts: 1 });
   try {
-    await assert.rejects(engine.query(method, history), BoundedLiteQueryError);
+    // Each query must reach the peer, so each starts on a held clock: a host stall longer than the 500 ms budget
+    // before the first request rightly ends a query without asking.
+    await assert.rejects(startOnHeldClock(() => engine.query(method, history)), BoundedLiteQueryError);
     peer.handler = async () => { throw new LiteServerAnswerError(-400, 'lt not in db'); };
-    await assert.rejects(engine.query(method, history), answeredUnavailable);
+    await assert.rejects(startOnHeldClock(() => engine.query(method, history)), answeredUnavailable);
     assert.equal(engine.health()[0].failures, 1, 'an error answer preserves existing transport debt');
     peer.handler = async () => 1;
-    assert.equal(await engine.query(method, history), 1);
+    assert.equal(await startOnHeldClock(() => engine.query(method, history)), 1);
     assert.equal(engine.health()[0].failures, 0, 'a served request restores health');
   } finally { engine.close(); }
 }
 
 async function censusBudget() {
-  // The peer answers its first probe after longer than one attempt's budget and the later ones not at all, so the
-  // short census deadlines below expire by the event order whatever the host's speed (a timed answer could be read
-  // first after a stall, and the engine rightly takes an answer that is there).
+  // A census asks its peer once, so that request gets the whole query budget and not one attempt's. The check reads
+  // the budget handed to the peer: an answer timed between the attempt and query budgets raced the host, since a
+  // stall between the engine's reading of the deadline and of the time left before it left less than the answer's
+  // time. The query starts on a held clock (the cases running beside this one keep the host's time). The peer
+  // refuses its first probe at once and never answers the later ones, so their short deadlines expire whatever the
+  // host's speed.
   let answers = true;
-  const peer = new FakeLiteEngine(async (_r, options) => {
+  const peer = new FakeLiteEngine(async () => {
     if (!answers) return new Promise(() => {});
-    await delay(120, undefined, { signal: options.signal });
     throw new LiteServerAnswerError(-400, 'transaction hash mismatch');
   });
   const engine = new BoundedLiteEngine([peer], { timeoutMs: 400, attemptTimeoutMs: 50, maxAttempts: 3 });
   try {
-    await assert.rejects(engine.query(method, history, { peer: 0 }), answeredUnavailable,
-      'the selected peer has the census budget to return its own answer');
+    await assert.rejects(startOnHeldClock(() => engine.query(method, history, { peer: 0 })), answeredUnavailable,
+      'the selected peer returns its own answer');
+    assert.equal(peer.requests[0].options.timeout, 400, 'the selected peer has the whole census budget to answer');
     answers = false;
     for (let i = 0; i < 2; i++) {
       await assert.rejects(engine.query(method, history, { peer: 0, timeout: 25 }),
