@@ -9,6 +9,7 @@ import { mainnetHostCases } from '../../../src/scripts/mainnet-host-cases.js';
 import { PushSender } from '../src/push.js';
 import { encrypt, decrypt } from '../src/crypto.js';
 import { currentNativeDexManifest, signDexManifest } from './dexFixtures.js';
+import { workTimeout } from '../vitest.config.js';
 const environment = { DATABASE_URL: 'postgres://localhost/tonswap', DATA_ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'),
   APP_ORIGIN: 'https://app.example.test', PLATFORM_URL: 'https://app.example.test/platform' };
 describe('secure service configuration', () => {
@@ -238,11 +239,12 @@ describe('mainnet has no development or testnet default', () => {
   });
   it('prints a start-up refusal as one sentence and exits 1, without a stack trace', () => {
     const main = fileURLToPath(new URL('../src/main.ts', import.meta.url));
-    const started = spawnSync(process.execPath, ['--import', 'tsx', main], { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8', timeout: 120_000,
+    // Starting the service under tsx until it refuses its configuration takes 0.93-1.03 s of CPU (measured 2026-12-20).
+    const started = spawnSync(process.execPath, ['--import', 'tsx', main], { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8', timeout: workTimeout(1_200),
       env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', ...mainnet({ APP_ORIGIN: undefined }) } as NodeJS.ProcessEnv });
     expect(started.stderr).toBe('platform configuration refused: APP_ORIGIN must list the exact https origins of the mainnet web app when NETWORKS includes mainnet.\n');
     expect(started.status).toBe(1);
-  }, 180_000);
+  }, workTimeout(1_300)); // the start-up above and this test's own checks; spawnSync holds the test's clock until it returns
   it('refuses a testnet release manifest for mainnet and keeps testnet defaults unchanged', () => {
     expect(() => loadConfig(mainnet({ INDEXER_RELEASE_MANIFEST: testnetManifestPath, INDEXER_URL_MAINNET: undefined })))
       .toThrow('INDEXER_RELEASE_MANIFEST must name the mainnet release manifest when NETWORKS includes mainnet.');
