@@ -11,8 +11,8 @@
     {
       "path": "<indexer>/package.json",
       "retained": "source/indexer/package.json",
-      "sha256": "6909d30a211e87b354322342bc495190ff512081b48c064611fac76f5826ef01",
-      "bytes": 19480
+      "sha256": "016056577f36b296c313ea2cda69ed970e921484195fe8fbda60812ea5b4ad2f",
+      "bytes": 21276
     },
     {
       "path": "<indexer>/src/data/configPrices.ts",
@@ -1414,14 +1414,14 @@
     },
     {
       "path": "<contracts>/tests/fixtures/native/ton-transaction-worker",
-      "sha256": "04db0a783a40f74ffae1d3c895f9bc30a1f2fd053eb853c4b1de59f1e4dcc42b",
-      "bytes": 7816008
+      "sha256": "53b92d2a6736c2ca3df03e6bc1eb57540c6b202d6aa45e21f000eafa6367938d",
+      "bytes": 7799496
     },
     {
       "path": "<contracts>/tests/fixtures/native/transaction-worker-build.json",
       "retained": "source/contracts/tests/fixtures/native/transaction-worker-build.json",
-      "sha256": "a7bbf140137455c5a3916900e0bf943e792e9d84f859d34f919a7bf9bc37e549",
-      "bytes": 12412
+      "sha256": "4ccdfb657153502eac3d89bfa47ca4e9301aa90aedbfcf645279d3af3791a700",
+      "bytes": 12259
     },
     {
       "path": "<contracts>/tests/fixtures/native/transaction-worker.cpp",
@@ -1600,8 +1600,8 @@
     {
       "path": "<web>/constants.ts",
       "retained": "source/web/constants.ts",
-      "sha256": "34e79bd486c4957d34b8fee7fa3fb85c436cb14992c6be42bb3260cbe80e5d34",
-      "bytes": 4366
+      "sha256": "5743f5f5bb27e1d0044a4ece3780439905fc2a0f021ecc03ea4f5701fa39a968",
+      "bytes": 4270
     },
     {
       "path": "<web>/i18n/format.ts",
@@ -1612,8 +1612,8 @@
     {
       "path": "<web>/i18n/locales/en/review.ts",
       "retained": "source/web/i18n/locales/en/review.ts",
-      "sha256": "26b75e2eba4f809b242d6121a5fd241d47cf84dae8b81a95038533f5d6d64ed0",
-      "bytes": 18069
+      "sha256": "638bfd24b560cfd866ee7f9e805be577792d4139bf969141945f5b8d5b1e39d0",
+      "bytes": 17145
     },
     {
       "path": "<web>/i18n/message.ts",
@@ -1684,8 +1684,8 @@
     {
       "path": "<web>/services/assetValuations.ts",
       "retained": "source/web/services/assetValuations.ts",
-      "sha256": "42aedfa62978c6f6725ea21f9b546602c2057b6c7ea59400bbe0f6560a186e40",
-      "bytes": 15265
+      "sha256": "5ca82ae6de2410e3dd10362a50edfec52f4f8271c4981a1a2db562a68a43ef1d",
+      "bytes": 15220
     },
     {
       "path": "<web>/services/chainClock.ts",
@@ -1742,10 +1742,16 @@
       "bytes": 823
     },
     {
+      "path": "<web>/services/freshReadLimits.ts",
+      "retained": "source/web/services/freshReadLimits.ts",
+      "sha256": "e93d9f4b8c2a62b08b9c43d5da5262b7999c6059a56cbe38b4ead834a0027786",
+      "bytes": 496
+    },
+    {
       "path": "<web>/services/indexer.ts",
       "retained": "source/web/services/indexer.ts",
-      "sha256": "ef52cc6642bc80d0f2438ad28f281cfd47163cc31f20ec555ba2642f5aca36ca",
-      "bytes": 52541
+      "sha256": "107a2a6d3078d969e063ac1b6d6c3ed965b532a85fa856b611b870671f23d8f0",
+      "bytes": 53277
     },
     {
       "path": "<web>/services/indexerHistory.ts",
@@ -1804,8 +1810,8 @@
     {
       "path": "<web>/services/optionMath.ts",
       "retained": "source/web/services/optionMath.ts",
-      "sha256": "14a86822b1ebe1d7b78c0dc35c8e8aea8b6a56d05085911aa3974b2098faf494",
-      "bytes": 7799
+      "sha256": "64ab767d03e1577a0920e5e18b086511cdad6448c35aa518321511253defe0eb",
+      "bytes": 7885
     },
     {
       "path": "<web>/services/optionOracle.ts",
@@ -1816,8 +1822,8 @@
     {
       "path": "<web>/services/optionPurchaseChainProof.ts",
       "retained": "source/web/services/optionPurchaseChainProof.ts",
-      "sha256": "93f48f4e68b9819407de4f32f56e409656b137aca151c2922df300bedec92210",
-      "bytes": 34853
+      "sha256": "024ce749ad69cec0d38b0a6e9c321ede3295a6c131eeb72f74bfa5f2ea6700bf",
+      "bytes": 34850
     },
     {
       "path": "<web>/services/optionPurchaseSettlement.ts",
@@ -1834,8 +1840,8 @@
     {
       "path": "<web>/services/optionsContracts.ts",
       "retained": "source/web/services/optionsContracts.ts",
-      "sha256": "cfd60b646c3afcddcc60bd2e6cd5f6a92ab91ddc0e41c49e3a641eaefb951149",
-      "bytes": 29827
+      "sha256": "2de3130c3ee48e4b7b231ef860fd8fa23fab38c8f9e45fe96f1527cc2d23b1af",
+      "bytes": 31011
     },
     {
       "path": "<web>/services/perpsContractError.ts",
@@ -1846,8 +1852,8 @@
     {
       "path": "<web>/services/perpsOracleEvidence.ts",
       "retained": "source/web/services/perpsOracleEvidence.ts",
-      "sha256": "00fe06d8d6825f5e9829cc39fe6b48dd989f7fdfdf0aecc5c08c9c591cc3c547",
-      "bytes": 2667
+      "sha256": "0353198ac6e8d6fd9613e1499e73557187dc99fd73472fb54e1978369038915a",
+      "bytes": 2854
     },
     {
       "path": "<web>/services/platformApi.ts",
@@ -1874,6 +1880,12 @@
       "bytes": 22975
     },
     {
+      "path": "<web>/services/spotErrorCopy.ts",
+      "retained": "source/web/services/spotErrorCopy.ts",
+      "sha256": "7f9d007f3062fc035999025f798ef7c765a4892e32a68e2bf3e9521e1b0fb87d",
+      "bytes": 2263
+    },
+    {
       "path": "<web>/services/spotFundingCeiling.ts",
       "retained": "source/web/services/spotFundingCeiling.ts",
       "sha256": "61c0dfb7b34072df6ee3374913fab64c6120dbcaa823799fedd8490c075d96e4",
@@ -1888,8 +1900,8 @@
     {
       "path": "<web>/services/spotPoolWallets.ts",
       "retained": "source/web/services/spotPoolWallets.ts",
-      "sha256": "1e22088363a267ee470815c8ed19e4cc2cbd498eeeecf8d13f6df73679ab8c65",
-      "bytes": 6757
+      "sha256": "8322e023c1fe08badc759a0d759113f56d1dc9341e61b94ae4149ed56d0f5005",
+      "bytes": 7559
     },
     {
       "path": "<web>/services/spotTransfer.ts",
@@ -1900,8 +1912,8 @@
     {
       "path": "<web>/services/t3Contracts.ts",
       "retained": "source/web/services/t3Contracts.ts",
-      "sha256": "064da8de07d4677128b6b6cf3225542f416ecd28ac5c8766efef3d46660d1015",
-      "bytes": 50647
+      "sha256": "cfea81f0f00ba1a069a610087800c0896d6f0b34be11a925df968449b3e0aeb2",
+      "bytes": 50794
     },
     {
       "path": "<web>/services/t3CurrentEvidence.ts",
@@ -1912,8 +1924,8 @@
     {
       "path": "<web>/services/t3CurrentOperation.ts",
       "retained": "source/web/services/t3CurrentOperation.ts",
-      "sha256": "a86e4c388259ca05745e4aa4979830cec0846192730a0dce49495e7b23d6f813",
-      "bytes": 8925
+      "sha256": "5ce31d83de76322b15e0ee41e6515a853ffb9a8149c65f37e6a2b0ae311c6522",
+      "bytes": 9034
     },
     {
       "path": "<web>/services/t3RecordDelivery.ts",
@@ -1948,8 +1960,8 @@
     {
       "path": "<web>/services/toncenter.ts",
       "retained": "source/web/services/toncenter.ts",
-      "sha256": "ee5922731dab2204ce7eadaf8a236e2db610a549a8ad8f5821f7a8e18c133bf7",
-      "bytes": 82770
+      "sha256": "de68018de6583cefcaa15e3c608d0737b10f3a65c707253ca577b25a11ff0c5f",
+      "bytes": 83881
     },
     {
       "path": "<web>/services/transactionProofHistory.ts",
@@ -1996,7 +2008,7 @@
     {
       "path": "<web>/tests/fixtures/transaction-driven-wire-code.json",
       "retained": "source/web/tests/fixtures/transaction-driven-wire-code.json",
-      "sha256": "c83d6e433ee1f87544ee5a0104e1406b046567ef802f0f21a10fa9e2d6a56f68",
+      "sha256": "39c3f1ced070b404370512bae6c71138073765f9e065c5203d617d09b8a0927d",
       "bytes": 2185
     },
     {
@@ -2050,8 +2062,8 @@
     {
       "path": "<web>/types.ts",
       "retained": "source/web/types.ts",
-      "sha256": "a7bdb1afbb146a89ff19bca2a1d0cd576dffad21b6962128fbc73d3665229320",
-      "bytes": 2180
+      "sha256": "34887dc1db79b57a79e870956f87c994f16ed0f7bc59ee2b98f2f4cbf2142618",
+      "bytes": 2112
     },
     {
       "path": "<web>/urlSecurity.ts",
