@@ -15,8 +15,12 @@ import { IndexerService } from '../indexerService';
 import { MemoryStore } from '../store/memoryStore';
 import { loadOpcodes } from '../utils/opcodes';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
+import { holdWallClock } from './support/testClock';
 
-const currentTime = Math.floor(Date.now() / 1_000);
+// The wall clock is held: whether reads share the one-second process head, and whether a head is still within the
+// 30-second freshness bound, is then decided by these reads and not by how fast a loaded host runs them.
+const clock = holdWallClock();
+const currentTime = Math.floor(clock.now() / 1_000);
 const address = `0:${'1'.repeat(64)}`;
 const cell = beginCell().storeUint(7, 8).endCell();
 const boc = cell.toBoc().toString('base64');
@@ -249,7 +253,9 @@ async function pinnedCases() {
 }
 
 async function main() {
-  await liteCases(); await batchRoundTrips(1); await batchRoundTrips(4); await serviceCases(); await routeCases(); await pinnedCases();
+  try {
+    await liteCases(); await batchRoundTrips(1); await batchRoundTrips(4); await serviceCases(); await routeCases(); await pinnedCases();
+  } finally { clock.release(); }
   console.log('fresh same-head account/getter reads ok');
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });
