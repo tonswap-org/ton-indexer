@@ -301,6 +301,31 @@ async function main() {
     assert.equal(await answer, 7, 'an answer that arrived while the process was busy wins over expired timers');
     assert.deepEqual(stallEngine.health().map(row => [row.failures, row.open]), [[0, false]]);
   } finally { wire.destroy(); far.destroy(); stallEngine.close(); await new Promise<void>(resolve => relay.close(() => resolve())); }
+  // The same holds for the verdict: an error answer read only after the process was busy past the query's whole
+  // budget is still the peer's answer. Reading the clock after the last answer called it a timeout, so a census
+  // vote became unknown, a pruned history read became an outage and a catch-up walk benched the peer that answered.
+  const busyFor = (ms: number) => { const until = performance.now() + ms; while (performance.now() < until) { /* the process is busy */ } };
+  const lateRefusal = () => new FakeLiteEngine(async () => { busyFor(150); throw new LiteServerAnswerError(-400, 'transaction hash mismatch'); });
+  const late = [lateRefusal(), lateRefusal()];
+  for (const [label, engine, read] of [
+    ['a targeted probe', new BoundedLiteEngine([late[0]], { timeoutMs: 100, attemptTimeoutMs: 50, maxAttempts: 3 }), { peer: 0 }],
+    ['the only peer', new BoundedLiteEngine([late[1]], { timeoutMs: 100, attemptTimeoutMs: 50, maxAttempts: 3 }), {}],
+  ] as const) {
+    try {
+      const verdict = await engine.query(method, {}, read).then(() => undefined, (caught: unknown) => caught);
+      assert.ok(verdict instanceof BoundedLiteQueryError && !verdict.timedOut && answeredUnavailable(verdict),
+        `${label}: an answer read late by a busy process is the peer's answer, not a timeout`);
+      assert.deepEqual(engine.health().map(row => [row.failures, row.open]), [[0, false]]);
+    } finally { engine.close(); }
+  }
+  // A query that still had another peer to ask when its budget ran out did time out: that peer was never heard.
+  const unheard = new FakeLiteEngine(async () => 4);
+  const twoPeers = new BoundedLiteEngine([lateRefusal(), unheard], { timeoutMs: 100, attemptTimeoutMs: 50, maxAttempts: 3 });
+  try {
+    const verdict = await twoPeers.query(method, {}).then(() => undefined, (caught: unknown) => caught);
+    assert.ok(verdict instanceof BoundedLiteQueryError && verdict.timedOut && !answeredUnavailable(verdict), 'out of time with a peer left to ask');
+    assert.equal(unheard.requests.length, 0);
+  } finally { twoPeers.close(); }
   // An account-state answer takes several round trips, and a small answer queued behind it on the same
   // connection waits for it. Neither may be timed out at three small-answer latencies and blamed on the peer.
   const sized = new FakeLiteEngine(async request => { await delay(request.kind === 'liteServer.getAccountState' || request.queued ? 600 : 5); return 1; });

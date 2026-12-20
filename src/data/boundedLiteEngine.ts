@@ -302,6 +302,10 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
     let attempts = 0;
     let hedged = false;
     let timedOut = false;
+    // Whether the query stopped because its budget was spent with a peer still to ask. It is decided where the
+    // query stops, never by reading the clock afterwards: an answer that arrived in time but was read while the
+    // process was busy (load, a long synchronous task, GC) is that peer's answer, not a timeout.
+    let outOfTime = false;
     // Submission is a side effect. Never hedge or automatically resend a BOC
     // whose first transport attempt may already have reached the network.
     const send = (req as { kind?: string }).kind === 'liteServer.sendMessage';
@@ -385,7 +389,7 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
       }
     };
     try {
-      while (!signal.aborted && attempts < maxAttempts && Math.floor(deadline - performance.now()) >= 1) {
+      while (!signal.aborted && attempts < maxAttempts) {
         const scannedAt = performance.now();
         let available = this.candidates(used, archive, args.peer, route?.preferred);
         if (!available.length && used.size) {
@@ -393,8 +397,10 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
           available = this.candidates(used, archive, args.peer, route?.preferred);
         }
         const first = available.find(index => this.peers[index].active < MAX_ACTIVE_PER_PEER);
+        if (first === undefined && !available.length && (answered.size || attempts || performance.now() - started >= 250)) break;
+        // Only a query that still has a peer to ask can run out of time.
+        if (Math.floor(deadline - performance.now()) < 1) { outOfTime = true; break; }
         if (first === undefined) {
-          if (!available.length && (answered.size || attempts || performance.now() - started >= 250)) break;
           waitedForCapacity ||= available.length > 0;
           if (this.waiting.size >= MAX_WAITING_PER_ENGINE) break;
           await this.waitForPeer(signal, !available.length, scannedAt);
@@ -432,11 +438,11 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
     // A census can expire in our queue before this peer ever sees its probe.
     // Carry that fact even when the enclosing census supplied the deadline.
     if (targeted && attempts === 0 && waitedForCapacity) {
-      throw new BoundedLiteQueryError([], signal.aborted || deadline - performance.now() < 1, true);
+      throw new BoundedLiteQueryError([], signal.aborted || outOfTime, true);
     }
     if (args.signal?.aborted) throw args.signal.reason ?? cancelled();
     throw new BoundedLiteQueryError(failures, timedOut || (attempts > 0 || waitedForCapacity)
-      && (deadlineController.signal.aborted || deadline - performance.now() < 1));
+      && (deadlineController.signal.aborted || outOfTime));
   }
   close(): void {
     if (this.closed) return;
