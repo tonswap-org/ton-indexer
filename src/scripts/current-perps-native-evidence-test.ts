@@ -6,7 +6,7 @@ import { recordedPath } from './support/recordedPath';
 import { Cell } from '@ton/core';
 import { boundaryState } from '../runtime/physicalEvidence';
 import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
-import { decodeNativePerpsRiskState, type NativePerpsProofBinding } from '../ledger/currentPerpsProof';
+import { currentPerpsBindingFromManifest, inspectNativePerpsEvidence, decodeNativePerpsRiskState, type NativePerpsProofBinding } from '../ledger/currentPerpsProof';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 import { collectPerpsExecutionEvidence, collectPerpsOperationEvidence, readCurrentPerpsEngine, readCurrentPerpsRiskVault, readPerpsOperationRequest } from '../runtime/perpsOperationEvidence';
 import { originalProductCaptureAdapter } from './current-launchpad-native-evidence-test';
@@ -78,9 +78,16 @@ async function main() {
       if (mode !== '--state-only') {
         const a = c.head ? originalProductCaptureAdapter(c) : perpsOriginalAdapter(c); Date.now = () => a.head.utime * 1000;
         const operation = await collectPerpsOperationEvidence(manifest, a.source, a.store, parsed).catch(error => { console.error(file, a.control, a.refusedAccounts); throw error; }); assert(operation.coverage.complete, JSON.stringify(operation.coverage)); response = operation;
-        if (c.request.kind === 'open' || c.request.kind === 'close') {
+        if (/^profit-plain-open-/.test(file)) {
+          // The signing wallet's transaction admits the order. Its separate fill must be linked and confirmed.
+          assert(operation.completion?.start && operation.completion.sender, file);
+          const proof = inspectNativePerpsEvidence(parsed.request, currentPerpsBindingFromManifest(manifest), operation.transactions);
+          assert.equal(proof.status, 'confirmed', file);
+          assert('transactionHash' in proof && proof.transactionHash === operation.completion.end.hash, file);
+        }
+        if (c.request.kind === 'close') {
           const positive = await collectPerpsExecutionEvidence(manifest, a.source, a.store, parsed);
-          if (/^profit-plain-(open|close)-/.test(file)) assert(positive.coverage.complete, JSON.stringify(positive.coverage));
+          if (/^profit-plain-close-/.test(file)) assert(positive.coverage.complete, JSON.stringify(positive.coverage));
           if (positive.coverage.complete) {
             assert.equal(positive.schema, 'tonswap-perps-execution-evidence-v1');
             assert(positive.transactions.every(row => verifyOrderTransaction(row).tx.lt >= BigInt(c.request.dispatch.lt)));

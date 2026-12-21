@@ -8,6 +8,7 @@ import { activeOrderAccount, orderShard, verifyOrderTransaction } from '../order
 import { readHolderLedger, owedHolderPin } from '../runtime/currentOwedState';
 import { collectOwedOperationEvidence, collectReleaseOwedEvidence, readOwedOperationRequest } from '../runtime/owedEvidence';
 import { collectProductPhysicalGraph } from '../runtime/productEvidence';
+import { readCurrentPerpsEngine } from '../runtime/perpsOperationEvidence';
 import { currentOwedFixture } from './support/currentOwedFixture';
 import { currentOwedNativeAdapter } from './support/currentOwedNativeAdapter';
 
@@ -27,7 +28,15 @@ async function main() {
         for (const h of c.holders) {
           const row = c.currentAccounts.find((r: any) => r.address === h.address); assert(row);
           const pin = owedHolderPin(c.manifest, h.address); assert.equal(pin.role, h.role); assert.equal(pin.codeHash, h.codeHash);
-          const state = readHolderLedger(activeOrderAccount(orderShard(row.originalShardAccountBoc, h.address).shard, pin.codeHash).data, pin.role, c.manifest, h.address);
+          const data = activeOrderAccount(orderShard(row.originalShardAccountBoc, h.address).shard, pin.codeHash).data;
+          if (h.role === 'PerpsEngine') {
+            // This is the deployed engine, including both its 1x and leveraged pools.
+            const { pools } = readCurrentPerpsEngine(data, c.manifest);
+            for (const market of c.manifest.perpsMarkets) assert.equal(pools.get(market.marketId), market.pool);
+            const onlyLaunch = c.manifest.perpsMarkets.filter((m: { marketId: number }) => m.marketId === 1);
+            assert.throws(() => readCurrentPerpsEngine(data, { ...c.manifest, perpsMarkets: onlyLaunch }));
+          }
+          const state = readHolderLedger(data, pin.role, c.manifest, h.address);
           assert(state.slots.size > 0); assert.equal(state.nextId, 0n); assert.equal(state.journal, 0n); assert.equal(state.totals.size, 0);
           const read = (method: string) => c.readSnapshots.find((s: any) => s.address === h.address && s.method === method)?.result.stack;
           for (const method of ['get_owed_next', 'get_owed_journal', 'get_owed_total']) assert.deepEqual(read(method), [{ type: 'int', value: '0' }], `${h.role} ${method}`);

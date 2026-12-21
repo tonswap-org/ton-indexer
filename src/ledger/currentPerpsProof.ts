@@ -12,7 +12,7 @@ export type PerpsEvidenceRequest = import('../runtime/perpsOperationEvidence').C
 /** `debt`: the deposit of an admission a liquidation sweep removed is owed in this debt account of the engine (with the
  * position's remainder, if any) until its owner claims it; the operation stays `accepted`.
  * `feeRaw`: what a refused order's refund is short of its deposit by: the fee at the order's level, which the insurance
- * fund keeps when an accepted order is voided or refused for the market's level or capacity at its fill.
+ * fund keeps only when an accepted order is voided.
  * `superseded`: the engine used the owner's message to complete the key's due order instead and did not carry the
  * message's own command out; it logs nothing for the command, so its state is the only evidence. */
 export type PerpsEffect = { status:'confirmed'|'refunded'|'rejected'|'accepted'; requestBodyHash:string; transactionHash:string; amountRaw:string; gen:string|null; reason:number|null;
@@ -371,11 +371,15 @@ function validPerpsRequest(r: Omit<PerpsEvidenceRequest,'dispatch'> & {validUnti
 }
 export function currentPerpsBindingFromManifest(m: import('../config/runtimeManifest').RuntimeReleaseManifest): NativePerpsProofBinding {
  const pin=(key:keyof typeof m.contracts)=>{const p=m.contracts[key];check(p,'manifest peer '+key);return{address:Address.parse(p.address),hash:p.codeHash};};
+ // deploy/check.ts: only the first perps market and spot pools without a
+ // leveraged market are launch pools. This set is immutable in PxPeers.
+ const leveraged = new Set(m.perpsMarkets.filter(market => market.marketId !== 1).map(market => market.pool));
+ const launchPools = m.spotMarkets.filter(spot => !leveraged.has(spot.pool)).map(spot => Address.parse(spot.pool));
  const e=pin('PerpsEngine'),r=pin('RiskVault'),hub=pin('T3Hub'),t=m.tokens.find(t=>t.symbol==='T3');
  check(t && t.root===hub.address.toRawString() && t.masterCodeHash===hub.hash && t.walletCodeHash===m.templates.T3Wallet,'T3 manifest identity');
  return {network:m.network.slice(4),releaseId:m.releaseId,manifestHash:m.manifestHash,riskVaultHash:r.hash,proofCodeHash:m.templates.T3RecoveryProof,
   perps:{activityRelay:pin('FeeRouter').address,engine:e.address,engineHash:e.hash,governance:pin('Governance').address,feeSink:pin('FeeRouter').address,treasury:pin('Treasury').address,riskVault:r.address,
-   t3Root:hub.address,t3MasterHash:hub.hash,t3WalletHash:t.walletCodeHash,walletRecordHash:m.templates.T3WalletRecord,debtAccountHash:m.templates.JettonOwedAccount,poolHash:m.templates.DlmmPool,markets:new Map(m.perpsMarkets.map(p=>[p.marketId,Address.parse(p.pool)])),launchPools:m.spotMarkets.map(s=>Address.parse(s.pool))}};
+   t3Root:hub.address,t3MasterHash:hub.hash,t3WalletHash:t.walletCodeHash,walletRecordHash:m.templates.T3WalletRecord,debtAccountHash:m.templates.JettonOwedAccount,poolHash:m.templates.DlmmPool,markets:new Map(m.perpsMarkets.map(p=>[p.marketId,Address.parse(p.pool)])),launchPools}};
 }
 
 export { paid as proveCurrentPerpsPayment, payoutTarget as currentPerpsPayoutTarget, decodeSpotTokenTransfer as decodeCurrentPerpsTransfer, verifyCurrentT3MessageLink as currentPerpsMessageLink, reached as currentPerpsDescendants, settlement as currentPerpsSettlement, rvSettle as currentPerpsRiskSettlement };

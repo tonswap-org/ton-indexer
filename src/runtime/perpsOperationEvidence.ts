@@ -208,12 +208,12 @@ export async function collectPerpsOperationEvidence(manifest: RuntimeReleaseMani
 
 export type CurrentPerpsExecutionEvidence = Omit<CurrentPerpsOperationEvidence, 'schema' | 'completion'> & { schema: 'tonswap-perps-execution-evidence-v1' };
 
-/** Confirm an ordinary open or close only from its original wallet dispatch,
- * collateral delivery, engine accounting, RiskVault execution and final effects. */
+/** Only a close can settle in the owner's message graph. An open needs
+ * operation evidence with the separate transaction that consumed its order. */
 export async function collectPerpsExecutionEvidence(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore,
   parsed: ReturnType<typeof readPerpsOperationRequest>, signal?: AbortSignal): Promise<CurrentPerpsExecutionEvidence> {
   const p = parsed.request;
-  requireProduct(p.kind === 'open' || p.kind === 'close');
+  requireProduct(p.kind === 'close');
   const c = await readPerpsEvidenceContext(manifest, source, store, parsed, signal);
   const graph = await collectProductExecutionGraph(source, store, c.head, {
     owner: p.owner, target: p.sourceWallet ?? p.engine, body: parsed.body, dispatch: p.dispatch,

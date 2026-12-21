@@ -1671,7 +1671,7 @@ independently checks actual initial credit or an exact bounced supply reversal.
 The endpoint shares product work/byte limits, release header and no-cache policy.
 Run `npm run test:current-launchpad-token` and original native capture checks.
 
-`POST /api/indexer/v1/perps/execution-evidence` confirms an ordinary open or close from
+`POST /api/indexer/v1/perps/execution-evidence` confirms an ordinary close from
 the signed dispatch and its original, successful causal transactions. The server authenticates
 current-to-dispatch account intervals and the browser independently verifies the engine
 and RiskVault accounting, collateral delivery and any payouts. An incomplete result
@@ -1682,6 +1682,10 @@ margin, close and funding requests with the exact owner TON dispatch. The curren
 engine/RiskVault layouts, installed peers/market pools and canonical T3 wallets
 bind complete product histories and original message links. Explicit recipient
 intervals retain later retry credits from the same current head.
+An open or increase must use this route. Acceptance leaves the order pending.
+Once a separate transaction consumes the order, `completion` links the original
+message chain to its removal. Check the resulting engine state and settlement
+before treating a removal as a fill.
 This evidence does not qualify public deployment or missing history. Run
 `npm run test:current-perps-evidence` and original native execution/recovery checks.
 

@@ -39,7 +39,7 @@ async function main() {
   const fundedIncrease = perpsRequestFixture('increase', true); readPerpsOperationRequest(fundedIncrease.request, fundedIncrease.manifest);
   const noOpen = perpsRequestFixture('open', false); assert.throws(() => readPerpsOperationRequest(noOpen.request, noOpen.manifest));
   const badClose = perpsRequestFixture('close', true); assert.throws(() => readPerpsOperationRequest(badClose.request, badClose.manifest));
-  const { manifest, request } = perpsRequestFixture('open'), bundle = buildRuntimeManifestBundle(manifest), app = Fastify(); let reads = 0, unavailable = false;
+  const { manifest, request } = perpsRequestFixture('close'), bundle = buildRuntimeManifestBundle(manifest), app = Fastify(); let reads = 0, unavailable = false;
   const common = { releaseId: manifest.releaseId, manifestHash: manifest.manifestHash, asOf: { masterchainSeqno: 1, unixTime: 1800000000, blockRootHash: '1'.repeat(64) },
     request: { kind: request.kind, owner: request.owner, bodyHash: request.bodyHash }, coverage: { complete: false, gaps: [{ code: 'original_unavailable', account: request.engine }] } };
   const read = (signal?: AbortSignal) => { assert(signal); reads++; if (unavailable) throw new ProductEvidenceError(503, 'upstream_unavailable'); };
@@ -60,7 +60,13 @@ async function main() {
       unavailable = true; assert.equal((await app.inject({ method: 'POST', url, payload: request })).statusCode, 503); unavailable = false;
       assert.equal((await app.inject('/api/indexer/v1/service-info')).json().endpoints[endpoint], url); assert((buildOpenApi({ network: 'testnet' } as any) as any).paths[url]);
     }
+    const open = perpsRequestFixture('open').request;
+    assert.equal((await app.inject({ method: 'POST', url: '/api/indexer/v1/perps/execution-evidence', payload: open })).statusCode, 400);
     assert.equal(reads, 6);
+    assert.equal((await app.inject({ method: 'POST', url: '/api/indexer/v1/perps/operation-evidence', payload: open })).statusCode, 200);
+    assert.equal(reads, 7);
+    const { properties } = (buildOpenApi({ network: 'testnet' } as any) as any).components.schemas.CurrentPerpsEvidenceRequest;
+    assert.equal(properties.marketId.maximum, 0xfffffffe);
   } finally { await app.close(); }
   console.log(`Current Perps ${cases + 3} native request vectors and two API release/cache/size/error fences passed; native collector qualification remains separate.`);
 }

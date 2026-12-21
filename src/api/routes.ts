@@ -550,6 +550,7 @@ export const registerRoutes = (
     try {
       if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
       const parsed = readPerpsOperationRequest(request.body, nativeRuntime);
+      if (parsed.request.kind !== 'close') return sendError(reply, 400, 'bad_request', 'Only a close has direct execution evidence. Use operation evidence for orders.');
       return await runtime.orders.perpsExecutionEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
     } catch (error) {
       if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);

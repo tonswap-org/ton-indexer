@@ -56,10 +56,10 @@ export const currentReleaseSchemas = {
     complete:{type:'boolean'}, next:nullable(object({head:hash,at:nullable(journalPosition)})),
   }),
   OwedOperationEvidenceResponse: object({...productEvidence('tonswap-owed-operation-evidence-v1',['account']).properties,request:object({kind:{const:'account'},debtId:uint,owner:address,holder:address,slot:owedRequest.slot,bodyHash:hash})}),
-  CurrentPerpsEvidenceRequest: object({...productRequestIdentity,kind:{enum:['open','increase','addMargin','removeMargin','close','funding']},engine:address,riskVault:address,marketId:{type:'integer',minimum:1,maximum:4},queryId:uint,gen:nullable(uint),depositRaw:uint,sourceWallet:nullable(address)}),
-  PerpsExecutionEvidenceResponse: productEvidence('tonswap-perps-execution-evidence-v1',['open','close']),
+  CurrentPerpsEvidenceRequest: object({...productRequestIdentity,kind:{enum:['open','increase','addMargin','removeMargin','close','funding']},engine:address,riskVault:address,marketId:{type:'integer',minimum:1,maximum:4294967294},queryId:uint,gen:nullable(uint),depositRaw:uint,sourceWallet:nullable(address)}),
+  PerpsExecutionEvidenceResponse: productEvidence('tonswap-perps-execution-evidence-v1',['close']),
   PerpsOperationEvidenceResponse: (() => { const base = productEvidence('tonswap-perps-operation-evidence-v1',['open','increase','addMargin','removeMargin','close','funding']);
-    return object({ ...base.properties, completion: { ...nullable(object({ nonce: uint, fillAt: { type: 'integer', minimum: 0 }, sender: nullable(address), start: nullable(txRef), end: txRef, transactions: { type: 'array', maxItems: 8, items: txRef } })),
+    return object({ ...base.properties, completion: { ...nullable(object({ nonce: uint, fillAt: { type: 'integer', minimum: 0 }, sender: nullable(address), start: nullable(txRef), end: txRef, transactions: { type: 'array', minItems: 1, maxItems: 7, items: txRef } })),
       description: 'Set for an open or increase whose pending order was ended outside the owner\'s message graph: end is the engine transaction that removed the order, start the engine transaction a completing message (PXFI, PXAC, PEXO, a liquidation or the owner\'s next message) began, sender the account that sent it, transactions the hops between them. Their rows are in transactions.' } }); })(),
   PerpsMarketsResponse: object({ schema: { const: 'tonswap-perps-markets-v1' }, ...identity, engine: address, feesBps: { type: 'array', minItems: 5, maxItems: 5, items: { type: 'integer', minimum: 0, maximum: 1000 } },
     ladderBps: { type: 'array', minItems: 5, maxItems: 5, items: leverage }, marketCount: { type: 'integer', minimum: 0, maximum: 1024 }, listedCount: seconds, openNotionalRaw: uint, pendingNotionalRaw: uint, fundRaw: uint, fundTargetRaw: uint, listingOpen: { type: 'boolean' }, listedOiRaw: uint, listedNetLossRaw: uint, listedOiCapRaw: uint,
@@ -251,8 +251,8 @@ export const currentReleasePaths = {
   } },
   '/api/indexer/v1/perps/execution-evidence': { post: {
     summary:'Read original settled Perps execution evidence',
-    description:'Returns original transaction and account state cells only for a positively verified open or close. The collector authenticates the signed dispatch and successful causal deliveries at a fresh head. The client independently verifies engine, RiskVault, collateral and payouts. Other outcomes use the operation evidence endpoint.',
-    requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentPerpsEvidenceRequest'}}}},
+    description:'Returns original transaction and account state cells only for a positively verified close. Opens and increases require operation evidence with a separate completion chain. The collector authenticates the signed dispatch and successful causal deliveries at a fresh head. The client independently verifies engine, RiskVault, collateral and payouts. Other outcomes use the operation evidence endpoint.',
+    requestBody:{required:true,content:{'application/json':{schema:{allOf:[{$ref:'#/components/schemas/CurrentPerpsEvidenceRequest'},{properties:{kind:{const:'close'}}}]}}}},
     responses:{200:response('PerpsExecutionEvidenceResponse','Original evidence and explicit coverage'),400:error('Invalid exact request'),409:error('Release mismatch'),413:error('Request exceeds192KiB'),422:error('evidence_too_large: the original evidence exceeds one 8 MiB answer; final for this operation'),503:error('Original evidence unavailable')},
   } },
   '/api/indexer/v1/perps/operation-evidence': { post: {
