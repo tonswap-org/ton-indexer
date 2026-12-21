@@ -2,64 +2,87 @@ import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainSource } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
 import { currentPerpsBindingFromManifest, readBoundCurrentPerpsEngine } from '../ledger/currentPerpsProof';
-import { PERPS_FILL, PERPS_LADDER_BPS, PERPS_MARKETS, perpsEngineBound, perpsMarketTarget, perpsPendingOrders, perpsSideOi } from '../ledger/perpsEngine';
-import { PERPS_PENDING_WINDOW, perpsPendingHorizon, perpsPendingOrderOf, perpsPendingStatus, readPerpsEngineBoundary, trackPerpsPendingOrders,
-  type PerpsEngineBoundary, type PerpsPendingOrder } from '../ledger/perpsPendingOrders';
-import { activeOrderAccount, orderShard, verifyOrderTransaction } from '../orders/evidence';
-import { createPhysicalEvidenceReader, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
-import { ProductEvidenceError, PRODUCT_EVIDENCE_LIMITS } from './productEvidence';
+import { PERPS_FILL, PERPS_LADDER_BPS, PERPS_MARKETS, perpsMarketTarget, perpsPendingOrders, perpsSideOi } from '../ledger/perpsEngine';
+import { perpsPendingHorizon, perpsPendingOrderOf, perpsPendingStatus, type PerpsPendingOrder } from '../ledger/perpsPendingOrders';
+import { activeOrderAccount, orderShard } from '../orders/evidence';
+import { boundaryHash, createPhysicalEvidenceReader, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
+import { PERPS_HISTORY_SECONDS, type PerpsReadStore } from './perpsStore';
+import { ProductEvidenceError } from './productEvidence';
 
-/** One owner's two-step orders: every order the engine's book holds now, and every one that ended within the window
- * the engine's history is read over. `status` is what the order waits for at `asOf`; `endsBy` is the last second a
- * transaction can still fill or expire it before it can only be voided (0 before it is accepted). */
+/** One owner's two-step orders: every order the engine's book holds now, and the ones that ended since
+ * `coverage.fromUnixTime`, newest request first. They are served from the tracker's tables (perpsTracker.ts) and the
+ * engine's current book; no chain history is read for a request. `status` is what the order waits for at `asOf`;
+ * `endsBy` is the last second a transaction can still fill or expire it before it can only be voided (0 before it is
+ * accepted). */
 export type PerpsPendingOrderView = PerpsPendingOrder & { status: ReturnType<typeof perpsPendingStatus>; endsBy: number };
+export type PerpsCoverage = {
+  /** True only when the tracker has applied every engine transaction from `fromUnixTime` to `asOf` without a break.
+   * Otherwise the orders the engine's book holds are still exact, and ended ones may be missing or not yet ended. */
+  complete: boolean; gaps: PhysicalGap[];
+  /** How far back the answer goes: the later of where the tracker's unbroken history starts and 90 days before `asOf`. */
+  fromUnixTime: number;
+  /** The chain time up to which the tracker has applied the engine's transactions (0 before it has started). */
+  readUnixTime: number };
 export type CurrentPerpsPending = { schema: 'tonswap-perps-pending-v1'; releaseId: string; manifestHash: string;
   asOf: { masterchainSeqno: number; unixTime: number; blockRootHash: string }; owner: string; engine: string;
   /** The engine's fill rule in seconds: an accepted order fills at the pool's price `fillDelay` after the price it was
    * accepted on; one uncovered window moves it `retryDelay` later; from `expiry` after its fill second anyone may end
    * it; the pool's history reaches back `reach`; a reply is waited for `replyTtl`. */
   rules: { fillDelay: number; retryDelay: number; grace: number; expiry: number; reach: number; replyTtl: number };
-  /** `complete`: every engine transaction from `fromUnixTime` to `asOf` was read, so every order that ended in that
-   * time is listed with its outcome. Otherwise orders the book still holds are exact and ended ones may be missing. */
-  coverage: { complete: boolean; gaps: PhysicalGap[]; fromUnixTime: number };
-  orders: PerpsPendingOrderView[] };
+  coverage: PerpsCoverage;
+  orders: PerpsPendingOrderView[];
+  /** Set when older ended orders remain: pass it as `cursor` for the next page. A page asked for with a cursor holds
+   * ended orders only. */
+  nextCursor: string | null };
 
 const unavailable = () => new ProductEvidenceError(503, 'upstream_unavailable');
+const invalid = () => new ProductEvidenceError(400, 'bad_request');
 type Identity = Pick<CurrentPerpsPending, 'releaseId' | 'manifestHash' | 'asOf' | 'engine'>;
-/** The engine at a fresh head and its own transactions back over the window in which an order can still be open
- * (`PERPS_PENDING_WINDOW`), oldest first. The rows it reads stay in the evidence store, so the next read only fetches
- * what the engine did since. Every Perps read that is not one owner's operation is a view of this. */
-async function readPerpsEngineWindow(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore, signal?: AbortSignal) {
+export const PERPS_PAGE = Object.freeze({ orders: 50, events: 100, max: 200 });
+export type PerpsPageRequest = { limit?: number; cursor?: string };
+const pageLimit = (page: PerpsPageRequest, standard: number) => {
+  const limit = page.limit ?? standard; if (!Number.isSafeInteger(limit) || limit < 1 || limit > PERPS_PAGE.max) throw invalid(); return limit;
+};
+/** The engine's present book at a fresh head, and how far the tracker has read. One account read; no history. */
+async function readPerpsPresent(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore, perps: PerpsReadStore, signal?: AbortSignal) {
   signal?.throwIfAborted(); if (`ton:${source.network}` !== manifest.network || !manifest.contracts.PerpsEngine) throw unavailable();
   const pin = manifest.contracts.PerpsEngine, head = await source.head({ signal }); assertFreshHeadTime(head.utime);
-  const reader = createPhysicalEvidenceReader(source, store, head, { signal, newTransactions: PRODUCT_EVIDENCE_LIMITS.newTransactions });
-  const account = await reader.current(pin.address), from = head.utime - PERPS_PENDING_WINDOW;
-  let binding: ReturnType<typeof currentPerpsBindingFromManifest>, current: ReturnType<typeof readBoundCurrentPerpsEngine>;
-  try { binding = currentPerpsBindingFromManifest(manifest); current = readBoundCurrentPerpsEngine(activeOrderAccount(orderShard(account.shardAccountBoc!, pin.address).shard, pin.codeHash).data, binding); }
+  const account = await createPhysicalEvidenceReader(source, store, head, { signal, newTransactions: 0 }).current(pin.address);
+  let current: ReturnType<typeof readBoundCurrentPerpsEngine>, last: { lt: string; hash: string };
+  try { const shard = orderShard(account.shardAccountBoc!, pin.address).shard; last = { lt: shard.lastTransactionLt.toString(), hash: boundaryHash(shard.lastTransactionHash) };
+    current = readBoundCurrentPerpsEngine(activeOrderAccount(shard, pin.codeHash).data, currentPerpsBindingFromManifest(manifest)); }
   catch { throw unavailable(); }
-  // Newest first, down to the first transaction older than the window: that one's after-state is where the window starts.
-  const history = await reader.history(pin.address, account, PRODUCT_EVIDENCE_LIMITS.history, row => verifyOrderTransaction(row.evidence).tx.now < from);
-  const boundaries: PerpsEngineBoundary[] = []; let readable = true;
-  for (const row of [...history.rows].reverse()) {
-    try {
-      const boundary = readPerpsEngineBoundary(row.evidence, { address: binding.perps.engine, codeHash: pin.codeHash }); if (!boundary) continue;
-      if (!perpsEngineBound(boundary.after, binding.perps) || boundary.before && !perpsEngineBound(boundary.before, binding.perps)) throw unavailable();
-      if (boundary.ref.unixTime >= from) boundaries.push(boundary);
-    } catch { readable = false; }
-  }
-  assertFreshHeadTime(head.utime); signal?.throwIfAborted();
+  const cursor = await perps.cursor(); signal?.throwIfAborted();
+  if (cursor && cursor.engine !== pin.address) throw unavailable();
+  const read = !!cursor && cursor.last.lt === last.lt && cursor.last.hash === last.hash;
+  const coverage: PerpsCoverage = { complete: read, gaps: read ? [] : [{ code: cursor ? 'perps_tracker_behind' : 'perps_tracker_not_started', account: pin.address, ...(cursor ? { lt: cursor.last.lt } : {}) }],
+    fromUnixTime: cursor ? Math.max(cursor.fromUtime, head.utime - PERPS_HISTORY_SECONDS) : head.utime, readUnixTime: read ? head.utime : cursor?.readUtime ?? 0 };
   const identity: Identity = { releaseId: manifest.releaseId, manifestHash: manifest.manifestHash, asOf: { masterchainSeqno: head.seqno, unixTime: head.utime, blockRootHash: head.rootHashHex }, engine: pin.address };
-  return { identity, head, current, boundaries, coverage: { complete: history.complete && readable, gaps: [...history.gaps, ...(readable ? [] : [{ code: 'engine_boundary_unreadable', account: pin.address }])], fromUnixTime: from } };
+  // The tables hold nothing from before the tracker's start, so only the age limit bounds a read.
+  return { identity, head, current, tracked: !!cursor, coverage, keptFrom: Math.max(0, head.utime - PERPS_HISTORY_SECONDS) };
 }
-export async function collectPerpsPending(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore, owner: string, signal?: AbortSignal): Promise<CurrentPerpsPending> {
-  const w = await readPerpsEngineWindow(manifest, source, store, signal), orders = trackPerpsPendingOrders(w.boundaries);
-  // The current book is the authority for what is open: an order the history did not reach is listed as the book has it.
-  for (const p of perpsPendingOrders(w.current).values()) if (!orders.has(p.nonce.toString())) orders.set(p.nonce.toString(), perpsPendingOrderOf(p));
-  const listed = [...orders.values()].filter(order => order.owner === owner).sort((a, b) => b.requestedAt - a.requestedAt || (BigInt(b.nonce) > BigInt(a.nonce) ? 1 : -1))
-    .map(order => ({ ...order, status: perpsPendingStatus(order, w.head.utime), endsBy: order.fillAt ? perpsPendingHorizon(order.fillAt) : 0 }));
+const nonceCursor = { write: (nonce: string) => Buffer.from(nonce).toString('base64url'),
+  read: (cursor: string) => { const nonce = cursor.length <= 40 && /^[A-Za-z0-9_-]+$/.test(cursor) ? Buffer.from(cursor, 'base64url').toString() : ''; if (!/^(0|[1-9][0-9]{0,19})$/.test(nonce)) throw invalid(); return nonce; } };
+export async function collectPerpsPending(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore, perps: PerpsReadStore, owner: string,
+  page: PerpsPageRequest = {}, signal?: AbortSignal): Promise<CurrentPerpsPending> {
+  const limit = pageLimit(page, PERPS_PAGE.orders), before = page.cursor === undefined ? null : nonceCursor.read(page.cursor);
+  const w = await readPerpsPresent(manifest, source, store, perps, signal), orders = new Map<string, PerpsPendingOrderView>();
+  const view = (order: PerpsPendingOrder): PerpsPendingOrderView => ({ ...order, status: perpsPendingStatus(order, w.head.utime), endsBy: order.fillAt ? perpsPendingHorizon(order.fillAt) : 0 });
+  if (before === null) {
+    // The engine's book is the authority for what is open now. The tables add each order's transactions.
+    const held = new Map([...perpsPendingOrders(w.current).values()].filter(p => p.owner.toRawString() === owner).map(p => [p.nonce.toString(), p]));
+    const stored = new Map((w.tracked ? await perps.ownerOpen(owner) : []).map(order => [order.nonce, order]));
+    for (const [nonce, p] of held) { const known = stored.get(nonce), now = perpsPendingOrderOf(p);
+      orders.set(nonce, view(known ? { ...known, fillAt: now.fillAt, notionalRaw: now.notionalRaw, sentAt: now.sentAt, retried: now.retried, servedAt: now.servedAt, reservedPriceRaw: now.reservedPriceRaw } : now)); }
+    // An order the tables hold open and the book no longer holds has ended in a transaction not applied yet.
+    for (const [nonce, order] of stored) if (!held.has(nonce)) orders.set(nonce, { ...view(order), status: 'ended', issue: 'perps_order_end_unread' });
+  }
+  const ended = w.tracked ? await perps.ownerEnded(owner, w.keptFrom, before, limit + 1) : [];
+  for (const order of ended.slice(0, limit)) if (!orders.has(order.nonce)) orders.set(order.nonce, view(order));
   return { schema: 'tonswap-perps-pending-v1', ...w.identity, owner,
     rules: { fillDelay: PERPS_FILL.delay, retryDelay: PERPS_FILL.retry, grace: PERPS_FILL.grace, expiry: PERPS_FILL.expiry, reach: PERPS_FILL.reach, replyTtl: PERPS_FILL.replyTtl },
-    coverage: w.coverage, orders: listed };
+    coverage: w.coverage, orders: [...orders.values()].sort((a, b) => BigInt(b.nonce) > BigInt(a.nonce) ? 1 : -1),
+    nextCursor: ended.length > limit ? nonceCursor.write(ended[limit - 1].nonce) : null };
 }
 
 /** Every market the engine holds now, read from the engine and not from the release manifest: governance markets
@@ -97,29 +120,29 @@ export async function collectPerpsMarkets(manifest: RuntimeReleaseManifest, sour
 
 type FeedTx = { lt: string; hash: string; unixTime: number };
 /** What the engine logged that is not one owner's trade: liquidations (PXEV 6), insurance-fund deposits (12),
- * controller changes and liveness failures (13), listings (14) and reclaims (15), newest first, over the window.
- * An engine event that does not decode is listed in `undecoded`, never dropped. */
-export type CurrentPerpsEvents = { schema: 'tonswap-perps-events-v1' } & Identity & { coverage: CurrentPerpsPending['coverage'];
+ * controller changes and liveness failures (13), listings (14) and reclaims (15), newest first, from the tracker's
+ * table. An engine event that does not decode is listed in `undecoded`, never dropped. */
+export type CurrentPerpsEvents = { schema: 'tonswap-perps-events-v1' } & Identity & { coverage: PerpsCoverage;
   events: ({ tx: FeedTx; marketId: number; owner: string; queryId: string } & (
     | { type: 'liquidation'; sizeRaw: string; priceRaw: string; penaltyRaw: string; rewardRaw: string; fundPaidRaw: string; unpaidLossRaw: string; overshootBps: number }
     | { type: 'fundDeposit'; amountRaw: string }
     | { type: 'controller'; reason: number; allowedLeverageBps: number; allowedBy: number; failedAt: number }
     | { type: 'listed'; pool: string; xMaster: string; xDecimals: number; feeRaw: string }
     | { type: 'reclaimed'; pool: string; activeAt: number }))[];
-  undecoded: { tx: FeedTx; bodyHash: string }[] };
-export async function collectPerpsEvents(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore, signal?: AbortSignal): Promise<CurrentPerpsEvents> {
-  const w = await readPerpsEngineWindow(manifest, source, store, signal), events: CurrentPerpsEvents['events'] = [], undecoded: CurrentPerpsEvents['undecoded'] = [];
-  for (const b of [...w.boundaries].reverse()) {
-    for (const u of b.events.undecoded) undecoded.push({ tx: b.ref, bodyHash: u.bodyHash });
-    for (const e of b.events.events) {
-      const head = { tx: b.ref, marketId: e.marketId, owner: e.owner.toRawString(), queryId: e.queryId.toString() };
-      if (e.type === 'liquidation') events.push({ ...head, type: e.type, sizeRaw: e.size.toString(), priceRaw: e.fill.toString(), penaltyRaw: e.penalty.toString(), rewardRaw: e.reward.toString(),
-        fundPaidRaw: e.fundPaid.toString(), unpaidLossRaw: e.unpaidLoss.toString(), overshootBps: e.overshootBps });
-      else if (e.type === 'fundDeposit') events.push({ ...head, type: e.type, amountRaw: e.amount.toString() });
-      else if (e.type === 'controller') events.push({ ...head, type: e.type, reason: e.reason, allowedLeverageBps: PERPS_LADDER_BPS[e.allowed], allowedBy: e.allowedBy, failedAt: e.failedAt });
-      else if (e.type === 'listed') events.push({ ...head, type: e.type, pool: e.pool.toRawString(), xMaster: e.xMaster.toRawString(), xDecimals: e.xDecimals, feeRaw: e.fee.toString() });
-      else if (e.type === 'reclaimed') events.push({ ...head, type: e.type, pool: e.pool.toRawString(), activeAt: e.activeAt });
-    }
+  undecoded: { tx: FeedTx; bodyHash: string }[];
+  /** Set when older rows remain: pass it as `cursor` for the next page. */
+  nextCursor: string | null };
+const feedCursor = { write: (row: { lt: string; position: number }) => Buffer.from(`${row.lt}.${row.position}`).toString('base64url'),
+  read: (cursor: string) => { const m = cursor.length <= 60 && /^[A-Za-z0-9_-]+$/.test(cursor) ? /^([1-9][0-9]{0,19})\.(0|[1-9][0-9]{0,5})$/.exec(Buffer.from(cursor, 'base64url').toString()) : null;
+    if (!m) throw invalid(); return { lt: m[1], position: Number(m[2]) }; } };
+export async function collectPerpsEvents(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore, perps: PerpsReadStore,
+  page: PerpsPageRequest = {}, signal?: AbortSignal): Promise<CurrentPerpsEvents> {
+  const limit = pageLimit(page, PERPS_PAGE.events), before = page.cursor === undefined ? null : feedCursor.read(page.cursor);
+  const w = await readPerpsPresent(manifest, source, store, perps, signal), rows = w.tracked ? await perps.events(w.keptFrom, before, limit + 1) : [];
+  const events: CurrentPerpsEvents['events'] = [], undecoded: CurrentPerpsEvents['undecoded'] = [];
+  for (const row of rows.slice(0, limit)) {
+    if (row.detail.type === 'undecoded') undecoded.push({ tx: row.detail.tx as FeedTx, bodyHash: String(row.detail.bodyHash) });
+    else events.push(row.detail as CurrentPerpsEvents['events'][number]);
   }
-  return { schema: 'tonswap-perps-events-v1', ...w.identity, coverage: w.coverage, events, undecoded };
+  return { schema: 'tonswap-perps-events-v1', ...w.identity, coverage: w.coverage, events, undecoded, nextCursor: rows.length > limit ? feedCursor.write(rows[limit - 1]) : null };
 }

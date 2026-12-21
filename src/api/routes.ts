@@ -541,8 +541,8 @@ export const registerRoutes = (
     }
   });
   const perpsPending = runtime.orders?.perpsPending, perpsMarkets = runtime.orders?.perpsMarkets, perpsEvents = runtime.orders?.perpsEvents;
-  registerPerpsRoutes(app, { pending: nativeRuntime && perpsPending ? (owner, signal, client) => perpsPending(owner, signal, client) : undefined,
-    markets: nativeRuntime && perpsMarkets ? (signal, client) => perpsMarkets(signal, client) : undefined, events: nativeRuntime && perpsEvents ? (signal, client) => perpsEvents(signal, client) : undefined,
+  registerPerpsRoutes(app, { pending: nativeRuntime && perpsPending ? (owner, page, signal, client) => perpsPending(owner, page, signal, client) : undefined,
+    markets: nativeRuntime && perpsMarkets ? (signal, client) => perpsMarkets(signal, client) : undefined, events: nativeRuntime && perpsEvents ? (page, signal, client) => perpsEvents(page, signal, client) : undefined,
     visitor, sendError, sendBusy: sendEvidenceBusy, warn: (message, error) => runtime.logger?.warn(message, { error: errorDiagnostic(error) }) });
   app.post('/api/indexer/v1/perps/execution-evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {
     reply.header('cache-control', 'no-store');

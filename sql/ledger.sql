@@ -374,3 +374,53 @@ CREATE TABLE IF NOT EXISTS current_account_replay_entries (
   value bytea NOT NULL,
   PRIMARY KEY(replay_id,key)
 );
+
+-- Two-step Perps orders and engine events. One background reader follows the
+-- engine's own transactions in order (src/runtime/perpsTracker.ts). The cursor
+-- names the last transaction applied; every transaction after from_utime up to
+-- it has been applied, none skipped. While it catches up, tip is the
+-- transaction it reads towards and frontier the oldest row fetched on the way
+-- back from tip (null once that walk has met the cursor).
+CREATE TABLE IF NOT EXISTS current_perps_cursor (
+  manifest_hash text PRIMARY KEY CHECK (manifest_hash ~ '^[0-9a-f]{64}$'),
+  engine text NOT NULL CHECK (engine ~ '^0:[0-9a-f]{64}$'),
+  from_utime bigint NOT NULL CHECK (from_utime >= 0),
+  last_lt numeric(20,0) NOT NULL CHECK (last_lt > 0),
+  last_hash text NOT NULL CHECK (last_hash ~ '^[0-9a-f]{64}$'),
+  read_utime bigint NOT NULL CHECK (read_utime >= 0),
+  read_seqno bigint NOT NULL CHECK (read_seqno >= 0),
+  tip_lt numeric(20,0) CHECK (tip_lt > 0),
+  tip_hash text CHECK (tip_hash ~ '^[0-9a-f]{64}$'),
+  frontier_lt numeric(20,0) CHECK (frontier_lt > 0),
+  frontier_hash text CHECK (frontier_hash ~ '^[0-9a-f]{64}$'),
+  CHECK ((tip_lt IS NULL) = (tip_hash IS NULL) AND (frontier_lt IS NULL) = (frontier_hash IS NULL)
+         AND (frontier_lt IS NULL OR tip_lt IS NOT NULL))
+);
+-- One row per order, by the engine's nonce. ended_at is 0 while the engine
+-- holds the order, else the chain time of the transaction that removed it.
+CREATE TABLE IF NOT EXISTS current_perps_orders (
+  manifest_hash text NOT NULL CHECK (manifest_hash ~ '^[0-9a-f]{64}$'),
+  nonce numeric(20,0) NOT NULL CHECK (nonce >= 0),
+  owner text NOT NULL CHECK (owner ~ '^0:[0-9a-f]{64}$'),
+  ended_at bigint NOT NULL CHECK (ended_at >= 0),
+  detail jsonb NOT NULL,
+  PRIMARY KEY (manifest_hash, nonce)
+);
+CREATE INDEX IF NOT EXISTS current_perps_orders_owner
+  ON current_perps_orders(manifest_hash, owner, nonce DESC);
+CREATE INDEX IF NOT EXISTS current_perps_orders_open
+  ON current_perps_orders(manifest_hash) WHERE ended_at = 0;
+CREATE INDEX IF NOT EXISTS current_perps_orders_ended
+  ON current_perps_orders(manifest_hash, ended_at) WHERE ended_at > 0;
+-- Engine events that are not one owner's trade, and events that did not
+-- decode, by transaction and position in it.
+CREATE TABLE IF NOT EXISTS current_perps_events (
+  manifest_hash text NOT NULL CHECK (manifest_hash ~ '^[0-9a-f]{64}$'),
+  lt numeric(20,0) NOT NULL CHECK (lt > 0),
+  position integer NOT NULL CHECK (position >= 0),
+  unix_time bigint NOT NULL CHECK (unix_time >= 0),
+  detail jsonb NOT NULL,
+  PRIMARY KEY (manifest_hash, lt, position)
+);
+CREATE INDEX IF NOT EXISTS current_perps_events_time
+  ON current_perps_events(manifest_hash, unix_time);

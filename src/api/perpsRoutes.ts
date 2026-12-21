@@ -1,6 +1,6 @@
 import { Address } from '@ton/core';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import type { CurrentPerpsEvents, CurrentPerpsMarkets, CurrentPerpsPending } from '../runtime/perpsPendingEvidence';
+import type { CurrentPerpsEvents, CurrentPerpsMarkets, CurrentPerpsPending, PerpsPageRequest } from '../runtime/perpsPendingEvidence';
 import { ProductEvidenceError } from '../runtime/productEvidence';
 import { EvidenceBusyError } from '../runtime/operationEvidenceGate';
 import { requestDeadline, ROUTE_DEADLINE_MS } from './deadline';
@@ -9,9 +9,9 @@ import { requestDeadline, ROUTE_DEADLINE_MS } from './deadline';
  * to the two-step order book is registered here. */
 export type PerpsRouteContext = {
   /** Undefined when the current release or its evidence store is not running. */
-  pending?: (owner: string, signal?: AbortSignal, client?: string) => Promise<CurrentPerpsPending>;
+  pending?: (owner: string, page: PerpsPageRequest, signal?: AbortSignal, client?: string) => Promise<CurrentPerpsPending>;
   markets?: (signal?: AbortSignal, client?: string) => Promise<CurrentPerpsMarkets>;
-  events?: (signal?: AbortSignal, client?: string) => Promise<CurrentPerpsEvents>;
+  events?: (page: PerpsPageRequest, signal?: AbortSignal, client?: string) => Promise<CurrentPerpsEvents>;
   visitor(request: FastifyRequest): string;
   sendError(reply: FastifyReply, status: number, code: string, message: string): unknown;
   sendBusy(reply: FastifyReply, error: EvidenceBusyError): unknown;
@@ -36,17 +36,32 @@ export function registerPerpsRoutes(app: FastifyInstance, context: PerpsRouteCon
     }
   };
   const queryOf = (request: FastifyRequest) => request.query && typeof request.query === 'object' ? request.query as Record<string, unknown> : {};
+  /** `limit` (1..200) and `cursor` (a previous answer's nextCursor), each at most once; null when either is malformed. */
+  const pageOf = (query: Record<string, unknown>): PerpsPageRequest | null => {
+    const page: PerpsPageRequest = {};
+    if (query.limit !== undefined) { if (typeof query.limit !== 'string' || !/^[1-9][0-9]{0,2}$/.test(query.limit) || Number(query.limit) > 200) return null; page.limit = Number(query.limit); }
+    if (query.cursor !== undefined) { if (typeof query.cursor !== 'string' || !/^[A-Za-z0-9_-]{1,60}$/.test(query.cursor)) return null; page.cursor = query.cursor; }
+    return page;
+  };
+  const only = (query: Record<string, unknown>, allowed: string[]) => Object.keys(query).every(key => allowed.includes(key));
   app.get(PERPS_PENDING_PATH, async (request, reply) => {
     reply.header('cache-control', 'no-store'); const pending = context.pending;
     if (!pending) return context.sendError(reply, 503, 'upstream_unavailable', 'Current Perps pending orders are unavailable.');
-    const query = queryOf(request), owner = Object.keys(query).join() === 'owner' ? ownerAddress(query.owner) : null;
-    if (!owner) return context.sendError(reply, 400, 'bad_request', 'Expected exactly one query parameter: owner, a basechain address.');
-    return serve(request, reply, 'pending orders', (signal, client) => pending(owner, signal, client));
+    const query = queryOf(request), owner = only(query, ['owner', 'limit', 'cursor']) ? ownerAddress(query.owner) : null, page = pageOf(query);
+    if (!owner || !page) return context.sendError(reply, 400, 'bad_request', 'Expected owner, a basechain address, and optionally limit (1 to 200) and cursor.');
+    return serve(request, reply, 'pending orders', (signal, client) => pending(owner, page, signal, client));
   });
-  for (const [path, what, read] of [[PERPS_MARKETS_PATH, 'markets', context.markets], [PERPS_EVENTS_PATH, 'events', context.events]] as const) app.get(path, async (request, reply) => {
-    reply.header('cache-control', 'no-store');
-    if (!read) return context.sendError(reply, 503, 'upstream_unavailable', `Current Perps ${what} are unavailable.`);
+  app.get(PERPS_MARKETS_PATH, async (request, reply) => {
+    reply.header('cache-control', 'no-store'); const markets = context.markets;
+    if (!markets) return context.sendError(reply, 503, 'upstream_unavailable', 'Current Perps markets are unavailable.');
     if (Object.keys(queryOf(request)).length) return context.sendError(reply, 400, 'bad_request', 'This read takes no query parameters.');
-    return serve<unknown>(request, reply, what, (signal, client) => read(signal, client));
+    return serve(request, reply, 'markets', (signal, client) => markets(signal, client));
+  });
+  app.get(PERPS_EVENTS_PATH, async (request, reply) => {
+    reply.header('cache-control', 'no-store'); const events = context.events;
+    if (!events) return context.sendError(reply, 503, 'upstream_unavailable', 'Current Perps events are unavailable.');
+    const query = queryOf(request), page = only(query, ['limit', 'cursor']) ? pageOf(query) : null;
+    if (!page) return context.sendError(reply, 400, 'bad_request', 'Expected at most limit (1 to 200) and cursor.');
+    return serve(request, reply, 'events', (signal, client) => events(page, signal, client));
   });
 }
