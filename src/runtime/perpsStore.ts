@@ -118,7 +118,14 @@ export class PostgresPerpsStore {
   async prune(now: number) {
     const before = now - PERPS_HISTORY_SECONDS;
     await this.pool.query('DELETE FROM current_perps_orders WHERE manifest_hash=$1 AND ended_at>0 AND ended_at<$2', [this.manifestHash, before]);
-    await this.pool.query('DELETE FROM current_perps_events WHERE manifest_hash=$1 AND unix_time<$2', [this.manifestHash, before]);
+    // A listing is what names a listed market's token for as long as the market lives, so listings are kept.
+    await this.pool.query("DELETE FROM current_perps_events WHERE manifest_hash=$1 AND unix_time<$2 AND type<>'listed'", [this.manifestHash, before]);
+  }
+  /** The newest listing of every market id, whatever its age: one row per id, so an id's earlier listings and other
+   * ids' listings can never push a live market's out. */
+  async listings(): Promise<{ marketId: number; pool: string; xMaster: string; xDecimals: number }[]> {
+    return (await this.pool.query(`SELECT DISTINCT ON ((detail->>'marketId')::bigint) detail FROM current_perps_events WHERE manifest_hash=$1 AND type='listed'
+      ORDER BY (detail->>'marketId')::bigint, lt DESC, position DESC`, [this.manifestHash])).rows.map(r => r.detail);
   }
 }
-export type PerpsReadStore = Pick<PostgresPerpsStore, 'cursor' | 'ownerOpen' | 'ownerEnded' | 'events'>;
+export type PerpsReadStore = Pick<PostgresPerpsStore, 'cursor' | 'ownerOpen' | 'ownerEnded' | 'events' | 'listings'>;

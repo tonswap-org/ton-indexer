@@ -98,14 +98,15 @@ export type CurrentPerpsMarkets = { schema: 'tonswap-perps-markets-v1' } & Ident
   listedOiRaw: string; listedOiCapRaw: string;
   markets: { marketId: number; listed: boolean; pool: string; symbol: string | null;
     /** A listed market's token as the engine logged it when the market was listed: the jetton root and its decimals.
-     * Null for a governance market (its symbol is the release's) and for a listing the tracker has not read. The engine
+     * Kept for as long as the tracker's tables are, not for the feed's 90 days. Null for a governance market (its
+     * symbol is the release's) and for a listing the tracker has not read. The engine
      * vouches for neither: anyone can list a token and give it any name, so a reader must show it as unverified. */
     asset: { master: string; decimals: number; verified: false } | null;
     /** The level orders are admitted at now, and the highest the market's parameters allow. */
     allowedLeverageBps: number; ceilingLeverageBps: number; depthUnitRaw: string; oiCapRaw: string; maintenanceBps: number; fundingCapBps: number;
     longOpenRaw: string; shortOpenRaw: string; pendingNotionalRaw: string; orders: number; activeAt: number; fundTargetRaw: string;
     fundingRate: string; fundingValidUntil: number; failedAt: number; failure: number; liquidations: number; shortfalls: number }[] };
-export async function collectPerpsMarkets(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore, perps: Pick<PerpsReadStore, 'events'> | null = null, signal?: AbortSignal): Promise<CurrentPerpsMarkets> {
+export async function collectPerpsMarkets(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore, perps: Pick<PerpsReadStore, 'listings'> | null = null, signal?: AbortSignal): Promise<CurrentPerpsMarkets> {
   signal?.throwIfAborted(); if (`ton:${source.network}` !== manifest.network || !manifest.contracts.PerpsEngine) throw unavailable();
   const pin = manifest.contracts.PerpsEngine, head = await source.head({ signal }); assertFreshHeadTime(head.utime);
   const account = await createPhysicalEvidenceReader(source, store, head, { signal, newTransactions: 0 }).current(pin.address);
@@ -115,8 +116,7 @@ export async function collectPerpsMarkets(manifest: RuntimeReleaseManifest, sour
   const symbols = new Map(manifest.perpsMarkets.map(m => [m.marketId, m.symbol]));
   // The newest listing of each id, when it is the pool the market trades on now.
   const assets = new Map<number, { master: string; decimals: number; verified: false }>();
-  if (perps && book.listedCount) for (const row of (await perps.events(head.utime - PERPS_HISTORY_SECONDS, null, PERPS_MARKETS.cap, { type: 'listed' })).reverse()) {
-    const d = row.detail as { marketId: number; pool: string; xMaster: string; xDecimals: number };
+  if (perps && book.listedCount) for (const d of await perps.listings()) {
     if (book.markets.get(d.marketId)?.pool.toRawString() === d.pool) assets.set(d.marketId, { master: d.xMaster, decimals: d.xDecimals, verified: false }); }
   return { schema: 'tonswap-perps-markets-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash, asOf: { masterchainSeqno: head.seqno, unixTime: head.utime, blockRootHash: head.rootHashHex }, engine: pin.address,
     feesBps: [...book.fees], ladderBps: [...PERPS_LADDER_BPS], marketCount: book.marketCount, listedCount: book.listedCount, openNotionalRaw: book.openNotional.toString(), pendingNotionalRaw: book.pendingNotional.toString(),
