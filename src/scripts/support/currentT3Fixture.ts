@@ -15,18 +15,18 @@ import { loadOpcodes } from '../../utils/opcodes';
 import type { LedgerT3RedemptionBinding } from '../../ledger/bindings';
 import type { LedgerStateSnapshot } from '../../ledger/archive';
 import { canonicalLedgerHash } from '../../ledger/normalize';
-import { assertCurrentCaptureProducer, readCurrentCaptureManifest } from '../current-capture-build';
+import { assertCurrentCaptureProducer, currentCaptureFile, readCurrentCaptureManifest } from '../current-capture-build';
 const sha = (v: Buffer) => createHash('sha256').update(v).digest('hex');
 const producers = {
     hub: { producer: 'hub', suite: 'tests/system/ReleaseUserSmoke.spec.ts', tests: 2,
-        receiptSha256: '3892424abb025a373ab79692768980bcc1b739c0999bfa1066a0eb94661f2e28',
-        bindingSha256: '8cdc2439cee92f18a72a19845f5c7004bbc7343a5793131bae956ef04ec3094e' },
+        receiptSha256: 'db3c74a786e5243a167142f68313add1318d5ad81cff76ec8814793db8897a17',
+        bindingSha256: '9fe0d3b068d2e1839a9d0731420dfc9fa04eb309fb972aa56aff454983ecc1f0' },
     recovery: { producer: 't3Recovery', suite: 'tests/system/T3RecoveryCapture.spec.ts', tests: 6,
-        receiptSha256: 'a992286d1cb72fc2ef4d8ac4cd018144fa2454116d76cc2ceea11ca7e823fb6f',
-        bindingSha256: '0c2fe435490ff8d6311e36ccda40e9c218f7230c75a26e22e53db631e9d8c61f' },
+        receiptSha256: 'be5f6cf98ea0209953c10c0afbd2d0fb2a8c2a890f6d9ef3aadf81055b4e91de',
+        bindingSha256: '05d96ea07835dba0a02bbd54198ef4aebdd61a13c7a665f440e3f8b67b8a53f6' },
     'self-send': { producer: 't3SelfSend', suite: 'tests/system/T3SelfSendCapture.spec.ts', tests: 2,
-        receiptSha256: '2a93793b31e07235c8dd9b61ede4ed1ce9130564f398bc48a5906f626d459f24',
-        bindingSha256: 'ebad5f61622604beb02801728b811931452b124ec21c03a7aec79fd92335f272' },
+        receiptSha256: '9c0a2d5ecfe780ad10c7ccba94cd2bf020364da18a96f9ad96cc5c45fb99e502',
+        bindingSha256: '2d2adfdc721088366bd548abe16034b1f1455142a7a01fd21b280a35626a7f40' },
 } as const;
 /** Every row authenticates against its own original before/after ShardAccount. */
 function authenticatedT3Rows(captured: any) {
@@ -84,7 +84,7 @@ export function currentT3Fixture(name = 'case-01.json', directory: keyof typeof 
     assert(Object.hasOwn(producers, directory), 'Unknown current T3 producer');
     const root = join(__dirname, '../fixtures/current-t3', directory), bytes = (name: string) => readFileSync(join(root, name));
     const closure = join(root, '../source-closure'), inventoryBytes = readFileSync(join(closure, 'inventory.json'));
-    assert.equal(sha(inventoryBytes), 'b65de04181371329d0fa5dd5df3b70159e1ccb4e8a6254525cfa98597e6180c9');
+    assert.equal(sha(inventoryBytes), '363e5f7ba4e4608960c898274ed97d23d1e72bb5208b511e4b024b966fdc1d52');
     const inventory = JSON.parse(inventoryBytes.toString());
     for (const entry of inventory.files) {
         const original = readFileSync(join(closure, entry.file));
@@ -93,13 +93,13 @@ export function currentT3Fixture(name = 'case-01.json', directory: keyof typeof 
     }
     const snapshot = readCurrentCaptureManifest({ nativeRoot: join(closure, 'source'),
         manifestPath: join(closure, 'manifest.json'), artifactRoot: join(closure, 'artifacts'),
-        expectedManifestSha256: 'a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e' });
+        expectedManifestSha256: '3b5cf84c2e293e2d9bb402c70ea8d7cd6a40fba77f512db9b5cc019bf13292da' });
     const { binding } = assertCurrentCaptureProducer(snapshot, { ...producers[directory], directory: root, log: bytes('producer.log') });
     // Producers bind the targets they deploy; the records are pinned by the build's authenticated manifest.
     for (const role of ['T3Hub', 'T3Wallet', 'T3HubRecord'] as const)
         if (binding.targets[role]) assert.equal(binding.targets[role].codeHash, snapshot.manifest.targets[role].codeHash, `${role}: producer and build manifest`);
     assert(Object.hasOwn(binding.captures, name), 'T3 case must belong to the authenticated original producer');
-    const captured = JSON.parse(bytes(name).toString()), { rows, states, ambiguousStates, key, stateAt } = authenticatedT3Rows(captured);
+    const captured = JSON.parse(currentCaptureFile(root, name).toString()), { rows, states, ambiguousStates, key, stateAt } = authenticatedT3Rows(captured);
     const { hubRows, hub, state, binding: t3Binding } = capturedT3Hub(rows, binding.targets.T3Hub.codeHash, { hub: snapshot.manifest.targets.T3HubRecord.codeHash, wallet: snapshot.manifest.targets.T3WalletRecord.codeHash }, { walletCodeHash: binding.targets.JettonV21Wallet?.codeHash,
         minterCodeHash: () => binding.targets.JettonV21Minter.codeHash, walletCode: () => Cell.fromBoc(bytes('compiler/JettonV21Wallet.boc'))[0] });
     return { captured, rows, hubRows, hub, state, binding: t3Binding, states, ambiguousStates, key, stateAt };

@@ -1,23 +1,24 @@
+The `runner` config loader is deprecated and will be removed in Vite 9. Use `bundle` or `native` instead.
 
  RUN  v5.0.5 <web>
 
- ✓ tests/wire/currentLaunchpad.test.ts (8 tests) 141984ms
+ ✓ tests/wire/currentLaunchpad.test.ts (8 tests) 66810ms
    ✓ current Launchpad native web requests (8)
-     ✓ quotes token supply at a later authenticated block and refuses changed funding or conflicting heads 11275ms
-     ✓ prepares discovery at a later authenticated head and refuses a fork or older head 7755ms
-     ✓ creates, arms, contributes and claims kind 0 with live funding (default) 19127ms
-     ✓ creates, arms, contributes and claims kind 0 with live funding (x6) 21134ms
-     ✓ creates, arms, contributes and claims kind 1 with live funding (default) 18931ms
-     ✓ creates, arms, contributes and claims kind 1 with live funding (x6) 23043ms
-     ✓ creates, arms, contributes and claims kind 2 with live funding (default) 22274ms
-     ✓ creates, arms, contributes and claims kind 2 with live funding (x6) 18442ms
- ✓ tests/wire/launchpadRecovery.wire.test.ts (2 tests) 32291ms
+     ✓ quotes token supply at a later authenticated block and refuses changed funding or conflicting heads 3840ms
+     ✓ prepares discovery at a later authenticated head and refuses a fork or older head 2883ms
+     ✓ creates, arms, contributes and claims kind 0 with live funding (default) 7908ms
+     ✓ creates, arms, contributes and claims kind 0 with live funding (x6) 8915ms
+     ✓ creates, arms, contributes and claims kind 1 with live funding (default) 9754ms
+     ✓ creates, arms, contributes and claims kind 1 with live funding (x6) 9056ms
+     ✓ creates, arms, contributes and claims kind 2 with live funding (default) 12455ms
+     ✓ creates, arms, contributes and claims kind 2 with live funding (x6) 11997ms
+ ✓ tests/wire/launchpadRecovery.wire.test.ts (2 tests) 13985ms
    ✓ Launchpad retained financial recovery (2)
-     ✓ failed sale refunds the exact contribution and returns vesting inventory (default) 17483ms
-     ✓ failed sale refunds the exact contribution and returns vesting inventory (x6) 14804ms
+     ✓ failed sale refunds the exact contribution and returns vesting inventory (default) 7448ms
+     ✓ failed sale refunds the exact contribution and returns vesting inventory (x6) 6535ms
 
  Test Files  2 passed (2)
       Tests  10 passed (10)
-   Start at  11:20:13
-   Duration  178.59s (tests 98%, transform 2%)
+   Start at  14:15:37
+   Duration  82.82s (tests 98%, transform 1%)
 

@@ -1,13 +1,14 @@
+The `runner` config loader is deprecated and will be removed in Vite 9. Use `bundle` or `native` instead.
 
  RUN  v5.0.5 <web>
 
- ✓ tests/wire/parity.liquidity.test.ts (14 tests | 12 skipped) 49545ms
+ ✓ tests/wire/parity.liquidity.test.ts (14 tests | 12 skipped) 17833ms
    ✓ current native liquidity and farming (14)
-     ✓ executes a canonical public pool for an outside-manifest V21 token (default) 26932ms
-     ✓ executes a canonical public pool for an outside-manifest V21 token (x6) 22612ms
+     ✓ executes a canonical public pool for an outside-manifest V21 token (default) 9180ms
+     ✓ executes a canonical public pool for an outside-manifest V21 token (x6) 8650ms
 
  Test Files  1 passed (1)
       Tests  2 passed | 12 skipped (14)
-   Start at  11:37:19
-   Duration  63.36s (tests 79%, transform 19%, import 1%, setup 1%)
+   Start at  14:22:46
+   Duration  19.39s (tests 93%, transform 6%, import 1%, setup 1%)
 

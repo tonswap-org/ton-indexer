@@ -11,8 +11,8 @@
     {
       "path": "<indexer>/package.json",
       "retained": "source/indexer/package.json",
-      "sha256": "016056577f36b296c313ea2cda69ed970e921484195fe8fbda60812ea5b4ad2f",
-      "bytes": 21276
+      "sha256": "3f6afbc65d3b83e582ea5d3586f2844f017471f7e0d743b84798b564aaac33f0",
+      "bytes": 21404
     },
     {
       "path": "<indexer>/src/data/configPrices.ts",
@@ -29,8 +29,8 @@
     {
       "path": "<contracts>/build/BuybackExecutor.boc",
       "retained": "source/contracts/build/BuybackExecutor.boc",
-      "sha256": "409f5a31bf89c23bc2c2034c99af838f29a7d37895ff5bb8f8a6347c4209d75f",
-      "bytes": 18902
+      "sha256": "828baf150a1be0edb12582abc75952154c1311c90e3cedbd1fc77b08473f7a45",
+      "bytes": 18929
     },
     {
       "path": "<contracts>/build/CounterpartyHarness.boc",
@@ -53,26 +53,26 @@
     {
       "path": "<contracts>/build/DlmmBookHarness.boc",
       "retained": "source/contracts/build/DlmmBookHarness.boc",
-      "sha256": "f056dac3ae7ea70a0860a2d228a0e28dc9350ec72686a44fa90e1ee72cd0cf8c",
-      "bytes": 5349
+      "sha256": "01152529a3d56b02e52382904831902152b06c35853b3d24b7cd5b5007a07c2d",
+      "bytes": 5651
     },
     {
       "path": "<contracts>/build/DlmmPool.boc",
       "retained": "source/contracts/build/DlmmPool.boc",
-      "sha256": "d86d20276cf9aef7c38f7b66504592b46e4b01663d97d918609087ec3fcb3950",
-      "bytes": 50567
+      "sha256": "fcffbc59f7ad2eb6985341cfc608d7a34bc79b97adff508d45a6b2784cc82a7c",
+      "bytes": 50501
     },
     {
       "path": "<contracts>/build/DlmmPoolFactory.boc",
       "retained": "source/contracts/build/DlmmPoolFactory.boc",
-      "sha256": "450a5a6843fe7bdb01a35610529f2cd524a27704f30501fffd767ac953994917",
-      "bytes": 3709
+      "sha256": "c57da46d0dbdc37e57f7f30e482ed06486375b0b7cdc9ee7c0a90d99e4c5f318",
+      "bytes": 4324
     },
     {
       "path": "<contracts>/build/DlmmWireHarness.boc",
       "retained": "source/contracts/build/DlmmWireHarness.boc",
-      "sha256": "5e5dcf9554d3f6df696fb37dc14280d832a0d8b6596814c7578de1544624fbf1",
-      "bytes": 2339
+      "sha256": "4cbf2c2a517830ccafe6808fc0cb56086081762d5f1c323b5b14aaa0f008f0da",
+      "bytes": 2354
     },
     {
       "path": "<contracts>/build/EmissionsSplitter.boc",
@@ -161,7 +161,7 @@
     {
       "path": "<contracts>/build/LpVault.boc",
       "retained": "source/contracts/build/LpVault.boc",
-      "sha256": "af70689ae91e29b5097e2af83e8f630e903cdc0fd1bf0db33751c1b9e7e2fecb",
+      "sha256": "857e22cf1d10d5c2fd8c2087f54aff80e79348c96e68c50290b118082913141d",
       "bytes": 18473
     },
     {
@@ -179,13 +179,13 @@
     {
       "path": "<contracts>/build/ObsRingHarness.boc",
       "retained": "source/contracts/build/ObsRingHarness.boc",
-      "sha256": "88ea2818215e9a15da06260acd39b7fa5feb2cf9f2f5ecede8a86044ba63092c",
-      "bytes": 5651
+      "sha256": "6b8725dcab6658c119524e0e843614d59ae5ac6db031ce19a17c65207b687742",
+      "bytes": 5928
     },
     {
       "path": "<contracts>/build/OptionFactory.boc",
       "retained": "source/contracts/build/OptionFactory.boc",
-      "sha256": "1faa8c14b670a76362278b4ad64a904b1008025990680ebc0c3a310e22cc16f1",
+      "sha256": "364af667af84f476c9a3014906c940ed8d34bf2f0af08a9cd2b3909b3fc14681",
       "bytes": 10938
     },
     {
@@ -197,20 +197,20 @@
     {
       "path": "<contracts>/build/OptionVault.boc",
       "retained": "source/contracts/build/OptionVault.boc",
-      "sha256": "7bd980bd60d72544fd7a376d4801ff4b9da75cfad9e6626600c68e9084905940",
+      "sha256": "e5188adbbda01e05c4c7d83ee13e4eb643f7e475e0162fcada80bc805e0ad9fe",
       "bytes": 28483
     },
     {
       "path": "<contracts>/build/OraclePoolStub.boc",
       "retained": "source/contracts/build/OraclePoolStub.boc",
-      "sha256": "1b4e3478184e00b99ed921b1d99416716aa3e36d9509e4c70cdc2788eec02c16",
-      "bytes": 7867
+      "sha256": "95c9f1010f26f382affd9031588f6f5ec0c5b3fd1dc0bdc447bfbac41ced1392",
+      "bytes": 7984
     },
     {
       "path": "<contracts>/build/OutperformanceOption.boc",
       "retained": "source/contracts/build/OutperformanceOption.boc",
-      "sha256": "c3d34715994d9cfce4666ff1b45b5256ea43bb274f3b90d8ba0b4d857afa5797",
-      "bytes": 9857
+      "sha256": "510ecd918e202b119850521c34d4a318906e87af152fada9b0cc9fe61ac6abc7",
+      "bytes": 9956
     },
     {
       "path": "<contracts>/build/ParisianPolicyManager.boc",
@@ -221,14 +221,8 @@
     {
       "path": "<contracts>/build/PerpsEngine.boc",
       "retained": "source/contracts/build/PerpsEngine.boc",
-      "sha256": "fc5764540ffbf3274748b61d9e4b650fca6afe4f75fab71edb69bfe464e97633",
-      "bytes": 53828
-    },
-    {
-      "path": "<contracts>/build/PerpsFundingHarness.boc",
-      "retained": "source/contracts/build/PerpsFundingHarness.boc",
-      "sha256": "a3090198037ff804eb31353b988fc790ba96c10ac62534a7d369675172ca9622",
-      "bytes": 195
+      "sha256": "d33bd8f47e584123a0097b4d3442e1cc244418301242e4bc1f1957db06ff6968",
+      "bytes": 76908
     },
     {
       "path": "<contracts>/build/PolicyTypesHarness.boc",
@@ -257,25 +251,25 @@
     {
       "path": "<contracts>/build/SaleAuction.boc",
       "retained": "source/contracts/build/SaleAuction.boc",
-      "sha256": "4ae207ef9e54bbc27bc4b8b2b2f6a8546c96b4e097541f3bbef7dd897bd1d7c4",
+      "sha256": "b75e227e0b2287f3ac793bf97206f9eca831fa71d5468ad418225793bb289aa3",
       "bytes": 22839
     },
     {
       "path": "<contracts>/build/SaleBonding.boc",
       "retained": "source/contracts/build/SaleBonding.boc",
-      "sha256": "4ae207ef9e54bbc27bc4b8b2b2f6a8546c96b4e097541f3bbef7dd897bd1d7c4",
+      "sha256": "b75e227e0b2287f3ac793bf97206f9eca831fa71d5468ad418225793bb289aa3",
       "bytes": 22839
     },
     {
       "path": "<contracts>/build/SaleFactory.boc",
       "retained": "source/contracts/build/SaleFactory.boc",
-      "sha256": "690f8cd6dbb452bd49618bac666577a0cca9bc5e187dad29e594656b7eb65ccd",
+      "sha256": "d02446f0ea6498725d52483928df592d20cd9ff23295934347ba04664f115161",
       "bytes": 17463
     },
     {
       "path": "<contracts>/build/SaleFixed.boc",
       "retained": "source/contracts/build/SaleFixed.boc",
-      "sha256": "4ae207ef9e54bbc27bc4b8b2b2f6a8546c96b4e097541f3bbef7dd897bd1d7c4",
+      "sha256": "b75e227e0b2287f3ac793bf97206f9eca831fa71d5468ad418225793bb289aa3",
       "bytes": 22839
     },
     {
@@ -287,8 +281,8 @@
     {
       "path": "<contracts>/build/ShoutOption.boc",
       "retained": "source/contracts/build/ShoutOption.boc",
-      "sha256": "2f28152565990d639c7eaec363120c617955b7396e9d59e10ced91459e8a2c85",
-      "bytes": 10485
+      "sha256": "e9c9e3fe83e64fb832f8d3d0e16029a0a7137197e1f3683e9e7ab63394b7bc13",
+      "bytes": 10584
     },
     {
       "path": "<contracts>/build/SpotOrder.boc",
@@ -377,14 +371,20 @@
     {
       "path": "<contracts>/build/VerdictHarness.boc",
       "retained": "source/contracts/build/VerdictHarness.boc",
-      "sha256": "9f3a3d16bb18db141168ccc5c7e7040cc05b270e41db78dc1c892641621e4e82",
-      "bytes": 1215
+      "sha256": "e84883899c8db4545b9c74b48dece8065389be4d3b86d8eba71a62d81bf4ad13",
+      "bytes": 1292
     },
     {
       "path": "<contracts>/build/VestingVault.boc",
       "retained": "source/contracts/build/VestingVault.boc",
       "sha256": "0c2130c86466ef14ca8c064f4726f1b0271be2a286def42566f86c2830650dac",
       "bytes": 8341
+    },
+    {
+      "path": "<contracts>/build/WrappedGram.boc",
+      "retained": "source/contracts/build/WrappedGram.boc",
+      "sha256": "aaa92d449df3788f02d6b108e8a3556686e7d986f302334af4557289ee54d4e9",
+      "bytes": 2302
     },
     {
       "path": "<contracts>/build/WrapperTemplateExample.boc",
@@ -395,14 +395,14 @@
     {
       "path": "<contracts>/build/manifest.json",
       "retained": "source/contracts/build/manifest.json",
-      "sha256": "a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e",
-      "bytes": 132788
+      "sha256": "3b5cf84c2e293e2d9bb402c70ea8d7cd6a40fba77f512db9b5cc019bf13292da",
+      "bytes": 134665
     },
     {
       "path": "<contracts>/config/opcodes.json",
       "retained": "source/contracts/config/opcodes.json",
-      "sha256": "796377ef515d57e1f280871f7299939b47477f9b56859e68a10ca1360976d190",
-      "bytes": 32647
+      "sha256": "1a85d26c4e8d4893449a6b891f5ca91a6b3444835370f20e41ed7f7943a51186",
+      "bytes": 33850
     },
     {
       "path": "<contracts>/config/opcodes.retired.json",
@@ -459,10 +459,16 @@
       "bytes": 18529
     },
     {
+      "path": "<contracts>/contracts/dex/wrapped_gram.tolk",
+      "retained": "source/contracts/contracts/dex/wrapped_gram.tolk",
+      "sha256": "28fce9a68c604134873ab1424307a1acbc468a045044123c818b0523bf16f02c",
+      "bytes": 14640
+    },
+    {
       "path": "<contracts>/contracts/dlmm/constants.tolk",
       "retained": "source/contracts/contracts/dlmm/constants.tolk",
-      "sha256": "42de4246676fa44f1400f4f0f0d8301e72974bfafc715d916a46d2836ea01498",
-      "bytes": 1330
+      "sha256": "7b9b34803316f02f06d1425dc204df31085cbd7ff39177d869db9e7e61ca9eef",
+      "bytes": 2084
     },
     {
       "path": "<contracts>/contracts/dlmm/farming.tolk",
@@ -485,14 +491,14 @@
     {
       "path": "<contracts>/contracts/dlmm/pool.tolk",
       "retained": "source/contracts/contracts/dlmm/pool.tolk",
-      "sha256": "7551ace723ffbc779e45f01e20f3f2bc16fb1e5ab0684944d33e2137843a6537",
-      "bytes": 68337
+      "sha256": "6df0d4a89480269254ea41cca4958518c75c0497fbe33d8c1774ed09a34ee386",
+      "bytes": 69179
     },
     {
       "path": "<contracts>/contracts/dlmm/pool_book.tolk",
       "retained": "source/contracts/contracts/dlmm/pool_book.tolk",
-      "sha256": "b1daea1fa65287f8586041a8e9012e5728397eb6f82e804702d9f861a6bcb9b8",
-      "bytes": 21170
+      "sha256": "6e266d1d178e41f8164c3606a177d4568b58486d4ff5dd07a17fc49cb5bfe07b",
+      "bytes": 23985
     },
     {
       "path": "<contracts>/contracts/dlmm/pool_codec.tolk",
@@ -503,8 +509,8 @@
     {
       "path": "<contracts>/contracts/dlmm/pool_factory.tolk",
       "retained": "source/contracts/contracts/dlmm/pool_factory.tolk",
-      "sha256": "49f7bf19813723b4f27ba511a0735aa4ff329892739dea20d017a21d1ca066d7",
-      "bytes": 6755
+      "sha256": "1b9074e83787eeea346d2f2f18867f253604980ebe0630ea7b94ba248ef10d5d",
+      "bytes": 8224
     },
     {
       "path": "<contracts>/contracts/dlmm/pool_funding.tolk",
@@ -753,40 +759,52 @@
       "bytes": 2643
     },
     {
+      "path": "<contracts>/contracts/perps/controller.tolk",
+      "retained": "source/contracts/contracts/perps/controller.tolk",
+      "sha256": "c24ba90375670329722429d9528a5f808398fb7c2501fcc939baa841464e696f",
+      "bytes": 15574
+    },
+    {
       "path": "<contracts>/contracts/perps/engine.tolk",
       "retained": "source/contracts/contracts/perps/engine.tolk",
-      "sha256": "31e492273d2c0652b331fc5625e313ab219a30f5c486e87c0f0ece4f3b102044",
-      "bytes": 31196
+      "sha256": "42449068684030df08ada8570cdb5bca88dfa48878b03840561e4947cab88035",
+      "bytes": 44239
     },
     {
       "path": "<contracts>/contracts/perps/engine_commit.tolk",
       "retained": "source/contracts/contracts/perps/engine_commit.tolk",
-      "sha256": "c117d2ea8035f87a393c6c784208a828ac0d73d9eedc89e135fbd972bd80cedc",
-      "bytes": 2799
+      "sha256": "cbfe72efc227b4bbde97c7f19ff87dffe8a5bce6229d3ad066af696b7d89623d",
+      "bytes": 7160
     },
     {
       "path": "<contracts>/contracts/perps/engine_echo.tolk",
       "retained": "source/contracts/contracts/perps/engine_echo.tolk",
-      "sha256": "a1b6d2fe335f1d837f52563bfa29af2153ae87fb93bd703dc82fe224cae4ccc2",
-      "bytes": 3302
+      "sha256": "e3cd298b367315a2be65428bb64462f2e720637352786308d61c3ac88db3a8ae",
+      "bytes": 4600
     },
     {
       "path": "<contracts>/contracts/perps/engine_flow.tolk",
       "retained": "source/contracts/contracts/perps/engine_flow.tolk",
-      "sha256": "6ac734876e037b8fc51389daedbc714c1e003c44c066faacf5fa368d1d904ea8",
-      "bytes": 27179
+      "sha256": "4ba6756f7cf2c9c8b437f8a33c0c527db2c2fc8747cad97afec66fb81448211c",
+      "bytes": 49397
+    },
+    {
+      "path": "<contracts>/contracts/perps/engine_listing.tolk",
+      "retained": "source/contracts/contracts/perps/engine_listing.tolk",
+      "sha256": "440f7319453015762f30ca25bd5c1bdb8ba3576fd642009698a496ce9992e83e",
+      "bytes": 4544
     },
     {
       "path": "<contracts>/contracts/perps/engine_math.tolk",
       "retained": "source/contracts/contracts/perps/engine_math.tolk",
-      "sha256": "c145588bc5557d9bb16664e86634681859a362fc408f205e6b846922423b0586",
-      "bytes": 12667
+      "sha256": "16759a3319b1e488909f2ee272c159dd4071bb9b6e9e60da74785c4d98ed8799",
+      "bytes": 21506
     },
     {
       "path": "<contracts>/contracts/perps/engine_messages.tolk",
       "retained": "source/contracts/contracts/perps/engine_messages.tolk",
-      "sha256": "0ab9410a826b273aee19acb39b898081aa1f375b2b0f52e2279df625d7b837c3",
-      "bytes": 3182
+      "sha256": "0212e66662ba4e6b4fbe0860a9b814a9f6177eb54090a98bd50187588d28157e",
+      "bytes": 4426
     },
     {
       "path": "<contracts>/contracts/perps/engine_recovery.tolk",
@@ -797,20 +815,32 @@
     {
       "path": "<contracts>/contracts/perps/engine_state.tolk",
       "retained": "source/contracts/contracts/perps/engine_state.tolk",
-      "sha256": "fcda53e670f4c1ae989c8faab6f8a868c6502799051649755a293358a9ff4fd3",
-      "bytes": 7413
+      "sha256": "85e4159482d0bdfb27e34301d864a276260d3aa83d5ad2fa47a5acb35db2ee93",
+      "bytes": 19804
     },
     {
       "path": "<contracts>/contracts/perps/engine_types.tolk",
       "retained": "source/contracts/contracts/perps/engine_types.tolk",
-      "sha256": "43b2ecdd91ef7038031fd307489fe851a88648799c3ae559e80485134badad00",
-      "bytes": 2000
+      "sha256": "beef257e88dee2b7c62ed0b27e2f5f9712a5112e1bc5184dd5ba244bb1b47a92",
+      "bytes": 5201
+    },
+    {
+      "path": "<contracts>/contracts/perps/fill_rule.tolk",
+      "retained": "source/contracts/contracts/perps/fill_rule.tolk",
+      "sha256": "294bf1ffbadafb840acb827ec9865d423adddc05de11f7b2944e944db948d56a",
+      "bytes": 1608
+    },
+    {
+      "path": "<contracts>/contracts/perps/insurance_fund.tolk",
+      "retained": "source/contracts/contracts/perps/insurance_fund.tolk",
+      "sha256": "d8503d45ee43d56f57ff64b4ccc11c8b0ec61bce0648076a8cd092bfaf2253c3",
+      "bytes": 1388
     },
     {
       "path": "<contracts>/contracts/perps/native_budget.tolk",
       "retained": "source/contracts/contracts/perps/native_budget.tolk",
-      "sha256": "f7ad1286e950b95a799d7446247c3196769116e50673b3e8535921a1c33dd762",
-      "bytes": 1663
+      "sha256": "131abf23de7caa52981e1318437a87a7b555c8f6faf6040a048904c4d20738ac",
+      "bytes": 3448
     },
     {
       "path": "<contracts>/contracts/referral/emissions_splitter.tolk",
@@ -835,6 +865,12 @@
       "retained": "source/contracts/contracts/shared/deploy/staged_installer.tolk",
       "sha256": "9b2d289beb1c60d4f0f5f11b69c66d85e1fe8c67220711003fd0e950b6504385",
       "bytes": 8617
+    },
+    {
+      "path": "<contracts>/contracts/shared/dex/pool_check.tolk",
+      "retained": "source/contracts/contracts/shared/dex/pool_check.tolk",
+      "sha256": "6950becdc74ef0265b4c6cf19b783901a065c316604ccaf38d3b791b592b31be",
+      "bytes": 1139
     },
     {
       "path": "<contracts>/contracts/shared/dex/swap_payload.tolk",
@@ -923,8 +959,8 @@
     {
       "path": "<contracts>/contracts/shared/oracle/evidence.tolk",
       "retained": "source/contracts/contracts/shared/oracle/evidence.tolk",
-      "sha256": "71b82bbf9a0bf6f6fb21a79b714901920bcb46b9a2a1904d1253686ee8a6ed6e",
-      "bytes": 5943
+      "sha256": "48eddae604158da76aeefefc186480f0d20378d49200fcefc8f67dbbd4aa0b86",
+      "bytes": 8228
     },
     {
       "path": "<contracts>/contracts/shared/oracle/obs_ring.tolk",
@@ -935,8 +971,8 @@
     {
       "path": "<contracts>/contracts/shared/oracle/responder.tolk",
       "retained": "source/contracts/contracts/shared/oracle/responder.tolk",
-      "sha256": "d8c95a70aa9cdd4c1b2a39cb835bce03f01d7695c86d40688e9db00a44bcf13e",
-      "bytes": 10523
+      "sha256": "5907e6348d33996032e6d9156dbcf16470c065d68246c89bc7c9d779ba759af4",
+      "bytes": 11309
     },
     {
       "path": "<contracts>/contracts/shared/oracle/verdict.tolk",
@@ -1085,8 +1121,8 @@
     {
       "path": "<contracts>/contracts/targets.ts",
       "retained": "source/contracts/contracts/targets.ts",
-      "sha256": "ab988ff2732ad26bb5b2a1ba8ca531fa0076c3a6cd8a5b06d4e2d36fb7b6a04a",
-      "bytes": 4666
+      "sha256": "ce0a801e2958bb40197f64bcb5d535c5aa37da705a999f13d6920b1ced482bb7",
+      "bytes": 4834
     },
     {
       "path": "<contracts>/contracts/testing/bounce_wallet.tolk",
@@ -1103,14 +1139,14 @@
     {
       "path": "<contracts>/contracts/testing/dlmm_book_harness.tolk",
       "retained": "source/contracts/contracts/testing/dlmm_book_harness.tolk",
-      "sha256": "6d3c191f1b855479e407b9c3996e3e96f91d80ff470d5c1d47b47098c65e43c3",
-      "bytes": 4601
+      "sha256": "19850709b0c9822953f9c2c95643b79b1ea600be6063d76365e6871d053d09b7",
+      "bytes": 5276
     },
     {
       "path": "<contracts>/contracts/testing/dlmm_wire_harness.tolk",
       "retained": "source/contracts/contracts/testing/dlmm_wire_harness.tolk",
-      "sha256": "987013cf726755aa48827ebb3f5459c246667a039a68d3a95f73825a5152cce7",
-      "bytes": 2489
+      "sha256": "a6ba1520dba3f3ac81c3f9b69e648115aa648d0e9023abd9e134bab5fe31b040",
+      "bytes": 2585
     },
     {
       "path": "<contracts>/contracts/testing/full_math_harness.tolk",
@@ -1163,14 +1199,14 @@
     {
       "path": "<contracts>/contracts/testing/obs_ring_harness.tolk",
       "retained": "source/contracts/contracts/testing/obs_ring_harness.tolk",
-      "sha256": "454a5cbb1f8a5066ff68a7e7449805496744b6c249b0bb2d4fe09ab377b992b5",
-      "bytes": 2801
+      "sha256": "46445c4e5322a122e79f94f20f73a988e0a33c8a4aad2824cd72b8fe2b85faa9",
+      "bytes": 3031
     },
     {
       "path": "<contracts>/contracts/testing/oracle_pool_stub.tolk",
       "retained": "source/contracts/contracts/testing/oracle_pool_stub.tolk",
-      "sha256": "9ee6275a0c01afadc6c77d828ba422e6eaecdfb00ec777cd96cb438968f5199e",
-      "bytes": 3127
+      "sha256": "b0a8227b0dfe18d0a900884623696cd83bb5ddc77f2a507995d8b078bd932452",
+      "bytes": 3704
     },
     {
       "path": "<contracts>/contracts/testing/policy_types_harness.tolk",
@@ -1205,8 +1241,8 @@
     {
       "path": "<contracts>/contracts/testing/verdict_harness.tolk",
       "retained": "source/contracts/contracts/testing/verdict_harness.tolk",
-      "sha256": "35bee35ada20bfa852e656fca90f637a02b021a89a3ea0b7095a529ae65da363",
-      "bytes": 3994
+      "sha256": "1696e3dbf53764577e240fa9df9df386b0cf4949bd3f129cbeb325d75afd9be1",
+      "bytes": 4028
     },
     {
       "path": "<contracts>/contracts/testing/wrapper_template_example.tolk",
@@ -1337,8 +1373,8 @@
     {
       "path": "<contracts>/package.json",
       "retained": "source/contracts/package.json",
-      "sha256": "75ff8f6731a4363932d495fce98d31141e43f25024051f1ad098c70132f38e6d",
-      "bytes": 4877
+      "sha256": "4b4e1261a6d9814a684177d9b01cf3eeae3e7464c3f731f95bb44e31ef0889ee",
+      "bytes": 4953
     },
     {
       "path": "<contracts>/scripts/build/build.ts",
@@ -1403,8 +1439,8 @@
     {
       "path": "<contracts>/tests/fixtures/feeConfigs.ts",
       "retained": "source/contracts/tests/fixtures/feeConfigs.ts",
-      "sha256": "114558adb99399a8788565ad60ce21aa6abd343668d2ba11930b8fcae0cfe349",
-      "bytes": 8252
+      "sha256": "a0df9f68f555f5ae235676d8e38cd325bba4dd4351b444a92ba4bb1eee987d0b",
+      "bytes": 8259
     },
     {
       "path": "<contracts>/tests/fixtures/freshT3.ts",
@@ -1474,14 +1510,14 @@
     {
       "path": "<contracts>/wrappers/DlmmPool.ts",
       "retained": "source/contracts/wrappers/DlmmPool.ts",
-      "sha256": "bba8aa182d4027d8122d3da166c7b8bfcf8445112b8213185361f5df0d68ba2a",
-      "bytes": 24813
+      "sha256": "6ee23d2215908573f36eb61e4301fe7c731ce2068be4144b1c45c3821ffc3975",
+      "bytes": 25384
     },
     {
       "path": "<contracts>/wrappers/DlmmPoolFactory.ts",
       "retained": "source/contracts/wrappers/DlmmPoolFactory.ts",
-      "sha256": "b25dd6ecad6a3d23d9c80b22251305b2b6a65cbd63ea9da09a48b4d274133d27",
-      "bytes": 5349
+      "sha256": "3ded2a15fe440019b1b56daa7fee45308d7c1c79e41f0477c530eb397d7546f4",
+      "bytes": 6740
     },
     {
       "path": "<contracts>/wrappers/FeeRouter.ts",
@@ -1528,8 +1564,8 @@
     {
       "path": "<contracts>/wrappers/OraclePoolStub.ts",
       "retained": "source/contracts/wrappers/OraclePoolStub.ts",
-      "sha256": "1f67f3562143ecf30759b0f5665246caa67552b7959e2ee29166fb5f66e4cd67",
-      "bytes": 3464
+      "sha256": "4504b5205ce9da440b84c4ac813cf58f1bbbf68c5c60850f0ff56916d36b5379",
+      "bytes": 4859
     },
     {
       "path": "<contracts>/wrappers/T3Hub.ts",
@@ -1564,8 +1600,8 @@
     {
       "path": "<contracts>/wrappers/generated/opcodes.ts",
       "retained": "source/contracts/wrappers/generated/opcodes.ts",
-      "sha256": "4f2f222130b89a038975d084ede062e4bed4b3be1ace975a6ecd035c8dc3dc11",
-      "bytes": 9136
+      "sha256": "fbd97ea5b121755bc29ed134f6ef5a1a8f900467934832e3b6c42bfcf62daa97",
+      "bytes": 9446
     },
     {
       "path": "<contracts>/wrappers/jettonRecovery.ts",
@@ -1588,8 +1624,8 @@
     {
       "path": "<contracts>/wrappers/utils/oracleEvidence.ts",
       "retained": "source/contracts/wrappers/utils/oracleEvidence.ts",
-      "sha256": "bb7f94269893950d83bc0209e9cd735e39082650997cfa4f39a23a99abb83a4d",
-      "bytes": 17376
+      "sha256": "0fae03e2df0c7d4c232e223da2d9bd69f9cb7b2a4e3992a0cb4ce23325bc628a",
+      "bytes": 18587
     },
     {
       "path": "<contracts>/wrappers/utils/swapPayload.ts",
@@ -1600,8 +1636,8 @@
     {
       "path": "<web>/constants.ts",
       "retained": "source/web/constants.ts",
-      "sha256": "5743f5f5bb27e1d0044a4ece3780439905fc2a0f021ecc03ea4f5701fa39a968",
-      "bytes": 4270
+      "sha256": "240dd5be21dd0db6c76904ed5ef1aa0e66ca9f8508c989991d986500eddfb63a",
+      "bytes": 4373
     },
     {
       "path": "<web>/i18n/format.ts",
@@ -1624,8 +1660,8 @@
     {
       "path": "<web>/i18n/meta.ts",
       "retained": "source/web/i18n/meta.ts",
-      "sha256": "687847efe4512e5336897b33d8fa3b3411869cffc4f3bff533800dfee46d9b52",
-      "bytes": 7484
+      "sha256": "f32b5d9bd7c96f7b48bba33a1dfb042ec6e3c676f05b5650b75483c5e33c318a",
+      "bytes": 7515
     },
     {
       "path": "<web>/i18n/pseudo.ts",
@@ -1648,14 +1684,14 @@
     {
       "path": "<web>/releaseManifest.ts",
       "retained": "source/web/releaseManifest.ts",
-      "sha256": "ba8e77cc87addcdd0f1b15b679bb5d8e328703d5560a476617c96fd39d48dda0",
-      "bytes": 4994
+      "sha256": "a1a00b58f30b19e079378e1160819effcc6785856a9ec52dae63ee814780cf63",
+      "bytes": 5058
     },
     {
       "path": "<web>/releaseManifestCodec.mjs",
       "retained": "source/web/releaseManifestCodec.mjs",
-      "sha256": "e758e52b99b7de34a6cc0d259f217337a4e2fe04f82a09985bc17cbaa893b068",
-      "bytes": 16227
+      "sha256": "394457f890d18b2fb26c52357f3e5094284d12c9cdbec9acfe3e508b193b9d3e",
+      "bytes": 16306
     },
     {
       "path": "<web>/releaseViteCache.ts",
@@ -1666,8 +1702,8 @@
     {
       "path": "<web>/routes.mjs",
       "retained": "source/web/routes.mjs",
-      "sha256": "fc07599a7c968945f34af5ba1062c467749232f76ac596e16e40b6bfaf844457",
-      "bytes": 20599
+      "sha256": "57e96d63449d6d70cc58a3970bb9f07d2c7725af507e99d57af9feebeda6301c",
+      "bytes": 20708
     },
     {
       "path": "<web>/services/appError.ts",
@@ -1684,8 +1720,8 @@
     {
       "path": "<web>/services/assetValuations.ts",
       "retained": "source/web/services/assetValuations.ts",
-      "sha256": "5ca82ae6de2410e3dd10362a50edfec52f4f8271c4981a1a2db562a68a43ef1d",
-      "bytes": 15220
+      "sha256": "a69e5bd0585fd7f381c112f7f8a98eebbaa1fcdb16be8672a5878c95b8759eed",
+      "bytes": 15277
     },
     {
       "path": "<web>/services/chainClock.ts",
@@ -1804,8 +1840,8 @@
     {
       "path": "<web>/services/optionFundingCeiling.ts",
       "retained": "source/web/services/optionFundingCeiling.ts",
-      "sha256": "bb6bfea9cc8bbc8338c0c2c5d732f892d2e13b8d08a9fc3d65376bcfb6e65754",
-      "bytes": 10601
+      "sha256": "87158b00379fbc40fd7f96c1e359bdf402e1ffa5b0e5eedc9a690dd5920a56eb",
+      "bytes": 10652
     },
     {
       "path": "<web>/services/optionMath.ts",
@@ -1816,8 +1852,8 @@
     {
       "path": "<web>/services/optionOracle.ts",
       "retained": "source/web/services/optionOracle.ts",
-      "sha256": "36958c477da80129f0b0e2b94c238b7980c29ef8d3d6b471cbb2d63030b662db",
-      "bytes": 4492
+      "sha256": "e94ecb9677335371276f953a06178cb1e292ed104f566e58e7e44c132c4d56f7",
+      "bytes": 4012
     },
     {
       "path": "<web>/services/optionPurchaseChainProof.ts",
@@ -1844,6 +1880,12 @@
       "bytes": 31011
     },
     {
+      "path": "<web>/services/oracleEvidence.ts",
+      "retained": "source/web/services/oracleEvidence.ts",
+      "sha256": "a663268abb0f921a1d0fe1a239574f6485aeffbebc2fe2591de915417a70bfe1",
+      "bytes": 1175
+    },
+    {
       "path": "<web>/services/perpsContractError.ts",
       "retained": "source/web/services/perpsContractError.ts",
       "sha256": "1dd92852ea0561e94d48e4706596a7237a83a37b54260ecb1ae1fb0360e98c78",
@@ -1852,8 +1894,8 @@
     {
       "path": "<web>/services/perpsOracleEvidence.ts",
       "retained": "source/web/services/perpsOracleEvidence.ts",
-      "sha256": "0353198ac6e8d6fd9613e1499e73557187dc99fd73472fb54e1978369038915a",
-      "bytes": 2854
+      "sha256": "ae401af13cb06338dbeecce8ad9ccb89d0b98a687b290fb969eaab83d53f6030",
+      "bytes": 2268
     },
     {
       "path": "<web>/services/platformApi.ts",
@@ -1888,7 +1930,7 @@
     {
       "path": "<web>/services/spotFundingCeiling.ts",
       "retained": "source/web/services/spotFundingCeiling.ts",
-      "sha256": "61c0dfb7b34072df6ee3374913fab64c6120dbcaa823799fedd8490c075d96e4",
+      "sha256": "b1160591bb165d3bf9c3217cc209bd1616c59a2eada69a321e7559a3c57cfe42",
       "bytes": 9964
     },
     {
@@ -2002,13 +2044,13 @@
     {
       "path": "<web>/tests/fixtures/release-manifest.localnet.json",
       "retained": "source/web/tests/fixtures/release-manifest.localnet.json",
-      "sha256": "330f288d770e4b322757d12abbd15eedfaf759b59fe2970f91179604cecd8357",
-      "bytes": 13829
+      "sha256": "38954f8550832fcf195292b61b47587b5ad077b4a1260f034304add255791bfb",
+      "bytes": 15387
     },
     {
       "path": "<web>/tests/fixtures/transaction-driven-wire-code.json",
       "retained": "source/web/tests/fixtures/transaction-driven-wire-code.json",
-      "sha256": "39c3f1ced070b404370512bae6c71138073765f9e065c5203d617d09b8a0927d",
+      "sha256": "a5a897b566ed72910da50945550069df22fada47718c4a672b5b619336526c91",
       "bytes": 2185
     },
     {
@@ -2020,8 +2062,8 @@
     {
       "path": "<web>/tests/helpers/contractSandbox.ts",
       "retained": "source/web/tests/helpers/contractSandbox.ts",
-      "sha256": "66a07b0132cbbe97325e0e9663238cd1db86000b4eb9d3726637cde281602d88",
-      "bytes": 13571
+      "sha256": "2b08fefb22e3e8b0d408f5c2053c51887a3ca7171d7c412e3a15094d9602769f",
+      "bytes": 14419
     },
     {
       "path": "<web>/tests/helpers/fundingPricesFixture.ts",
@@ -2040,6 +2082,12 @@
       "retained": "source/web/tests/helpers/t3RecordStepFixture.ts",
       "sha256": "e0482fd901f9764f276669aa714990ffe5c859935d91a315704f7add2b826be3",
       "bytes": 2850
+    },
+    {
+      "path": "<web>/tests/helpers/workTimeout.ts",
+      "retained": "source/web/tests/helpers/workTimeout.ts",
+      "sha256": "f8ca6ee2722c7f5c8b442527e43799f2fac81d519afff173e559439fe5bb51a5",
+      "bytes": 930
     },
     {
       "path": "<web>/tests/setup/release.ts",
@@ -2074,8 +2122,8 @@
     {
       "path": "<web>/vitest.config.ts",
       "retained": "source/web/vitest.config.ts",
-      "sha256": "a32b0904637efa1992078113a3cf0b2699bdb4eee35a6e5067d544c668780e90",
-      "bytes": 1492
+      "sha256": "57ec98944f509c4538466eee6e95c934935625668ac7b2ac31000bc0b0a5d6ab",
+      "bytes": 1995
     }
   ]
 }

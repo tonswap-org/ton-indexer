@@ -4,8 +4,8 @@
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tolkVersion": "1.5.0",
   "sandboxVersion": "0.45.0",
-  "manifestSha256": "a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e",
-  "buildHash": "3c4c4c9479fc07507d27ebf140d219ea4ab4ec6f335aa9e3c7ba47eaa2f5372a",
+  "manifestSha256": "3b5cf84c2e293e2d9bb402c70ea8d7cd6a40fba77f512db9b5cc019bf13292da",
+  "buildHash": "10a0653689219f199e73b03d66cb3fe64f0dec58bcb49451130e65f4d4d2d412",
   "targets": {
     "JettonV21Minter": {
       "source": "contracts/vendor/jetton-v2.1/JettonMinter.tolk",
@@ -91,6 +91,22 @@
         "contracts/t3/wallet.tolk": "06ed7032df0d1e261b82150facec705c3d2745e18f99f3c78a4613688bc65574"
       },
       "inputsSha256": "848a160a0a4e12c4240ea62d6634b638be396bc11249d3f6fb36480d9c6ccad0"
+    },
+    "WrappedGram": {
+      "source": "contracts/dex/wrapped_gram.tolk",
+      "codeHash": "5e3311c21a0ea007f89bcf8ef9bcd03b27d0e7381ba8f4fa0c1ef8e41500aef4",
+      "artifact": "build/WrappedGram.boc",
+      "artifactSha256": "aaa92d449df3788f02d6b108e8a3556686e7d986f302334af4557289ee54d4e9",
+      "inputs": {
+        "contracts/dex/wrapped_gram.tolk": "28fce9a68c604134873ab1424307a1acbc468a045044123c818b0523bf16f02c",
+        "contracts/generated/JettonWallet.code.tolk": "3ed2954e59a955cd3ae4c0fbf21d8c1541de54bb2e5ba7d9e12ee6a589f68298",
+        "contracts/generated/op/restricted_jetton_top_up.tolk": "e29dee29c77be31004aad72ac853550385d52a5ff870a5a0eccb79dafc095104",
+        "contracts/generated/op/tep.tolk": "711f959aa6dd9f308b6e72ce02fc1712080c715d07c826163b6c5aa7fbeeeeea",
+        "contracts/generated/op/wgram.tolk": "fe1868831a4ed36dc08c9915fdebd84c093b6c5add85b03009c14876f728b17a",
+        "contracts/shared/jetton/tep74_codec.tolk": "aa5bb6af5d7374fbf269d564d41408b79ebe350a998188ff12f1b54854be2148",
+        "contracts/shared/utils/rich_bounce.tolk": "9a335a6e60b06384a7b39d716472438d5846e06affcdf5f07bb74159ae07cfd8"
+      },
+      "inputsSha256": "c90da6b8212d8b1c48a0d29ebe1ca69f469a0ac6abd701fdad43c0a42c95c5c0"
     }
   },
   "captures": {
@@ -99,13 +115,15 @@
         "JettonV21Minter",
         "JettonV21Wallet",
         "Remint",
-        "T3Wallet"
+        "T3Wallet",
+        "WrappedGram"
       ],
       "embedded": [
         "JettonV21Minter",
         "JettonV21Wallet",
         "Remint",
-        "T3Wallet"
+        "T3Wallet",
+        "WrappedGram"
       ],
       "unbuiltCode": [
         "d992502b94ea96e7b34e5d62ffb0c6fc73d78b3e61f11f0848fb3a1eb1afc912"
@@ -116,13 +134,15 @@
         "JettonV21Minter",
         "JettonV21Wallet",
         "Remint",
-        "T3Wallet"
+        "T3Wallet",
+        "WrappedGram"
       ],
       "embedded": [
         "JettonV21Minter",
         "JettonV21Wallet",
         "Remint",
-        "T3Wallet"
+        "T3Wallet",
+        "WrappedGram"
       ],
       "unbuiltCode": [
         "d992502b94ea96e7b34e5d62ffb0c6fc73d78b3e61f11f0848fb3a1eb1afc912"

@@ -25,6 +25,8 @@ export const DEPLOY_TARGETS = {
     SwapCoordinator: 'contracts/dex/swap_coordinator.tolk',
     SpotOrder: 'contracts/dex/spot_order.tolk',
     SpotOrderFactory: 'contracts/dex/spot_order_factory.tolk',
+    // Wrapped GRAM: native GRAM as a TEP-74 jetton with vendored v2.1 wallets, so a DLMM pool can pair it with T3.
+    WrappedGram: 'contracts/dex/wrapped_gram.tolk',
     SaleFactory: 'contracts/launchpad/sale_factory.tolk',
     SaleFixed: 'contracts/launchpad/sale_fixed.tolk',
     SaleBonding: 'contracts/launchpad/sale_bonding.tolk',

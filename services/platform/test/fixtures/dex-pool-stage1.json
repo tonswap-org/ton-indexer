@@ -1,6 +1,6 @@
 {
  "schema": "tonswap-dex-pool-stage1-v1",
- "contractsCommit": "bc070b02aa4df45baaea76b60262cc1ccc456395",
+ "contractsCommit": "5758af9354c19bf1a74d738e5cfea4eac690d98c",
  "scope": "Original pool, token-root and getter cells from the contracts checkout's @ton/sandbox emulator at the named commit. Block identities are the sandbox's and are test-only.",
  "cases": [
   {

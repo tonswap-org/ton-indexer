@@ -210,16 +210,16 @@ function nativePerpsIntake(p:PerpsEvidenceRequest,b:NativePerpsProofBinding,evid
   const trade=perpsRequestTrade({...p,validUntil:1}),{dispatch,...saved}=p;check(validPerpsRequest({...saved,validUntil:trade.deadline})&&p.network===b.network&&p.releaseId===b.releaseId&&p.manifestHash===b.manifestHash&&p.engine===raw(b.perps.engine)&&p.riskVault===raw(b.perps.riskVault)&&digest(b.riskVaultHash)&&digest(b.proofCodeHash),'request release');
   check(digest(dispatch.hash)&&/^[1-9]\d*$/.test(dispatch.lt)&&dispatch.valueNano===p.valueNano&&evidence.length<=256,'dispatch bounds');
   const txs=evidence.map(verifyCurrentT3Transaction);check(new Set(txs.map(t=>t.hash)).size===txs.length,'duplicate originals');
-  const owner=one(txs.filter(t=>t.account===p.owner&&t.hash===dispatch.hash&&t.tx.lt.toString()===dispatch.lt));if(!owner)return{status:'pending' as const};check(owner.succeeded,'owner execution');
-  const body=currentT3Cell(p.bodyBoc),first=one(txs.filter(t=>t.account===(p.sourceWallet??p.engine)&&verifyCurrentT3MessageLink(owner,t)&&maybe(()=>{const m=input(t,p.owner);return m.body.equals(body)&&m.info.type==='internal'&&m.info.value.coins===BigInt(p.valueNano);})===true));if(!first)return{status:'pending' as const};
-  if(!first.succeeded)return{status:'pending' as const};const graph=reached(first,txs);let intake=first;
-  if(p.sourceWallet){const q=decodeSpotTokenTransfer(body),recipient=payoutTarget(first,q,b,p.owner,p.engine,txs);if(!recipient)return{status:'pending' as const};for(const hash of reached(recipient,txs))graph.add(hash);
-   const rows=txs.filter(t=>t.account===p.engine&&verifyCurrentT3MessageLink(recipient,t)&&maybe(()=>{const s=input(t,recipient.account).body.beginParse();check(s.loadUint(32)===0x7362d09c&&s.loadUintBig(64)===q.query&&s.loadCoins()===q.amount&&raw(s.loadAddress())===p.owner,'funding notification');return either(s).equals(q.payload);})===true);const chosen=one(rows);if(!chosen)return{status:'pending' as const};intake=chosen;
+  const owner=one(txs.filter(t=>t.account===p.owner&&t.hash===dispatch.hash&&t.tx.lt.toString()===dispatch.lt));if(!owner)return null;check(owner.succeeded,'owner execution');
+  const body=currentT3Cell(p.bodyBoc),first=one(txs.filter(t=>t.account===(p.sourceWallet??p.engine)&&verifyCurrentT3MessageLink(owner,t)&&maybe(()=>{const m=input(t,p.owner);return m.body.equals(body)&&m.info.type==='internal'&&m.info.value.coins===BigInt(p.valueNano);})===true));if(!first)return null;
+  if(!first.succeeded)return null;const graph=reached(first,txs);let intake=first;
+  if(p.sourceWallet){const q=decodeSpotTokenTransfer(body),recipient=payoutTarget(first,q,b,p.owner,p.engine,txs);if(!recipient)return null;for(const hash of reached(recipient,txs))graph.add(hash);
+   const rows=txs.filter(t=>t.account===p.engine&&verifyCurrentT3MessageLink(recipient,t)&&maybe(()=>{const s=input(t,recipient.account).body.beginParse();check(s.loadUint(32)===0x7362d09c&&s.loadUintBig(64)===q.query&&s.loadCoins()===q.amount&&raw(s.loadAddress())===p.owner,'funding notification');return either(s).equals(q.payload);})===true);const chosen=one(rows);if(!chosen)return null;intake=chosen;
   }
-  if(!intake.succeeded)return{status:'pending' as const};const initial=currentPerpsEngineBoundary(intake,b,false),started=currentPerpsEngineBoundary(intake,b),key=perpsPositionKey(Address.parse(p.owner),p.marketId),query=BigInt(p.queryId),deposit=BigInt(p.depositRaw);
+  if(!intake.succeeded)return null;const initial=currentPerpsEngineBoundary(intake,b,false),started=currentPerpsEngineBoundary(intake,b),key=perpsPositionKey(Address.parse(p.owner),p.marketId),query=BigInt(p.queryId),deposit=BigInt(p.depositRaw);
   return{txs,graph,intake,initial,started,key,query,deposit,trade};
 }
-type NativePerpsAdmission=Exclude<ReturnType<typeof nativePerpsIntake>,{status:'pending'}>;
+type NativePerpsAdmission=NonNullable<ReturnType<typeof nativePerpsIntake>>;
 /** The order the request's intake created: the key held no order before it and holds the request's terms after it,
  * not yet accepted. Null when the intake created none. */
 function originalPending(p:PerpsEvidenceRequest,a:NativePerpsAdmission){
@@ -234,7 +234,7 @@ function originalPending(p:PerpsEvidenceRequest,a:NativePerpsAdmission){
  * transaction that ended the order, which is rarely in the owner's own message graph: anyone completes an order. */
 export function nativePerpsPendingAdmission(p:PerpsEvidenceRequest,b:NativePerpsProofBinding,evidence:readonly CurrentT3TransactionEvidence[]){
  try{
-  const a=nativePerpsIntake(p,b,evidence);if(a.status)return null;const prior=originalPending(p,a);if(!prior)return null;
+  const a=nativePerpsIntake(p,b,evidence);if(!a)return null;const prior=originalPending(p,a);if(!prior)return null;
   let fillAt=0;
   for(const t of a.txs){if(t.account!==p.engine||!t.succeeded||t.tx.lt<=a.intake.tx.lt)continue;const c=currentPerpsEngineBoundary(t,b).book.pendings.get(a.key),held=c?decodePerpsPending(c):null;if(held?.nonce===prior.nonce&&held.fillAt>fillAt)fillAt=held.fillAt;}
   return{intakeHash:a.intake.hash,intakeLt:a.intake.tx.lt,key:a.key,nonce:prior.nonce,requestedAt:prior.requestedAt,fillAt};
@@ -296,7 +296,7 @@ function entryOutcome(p:PerpsEvidenceRequest,b:NativePerpsProofBinding,a:NativeP
 }
 export function inspectNativePerpsEvidence(p:PerpsEvidenceRequest,b:NativePerpsProofBinding,evidence:readonly CurrentT3TransactionEvidence[]):PerpsEvidence{
  try{
-  const a=nativePerpsIntake(p,b,evidence);if(a.status)return{status:a.status};const{txs,graph,intake,initial,started,key,query,deposit,trade}=a;
+  const a=nativePerpsIntake(p,b,evidence);if(!a)return{status:'pending'};const{txs,graph,intake,initial,started,key,query,deposit,trade}=a;
   const order=originalPending(p,a);if(order)return entryOutcome(p,b,a,order);
   const events=txs.filter(t=>t.account===p.engine&&t.succeeded&&graph.has(t.hash)).flatMap(t=>currentPerpsEvents(t,b).flatMap(e=>mine(e,p,query)&&e.kind<=PERPS_EVENT.refusal?[{t,e}]:[]));
   const terminal=one(events);if(!terminal){

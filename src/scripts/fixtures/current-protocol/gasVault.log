@@ -1,31 +1,31 @@
-Capture timeout scale: 8 (every Jest test and hook time limit x8)
-61 targets, 0 compiled, buildHash 3c4c4c9479fc07507d27ebf140d219ea4ab4ec6f335aa9e3c7ba47eaa2f5372a
+Capture timeout scale: 10 (every Jest test and hook time limit x10)
+62 targets, 0 compiled, buildHash 10a0653689219f199e73b03d66cb3fe64f0dec58bcb49451130e65f4d4d2d412
   console.info
     release order settlement lag { refused: false, logicalTime: '9000000' }
 
-      at releaseUserSmoke (tests/helpers/releaseUserSmoke.ts:196:17)
+      at releaseUserSmoke (tests/helpers/releaseUserSmoke.ts:197:17)
 
   console.info
     release order settlement lag { refused: true, logicalTime: '1000000' }
 
-      at releaseUserSmoke (tests/helpers/releaseUserSmoke.ts:196:17)
+      at releaseUserSmoke (tests/helpers/releaseUserSmoke.ts:197:17)
 
   console.info
     release order settlement lag { refused: false, logicalTime: '9000000' }
 
-      at releaseUserSmoke (tests/helpers/releaseUserSmoke.ts:196:17)
+      at releaseUserSmoke (tests/helpers/releaseUserSmoke.ts:197:17)
 
   console.info
     release order settlement lag { refused: true, logicalTime: '1000000' }
 
-      at releaseUserSmoke (tests/helpers/releaseUserSmoke.ts:196:17)
+      at releaseUserSmoke (tests/helpers/releaseUserSmoke.ts:197:17)
 
-PASS default tests/system/ReleaseUserSmoke.spec.ts (568.61 s)
-  ✓ runs every public product from a non-deployer after handoff at default (223477 ms)
-  ✓ runs every public product from a non-deployer after handoff at x6 (340136 ms)
+PASS default tests/system/ReleaseUserSmoke.spec.ts (749.584 s)
+  ✓ runs every public product from a non-deployer after handoff at default (509576 ms)
+  ✓ runs every public product from a non-deployer after handoff at x6 (235906 ms)
 
 Test Suites: 1 passed, 1 total
 Tests:       2 passed, 2 total
 Snapshots:   0 total
-Time:        568.707 s, estimated 636 s
+Time:        749.705 s, estimated 943 s
 Ran all test suites within paths "tests/system/ReleaseUserSmoke.spec.ts".

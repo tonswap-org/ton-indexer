@@ -79,9 +79,9 @@ fun raw(c: cell): Evidence {
     return Evidence.fromCell(c);
 }
 
-get fun decode(c: cell): (bool, int, int, int, int, int, int, int) {
+get fun decode(c: cell): (bool, int, int, int, int, int, int, int, int, int) {
     val (ok, e) = evidence_decode(c);
-    return (ok, e.servedAt, e.at, e.flags, e.spot, e.short, e.medium, e.long);
+    return (ok, e.servedAt, e.at, e.flags, e.spot, e.short, e.medium, e.long, e.depthDown, e.depthUp);
 }
 
 get fun fresh(c: cell, nowTs: int): bool {

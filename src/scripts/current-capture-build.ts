@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, posix, resolve } from 'node:path';
+import { brotliDecompressSync } from 'node:zlib';
 import { Cell } from '@ton/core';
 import ts from 'typescript';
 
@@ -62,6 +63,13 @@ function physical(root: string, file: string): Buffer {
   for (const part of file.split('/')) { path = join(path, part); assert(!lstatSync(path).isSymbolicLink(), `Current capture source must be physical: ${file}`); }
   assert(lstatSync(path).isFile() && realpathSync(path) === path, `Current capture file must be physical: ${file}`);
   return readFileSync(path);
+}
+/** The original bytes of one recorded file. A capture too large for GitHub is kept as `<file>.br`; the producer receipt
+ * pins the digest of the original, so the packing cannot change what a loader reads. */
+export function currentCaptureFile(directory: string, file: string): Buffer {
+  const kept = readdirSync(join(directory, posix.dirname(file))), name = posix.basename(file), packed = kept.includes(`${name}.br`);
+  assert(!(packed && kept.includes(name)), `Current capture file is kept twice: ${file}`);
+  return packed ? brotliDecompressSync(physical(directory, `${file}.br`)) : physical(directory, file);
 }
 function inputs(value: unknown, at: string): asserts value is Record<string, string> {
   assert(object(value) && Object.keys(value).length > 0, `${at}: missing compiler inputs`);
@@ -286,7 +294,7 @@ export function assertCurrentCaptureProducer(snapshot: CurrentCaptureSnapshot, o
   const binding=assertCurrentCaptureBinding(json(bindingBytes,'build-binding.json'),snapshot,options);
   assert.deepEqual(receipt.build,{file:'build-binding.json',sha256:options.bindingSha256,manifestSha256:snapshot.sha256,buildHash:snapshot.manifest.buildHash},'Current producer build binding differs');
   assert(object(receipt.artifacts)&&object(receipt.compiled),'Current producer inventory is absent');
-  for(const [file,hash] of Object.entries(receipt.artifacts))assert(relative(file)&&digest(hash)&&currentCaptureSha256(physical(directory,file))===hash,`Current producer artifact differs: ${file}`);
+  for(const [file,hash] of Object.entries(receipt.artifacts))assert(relative(file)&&digest(hash)&&currentCaptureSha256(currentCaptureFile(directory,file))===hash,`Current producer artifact differs: ${file}`);
   for(const file of Object.keys(binding.captures))assert(Object.hasOwn(receipt.artifacts,file),`Current producer capture is absent: ${file}`);
   assert.deepEqual(Object.keys(receipt.compiled).sort(),Object.keys(binding.targets).sort(),'Current producer compiled target coverage differs');
   for(const [role,target] of Object.entries(binding.targets)) {

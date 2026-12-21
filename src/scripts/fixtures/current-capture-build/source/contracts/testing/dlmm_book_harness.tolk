@@ -6,6 +6,7 @@ import "../dlmm/constants";
 import "../dlmm/pool_state_init";
 import "../dlmm/pool_storage";
 import "../dlmm/farming";
+import "../shared/oracle/evidence";
 
 struct BookHarness {
     spacing: uint16; decimals: uint8; feePips: uint32;
@@ -72,6 +73,17 @@ get fun guard_floor(loaded: int): coins {
 }
 
 get fun capacity(t: coins, pq: int, feePips: int): int { return pool_x_capacity(t, pq, feePips); }
+// (down, up, gas of the full walk, healthy, gas of the health walk) for the stored book.
+get fun depth(): (int, int, int, bool, int) {
+    val s = BookHarness.fromCell(contract.getData());
+    val book = s.book.load();
+    var before = getGasConsumedAtTheMoment();
+    val (down, up) = pool_depth(book.amm.bins, book.activeBin, s.spacing, s.decimals, ORACLE_DEPTH_LIMIT);
+    val full = getGasConsumedAtTheMoment() - before;
+    before = getGasConsumedAtTheMoment();
+    val healthy = pool_depth_healthy(book.amm.bins, book.activeBin, s.spacing, s.decimals);
+    return (down, up, full, healthy, getGasConsumedAtTheMoment() - before);
+}
 get fun measured_quote(side: int, amount: coins): (int, int, int) {
     val s = BookHarness.fromCell(contract.getData());
     val book = s.book.load();
@@ -93,3 +105,4 @@ get fun farm_batch(positionCell: cell, binCell: cell, campaignCell: cell, steps:
     }
     return (position.toCell(), campaign.toCell());
 }
+

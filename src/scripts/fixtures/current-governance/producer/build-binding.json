@@ -4,8 +4,8 @@
   "suite": "tests/system/ReleaseGovernance.spec.ts",
   "tolkVersion": "1.5.0",
   "sandboxVersion": "0.45.0",
-  "manifestSha256": "a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e",
-  "buildHash": "3c4c4c9479fc07507d27ebf140d219ea4ab4ec6f335aa9e3c7ba47eaa2f5372a",
+  "manifestSha256": "3b5cf84c2e293e2d9bb402c70ea8d7cd6a40fba77f512db9b5cc019bf13292da",
+  "buildHash": "10a0653689219f199e73b03d66cb3fe64f0dec58bcb49451130e65f4d4d2d412",
   "targets": {
     "Governance": {
       "source": "contracts/governance/governance.tolk",
@@ -14,7 +14,7 @@
       "artifactSha256": "4d8a265bd99237425a116ccc04d1663b6f6f726c15a4a68940add59af9f3bc65",
       "inputs": {
         "contracts/generated/op/automation.tolk": "950ba922363905158558f6a8759800e55e5beab0becd7bc0366b64f54dacdc4d",
-        "contracts/generated/op/dlmm.tolk": "71916c529f3b300b3936acaa6227dfdc54690cb73a236f5c6232b28052a58709",
+        "contracts/generated/op/dlmm.tolk": "64ddbb8bdd4230175c2b326855da4a0be58a280b1d360bb35a385a5189cf8af6",
         "contracts/generated/op/governance.tolk": "69ef7c51ef915a4428b23cde0b98d0df884384fd533aed0b4f9b566730c0404c",
         "contracts/generated/op/jetton.tolk": "56ee62889e9265b30494423ea2d7e68857214620a3ee9ee75ec9f7bfca18564d",
         "contracts/generated/op/restricted_owed_claim_receipt.tolk": "8c433430184767520aa04e22aea3632fd7af17163e4b945d05accc9cf6217447",
@@ -40,7 +40,7 @@
         "contracts/shared/utils/error_codes.tolk": "41e97c1b13af73d7d21259d21700617a528a3811c5ecb3b4b82558a456006aec",
         "contracts/shared/utils/rich_bounce.tolk": "9a335a6e60b06384a7b39d716472438d5846e06affcdf5f07bb74159ae07cfd8"
       },
-      "inputsSha256": "2f393936f4934011ac9d69a57c697468dd9ab468fb3392a77e7bedb4bc35691c"
+      "inputsSha256": "54cbab30b6317871003b66dce60a181358d8e079db7bfaf79a88026f10befe30"
     }
   },
   "captures": {

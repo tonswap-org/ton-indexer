@@ -9,20 +9,20 @@
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "891eecdd9a3e0ea31b2fab6356c14eca97ddfe8fc92921f1356cbcb1ac70e00c",
+  "logSha256": "6c27c0e9e94c9f62dbc63ea5cf7fc4bb274a94a9b48723ddef3aa103e4c5fb87",
   "build": {
     "file": "build-binding.json",
-    "sha256": "ae32aa06500e58d3ef95d9c34e55995616b56200501454eb3ff63d1dbbd615bd",
-    "manifestSha256": "a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e",
-    "buildHash": "3c4c4c9479fc07507d27ebf140d219ea4ab4ec6f335aa9e3c7ba47eaa2f5372a"
+    "sha256": "5802f40b85f2a2485b00f88fe7774d32493589740b2039b4fd3f9477f9a95ccd",
+    "manifestSha256": "3b5cf84c2e293e2d9bb402c70ea8d7cd6a40fba77f512db9b5cc019bf13292da",
+    "buildHash": "10a0653689219f199e73b03d66cb3fe64f0dec58bcb49451130e65f4d4d2d412"
   },
   "compiled": {
     "DlmmPool": {
       "file": "current-compiled/DlmmPool.json",
-      "sha256": "3aafdece26edb68dd9bde77ac83f4801419ab6c14a99f2040190865e27acd300",
-      "codeHash": "f964489f6532f78286273d0c9b61eae98430f494718fa8ca71c56a15bae52965",
+      "sha256": "35f4404c3805827c27e7020380ee5da3e8ae6417ed42257328dcac4dbe790a41",
+      "codeHash": "14a6ffed9728cfc7ff0900b3fdc2b065b83c2978815f9adf80412eede6ff3db9",
       "boc": "compiler/DlmmPool.boc",
-      "bocSha256": "d86d20276cf9aef7c38f7b66504592b46e4b01663d97d918609087ec3fcb3950"
+      "bocSha256": "fcffbc59f7ad2eb6985341cfc608d7a34bc79b97adff508d45a6b2784cc82a7c"
     },
     "JettonOwedAccount": {
       "file": "current-compiled/JettonOwedAccount.json",
@@ -33,12 +33,12 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "ae32aa06500e58d3ef95d9c34e55995616b56200501454eb3ff63d1dbbd615bd",
-    "case-01.json": "5784c88e71bfc9ec9b3df3fd519d0212305534acf87b4eada3cd962c4a877f4e",
-    "case-02.json": "c4769a2638273982cb247dbe2626ba3f6d59a9c03636017f39f57e8511cd544f",
-    "compiler/DlmmPool.boc": "d86d20276cf9aef7c38f7b66504592b46e4b01663d97d918609087ec3fcb3950",
+    "build-binding.json": "5802f40b85f2a2485b00f88fe7774d32493589740b2039b4fd3f9477f9a95ccd",
+    "case-01.json": "970ed4ca3ebe0bea7c9d869b5b459cd2ea5b4f4f1aa4e2e4b3b755a613572d3b",
+    "case-02.json": "932b3988d865afcbebfeca6cef99b53d824fc61b0e0a106b67072cac81b75552",
+    "compiler/DlmmPool.boc": "fcffbc59f7ad2eb6985341cfc608d7a34bc79b97adff508d45a6b2784cc82a7c",
     "compiler/JettonOwedAccount.boc": "7705ad549184894a83507760d10bd2175050ce0a2d8de9575b2591bdd52bacfd",
-    "current-compiled/DlmmPool.json": "3aafdece26edb68dd9bde77ac83f4801419ab6c14a99f2040190865e27acd300",
+    "current-compiled/DlmmPool.json": "35f4404c3805827c27e7020380ee5da3e8ae6417ed42257328dcac4dbe790a41",
     "current-compiled/JettonOwedAccount.json": "e4545e268bc965e2846b535f54305d1d6cd57e695552b5d076d8bd76580e3ded"
   }
 }

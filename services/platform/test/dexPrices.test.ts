@@ -25,7 +25,7 @@ describe('release-bound DEX configuration', () => {
   });
   it('loads the complete native schema through startup configuration with synthetic testnet services', () => {
     // Exact producer bytes remain localnet sandbox evidence, not a deployed r4 claim.
-    expect(createHash('sha256').update(nativeLocalnetManifestText).digest('hex')).toBe('330f288d770e4b322757d12abbd15eedfaf759b59fe2970f91179604cecd8357');
+    expect(createHash('sha256').update(nativeLocalnetManifestText).digest('hex')).toBe('38954f8550832fcf195292b61b47587b5ad077b4a1260f034304add255791bfb');
     const original = JSON.parse(nativeLocalnetManifestText);
     expect(signDexManifest(original).manifestHash).toBe(original.manifestHash);
     const manifest = currentNativeDexManifest();

@@ -1,22 +1,26 @@
 tolk 1.5.0
 
 // Stand-in for a pool wherever the oracle protocol or one of its consumers is tested: a ring, the
-// responder and one test hook in place of the handlers that move a real pool's active bin and health.
-// Like a pool, it sends nothing except through oracle_serve.
+// responder and one test hook in place of the handlers that move a real pool's active bin, health and
+// depths. Like a pool, it sends nothing except through oracle_serve.
 
 import "../generated/op/oracle.tolk";
 import "../shared/oracle/evidence.tolk";
 import "../shared/oracle/responder.tolk";
 import "../shared/oracle/obs_ring.tolk";
 
+// The depths stand for what a pool's book would give: current evidence answering a depth query carries them
+// while healthy.
 struct Storage {
     binSpacing: uint16;
     eligible: bool;
+    depthDown: uint128;
+    depthUp: uint128;
     ring: cell;
 }
 
 // A test hook, not a protocol message, so it carries a plain number instead of a registry tag:
-// op:uint32 value:int32 healthy:bool records the state from this second on.
+// op:uint32 value:int32 healthy:bool depthDown:uint128 depthUp:uint128 records the state from this second on.
 const STUB_OP_OBSERVE: int = 1;
 
 fun onInternalMessage(in: InMessage) {
@@ -26,8 +30,10 @@ fun onInternalMessage(in: InMessage) {
     }
     var s = Storage.fromCell(contract.getData());
     val op = in.body.preloadUint(32);
-    if (op == OP_ORACLE_QUERY) {
-        oracle_serve(in.senderAddress, in.valueCoins, in.body, s.ring, s.eligible, s.binSpacing);
+    if (op == OP_ORACLE_QUERY || op == OP_ORACLE_DEPTH_QUERY) {
+        val depth = op == OP_ORACLE_DEPTH_QUERY;
+        val query = oracle_query_admit(in.valueCoins, in.body, depth);
+        oracle_serve(in.senderAddress, query, s.ring, s.eligible, s.binSpacing, depth ? s.depthDown : 0, depth ? s.depthUp : 0);
         return;
     }
     if (op == OP_ORACLE_MARK || op == OP_ORACLE_UNMARK) {
@@ -57,6 +63,8 @@ fun onInternalMessage(in: InMessage) {
     body.skipBits(32);
     val value = body.loadInt(32);
     val healthy = body.loadBool();
+    s.depthDown = body.loadUint(128);
+    s.depthUp = body.loadUint(128);
     body.assertEnd();
     s.ring = ring_touch(s.ring, blockchain.now(), value, healthy);
     contract.setData(s.toCell());
@@ -64,7 +72,7 @@ fun onInternalMessage(in: InMessage) {
 
 get fun oracle_evidence(at: int): cell {
     val s = Storage.fromCell(contract.getData());
-    return oracle_evidence_cell(s.ring, s.eligible, s.binSpacing, blockchain.now(), at);
+    return oracle_evidence_cell(s.ring, s.eligible, s.binSpacing, blockchain.now(), at, s.depthDown, s.depthUp);
 }
 
 get fun twap_at(t: int, window: int): (bool, int, int, int) {
@@ -86,4 +94,8 @@ get fun get_oracle_mark_value(): coins {
 
 get fun get_oracle_min_forward(): coins {
     return oracle_min_forward();
+}
+
+get fun get_oracle_depth_forward(): coins {
+    return oracle_depth_forward();
 }

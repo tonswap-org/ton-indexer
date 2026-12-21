@@ -9,20 +9,20 @@
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "c379cdd2c54086d25f07a5521e01c08fcf65e22d8c6f89bb6166991dce3e82b9",
+  "logSha256": "13f6145d697236903ba474cf7e2685821f5d67fa34cb06f97ce80278f428d7aa",
   "build": {
     "file": "build-binding.json",
-    "sha256": "4b3663bdabcafa915a7bb20b381e55cae430cc6a61c68a8637c3ad7ea7c3de36",
-    "manifestSha256": "a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e",
-    "buildHash": "3c4c4c9479fc07507d27ebf140d219ea4ab4ec6f335aa9e3c7ba47eaa2f5372a"
+    "sha256": "e5adbaefaf0d4b37fd4fd1a110c3bc3ef6cc0a7bf15c83c4bfecfd4fcf19e279",
+    "manifestSha256": "3b5cf84c2e293e2d9bb402c70ea8d7cd6a40fba77f512db9b5cc019bf13292da",
+    "buildHash": "10a0653689219f199e73b03d66cb3fe64f0dec58bcb49451130e65f4d4d2d412"
   },
   "compiled": {
     "DlmmPool": {
       "file": "current-compiled/DlmmPool.json",
-      "sha256": "3aafdece26edb68dd9bde77ac83f4801419ab6c14a99f2040190865e27acd300",
-      "codeHash": "f964489f6532f78286273d0c9b61eae98430f494718fa8ca71c56a15bae52965",
+      "sha256": "35f4404c3805827c27e7020380ee5da3e8ae6417ed42257328dcac4dbe790a41",
+      "codeHash": "14a6ffed9728cfc7ff0900b3fdc2b065b83c2978815f9adf80412eede6ff3db9",
       "boc": "compiler/DlmmPool.boc",
-      "bocSha256": "d86d20276cf9aef7c38f7b66504592b46e4b01663d97d918609087ec3fcb3950"
+      "bocSha256": "fcffbc59f7ad2eb6985341cfc608d7a34bc79b97adff508d45a6b2784cc82a7c"
     },
     "JettonV21Minter": {
       "file": "current-compiled/JettonV21Minter.json",
@@ -54,21 +54,21 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "4b3663bdabcafa915a7bb20b381e55cae430cc6a61c68a8637c3ad7ea7c3de36",
-    "case-01.json": "2aecb2859149b183949377f8a333eb637b1342e6174849ab178875f9f58f23bd",
-    "case-02.json": "baba38f29a30bcfa5a46ff3bf580966c6ad26caf733d174066fe98028301ece1",
-    "case-03.json": "68cbf55b0a224416fd66cff5b3b92725c8e6e5342d07d6a36d28bc8dab8654b0",
-    "case-04.json": "a842624080a3beea6f82e9f689087e39ac2298501741979e0cbf3fd11b4c6b0c",
-    "case-05.json": "672a3b7baa643cfd5f758f3cf45320a620c35e6391b0bf95bc137d2ec815c922",
-    "case-06.json": "34c85806b3046bb7889747a56cc753ca76c7ae499e4eba92e00450664d3e1932",
-    "case-07.json": "5d81c346fc6333805545fce72f47854f115cbbbde504d6ba7b14bd36fab67c20",
-    "case-08.json": "b301351365e46c2111a9c65ae215ff29792dbb1814fb2bb609d1b2c1b0101255",
-    "compiler/DlmmPool.boc": "d86d20276cf9aef7c38f7b66504592b46e4b01663d97d918609087ec3fcb3950",
+    "build-binding.json": "e5adbaefaf0d4b37fd4fd1a110c3bc3ef6cc0a7bf15c83c4bfecfd4fcf19e279",
+    "case-01.json": "7e11c8848e4f9f1891933f4997ae1c0c19ec766bf31352af89c95748692e46f7",
+    "case-02.json": "7cd1af9d8cbc5a98d9133fb6a5bda0fea5ed753b7ae1c75a8936e7046a5873be",
+    "case-03.json": "791abe1767c85e34c1d5c3679c3444bbd4437734740130d6b652c8e839fe3b0f",
+    "case-04.json": "a994844053af4a36ba7e48e11466b065771a54e5225288bb65d676f736c7309f",
+    "case-05.json": "421fd408bdf102c9e3f925f8b152ba49c8111712631822480ae348a58f07457b",
+    "case-06.json": "c47588c1eeabac26f13dbb4f2165b01362028565a0ed7761485e00ee4f2d8b64",
+    "case-07.json": "98566bb9a50ffcd2b6e04e07d21f1bdcc69c21eae09a6ed9c56cf8e74ab0de66",
+    "case-08.json": "76c7cf59bf2684afa0a5ead5ad44cd94b216521b64ca56c8f50745ac11407d41",
+    "compiler/DlmmPool.boc": "fcffbc59f7ad2eb6985341cfc608d7a34bc79b97adff508d45a6b2784cc82a7c",
     "compiler/JettonV21Minter.boc": "e6e9ca2348b06b4414b966592fd895f4fcd7bbfc0ca3290bf9ad3c0722292234",
     "compiler/JettonV21Wallet.boc": "332b673ea75b5d30f7b467299ea8c6b8814dc6f439f573184843ee3ed640152c",
     "compiler/SwapCoordinator.boc": "b1e4c93c306068aba63805e763ec5a5796bfd432a6287186d797af25c9be020a",
     "compiler/T3Wallet.boc": "319bc74cad854cb6637b3d52c33a41eb1e1b68a0088e0179b749d6fd37104e00",
-    "current-compiled/DlmmPool.json": "3aafdece26edb68dd9bde77ac83f4801419ab6c14a99f2040190865e27acd300",
+    "current-compiled/DlmmPool.json": "35f4404c3805827c27e7020380ee5da3e8ae6417ed42257328dcac4dbe790a41",
     "current-compiled/JettonV21Minter.json": "acb693b478b51cb05cdd5d2ad76ca0854f8fad84cf2ecbad8aa1e8ba41b0170c",
     "current-compiled/JettonV21Wallet.json": "42b2ce99d08059efd8f7d0940ea03499571d6aac9e71bd563fbfc9c8a5f02917",
     "current-compiled/SwapCoordinator.json": "7ffc6142c293e80b130d1ddb81d0c9673669aa6289be26bd4ed2fb57dee6ae41",

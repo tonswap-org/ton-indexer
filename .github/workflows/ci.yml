@@ -91,7 +91,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: contracts-readiness
     env:
-      TONSWAP_TOLK_REV: 5dea495fe3608dad37f3189dbf9d43a1d4f0564a
+      TONSWAP_TOLK_REV: 5758af9354c19bf1a74d738e5cfea4eac690d98c
     defaults:
       run:
         working-directory: ton-indexer

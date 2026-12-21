@@ -9,20 +9,20 @@
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "52351cab8e2715a835f468dd22e04fbb2a8fa880b97a8ff54613fb830cf2939a",
+  "logSha256": "70295bf3b862b88bd70696127ed22c91a9568de2a030de11055a02a9377249c5",
   "build": {
     "file": "build-binding.json",
-    "sha256": "fe5c1286a3b26f68f6190637a103c46eacb965ed7166bdc6b2d961fbe0d57994",
-    "manifestSha256": "a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e",
-    "buildHash": "3c4c4c9479fc07507d27ebf140d219ea4ab4ec6f335aa9e3c7ba47eaa2f5372a"
+    "sha256": "54445f1f3d126402e5e7f4b547c537e2efd65c7555f5235ed169a5c15f63d095",
+    "manifestSha256": "3b5cf84c2e293e2d9bb402c70ea8d7cd6a40fba77f512db9b5cc019bf13292da",
+    "buildHash": "10a0653689219f199e73b03d66cb3fe64f0dec58bcb49451130e65f4d4d2d412"
   },
   "compiled": {
     "DlmmPool": {
       "file": "current-compiled/DlmmPool.json",
-      "sha256": "3aafdece26edb68dd9bde77ac83f4801419ab6c14a99f2040190865e27acd300",
-      "codeHash": "f964489f6532f78286273d0c9b61eae98430f494718fa8ca71c56a15bae52965",
+      "sha256": "35f4404c3805827c27e7020380ee5da3e8ae6417ed42257328dcac4dbe790a41",
+      "codeHash": "14a6ffed9728cfc7ff0900b3fdc2b065b83c2978815f9adf80412eede6ff3db9",
       "boc": "compiler/DlmmPool.boc",
-      "bocSha256": "d86d20276cf9aef7c38f7b66504592b46e4b01663d97d918609087ec3fcb3950"
+      "bocSha256": "fcffbc59f7ad2eb6985341cfc608d7a34bc79b97adff508d45a6b2784cc82a7c"
     },
     "SwapCoordinator": {
       "file": "current-compiled/SwapCoordinator.json",
@@ -33,18 +33,18 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "fe5c1286a3b26f68f6190637a103c46eacb965ed7166bdc6b2d961fbe0d57994",
-    "case-01.json": "540dd0d5beba6355033aff2d4499dcb08a038589f77bcc6dac07d76a41981943",
-    "case-02.json": "4995dd6100ab0037480eb9fdfbbb6f6d25e3b1e920a7067aee67c14b11772c19",
-    "case-03.json": "9eb22f70a05e7442f163c4f73077b3266bed9aca0a07435991fe0aac27ebd48f",
-    "case-04.json": "1a568fce1840a1dee484db7b6df79fa83cab02be389903acaa75837d4ddb120e",
-    "case-05.json": "030fcccdb32ed83c8cc06176f5970763fe5a3bcb204f4dc53a9835d5a983a045",
-    "case-06.json": "f677621c0fed5de63627ad59d3998e22ac4a9d2b5f46dd94b6913c237c1071c8",
-    "case-07.json": "6e7977f71f15bc9623243ee374d96401437e6c01ab950e24a8d2f2e7e6e928d7",
-    "case-08.json": "f05002a000dbd0c48bb576e65b567792c8ee83ad7f5f0727f949b49f99fd8ea2",
-    "compiler/DlmmPool.boc": "d86d20276cf9aef7c38f7b66504592b46e4b01663d97d918609087ec3fcb3950",
+    "build-binding.json": "54445f1f3d126402e5e7f4b547c537e2efd65c7555f5235ed169a5c15f63d095",
+    "case-01.json": "81f5cd13e25e6a3123c79164a55d0abddf3a29f97e25ebd3106dce9146a52754",
+    "case-02.json": "0855344788948bcc044842574ec19060df1216e5ae3218039edd5263ff06a8ea",
+    "case-03.json": "5896ff704a2bd757047f260417b40b0c38a3ecf29b64bd100bc03de1941094d2",
+    "case-04.json": "c216f7892f68564bcf00f5fed801f207b0d4dae6a428096386884e3b4acb5259",
+    "case-05.json": "8fd1625e3612d7f8a77342be9402af295ff837f64311162e456135fe550c0fe1",
+    "case-06.json": "6bd07ef3e0231a91eec2991c15ce32c0ff256762aad087df5893bf10a8599a95",
+    "case-07.json": "4bebe89beaa4620308999c5abf94dbd520cb52ca73fd49d42222ec41b275b718",
+    "case-08.json": "00fd3db2aae3567bc4a923cc17d98d51226891fc901ef4a1ccf0103c54fc8f3a",
+    "compiler/DlmmPool.boc": "fcffbc59f7ad2eb6985341cfc608d7a34bc79b97adff508d45a6b2784cc82a7c",
     "compiler/SwapCoordinator.boc": "b1e4c93c306068aba63805e763ec5a5796bfd432a6287186d797af25c9be020a",
-    "current-compiled/DlmmPool.json": "3aafdece26edb68dd9bde77ac83f4801419ab6c14a99f2040190865e27acd300",
+    "current-compiled/DlmmPool.json": "35f4404c3805827c27e7020380ee5da3e8ae6417ed42257328dcac4dbe790a41",
     "current-compiled/SwapCoordinator.json": "7ffc6142c293e80b130d1ddb81d0c9673669aa6289be26bd4ed2fb57dee6ae41"
   }
 }

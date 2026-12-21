@@ -6,7 +6,7 @@ import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { Cell } from '@ton/core';
 import { poolStrings, sha256, writeGzipJson } from './pool';
 import { recordedPath, resolveRecorded } from '../support/recordedPath';
-import { packWebChainDegraded, packWebGovernance, packWebOptions, packWebPerps, packWebPerpsTransport, packWebPoolEvidence, packWebPrices, packWebTaxMarket, packWebRelease, packWebRoute, packWebSpot, packWebSpotSignedV5, packWebSpotWires, packWebT3BurnRecord, packWebWalletTransfer } from './packWebNative';
+import { packWebChainDegraded, packWebGovernance, packWebOptions, packWebPerps, packWebPoolEvidence, packWebPrices, packWebTaxMarket, packWebRelease, packWebRoute, packWebSpot, packWebSpotSignedV5, packWebSpotWires, packWebT3BurnRecord, packWebWalletTransfer } from './packWebNative';
 import { packWebFaucet } from './packWebFaucet';
 
 /**
@@ -259,8 +259,9 @@ export async function packWeb(o: WebPack) {
   out.route = packWebRoute(o);
   out.walletTransfer = packWebWalletTransfer(o);
   out.options = packWebOptions(o);
-  out.perps = packWebPerps(o, o.producerCommit('perps'));
-  out.perpsTransport = packWebPerpsTransport(o);
+  const perps = packWebPerps(o);
+  out.perps = perps.native;
+  out.perpsTransport = { files: perps.transport };
   out.t3BurnRecord = packWebT3BurnRecord(o);
   out.governance = packWebGovernance(o, target => o.manifest.targets[target].codeHash);
   out.spotWires = packWebSpotWires(o, o.manifest.buildHash);

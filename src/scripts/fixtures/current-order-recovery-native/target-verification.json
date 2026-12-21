@@ -1,8 +1,8 @@
 {
-  "time": "2026-12-20T03:09:40.471Z",
+  "time": "2026-12-21T05:18:00.662Z",
   "verifier": "ton-indexer/src/scripts/current-capture-build.ts readCurrentCaptureManifest + assertCurrentCaptureTargets",
-  "targets": 61,
-  "manifestSha256": "a098a4113c0e5d28aa90e4098549520789d4475cc6c0938dd3b24b985d58ce7e",
+  "targets": 62,
+  "manifestSha256": "3b5cf84c2e293e2d9bb402c70ea8d7cd6a40fba77f512db9b5cc019bf13292da",
   "exitCode": 0,
   "nodeVersion": "v22.24.0",
   "verifierSourceSha256": "e6a97ca56d0355ad98f82e4925c49bfde7930464fe0b39ed212b4d0cfafef9c7"

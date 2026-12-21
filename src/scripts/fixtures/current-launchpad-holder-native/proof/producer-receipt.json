@@ -13,34 +13,34 @@
     "--hookTimeout=3600000"
   ],
   "cwd": "<web>",
-  "startedAt": "2026-12-20T02:42:25.885072+00:00",
-  "completedAt": "2026-12-20T02:43:04.785701+00:00",
+  "startedAt": "2026-12-21T05:28:02.827998+00:00",
+  "completedAt": "2026-12-21T05:28:51.772587+00:00",
   "exitCode": 0,
-  "sourceLockSha256": "72b568c572c3031e59f677230b7d2930dd2bce32c9f5e4148902b39afe031820",
+  "sourceLockSha256": "6dd0eab82ca4177d53643b7d52a9714b60d94f281d86a6d092e338327d277a01",
   "changedSources": [],
   "outputs": [
     {
       "path": "captures/lost-bounce-default.json",
       "bytes": 585051,
-      "sha256": "4d4636a258963084b5751fbb1c754b4f5b4b89ec9760d29df4fe1faa21cd8bc5"
+      "sha256": "882e581293cb9f7fe8a08a6c542c3dbef0f3c4cc615e4a65a15c21b0b0943732"
     },
     {
       "path": "captures/lost-bounce-x6.json",
       "bytes": 585110,
-      "sha256": "cc5b12a867889a51123ef5753f0a9d6a0fd8e12ef2170fbfd1ad40235ba0b768"
+      "sha256": "e07dab9bd31adc115ff6e8f1548953e3c791345f23fb407a8e521eb4e4fb4a17"
     },
     {
       "path": "captures/notification-default.json",
       "bytes": 585964,
-      "sha256": "8fa27efc05bb5c4deff232ed7281d1ed2511b4d154dbec719c6d321a2dc11825"
+      "sha256": "3919d7e972d516c469cb0ac05d3a6b3703e6052c2eb9e2477f1d3b019e13eea3"
     },
     {
       "path": "captures/notification-x6.json",
       "bytes": 585987,
-      "sha256": "46c5d0f9ed65ef7c78f3260ab45531ea75a62d2d8692e5635ad1fc0a7afe9b4f"
+      "sha256": "b24146c88c226adfe9529c59176133022926b0e5eb876bf3706bbc7546764b1b"
     }
   ],
-  "logSha256": "7dd5b95607f1fc850e55739ec673644ba6b5d053061cc80d5ab16e1796a62e1d",
+  "logSha256": "cae385c0046ae4f872d1a71bfae70a625a33033b3c0fc2ed3bc1d45eac3ff815",
   "patches": [],
-  "timeoutScale": 8
+  "timeoutScale": 10
 }

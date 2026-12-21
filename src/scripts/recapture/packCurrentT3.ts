@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { cpSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { brotliCompressSync, constants as zlib } from 'node:zlib';
 import { assertCurrentCaptureProducer, readCurrentCaptureManifest } from '../current-capture-build';
 import { sha256 } from './pool';
 import { copyInto, json, resetFixture } from './packRun';
@@ -11,11 +12,19 @@ const LOADER = 'support/currentT3Fixture.ts';
 /** The contracts producers of current-t3, by fixture directory. */
 const PRODUCERS = { hub: 'hub', recovery: 't3Recovery', 'self-send': 't3SelfSend' } as const;
 
+/** GitHub refuses a file over 100 MB, and a hub case is larger; its receipt keeps pinning the original bytes. */
+function packCase(file: string) {
+  const bytes = readFileSync(file);
+  writeFileSync(`${file}.br`, brotliCompressSync(bytes, { params: { [zlib.BROTLI_PARAM_QUALITY]: 9,
+    [zlib.BROTLI_PARAM_LGWIN]: zlib.BROTLI_MAX_WINDOW_BITS, [zlib.BROTLI_PARAM_SIZE_HINT]: bytes.length } }));
+  rmSync(file);
+}
+
 /**
  * current-t3: the contracts' T3Hub producer (`hub`, tests/system/ReleaseUserSmoke.spec.ts, op-filtered hub boundaries),
  * its T3 recovery producer (`t3Recovery`, tests/system/T3RecoveryCapture.spec.ts, every transaction of each test) and its
  * T3 self-send producer (`t3SelfSend`, tests/system/T3SelfSendCapture.spec.ts, every transaction of each test), each
- * kept unchanged with its log as producer.log; one source closure of all (inventory.json lists every retained byte);
+ * kept unchanged with its log as producer.log, the hub's cases packed as case-NN.json.br; one source closure of all (inventory.json lists every retained byte);
  * stablecoin/ is the vendored stablecoin code the reserves of both run. The loader's digests and the recovery corpus's
  * transaction count in ledger-current-t3-test are re-pinned.
  */
@@ -26,6 +35,7 @@ export function packCurrentT3(runs: string, fixture: string, build: string, mani
   for (const [directory, producer] of Object.entries(PRODUCERS)) {
     const c = readCapture(runs, producer);
     cpSync(c.directory, join(fixture, directory), { recursive: true }); writeFileSync(join(fixture, directory, 'producer.log'), c.log);
+    if (directory === 'hub') for (const file of readdirSync(join(fixture, directory))) if (/^case-\d+\.json$/.test(file)) packCase(join(fixture, directory, file));
     meta[directory] = { producer, suite: c.receipt.suite, tests: c.receipt.tests, receiptSha256: c.receiptSha256, bindingSha256: c.bindingSha256 };
     c.targets.forEach(t => roles.add(t));
   }

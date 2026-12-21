@@ -95,7 +95,7 @@ def main():
         # declared edits never touch a shared checkout. Each edit replaces exactly one occurrence and is recorded.
         isolated = out / 'isolated'
         for name, source in [('tonswap_web', web), ('tonswap_tolk', contracts)]:
-            shutil.copytree(source, isolated / name, symlinks=True, ignore=shutil.ignore_patterns('node_modules', '.git'))
+            shutil.copytree(source, isolated / name, symlinks=True, ignore=shutil.ignore_patterns('node_modules', '.git', '.local'))
             (isolated / name / 'node_modules').symlink_to(source / 'node_modules')
         if indexer.is_dir():
             (isolated / 'ton-indexer').symlink_to(indexer)

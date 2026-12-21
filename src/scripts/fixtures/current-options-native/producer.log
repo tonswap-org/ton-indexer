@@ -1,27 +1,28 @@
+The `runner` config loader is deprecated and will be removed in Vite 9. Use `bundle` or `native` instead.
 
  RUN  v5.0.5 <web>
 
- ✓ tests/wire/parity.options.test.ts (8 tests) 159380ms
+ ✓ tests/wire/parity.options.test.ts (8 tests) 88366ms
    ✓ native Options purchase and physical settlement (8)
-     ✓ proves bought rights, exact rejected premium and real payout (default) 12749ms
-     ✓ proves bought rights, exact rejected premium and real payout (x6) 10582ms
-     ✓ proves the full refund of a buy sent after the buy cutoff (default) 7175ms
-     ✓ proves the full refund of a buy sent after the buy cutoff (x6) 5361ms
-     ✓ proves a refund past the cutoff that the vault keeps as the buyer's owed balance (default) 22059ms
-     ✓ proves a refund past the cutoff that the vault keeps as the buyer's owed balance (x6) 45306ms
-     ✓ prepares and buys through current native DLMM oracle getters (default) 32872ms
-     ✓ prepares and buys through current native DLMM oracle getters (x6) 23260ms
- ✓ tests/wire/parity.options-writer.test.ts (6 tests) 154579ms
+     ✓ proves bought rights, exact rejected premium and real payout (default) 7141ms
+     ✓ proves bought rights, exact rejected premium and real payout (x6) 8771ms
+     ✓ proves the full refund of a buy sent after the buy cutoff (default) 6884ms
+     ✓ proves the full refund of a buy sent after the buy cutoff (x6) 6728ms
+     ✓ proves a refund past the cutoff that the vault keeps as the buyer's owed balance (default) 17313ms
+     ✓ proves a refund past the cutoff that the vault keeps as the buyer's owed balance (x6) 20066ms
+     ✓ prepares and buys through current native DLMM oracle getters (default) 11744ms
+     ✓ prepares and buys through current native DLMM oracle getters (x6) 9717ms
+ ✓ tests/wire/parity.options-writer.test.ts (6 tests) 40929ms
    ✓ native Options writer funds and withdrawals (6)
-     ✓ proves exact fund acceptance and physical writer withdrawal through factory acknowledgement (default) 11366ms
-     ✓ proves exact fund acceptance and physical writer withdrawal through factory acknowledgement (x6) 15591ms
-     ✓ proves current owed reduction and actual wallet receipt after a source refusal (default) 27558ms
-     ✓ proves current owed reduction and actual wallet receipt after a source refusal (x6) 38963ms
-     ✓ proves recipient refusal then fixed-destination wallet retry without another debit (default) 44346ms
-     ✓ proves recipient refusal then fixed-destination wallet retry without another debit (x6) 16729ms
+     ✓ proves exact fund acceptance and physical writer withdrawal through factory acknowledgement (default) 6610ms
+     ✓ proves exact fund acceptance and physical writer withdrawal through factory acknowledgement (x6) 5123ms
+     ✓ proves current owed reduction and actual wallet receipt after a source refusal (default) 6680ms
+     ✓ proves current owed reduction and actual wallet receipt after a source refusal (x6) 8048ms
+     ✓ proves recipient refusal then fixed-destination wallet retry without another debit (default) 6598ms
+     ✓ proves recipient refusal then fixed-destination wallet retry without another debit (x6) 7867ms
 
  Test Files  2 passed (2)
       Tests  14 passed (14)
-   Start at  11:30:52
-   Duration  321.15s (tests 98%, transform 2%)
+   Start at  14:20:16
+   Duration  131.85s (tests 98%, transform 1%)
 

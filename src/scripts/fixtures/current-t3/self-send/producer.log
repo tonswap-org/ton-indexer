@@ -1,11 +1,11 @@
-Capture timeout scale: 8 (every Jest test and hook time limit x8)
-61 targets, 0 compiled, buildHash 3c4c4c9479fc07507d27ebf140d219ea4ab4ec6f335aa9e3c7ba47eaa2f5372a
-PASS default tests/system/T3SelfSendCapture.spec.ts (16.953 s)
-  ✓ sends T3 to oneself plainly and as a snapshot request after a pair mint (default) (7146 ms)
-  ✓ sends T3 to oneself plainly and as a snapshot request after a pair mint (x6) (5964 ms)
+Capture timeout scale: 10 (every Jest test and hook time limit x10)
+62 targets, 0 compiled, buildHash 10a0653689219f199e73b03d66cb3fe64f0dec58bcb49451130e65f4d4d2d412
+PASS default tests/system/T3SelfSendCapture.spec.ts (14.659 s)
+  ✓ sends T3 to oneself plainly and as a snapshot request after a pair mint (default) (6419 ms)
+  ✓ sends T3 to oneself plainly and as a snapshot request after a pair mint (x6) (5544 ms)
 
 Test Suites: 1 passed, 1 total
 Tests:       2 passed, 2 total
 Snapshots:   0 total
-Time:        17.02 s
+Time:        14.822 s
 Ran all test suites within paths "tests/system/T3SelfSendCapture.spec.ts".
