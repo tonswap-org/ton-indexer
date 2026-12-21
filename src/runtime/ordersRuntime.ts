@@ -239,7 +239,7 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
         () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
     },
     perpsMarkets(signal, client) {
-      return evidence((store, active) => collectPerpsMarkets(native, source, store, active), () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
+      return evidence((store, active) => collectPerpsMarkets(native, source, store, perps, active), () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
     },
     perpsEvents(page, signal, client) {
       return evidence((store, active) => { if (!perps) throw new ProductEvidenceError(503, 'upstream_unavailable'); return collectPerpsEvents(native, source, store, perps, page, active); },

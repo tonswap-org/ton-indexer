@@ -111,7 +111,8 @@ const manifestSchema = z.object({
   spotMarkets: z.array(z.object({ symbol, pool: address, binSpacing: z.number().int().min(1).max(0x7fffffff),
     feePips: uint(32), xDecimals: uint(5).max(18), walletGasX: uint(32, 10000).max(500000),
     walletGramX: atomic.refine(value => BigInt(value) <= 500000000n), walletBudgetX: walletBudget }).strict()).min(1).max(100),
-  perpsMarkets: z.array(z.object({ marketId: uint(32, 1), symbol, pool: address }).strict()),
+  // Governance markets only (ids 1 to 999): a listed market is the engine's own state, never a release's.
+  perpsMarkets: z.array(z.object({ marketId: uint(32, 1).max(999), symbol, pool: address }).strict()),
   options: z.array(z.object({ templateId: uint(32, 1), kind: z.enum(['shout', 'outperformance']), symbol,
     comparisonSymbol: symbol.optional(), seriesId: atomic.optional(), option: address.optional(), expiry: atomic.optional() }).strict()),
   sccp: sccpBinding.optional(),

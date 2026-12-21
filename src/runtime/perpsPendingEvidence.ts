@@ -97,11 +97,15 @@ export type CurrentPerpsMarkets = { schema: 'tonswap-perps-markets-v1' } & Ident
    * zero while listing is closed, when listed markets only wind down. */
   listedOiRaw: string; listedOiCapRaw: string;
   markets: { marketId: number; listed: boolean; pool: string; symbol: string | null;
+    /** A listed market's token as the engine logged it when the market was listed: the jetton root and its decimals.
+     * Null for a governance market (its symbol is the release's) and for a listing the tracker has not read. The engine
+     * vouches for neither: anyone can list a token and give it any name, so a reader must show it as unverified. */
+    asset: { master: string; decimals: number; verified: false } | null;
     /** The level orders are admitted at now, and the highest the market's parameters allow. */
     allowedLeverageBps: number; ceilingLeverageBps: number; depthUnitRaw: string; oiCapRaw: string; maintenanceBps: number; fundingCapBps: number;
     longOpenRaw: string; shortOpenRaw: string; pendingNotionalRaw: string; orders: number; activeAt: number; fundTargetRaw: string;
     fundingRate: string; fundingValidUntil: number; failedAt: number; failure: number; liquidations: number; shortfalls: number }[] };
-export async function collectPerpsMarkets(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore, signal?: AbortSignal): Promise<CurrentPerpsMarkets> {
+export async function collectPerpsMarkets(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore, perps: Pick<PerpsReadStore, 'events'> | null = null, signal?: AbortSignal): Promise<CurrentPerpsMarkets> {
   signal?.throwIfAborted(); if (`ton:${source.network}` !== manifest.network || !manifest.contracts.PerpsEngine) throw unavailable();
   const pin = manifest.contracts.PerpsEngine, head = await source.head({ signal }); assertFreshHeadTime(head.utime);
   const account = await createPhysicalEvidenceReader(source, store, head, { signal, newTransactions: 0 }).current(pin.address);
@@ -109,10 +113,15 @@ export async function collectPerpsMarkets(manifest: RuntimeReleaseManifest, sour
   try { book = readBoundCurrentPerpsEngine(activeOrderAccount(orderShard(account.shardAccountBoc!, pin.address).shard, pin.codeHash).data, currentPerpsBindingFromManifest(manifest)).book; }
   catch { throw unavailable(); }
   const symbols = new Map(manifest.perpsMarkets.map(m => [m.marketId, m.symbol]));
+  // The newest listing of each id, when it is the pool the market trades on now.
+  const assets = new Map<number, { master: string; decimals: number; verified: false }>();
+  if (perps && book.listedCount) for (const row of (await perps.events(head.utime - PERPS_HISTORY_SECONDS, null, PERPS_MARKETS.cap, { type: 'listed' })).reverse()) {
+    const d = row.detail as { marketId: number; pool: string; xMaster: string; xDecimals: number };
+    if (book.markets.get(d.marketId)?.pool.toRawString() === d.pool) assets.set(d.marketId, { master: d.xMaster, decimals: d.xDecimals, verified: false }); }
   return { schema: 'tonswap-perps-markets-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash, asOf: { masterchainSeqno: head.seqno, unixTime: head.utime, blockRootHash: head.rootHashHex }, engine: pin.address,
     feesBps: [...book.fees], ladderBps: [...PERPS_LADDER_BPS], marketCount: book.marketCount, listedCount: book.listedCount, openNotionalRaw: book.openNotional.toString(), pendingNotionalRaw: book.pendingNotional.toString(),
     fundRaw: book.fund.toString(), fundTargetRaw: book.fundTarget.toString(), listingOpen: book.listing !== null, listedOiRaw: book.listedOi.toString(), listedOiCapRaw: (book.listing?.oiCap ?? 0n).toString(),
-    markets: [...book.markets].sort(([a], [b]) => a - b).map(([marketId, m]) => ({ marketId, listed: marketId >= PERPS_MARKETS.listedFirst, pool: m.pool.toRawString(), symbol: symbols.get(marketId) ?? null,
+    markets: [...book.markets].sort(([a], [b]) => a - b).map(([marketId, m]) => ({ marketId, listed: marketId >= PERPS_MARKETS.listedFirst, pool: m.pool.toRawString(), symbol: symbols.get(marketId) ?? null, asset: assets.get(marketId) ?? null,
       allowedLeverageBps: PERPS_LADDER_BPS[m.risk.allowed], ceilingLeverageBps: PERPS_LADDER_BPS[m.params.ceiling], depthUnitRaw: m.params.depthUnit.toString(), oiCapRaw: m.params.oiCap.toString(),
       maintenanceBps: m.params.maintenanceBps, fundingCapBps: m.params.fundingCapBps, longOpenRaw: perpsSideOi(m.totals.long).toString(), shortOpenRaw: perpsSideOi(m.totals.short).toString(),
       pendingNotionalRaw: m.totals.pending.toString(), orders: m.totals.orders, activeAt: m.totals.activeAt, fundTargetRaw: perpsMarketTarget(m.totals, m.params).toString(),

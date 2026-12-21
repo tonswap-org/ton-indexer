@@ -205,8 +205,10 @@ export function validateReleaseManifest(x: unknown): { ok: true; m: RuntimeRelea
     const perps: any[] = Array.isArray(x.perpsMarkets) ? x.perpsMarkets : [];
     need(Array.isArray(x.perpsMarkets), 'perpsMarkets');
     const marketIds = new Set<number>();
+    // A release names only the markets governance configured, ids 1 to 999. A market anyone listed (ids from 1000) is
+    // read from the engine's own state and never belongs in a release, so listing one cannot break a release's reads.
     perps.forEach((m, i) => {
-        need(sameKeys(m, ['marketId', 'symbol', 'pool']) && isObject(m) && isInt(m.marketId, 1, 0xffffffff) && !marketIds.has(m.marketId) && isSymbol(m.symbol)
+        need(sameKeys(m, ['marketId', 'symbol', 'pool']) && isObject(m) && isInt(m.marketId, 1, 999) && !marketIds.has(m.marketId) && isSymbol(m.symbol)
             && spotSymbols.has(m.symbol) && isAddress(m.pool) && pool(m.symbol) === m.pool, `perpsMarkets[${i}]`);
         marketIds.add(m?.marketId);
     });

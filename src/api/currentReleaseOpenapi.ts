@@ -64,6 +64,7 @@ export const currentReleaseSchemas = {
   PerpsMarketsResponse: object({ schema: { const: 'tonswap-perps-markets-v1' }, ...identity, engine: address, feesBps: { type: 'array', minItems: 5, maxItems: 5, items: { type: 'integer', minimum: 0, maximum: 1000 } },
     ladderBps: { type: 'array', minItems: 5, maxItems: 5, items: leverage }, marketCount: { type: 'integer', minimum: 0, maximum: 1024 }, listedCount: seconds, openNotionalRaw: uint, pendingNotionalRaw: uint, fundRaw: uint, fundTargetRaw: uint, listingOpen: { type: 'boolean' }, listedOiRaw: uint, listedOiCapRaw: uint,
     markets: { type: 'array', maxItems: 1024, items: object({ marketId: { type: 'integer', minimum: 1, maximum: 4294967294 }, listed: { type: 'boolean' }, pool: address, symbol: nullable({ type: 'string' }),
+      asset: nullable(object({ master: address, decimals: { type: 'integer', minimum: 0, maximum: 255 }, verified: { const: false } })),
       allowedLeverageBps: leverage, ceilingLeverageBps: leverage, depthUnitRaw: uint, oiCapRaw: uint, maintenanceBps: { type: 'integer' }, fundingCapBps: { type: 'integer' }, longOpenRaw: uint, shortOpenRaw: uint, pendingNotionalRaw: uint,
       orders: { type: 'integer', minimum: 0 }, activeAt: seconds, fundTargetRaw: uint, fundingRate: int, fundingValidUntil: seconds, failedAt: seconds, failure: { type: 'integer', minimum: 0, maximum: 255 }, liquidations: seconds, shortfalls: seconds }) } }),
   PerpsEventsResponse: object({ schema: { const: 'tonswap-perps-events-v1' }, ...identity, engine: address,

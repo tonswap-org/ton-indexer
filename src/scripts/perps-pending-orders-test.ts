@@ -81,7 +81,7 @@ async function main() {
     const garbled = boundaries.map(b => b === end ? { ...b, events: { events: [], undecoded: [{ bodyHash: 'ee'.repeat(32), error: 'x' }] } } : b);
     assert.equal([...trackPerpsPendingOrders(garbled).values()][0].issue, 'perps_event_undecoded:' + 'ee'.repeat(32)); checks += 2; }
 
-  let filtered = 0, narrowed = 0; const seenTypes = new Set<string>(), db = new PGlite(), pool: LedgerSqlPool = { query: async (sql, params) => !params && sql.includes(';') ? { rows: (await db.exec(sql)).at(-1)?.rows ?? [] } : db.query(sql, params), connect: async () => pool, end: async () => {} };
+  let filtered = 0, narrowed = 0, assetsSeen = 0; const seenTypes = new Set<string>(), db = new PGlite(), pool: LedgerSqlPool = { query: async (sql, params) => !params && sql.includes(';') ? { rows: (await db.exec(sql)).at(-1)?.rows ?? [] } : db.query(sql, params), connect: async () => pool, end: async () => {} };
   await new PostgresLedgerStore(pool).initialize();
   // One database, one release per case: the tables are bound by manifest hash.
   const perpsFor = (name: string) => new PostgresPerpsStore(pool, createHash('sha256').update(name).digest('hex'));
@@ -128,7 +128,7 @@ async function main() {
 
 
       // The market list is the engine's, whatever the ids; the feed is every engine event that is not an owner's trade.
-      const markets = await collectPerpsMarkets(manifest, a.source, a.store), last = boundariesOf(c).at(-1)!.after.book;
+      const markets = await collectPerpsMarkets(manifest, a.source, a.store, perps), last = boundariesOf(c).at(-1)!.after.book;
       assert.deepEqual(markets.markets.map(m => [m.marketId, m.pool, m.listed]), [...last.markets].sort(([x], [y]) => x - y).map(([id, m]) => [id, m.pool.toRawString(), id >= 1000]), `${c.name}: markets`);
       assert(markets.marketCount === markets.markets.length && markets.feesBps.join() === '30,30,30,20,10' && markets.fundRaw === last.fund.toString()
         && markets.markets.reduce((sum, m) => sum + BigInt(m.longOpenRaw) + BigInt(m.shortOpenRaw), 0n).toString() === markets.openNotionalRaw
@@ -140,6 +140,10 @@ async function main() {
         do { const page = await collectPerpsEvents(manifest, a.source, a.store, perps, { limit: 1, cursor }); paged.push(...page.events.map(e => e.tx.lt + e.type)); cursor = page.nextCursor ?? undefined; } while (cursor);
         assert.deepEqual(paged, feed.events.map(e => e.tx.lt + e.type), `${c.name}: feed pages`); }
       for (const e of feed.events) seenTypes.add(e.type);
+      // A listed market carries the token its listing logged, marked unverified; a governance market carries none.
+      for (const m of markets.markets) { const listing = feed.events.find(e => e.type === 'listed' && e.marketId === m.marketId && e.pool === m.pool);
+        assert.deepEqual(m.asset, m.listed && listing?.type === 'listed' ? { master: listing.xMaster, decimals: listing.xDecimals, verified: false } : null, `${c.name}: market ${m.marketId} asset`); if (m.asset) assetsSeen++; }
+      assert.deepEqual((await collectPerpsMarkets(manifest, a.source, a.store)).markets.map(m => m.asset).filter(Boolean), [], `${c.name}: no tracker, no asset`);
       // A filtered read skips every other row and still pages to its end; a cursor from one filter is a place any other can continue from.
       for (const filter of [{ owner: c.owner }, { owner: c.other }, { type: 'liquidation' as const }, { owner: c.owner, type: 'liquidation' as const }, { type: 'controller' as const }]) {
         const want = feed.events.filter(e => (filter.owner === undefined || e.owner === filter.owner) && (!('type' in filter) || e.type === filter.type)).map(e => e.tx.lt + e.type), paged: string[] = []; let cursor: string | undefined, pagesRead = 0;
@@ -224,7 +228,7 @@ async function main() {
       assert(orders === 2 && events > 0); await perps.prune(cursor.fromUtime + PERPS_HISTORY_SECONDS - 10); assert.deepEqual([await count('current_perps_orders'), await count('current_perps_events')], [orders, events]);
       await pool.query(`UPDATE current_perps_orders SET ended_at=0 WHERE manifest_hash=$1 AND nonce=(SELECT min(nonce) FROM current_perps_orders WHERE manifest_hash=$1)`, [hash]);
       await perps.prune(cursor.readUtime + PERPS_HISTORY_SECONDS + 100_000); assert.deepEqual([await count('current_perps_orders'), await count('current_perps_events')], [1, 0], 'only the open order remains'); checks += 2; }
-    assert.deepEqual([...seenTypes].sort(), ['controller', 'fundDeposit', 'liquidation', 'listed', 'reclaimed'], 'the feed carried every kind'); assert(filtered > 0 && narrowed > 0, `filters matched rows and left others out: ${filtered}, ${narrowed}`); console.log(`events filters: ${filtered} rows over ${narrowed} narrowed reads`);
+    assert.deepEqual([...seenTypes].sort(), ['controller', 'fundDeposit', 'liquidation', 'listed', 'reclaimed'], 'the feed carried every kind'); assert(assetsSeen > 0, 'a listed market carried its token'); assert(filtered > 0 && narrowed > 0, `filters matched rows and left others out: ${filtered}, ${narrowed}`); console.log(`events filters: ${filtered} rows over ${narrowed} narrowed reads`);
     // The owner filter and the type filter each read their own index in order: no sort, no scan of other owners' rows.
     for (const [where, index] of [["owner='0:" + '11'.repeat(32) + "'", 'current_perps_events_owner'], ["type='liquidation'", 'current_perps_events_type']]) {
       await db.exec('SET enable_seqscan=off; SET enable_bitmapscan=off');
