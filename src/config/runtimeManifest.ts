@@ -7,7 +7,7 @@ export const RUNTIME_CONTRACT_ROLES = [
   'DlmmPoolFactory', 'SwapCoordinator', 'SpotOrderFactory', 'EmissionsSplitter', 'ReferralRegistry', 'SaleFactory',
   'RiskVault', 'PerpsEngine', 'OptionVault', 'OptionFactory', 'OptionSeriesManager',
   'CoverVault', 'ParisianPolicyManager', 'CoverAutomationUpkeep',
-  'GenesisDistributor', 'TSMinter', 'MerkleClaim', 'Remint', 'TestnetFaucet',
+  'GenesisDistributor', 'TSMinter', 'MerkleClaim', 'Remint', 'TestnetFaucet', 'WrappedGram',
 ] as const;
 export const RUNTIME_TEMPLATES = ['T3Wallet', 'T3WalletRecord', 'T3HubRecord', 'T3RecoveryProof', 'JettonOwedAccount', 'JettonV21Wallet', 'DlmmPool', 'SpotOrder', 'ShoutOption', 'OutperformanceOption', 'SaleFixed', 'SaleBonding', 'SaleAuction', 'VestingVault', 'LpVault', 'JettonV21Minter'] as const;
 
@@ -154,6 +154,8 @@ export function validateReleaseManifest(x: unknown): { ok: true; m: RuntimeRelea
         need(sameKeys(c, ['address', 'codeHash']) && isObject(c) && isAddress(c.address) && isDigest(c.codeHash), `contracts.${role}`);
         if (isObject(c) && isAddress(c.address)) unique(c.address, `contracts.${role}`);
     }
+    // Wrapped GRAM exists only where the deploy seeds its own GRAM pool.
+    need(x.network !== 'ton:mainnet' || !isObject(x.contracts) || !('WrappedGram' in x.contracts), 'contracts.WrappedGram is not a mainnet role');
     need(isObject(x.templates) && stableJson(Object.keys(x.templates).sort()) === stableJson([...RUNTIME_TEMPLATES].sort())
         && Object.values(x.templates).every(isDigest), 'templates');
 
@@ -185,9 +187,9 @@ export function validateReleaseManifest(x: unknown): { ok: true; m: RuntimeRelea
     });
     if (isObject(x.contracts)) for (const token of tokens) {
         if (!isObject(token) || !isSymbol(token.symbol)) continue;
-        const role = token.symbol === 'T3' ? 'T3Hub' : token.symbol === 'TS' ? 'TSMinter' : token.symbol;
+        const role = token.symbol === 'T3' ? 'T3Hub' : token.symbol === 'TS' ? 'TSMinter' : token.symbol === 'WGRAM' ? 'WrappedGram' : token.symbol;
         need(token.root === x.contracts[role]?.address && token.masterCodeHash === x.contracts[role]?.codeHash, `tokens.${token.symbol} master`);
-        if (token.symbol === 'T3' || token.symbol === 'TS') need(token.walletCodeHash === x.templates?.[token.symbol === 'T3' ? 'T3Wallet' : 'JettonV21Wallet'], `tokens.${token.symbol} wallet`);
+        if (['T3', 'TS', 'WGRAM'].includes(token.symbol)) need(token.walletCodeHash === x.templates?.[token.symbol === 'T3' ? 'T3Wallet' : 'JettonV21Wallet'], `tokens.${token.symbol} wallet`);
         if (token.symbol === 'TS') need(token.masterCodeHash === x.templates?.JettonV21Minter, 'tokens.TS master template');
     }
 
