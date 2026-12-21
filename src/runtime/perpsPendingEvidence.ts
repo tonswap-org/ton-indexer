@@ -69,6 +69,9 @@ export type CurrentPerpsMarkets = { schema: 'tonswap-perps-markets-v1' } & Ident
   feesBps: number[]; ladderBps: number[]; marketCount: number; listedCount: number; openNotionalRaw: string; pendingNotionalRaw: string; fundRaw: string; fundTargetRaw: string;
   /** Whether anyone may list a market now (the engine holds listing terms). */
   listingOpen: boolean;
+  /** Open interest plus accepted orders of all listed markets together, and the most the listing terms let them hold:
+   * zero while listing is closed, when listed markets only wind down. */
+  listedOiRaw: string; listedOiCapRaw: string;
   markets: { marketId: number; listed: boolean; pool: string; symbol: string | null;
     /** The level orders are admitted at now, and the highest the market's parameters allow. */
     allowedLeverageBps: number; ceilingLeverageBps: number; depthUnitRaw: string; oiCapRaw: string; maintenanceBps: number; fundingCapBps: number;
@@ -84,7 +87,7 @@ export async function collectPerpsMarkets(manifest: RuntimeReleaseManifest, sour
   const symbols = new Map(manifest.perpsMarkets.map(m => [m.marketId, m.symbol]));
   return { schema: 'tonswap-perps-markets-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash, asOf: { masterchainSeqno: head.seqno, unixTime: head.utime, blockRootHash: head.rootHashHex }, engine: pin.address,
     feesBps: [...book.fees], ladderBps: [...PERPS_LADDER_BPS], marketCount: book.marketCount, listedCount: book.listedCount, openNotionalRaw: book.openNotional.toString(), pendingNotionalRaw: book.pendingNotional.toString(),
-    fundRaw: book.fund.toString(), fundTargetRaw: book.fundTarget.toString(), listingOpen: book.listing !== null,
+    fundRaw: book.fund.toString(), fundTargetRaw: book.fundTarget.toString(), listingOpen: book.listing !== null, listedOiRaw: book.listedOi.toString(), listedOiCapRaw: (book.listing?.oiCap ?? 0n).toString(),
     markets: [...book.markets].sort(([a], [b]) => a - b).map(([marketId, m]) => ({ marketId, listed: marketId >= PERPS_MARKETS.listedFirst, pool: m.pool.toRawString(), symbol: symbols.get(marketId) ?? null,
       allowedLeverageBps: PERPS_LADDER_BPS[m.risk.allowed], ceilingLeverageBps: PERPS_LADDER_BPS[m.params.ceiling], depthUnitRaw: m.params.depthUnit.toString(), oiCapRaw: m.params.oiCap.toString(),
       maintenanceBps: m.params.maintenanceBps, fundingCapBps: m.params.fundingCapBps, longOpenRaw: perpsSideOi(m.totals.long).toString(), shortOpenRaw: perpsSideOi(m.totals.short).toString(),

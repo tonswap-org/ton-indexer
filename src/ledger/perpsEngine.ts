@@ -45,8 +45,10 @@ const fail = (message: string): never => { throw perpsContractError(message); };
 const ordinary = (c: Cell) => c.isExotic ? fail('Exotic Perps cell') : c.beginParse();
 const address = (s: Slice) => { const a = s.loadAddress(); return a.workChain === 0 ? a : fail('Perps requires a basechain identity'); };
 const finish = <T>(s: Slice, value: T): T => { s.endParse(); return value; };
-/** A market id is any nonzero uint32: the engine's market dictionary is keyed by it. */
-export const perpsMarketId = (n: number) => Number.isInteger(n) && n >= 1 && n <= 0xffffffff ? n : fail('Invalid Perps market');
+/** Activity (PXAC) market ids that name no market: they rotate over governance's markets and over the listed ones. */
+export const PERPS_ROTATE = { governed: 0, listed: 0xffffffff } as const;
+/** A market id is a uint32 other than the two rotation ids: the engine's market dictionary is keyed by it. */
+export const perpsMarketId = (n: number) => Number.isInteger(n) && n >= 1 && n < PERPS_ROTATE.listed ? n : fail('Invalid Perps market');
 export function perpsLevelOf(leverageBps: number): number {
   const level = PERPS_LADDER_BPS.indexOf(leverageBps as typeof PERPS_LADDER_BPS[number]);
   return level >= 0 ? level : fail('Leverage is not a ladder level');
@@ -189,7 +191,10 @@ function settings(c: Cell) {
   if (fees.some(fee => fee > 1000)) fail('Invalid Perps fee table');
   if (!terms) return { fees, listing: null };
   const l = ordinary(terms);
-  return { fees, listing: finish(l, { factory: address(l), params: params(l.loadRef()) }) };
+  // `oiCap`: the most open and accepted notional all listed markets may hold together.
+  const listing = finish(l, { factory: address(l), oiCap: l.loadCoins(), params: params(l.loadRef()) });
+  if (listing.oiCap > PERPS_GLOBAL_OI_CAP) fail('Invalid Perps listing terms');
+  return { fees, listing };
 }
 /** PxMarkets: every market the engine holds, whatever its id; the admission prefixes; each market's pool; the
  * settings; and the sums the engine keeps over its markets, which must be the markets' own. This is the one place
@@ -197,16 +202,18 @@ function settings(c: Cell) {
 function venues(c: Cell) {
   const v = ordinary(c), cells = v.loadDict(Dictionary.Keys.Uint(32), Dictionary.Values.Cell()), prefixes = v.loadDict(Dictionary.Keys.Uint(8), Dictionary.Values.Uint(32)),
     pools = v.loadDict(Dictionary.Keys.Address(), Dictionary.Values.Uint(32)), held = settings(v.loadRef());
-  const sums = finish(v, { count: v.loadUint(16), listed: v.loadUint(32), sampled: v.loadUint(32), open: v.loadCoins(), pending: v.loadCoins(), fundTarget: v.loadCoins() });
+  const sums = finish(v, { count: v.loadUint(16), listed: v.loadUint(32), sampled: v.loadUint(32), sampledListed: v.loadUint(32), open: v.loadCoins(), pending: v.loadCoins(), listedOi: v.loadCoins(), fundTarget: v.loadCoins() });
   const markets = new Map([...cells].map(([id, cell]) => [perpsMarketId(id), readMarket(cell)]));
-  let open = 0n, pending = 0n, fundTarget = 0n;
+  let open = 0n, pending = 0n, listedOi = 0n, fundTarget = 0n;
   for (const [id, market] of markets) {
     if (pools.get(market.pool) !== id) fail('Perps market differs from the pool index');
-    open += perpsSideOi(market.totals.long) + perpsSideOi(market.totals.short); pending += market.totals.pending; fundTarget += perpsMarketTarget(market.totals, market.params);
+    const held = perpsSideOi(market.totals.long) + perpsSideOi(market.totals.short);
+    open += held; pending += market.totals.pending; fundTarget += perpsMarketTarget(market.totals, market.params);
+    if (id >= PERPS_MARKETS.listedFirst) listedOi += held + market.totals.pending;
   }
-  if (sums.count !== markets.size || pools.size !== markets.size || markets.size > PERPS_MARKETS.cap || sums.open !== open || sums.pending !== pending || sums.fundTarget !== fundTarget
+  if (sums.count !== markets.size || pools.size !== markets.size || markets.size > PERPS_MARKETS.cap || sums.open !== open || sums.pending !== pending || sums.listedOi !== listedOi || sums.fundTarget !== fundTarget
     || open + pending > PERPS_GLOBAL_OI_CAP) fail('Invalid Perps market sums');
-  return { markets, prefixes, ...held, marketCount: sums.count, listedCount: sums.listed, sampled: sums.sampled, openNotional: open, pendingNotional: pending, fundTarget };
+  return { markets, prefixes, ...held, marketCount: sums.count, listedCount: sums.listed, sampled: sums.sampled, sampledListed: sums.sampledListed, openNotional: open, pendingNotional: pending, listedOi, fundTarget };
 }
 export function decodePerpsEngineState(c: Cell) {
   const s = ordinary(c), governance = address(s), withdrawalsOnly = s.loadBit(), p = ordinary(s.loadRef()), j = ordinary(s.loadRef()), sweeps = s.loadRef(), b = ordinary(s.loadRef());

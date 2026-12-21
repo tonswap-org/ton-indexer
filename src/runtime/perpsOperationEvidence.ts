@@ -48,7 +48,7 @@ export function readPerpsOperationRequest(value: unknown, manifest: RuntimeRelea
     for (const key of ['owner','engine','riskVault']) productAddress(v[key]); if (v.sourceWallet !== null) productAddress(v.sourceWallet);
     const query = productUint(v.queryId, 64), gen = v.gen === null ? null : productUint(v.gen, 64, true), deposit = productUint(v.depositRaw, 120), dispatch = productDispatch(v.dispatch);
     productUint(v.valueNano, 120, true); requireProduct(v.valueNano === dispatch.valueNano && Number.isSafeInteger(v.createdAt) && Number(v.createdAt) > 0);
-    requireProduct(Number.isInteger(v.marketId) && Number(v.marketId) >= 1 && Number(v.marketId) <= 0xffffffff);
+    requireProduct(Number.isInteger(v.marketId) && Number(v.marketId) >= 1 && Number(v.marketId) < 0xffffffff);
     const body = productCell(v.bodyBoc, v.bodyHash); let command = body;
     if (v.sourceWallet !== null) {
       const s = body.beginParse(); requireProduct(deposit > 0n && s.loadUint(32) === 0x0f8a7ea5 && s.loadUintBig(64) === query && s.loadCoins() === deposit

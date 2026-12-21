@@ -96,8 +96,9 @@ assert.deepEqual(report.undecoded, [{ bodyHash: rejected[0][1].hash().toString('
 
 // Commands: any market id, and only ladder leverage has a level.
 const open = (marketId: number, leverage: number) => beginCell().storeUint(PERPS_OP.open, 32).storeUint(1n, 64).storeUint(marketId, 32).storeInt(5n, 128).storeCoins(2n).storeUint(leverage, 32).storeUint(1800000600, 32).endCell();
-assert.equal(decodePerpsTrade(open(1000, 50000)).marketId, 1000); assert.equal(decodePerpsTrade(open(0xffffffff, 100000)).marketId, 0xffffffff);
-assert.throws(() => decodePerpsTrade(open(0, 10000)), /Invalid Perps market/); assert.throws(() => perpsMarketId(2 ** 32));
+assert.equal(decodePerpsTrade(open(1000, 50000)).marketId, 1000); assert.equal(decodePerpsTrade(open(0xfffffffe, 100000)).marketId, 0xfffffffe);
+// 0 and 0xffffffff are the activity notice's rotation ids, never markets.
+assert.throws(() => decodePerpsTrade(open(0, 10000)), /Invalid Perps market/); assert.throws(() => decodePerpsTrade(open(0xffffffff, 10000)), /Invalid Perps market/); assert.throws(() => perpsMarketId(2 ** 32));
 assert.deepEqual([10000, 20000, 30000, 50000, 100000].map(perpsLevelOf), [0, 1, 2, 3, 4]);
 for (const leverage of [0, 9999, 15000, 40000, 100001]) assert.throws(() => perpsLevelOf(leverage), /ladder level/);
 const fill = decodePerpsFill(beginCell().storeUint(PERPS_OP.fill, 32).storeUint(4n, 64).storeAddress(owner).storeUint(1000, 32).endCell());

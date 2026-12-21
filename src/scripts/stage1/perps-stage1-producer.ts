@@ -233,8 +233,8 @@ const CASES: Record<string, (s: ReturnType<typeof scenario>) => Promise<string>>
     const publicPool = async (name: string) => { const xMaster = (await w.chain.treasury('perps-x-' + name)).address;
       return { xMaster, pool: await installPricePool(w.chain, await factory.getPoolAddress(publicPoolId(xMaster, 9)), w.issuer.address) }; };
     await s.step('configure-listing', async () => { await factory.sendDeploy(w.issuer.getSender(), 1_000_000_000n);
-      await w.perps.sendConfig(w.issuer.getSender(), await w.perps.getMinValue(OP.PX_CONFIG), PERPS_STAGE1_FEES, 0n, { factory: factory.address, params: perpsTestParams({ ceiling: 4, oiCap: 10n * N }) }); },
-      'PXCF: governance opens listing with the factory and the parameters every listed market takes');
+      await w.perps.sendConfig(w.issuer.getSender(), await w.perps.getMinValue(OP.PX_CONFIG), PERPS_STAGE1_FEES, 0n, { factory: factory.address, oiCap: 15n * N / 2n, params: perpsTestParams({ ceiling: 4, oiCap: 10n * N }) }); },
+      'PXCF: governance opens listing with the factory, 7.5 T3 for all listed markets together and the parameters each takes');
     const a = await publicPool('a'), b = await publicPool('b'), first = PERPS_LISTED_FIRST as number;
     await s.step('list-a', async () => { await w.perps.sendList(lister.getSender(), await w.perps.getMinValue(OP.PX_LIST), a.pool.address, a.xMaster, 9, 5n); },
       'PXLS: the pool answers a plain query, the factory confirms it, and market 1000 is listed: PXEV 14');

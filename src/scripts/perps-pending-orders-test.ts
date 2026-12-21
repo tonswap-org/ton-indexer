@@ -113,9 +113,11 @@ async function main() {
       assert.deepEqual(feed.events.map(e => [e.type, e.marketId, e.queryId]).reverse(), logged.map(e => [e.type, e.marketId, e.queryId.toString()]), `${c.name}: feed`);
       assert.deepEqual(feed.coverage, answer.coverage); assert.equal(feed.undecoded.length, 0);
       for (const e of feed.events) seenTypes.add(e.type);
+      if (c.name !== 'listing') assert.deepEqual([markets.listingOpen, markets.listedOiRaw, markets.listedOiCapRaw], [false, '0', '0'], `${c.name}: listing closed`);
       if (c.name === 'listing') {
         // list-a, list-b, then b reclaimed: the engine holds one listed market, and the feed has all three events.
-        assert(markets.listingOpen && markets.markets.filter(m => m.listed).length === 1 && markets.markets.some(m => m.listed && m.marketId === 1000 && m.symbol === null && BigInt(m.longOpenRaw) + BigInt(m.shortOpenRaw) > 0n), 'the listed market is in the list');
+        assert.equal(markets.listedOiCapRaw, '7500000000'); assert.equal(markets.listedOiRaw, markets.markets.filter(m => m.listed).reduce((sum, m) => sum + BigInt(m.longOpenRaw) + BigInt(m.shortOpenRaw) + BigInt(m.pendingNotionalRaw), 0n).toString());
+        assert(BigInt(markets.listedOiRaw) > 0n && markets.listingOpen && markets.markets.filter(m => m.listed).length === 1 && markets.markets.some(m => m.listed && m.marketId === 1000 && m.symbol === null && BigInt(m.longOpenRaw) + BigInt(m.shortOpenRaw) > 0n), 'the listed market is in the list');
         // A reclaim needs the market idle for longer than the window, so the two listings are older than the feed reaches.
         assert.deepEqual(boundariesOf(c).flatMap(b => b.events.events).filter(e => e.type === 'listed' || e.type === 'reclaimed').map(e => [e.type, e.marketId]), [['listed', 1000], ['listed', 1001], ['reclaimed', 1001]]);
         assert.deepEqual(feed.events.filter(e => e.type === 'listed' || e.type === 'reclaimed').map(e => [e.type, e.marketId]), [['reclaimed', 1001]]);

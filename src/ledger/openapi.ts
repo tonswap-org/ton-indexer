@@ -89,7 +89,7 @@ const currentPerpsEconomics = strict(
   { ...productCommon,
     kind: { type: "string", enum: ["open", "increase", "close", "addMargin", "removeMargin", "funding"] },
     outcome: { type: "string", enum: ["unresolved", "accepted", "confirmed", "refunded", "rejected"] },
-    engine: productAddress, riskVault: productAddress, marketId: { type: "integer", minimum: 1, maximum: 4294967295 }, generation: nullableRaw,
+    engine: productAddress, riskVault: productAddress, marketId: { type: "integer", minimum: 1, maximum: 4294967294 }, generation: nullableRaw,
     positionBefore: perpsPosition, positionAfter: perpsPosition, depositRaw: rawAmount, feeRaw: rawAmount, fundFeeRaw: rawAmount,
     fill: { type: ["object", "null"], additionalProperties: false, required: ["fillAt", "servedAt", "priceRaw", "retried"],
       properties: { fillAt: { type: "integer", minimum: 1 }, servedAt: rawAmount, priceRaw: rawAmount, retried: { type: "boolean" } } }, fundingAccruedRaw: signedAmount,
