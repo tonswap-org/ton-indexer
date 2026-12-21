@@ -9,7 +9,7 @@ export type PerpsTxPoint = { lt: string; hash: string };
 export type PerpsCursor = { engine: string; fromUtime: number; last: PerpsTxPoint; readUtime: number; readSeqno: number; tip: PerpsTxPoint | null; frontier: PerpsTxPoint | null };
 /** One engine event that is not an owner's trade, or one that did not decode (`detail.type === 'undecoded'`). */
 export type PerpsFeedRow = { lt: string; position: number; unixTime: number; type: PerpsFeedType | 'undecoded'; owner: string | null; detail: Record<string, unknown> };
-export const PERPS_FEED_TYPES = ['liquidation', 'fundDeposit', 'controller', 'listed', 'reclaimed'] as const;
+export const PERPS_FEED_TYPES = ['liquidation', 'windDown', 'fundDeposit', 'controller', 'listed', 'reclaimed'] as const;
 export type PerpsFeedType = typeof PERPS_FEED_TYPES[number];
 /** Rows of one owner, of one type, or both. Any filter leaves out the events that did not decode: they name neither. */
 export type PerpsFeedFilter = { owner?: string; type?: PerpsFeedType };

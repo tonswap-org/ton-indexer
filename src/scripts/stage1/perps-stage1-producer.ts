@@ -129,6 +129,20 @@ function scenario(f: Awaited<ReturnType<typeof world>>) {
     trade(label, { kind: 'open', queryId, marketId, deadline: w.chain.now + 600, size, limit, leverage }, deposit, note);
   return { w, steps, step, trade, pending, toFill, fill, price, fund, liquidate, activity, gen, open };
 }
+/** tests/fixtures/perpsListing.ts: the release's pool factory, governance's listing terms, and one jetton's public pool
+ * as the factory derives it, answering as the scripted price pool. */
+async function openListing(s: ReturnType<typeof scenario>, name: string) {
+  const { w } = s, { DlmmPoolFactory } = tolk('wrappers/DlmmPoolFactory'), { publicPoolId } = tolk('tests/fixtures/spotPool'), { t3JettonWalletProfile } = tolk('wrappers/jettonWalletBudget');
+  const { installPricePool, perpsTestParams } = tolk('tests/fixtures/perpsFresh');
+  const factory = w.chain.openContract(DlmmPoolFactory.createFromIdentity({ t3Wallet: t3JettonWalletProfile(w.walletCode), governance: w.issuer.address,
+    feeSink: w.feeSink.address, treasury: w.treasury.address, t3Master: w.hub.address, blockedX: null, poolCode: await compile('DlmmPool') }, await compile('DlmmPoolFactory')));
+  const publicPool = async (name: string) => { const xMaster = (await w.chain.treasury('perps-x-' + name)).address;
+    return { xMaster, pool: await installPricePool(w.chain, await factory.getPoolAddress(publicPoolId(xMaster, 9)), w.issuer.address) }; };
+  await s.step('configure-listing', async () => { await factory.sendDeploy(w.issuer.getSender(), 1_000_000_000n);
+    await w.perps.sendConfig(w.issuer.getSender(), await w.perps.getMinValue(OP.PX_CONFIG), PERPS_STAGE1_FEES, 0n, { factory: factory.address, oiCap: 15n * N / 2n, params: perpsTestParams({ ceiling: 4, oiCap: 10n * N }) }); },
+    'PXCF: governance opens listing with the factory, 7.5 T3 for all listed markets together and the parameters each takes');
+  return { ...await publicPool(name), publicPool };
+}
 const CASES: Record<string, (s: ReturnType<typeof scenario>) => Promise<string>> = {
   async lifecycle(s) {
     const { w } = s;
@@ -151,14 +165,19 @@ const CASES: Record<string, (s: ReturnType<typeof scenario>) => Promise<string>>
     await s.fill('fill-void', 'the retried window is uncovered too: VOID, the deposit returns less the fee at 2x, which the fund keeps');
     return 'An accepted 2x open whose fill window is uncovered twice: retried once, then voided (reason 12) with the deposit refunded less the 30 bps fee.';
   },
-  async level(s) {
+  async commitment(s) {
+    const { w } = s;
     await s.fund(N);
     await s.open(300n, 5n * N, 50000, 2n * N, 2n * N);
     await s.price('unpriced', 0n);
-    await s.activity('activity-unpriced', 'an unpriced refresh reply while the market holds an accepted order: PXEV 13 reason 1, the gate closes for an hour');
+    await s.activity('activity-unpriced', 'an unpriced refresh reply while the market holds an accepted order: the first starts the sighting and is no failure yet');
+    w.chain.now += 31;
+    await s.activity('activity-still-unpriced', 'unpriced again more than 30 s later: PXEV 13 reason 1, the gate closes for an hour');
     await s.price('priced', N);
-    await s.fill('fill-level', 'the gate is closed at the fill: LEVEL (reason 11), refunded less the 20 bps fee at 5x');
-    return 'An accepted 5x open refused at its fill because the market\'s liveness gate closed after acceptance: LEVEL, refunded less the fee.';
+    await s.fill('fill-gate-closed', 'the gate is closed, but the order was accepted before: it fills at 5x');
+    await s.trade('increase', { kind: 'increase', queryId: 301n, marketId: 1, gen: await s.gen(), deadline: w.chain.now + 600, size: N, limit: 2n * N }, N,
+      'the gate is still closed: LEVEL (reason 11) on the acceptance reply, refunded in full');
+    return 'A 5x open accepted before the market\'s liveness gate closed fills at its level; the increase asked for afterwards is refused at its acceptance: LEVEL, the whole deposit returned.';
   },
   async limit(s) {
     await s.open(400n, 5n * N, 20000, 1005n * N / 1000n, 6n * N);
@@ -178,9 +197,9 @@ const CASES: Record<string, (s: ReturnType<typeof scenario>) => Promise<string>>
   },
   async expireFill(s) {
     await s.open(600n, 5n * N, 20000, 2n * N, 6n * N);
-    await s.step('expire-fill', async () => { await s.toFill(600); await s.w.perps.sendExpire(s.w.other.getSender(), await s.w.perps.getMinValue(OP.PERPS_EXPIRE_OPEN), s.w.owner.address, 1); },
-      'PEXO 600 s after the fill second completes the order; the completion left after the 30 s grace: PXEV 13 reason 3');
-    return 'An accepted 2x open nobody completed until PEXO did, 600 s after its fill second: it fills at the original second and the late completion is a liveness failure.';
+    await s.step('expire-fill', async () => { await s.toFill(601); await s.w.perps.sendExpire(s.w.other.getSender(), await s.w.perps.getMinValue(OP.PERPS_EXPIRE_OPEN), s.w.owner.address, 1); },
+      'PEXO more than 600 s after the fill second completes the order; the completion left after the 600 s grace: PXEV 13 reason 3');
+    return 'An accepted 2x open nobody completed until PEXO did, 601 s after its fill second: it fills at the original second and the late completion is a liveness failure.';
   },
   async ownerNext(s) {
     await s.open(700n, 5n * N, 20000, 2n * N, 6n * N);
@@ -214,17 +233,27 @@ const CASES: Record<string, (s: ReturnType<typeof scenario>) => Promise<string>>
     return 'A 10x long liquidated in part by its own owner, overtaking an accepted increase: two transfers to one wallet under one query id.';
   },
   async capacityAtFill(s) {
-    const { w } = s;
-    await s.step('seed-other', () => w.transfer(w.wallet(), w.owner.getSender(), w.other.address, 10n * N, core.beginCell().endCell(), 0n));
-    await s.open(1100n, 5n * N, 20000, 2n * N, 6n * N);
-    await s.step('other-open', async () => {
-      const payload = perpsTradeBody({ kind: 'open', queryId: 1101n, marketId: 1, deadline: w.chain.now + 600, size: 17n * N, limit: 2n * N, leverage: 30000 });
-      await w.transfer(w.wallet(w.other.address), w.other.getSender(), w.perps.address, 7n * N, payload, await w.perps.getMinForward(OP.PX_OPEN));
-    }, 'another owner\'s 3x open, accepted after the owner\'s');
-    await s.step('other-fill', async () => { await s.toFill(); await w.fill(w.other.address, 1); }, 'the other order fills first and takes the market\'s open interest');
-    await s.price('price-up', 12n * N / 10n);
-    await s.fill('fill-capacity', 'no capacity is left at the owner\'s fill: CAPACITY (reason 10), refunded less the 30 bps fee at 2x');
-    return 'An accepted 2x open refused at its fill because another order took the market\'s capacity first: CAPACITY at the fill, refunded less the fee.';
+    const { pool, xMaster } = await openListing(s, 'a'), { w } = s, first = PERPS_LISTED_FIRST as number;
+    await s.step('list-a', async () => { await w.perps.sendList(w.other.getSender(), await w.perps.getMinValue(OP.PX_LIST), pool.address, xMaster, 9, 5n); }, 'market 1000');
+    await s.open(1100n, 2n * N, 10000, 20n * N, 14n * N, 'open', 'a 1x long of 2 T3 on the listed market, with a deposit for far more', first);
+    await s.step('price-a-pumped', () => pool.sendPrice(w.issuer.getSender(), N, 6n * N));
+    await s.fill('fill-capacity', 'at six times the price the order is 12 T3: the 10 T3 it adds to what was reserved do not fit the listed markets\' 7.5 T3: CAPACITY (reason 10), refunded in full', first);
+    return 'An accepted open on a listed market whose price was pumped before its fill: the excess over its reservation does not fit the listed markets\' cap, CAPACITY at the fill, the whole deposit returned.';
+  },
+  async windDown(s) {
+    const { w } = s, { evidenceToCell } = tolk('wrappers/utils/oracleEvidence');
+    // What a pool without liquidity answers: a well-formed current reply that no window covers.
+    const dead = () => w.pool.sendEvidence(w.issuer.getSender(), N, evidenceToCell({ servedAt: BigInt(w.chain.now), at: BigInt(w.chain.now), flags: 0, spot: 0n, short: 0n, medium: 0n, long: 0n, depthDown: 0n, depthUp: 0n }));
+    await s.open(1400n, 5n * N, 20000, 2n * N, 6n * N); await s.fill('open-fill');
+    await s.price('price-up', 11n * N / 10n);
+    w.chain.now += 60;
+    await s.activity('activity-priced', 'the last priced reply: the sample the position is later settled at');
+    await s.step('dead', dead);
+    await s.activity('activity-unpriced', 'the pool answers without a price: the sighting starts');
+    w.chain.now += 7 * 86400;
+    await s.step('still-dead', dead);
+    await s.liquidate('wind-down', 'PLIQ from a third party after seven days without a price: the position closes in full at the last sample, for its owner (PXEV 5 under the sender\'s query id)');
+    return 'A 2x long in a market whose pool stopped pricing: after seven days anyone settles it at the last priced sample, and the owner is paid.';
   },
   async voidReach(s) {
     await s.open(1200n, 5n * N, 20000, 2n * N, 6n * N);
@@ -233,19 +262,8 @@ const CASES: Record<string, (s: ReturnType<typeof scenario>) => Promise<string>>
     return 'An accepted 2x open nobody completed for 16,000 s after its fill second: voided without an oracle query, refunded less the fee.';
   },
   async listing(s) {
-    // tests/fixtures/perpsListing.ts: the release's pool factory, governance's listing terms, and a jetton's public
-    // pool as the factory derives it, answering as the scripted price pool.
-    const { w } = s, { DlmmPoolFactory } = tolk('wrappers/DlmmPoolFactory'), { publicPoolId } = tolk('tests/fixtures/spotPool'), { t3JettonWalletProfile } = tolk('wrappers/jettonWalletBudget');
-    const { installPricePool, perpsTestParams } = tolk('tests/fixtures/perpsFresh');
-    const factory = w.chain.openContract(DlmmPoolFactory.createFromIdentity({ t3Wallet: t3JettonWalletProfile(w.walletCode), governance: w.issuer.address,
-      feeSink: w.feeSink.address, treasury: w.treasury.address, t3Master: w.hub.address, blockedX: null, poolCode: await compile('DlmmPool') }, await compile('DlmmPoolFactory')));
-    const lister = await w.chain.treasury('perps-lister'), reclaimer = await w.chain.treasury('perps-reclaimer');
-    const publicPool = async (name: string) => { const xMaster = (await w.chain.treasury('perps-x-' + name)).address;
-      return { xMaster, pool: await installPricePool(w.chain, await factory.getPoolAddress(publicPoolId(xMaster, 9)), w.issuer.address) }; };
-    await s.step('configure-listing', async () => { await factory.sendDeploy(w.issuer.getSender(), 1_000_000_000n);
-      await w.perps.sendConfig(w.issuer.getSender(), await w.perps.getMinValue(OP.PX_CONFIG), PERPS_STAGE1_FEES, 0n, { factory: factory.address, oiCap: 15n * N / 2n, params: perpsTestParams({ ceiling: 4, oiCap: 10n * N }) }); },
-      'PXCF: governance opens listing with the factory, 7.5 T3 for all listed markets together and the parameters each takes');
-    const a = await publicPool('a'), b = await publicPool('b'), first = PERPS_LISTED_FIRST as number;
+    const { w } = s, lister = await w.chain.treasury('perps-lister'), reclaimer = await w.chain.treasury('perps-reclaimer');
+    const a = await openListing(s, 'a'), b = await a.publicPool('b'), first = PERPS_LISTED_FIRST as number;
     await s.step('list-a', async () => { await w.perps.sendList(lister.getSender(), await w.perps.getMinValue(OP.PX_LIST), a.pool.address, a.xMaster, 9, 5n); },
       'PXLS: the pool answers a plain query, the factory confirms it, and market 1000 is listed: PXEV 14');
     await s.step('list-b', async () => { await w.perps.sendList(lister.getSender(), await w.perps.getMinValue(OP.PX_LIST), b.pool.address, b.xMaster, 9, 6n); }, 'market 1001');

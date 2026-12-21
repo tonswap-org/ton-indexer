@@ -2,7 +2,7 @@ import { Address, beginCell, Cell } from '@ton/core';
 import { activeOrderAccount, type OrderTransactionEvidence } from '../orders/evidence';
 import { perpsLiquidationRewardTo, provePerpsRiskPayment, matchesPerpsSettlementDelivery, currentPerpsCash, currentPerpsDescendants, currentPerpsEngineBoundary, currentPerpsEvents, currentPerpsMessageLink, currentPerpsPayoutTarget, currentPerpsRiskBoundary, currentPerpsRiskSettlement, currentPerpsSettlement, decodeCurrentPerpsTransfer, inspectNativePerpsEvidence, perpsRequestTrade, proveCurrentPerpsPayment, verifyCurrentPerpsTransaction, type CurrentPerpsCashLeg, type CurrentPerpsTransaction, type NativePerpsProofBinding, type PerpsEvidence, type PerpsEvidenceRequest } from './currentPerpsProof';
 import { decodeOracleEvidence, decodeOracleQuery, decodeOracleResult, decodePerpsEcho, decodePerpsPending, decodePerpsPosition, decodePerpsTrade, oracleVerdict, perpsPositionKey, PERPS_EVENT, PERPS_LADDER_BPS, type PerpsLiquidationEvent, type PerpsPosition, type PerpsTradeEvent } from './perpsEngine';
-import { emptyPerpsPosition, perpsFeeSplit, perpsObserveFunding, perpsPlanClose, perpsPlanFundingClaim, perpsPlanOpen, perpsPlanRemove, type PerpsPlan } from './currentPerpsEconomics';
+import { emptyPerpsPosition, perpsAccrueFunding, perpsFeeSplit, perpsObserveFunding, perpsPlanClose, perpsPlanFundingClaim, perpsPlanOpen, perpsPlanRemove, type PerpsPlan } from './currentPerpsEconomics';
 const raw=(a:Address|null|undefined)=>a?.toRawString()??null,one=<T>(v:T[])=>v.length===1?v[0]:null;
 function need(v:unknown,why:string):asserts v{if(!v)throw Error('Current Perps ledger: '+why);}
 const maybe=<T>(f:()=>T)=>{try{return f();}catch{return null;}};
@@ -32,16 +32,18 @@ function infer(owner:CurrentPerpsTransaction,m:ReturnType<CurrentPerpsTransactio
  }catch{return null;}
 }
 /** The pool transaction that answered an engine query, with its code pinned, and the query the engine sent it. The
- * pool is the one the engine's own state names for the market: a listed market is in no release manifest. */
-function poolAnswer(t:CurrentPerpsTransaction,p:PerpsEvidenceRequest,b:NativePerpsProofBinding,txs:CurrentPerpsTransaction[]){
+ * pool is the one the engine's own state names for the market: a listed market is in no release manifest. `filled`: the
+ * reply completed an order, which also accrues the market's funding to the second the engine processed it. */
+function poolAnswer(t:CurrentPerpsTransaction,p:PerpsEvidenceRequest,b:NativePerpsProofBinding,txs:CurrentPerpsTransaction[],filled=false){
  const market=currentPerpsEngineBoundary(t,b,false).book.markets.get(p.marketId);need(market,'engine market');
  const pool=one(txs.filter(q=>q.account===raw(market.pool)&&q.succeeded&&currentPerpsMessageLink(q,t)));need(pool,'original pinned pool result');for(const a of [pool.before,pool.after])activeOrderAccount(a,b.perps.poolHash);
  need(one(txs.filter(q=>q.account===p.engine&&q.succeeded&&currentPerpsMessageLink(q,pool))),'original oracle query');need(pool.tx.inMessage,'pool query');
  const result=decodeOracleResult(t.tx.inMessage!.body),query=decodeOracleQuery(pool.tx.inMessage.body);need(result.queryId===BigInt(p.queryId)&&query.queryId===result.queryId&&query.echo.equals(result.echo),'original query echo');
  const prior=market,after=currentPerpsEngineBoundary(t,b).book.markets.get(p.marketId);need(after,'engine market');const evidence=decodeOracleEvidence(result.evidence);
  // px_oracle_result observes the market's funding from every valid reply before it acts on it.
- need(equal(perpsObserveFunding(prior.funding,prior.params,evidence,BigInt(t.tx.now)),after.funding),'original funding checkpoint');
- return{result,query,evidence,echo:decodePerpsEcho(result.echo)};
+ const observed=perpsObserveFunding(prior.funding,prior.params,evidence,BigInt(t.tx.now));
+ need(equal(filled?perpsAccrueFunding(observed,BigInt(t.tx.now)):observed,after.funding),'original funding checkpoint');
+ return{result,query,evidence,echo:decodePerpsEcho(result.echo),funding:after.funding};
 }
 /** An exit's reply: current evidence the engine priced the close, margin removal or funding claim on. The trade is at
  * the trader-adverse extreme of spot and the three windows; the forced price every survival check uses is the short
@@ -56,17 +58,17 @@ function exitOracle(t:CurrentPerpsTransaction,p:PerpsEvidenceRequest,b:NativePer
 }
 /** An entry's fill: the reply to the order's completion, which made the reservation the commit then applied. It is
  * historical evidence for exactly the order's fill second with a healthy short window, and the reservation holds
- * that window's price and the second the pool served it. Whoever sent the completion, the reply names the order by
+ * that window's price, the second the pool served it and the funding index the position starts at. Whoever sent the completion, the reply names the order by
  * its nonce. */
 function fillOracle(p:PerpsEvidenceRequest,b:NativePerpsProofBinding,txs:CurrentPerpsTransaction[],commit:CurrentPerpsTransaction,key:bigint){
  const order=pending(currentPerpsEngineBoundary(commit,b,false),key);need(order?.reservation,'commit reservation');
  const fills=txs.filter(t=>t.account===p.engine&&t.succeeded&&t.tx.lt<commit.tx.lt&&maybe(()=>{const echo=decodePerpsEcho(decodeOracleResult(t.tx.inMessage!.body).echo),held=pending(currentPerpsEngineBoundary(t,b,false),key),made=pending(currentPerpsEngineBoundary(t,b),key);
   return echo.kind==='fill'&&echo.nonce===order.nonce&&held?.nonce===order.nonce&&!held.reservation&&made?.nonce===order.nonce&&!!made.reservation;})===true);
- const t=one(fills);need(t,'original fill reply');const{query,evidence,echo}=poolAnswer(t,p,b,txs),held=pending(currentPerpsEngineBoundary(t,b,false),key)!,made=pending(currentPerpsEngineBoundary(t,b),key)!;
+ const t=one(fills);need(t,'original fill reply');const{query,evidence,echo,funding}=poolAnswer(t,p,b,txs,true),held=pending(currentPerpsEngineBoundary(t,b,false),key)!,made=pending(currentPerpsEngineBoundary(t,b),key)!;
  need(echo.kind==='fill'&&raw(echo.owner)===p.owner&&echo.marketId===p.marketId&&held.sentAt!==0&&echo.sentAt===BigInt(held.sentAt)&&BigInt(t.tx.now)-echo.sentAt<=60n,'fill echo');
  need(!query.depth&&query.at===BigInt(held.fillAt)&&oracleVerdict.fillEvidence(evidence,BigInt(held.fillAt)).covered,'historical evidence for the fill second');
- need(equal(made.reservation,order.reservation)&&order.reservation.price===evidence.short&&order.reservation.servedAt===evidence.servedAt&&order.fillAt===held.fillAt,'saved fill price');
- return{transaction:t,order,price:evidence.short,fill:{fillAt:held.fillAt,servedAt:evidence.servedAt.toString(),priceRaw:evidence.short.toString(),retried:held.retried}};
+ need(equal(made.reservation,order.reservation)&&order.reservation.price===evidence.short&&order.reservation.servedAt===evidence.servedAt&&order.reservation.index===funding.index&&order.fillAt===held.fillAt,'saved fill price');
+ return{transaction:t,order,index:order.reservation.index,price:evidence.short,fill:{fillAt:held.fillAt,servedAt:evidence.servedAt.toString(),priceRaw:evidence.short.toString(),retried:held.retried}};
 }
 /** Requests are selected from original owner messages, never fixture labels or
  * query IDs. Every economic delta and payment retains its own source boundary. */
@@ -87,7 +89,7 @@ export function decodeCurrentPerpsOperations(owner:string,b:NativePerpsProofBind
     let plan:PerpsPlan;
     if(p.kind==='open'||p.kind==='increase'){
      const filled=fillOracle(p,b,selected,terminal,key),terms=filled.order.terms;economics.fill=filled.fill;causal.add(filled.transaction.hash);
-     plan=perpsPlanOpen(market.params,from,index,terms.size,filled.order.deposit,filled.price,filled.price,terms.limit,terms.level,before.book.fees[terms.level],terms.gen,launchPool);
+     plan=perpsPlanOpen(market.params,from,filled.index,terms.size,filled.order.deposit,filled.price,filled.price,terms.limit,terms.level,before.book.fees[terms.level],terms.gen,launchPool,false);
     }else if(p.kind==='addMargin'){const funded={...from,margin:from.margin+BigInt(p.depositRaw)};plan={status:0,position:funded,fee:0n,payout:0n,lpPayout:0n,loss:0n,unpaidLoss:0n,notionalDelta:0n,fillPrice:event.fill,penalty:0n,reward:0n,overshootBps:0,funding:{amount:0n,collected:0n,unpaid:0n,cancelled:0n}};}
     else{need(old&&maybe(()=>decodeOracleResult(terminal.tx.inMessage!.body)),'original oracle reply');const o=exitOracle(terminal,p,b,selected,old);
      plan=p.kind==='removeMargin'?perpsPlanRemove(market.params,old,index,trade.amount!,o.price,o.forced,launchPool):p.kind==='funding'?perpsPlanFundingClaim(market.params,old,index,o.price,o.forced,launchPool)

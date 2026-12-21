@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildRuntimeManifestBundle, hashRegistry, hashReleaseManifest, parseCanonicalReleaseManifest, readCanonicalReleaseManifest } from '../config/releaseManifest';
 import { bindOrderRelease } from '../orders/discovery';
-import { validateReleaseManifest } from '../config/runtimeManifest';
+import { jettonFamily, validateReleaseManifest } from '../config/runtimeManifest';
 import { deriveRuntimeManifestBindings } from '../config/runtimeManifestBindings';
 import { nativeLocalnetManifestText, runtimeAddress, runtimeManifestFixture } from './fixtures/runtimeManifest';
 
@@ -19,14 +19,22 @@ const contracts = Object.fromEntries(Object.entries(fixture.contracts).map(([rol
 try {
   // The off-mainnet release carries wrapped GRAM: its token is bound to the WrappedGram role and the TEP-74 wallet.
   const wgram = () => { const m = runtimeManifestFixture() as any, c = { address: runtimeAddress(0x9999), codeHash: 'ab'.repeat(32) };
-    m.contracts.WrappedGram = c; m.tokens.push({ symbol: 'WGRAM', root: c.address, decimals: 9, masterCodeHash: c.codeHash, walletCodeHash: m.templates.JettonV21Wallet });
+    // The recorded release may already carry it.
+    if (!m.contracts.WrappedGram) { m.contracts.WrappedGram = c; m.tokens.push({ symbol: 'WGRAM', root: c.address, decimals: 9, masterCodeHash: c.codeHash, walletCodeHash: m.templates.JettonV21Wallet }); }
     return m; };
+  const wgramToken = (m: any) => m.tokens.find((t: any) => t.symbol === 'WGRAM');
   const wgramErrors = (change: (m: any) => void) => { const m = wgram(); change(m); m.manifestHash = hashReleaseManifest(m);
     const r = validateReleaseManifest(m); return r.ok ? [] : r.errors; };
   assert.deepEqual(wgramErrors(() => {}), []);
   assert(wgramErrors(m => { delete m.contracts.WrappedGram; }).some(e => e.includes('tokens.WGRAM master')));
-  assert(wgramErrors(m => { m.tokens.at(-1).walletCodeHash = 'cd'.repeat(32); }).some(e => e.includes('tokens.WGRAM wallet')));
+  assert(wgramErrors(m => { wgramToken(m).walletCodeHash = 'cd'.repeat(32); }).some(e => e.includes('tokens.WGRAM wallet')));
   assert(wgramErrors(m => { m.network = 'ton:mainnet'; }).some(e => e.includes('contracts.WrappedGram is not a mainnet role')));
+  // Its wallets are the vendored v2.1 ones, so every reader takes it as that family; without the role it is unknown.
+  { const m = wgram(), token = wgramToken(m); assert.equal(jettonFamily(m, token), 'jetton-v21');
+    assert.equal(jettonFamily(m, { masterCodeHash: m.templates.JettonV21Minter, walletCodeHash: m.templates.JettonV21Wallet }), 'jetton-v21');
+    assert.equal(jettonFamily(m, { masterCodeHash: m.vendor.stablecoin.minter.codeHash, walletCodeHash: m.vendor.stablecoin.wallet.codeHash }), 'stablecoin');
+    assert.equal(jettonFamily(m, { ...token, walletCodeHash: m.vendor.stablecoin.wallet.codeHash }), null);
+    delete m.contracts.WrappedGram; assert.equal(jettonFamily(m, token), null); }
   const path = writeManifest('good.json');
   const parsed = readCanonicalReleaseManifest(path, 'testnet');
   assert.deepEqual(parsed.contracts, contracts);

@@ -93,9 +93,10 @@ export type CurrentPerpsMarkets = { schema: 'tonswap-perps-markets-v1' } & Ident
   feesBps: number[]; ladderBps: number[]; marketCount: number; listedCount: number; openNotionalRaw: string; pendingNotionalRaw: string; fundRaw: string; fundTargetRaw: string;
   /** Whether anyone may list a market now (the engine holds listing terms). */
   listingOpen: boolean;
-  /** Open interest plus accepted orders of all listed markets together, and the most the listing terms let them hold:
-   * zero while listing is closed, when listed markets only wind down. */
-  listedOiRaw: string; listedOiCapRaw: string;
+  /** Open interest plus accepted orders of all listed markets together; what the vault lost on them since the listing
+   * terms were set; and the most the terms let both sum to: zero while listing is closed, when listed markets only
+   * wind down. */
+  listedOiRaw: string; listedNetLossRaw: string; listedOiCapRaw: string;
   markets: { marketId: number; listed: boolean; pool: string; symbol: string | null;
     /** A listed market's token as the engine logged it when the market was listed: the jetton root and its decimals.
      * Kept for as long as the tracker's tables are, not for the feed's 90 days. Null for a governance market (its
@@ -120,7 +121,7 @@ export async function collectPerpsMarkets(manifest: RuntimeReleaseManifest, sour
     if (book.markets.get(d.marketId)?.pool.toRawString() === d.pool) assets.set(d.marketId, { master: d.xMaster, decimals: d.xDecimals, verified: false }); }
   return { schema: 'tonswap-perps-markets-v1', releaseId: manifest.releaseId, manifestHash: manifest.manifestHash, asOf: { masterchainSeqno: head.seqno, unixTime: head.utime, blockRootHash: head.rootHashHex }, engine: pin.address,
     feesBps: [...book.fees], ladderBps: [...PERPS_LADDER_BPS], marketCount: book.marketCount, listedCount: book.listedCount, openNotionalRaw: book.openNotional.toString(), pendingNotionalRaw: book.pendingNotional.toString(),
-    fundRaw: book.fund.toString(), fundTargetRaw: book.fundTarget.toString(), listingOpen: book.listing !== null, listedOiRaw: book.listedOi.toString(), listedOiCapRaw: (book.listing?.oiCap ?? 0n).toString(),
+    fundRaw: book.fund.toString(), fundTargetRaw: book.fundTarget.toString(), listingOpen: book.listing !== null, listedOiRaw: book.listedOi.toString(), listedNetLossRaw: book.listedNetLoss.toString(), listedOiCapRaw: (book.listing?.oiCap ?? 0n).toString(),
     markets: [...book.markets].sort(([a], [b]) => a - b).map(([marketId, m]) => ({ marketId, listed: marketId >= PERPS_MARKETS.listedFirst, pool: m.pool.toRawString(), symbol: symbols.get(marketId) ?? null, asset: assets.get(marketId) ?? null,
       allowedLeverageBps: PERPS_LADDER_BPS[m.risk.allowed], ceilingLeverageBps: PERPS_LADDER_BPS[m.params.ceiling], depthUnitRaw: m.params.depthUnit.toString(), oiCapRaw: m.params.oiCap.toString(),
       maintenanceBps: m.params.maintenanceBps, fundingCapBps: m.params.fundingCapBps, longOpenRaw: perpsSideOi(m.totals.long).toString(), shortOpenRaw: perpsSideOi(m.totals.short).toString(),
@@ -129,12 +130,14 @@ export async function collectPerpsMarkets(manifest: RuntimeReleaseManifest, sour
 }
 
 type FeedTx = { lt: string; hash: string; unixTime: number };
-/** What the engine logged that is not one owner's trade: liquidations (PXEV 6), insurance-fund deposits (12),
+/** What the engine logged that is not one owner's trade: liquidations (PXEV 6), positions wound down for their owner
+ * in a market that stopped pricing (a close, 5, that answered a PLIQ), insurance-fund deposits (12),
  * controller changes and liveness failures (13), listings (14) and reclaims (15), newest first, from the tracker's
  * table. An engine event that does not decode is listed in `undecoded`, never dropped. */
 export type CurrentPerpsEvents = { schema: 'tonswap-perps-events-v1' } & Identity & { coverage: PerpsCoverage;
   events: ({ tx: FeedTx; marketId: number; owner: string; queryId: string } & (
     | { type: 'liquidation'; sizeRaw: string; priceRaw: string; penaltyRaw: string; rewardRaw: string; fundPaidRaw: string; unpaidLossRaw: string; overshootBps: number }
+    | { type: 'windDown'; priceRaw: string; feeRaw: string; lpPayoutRaw: string; unpaidLossRaw: string }
     | { type: 'fundDeposit'; amountRaw: string }
     | { type: 'controller'; reason: number; allowedLeverageBps: number; allowedBy: number; failedAt: number }
     | { type: 'listed'; pool: string; xMaster: string; xDecimals: number; feeRaw: string }

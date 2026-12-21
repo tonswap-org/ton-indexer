@@ -1,3 +1,4 @@
+import { jettonFamily } from '../config/runtimeManifest';
 import { createHash } from 'node:crypto';
 import { Address, beginCell, Cell, contractAddress, storeStateInit } from '@ton/core';
 import { currentDlmmMarketBindingsFromManifest, type CurrentDlmmMarketBinding, type CurrentDlmmMarketObservation, type CurrentDlmmMarketProjection, type CurrentDlmmMarketProof, type CurrentDlmmMarketCandidate, type CurrentDlmmExecutionAnchor } from './currentDlmmMarketTypes';
@@ -27,7 +28,7 @@ export function currentMarketNotice(t:CurrentT3Transaction){return maybe(()=>{co
 export function currentMarketWalletAddress(b:CurrentDlmmMarketBinding,w:CurrentDlmmWallet,code:Cell){
  const token=[b.t3,b.x].find(t=>t.root===w.root);need(token&&token.walletCodeHash===w.codeHash&&code.hash().toString('hex')===w.codeHash,'wallet pin');const owner=Address.parse(w.owner),root=Address.parse(w.root);need(owner.workChain===0&&root.workChain===0,'wallet basechain');
  if(w.root===b.t3.root)return currentT3WalletAddress(owner,root,b.release.templates.T3RecoveryProof,code);
- const v21=token.masterCodeHash===b.release.templates.JettonV21Minter&&token.walletCodeHash===b.release.templates.JettonV21Wallet;need(v21||token.masterCodeHash===b.release.vendor.stablecoin.minter.codeHash&&token.walletCodeHash===b.release.vendor.stablecoin.wallet.codeHash,'wallet family');const data=beginCell();if(!v21)data.storeUint(0,4);data.storeCoins(0).storeAddress(owner).storeAddress(root);const init={code,data:data.endCell(),...(v21?{splitDepth:8}:{})};
+ const family=jettonFamily(b.release,token),v21=family==='jetton-v21';need(family,'wallet family');const data=beginCell();if(!v21)data.storeUint(0,4);data.storeCoins(0).storeAddress(owner).storeAddress(root);const init={code,data:data.endCell(),...(v21?{splitDepth:8}:{})};
  if(!v21)return contractAddress(0,init).toRawString();const hash=beginCell().store(storeStateInit(init)).endCell().hash();hash[0]=owner.hash[0];return new Address(0,hash).toRawString();
 }
 export function validateCurrentDlmmMarketBinding(b:CurrentDlmmMarketBinding){const expected=currentDlmmMarketBindingsFromManifest(b.release).find(p=>p.pool===b.pool);need(expected&&equal(b,expected),'binding');}

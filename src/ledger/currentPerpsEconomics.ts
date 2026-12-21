@@ -47,17 +47,19 @@ export function currentPerpsFunding(p:PerpsPosition,index:bigint){
  if(amount<0n){cancelled=min(cp.pendingFunding,-amount);cp.pendingFunding-=cancelled;cp.remainingEntitlement-=cancelled;const debt=-amount-cancelled;collected=min(debt,p.margin);unpaid=min(debt-collected,LIMIT-1n);position.margin-=collected;cp.collectedLoss+=collected;}
  return{position,amount,collected,unpaid,cancelled};
 }
-/** px_fill: the oracle price moved against the trade by its size's impact, saturating at 350 bps. */
+/** px_fill: the oracle price moved against the trade by its impact, which grows with its notional at that price in
+ * units of `depthUnit` (raw T3) and saturates at 350 bps. */
 export function currentPerpsFill(m:{params:Params},size:bigint,price:bigint){
- const p=m.params,ratio=min(perpsAbs(size)*SCALE/p.depthUnit,(PERPS_RULES.impactCapBps+1n)*SCALE),impact=min(PERPS_RULES.impactCapBps,p.impactAlpha*ratio/SCALE+p.impactBeta*(ratio*ratio/SCALE)/SCALE);
+ const p=m.params,ratio=min(perpsAbs(size)*price/p.depthUnit,(PERPS_RULES.impactCapBps+1n)*SCALE),impact=min(PERPS_RULES.impactCapBps,p.impactAlpha*ratio/SCALE+p.impactBeta*(ratio*ratio/SCALE)/SCALE);
  return price+perpsFloor((size>0n?price:-price)*impact,BPS);
 }
 const withinLimit=(size:bigint,price:bigint,limit:bigint)=>limit>0n&&(size>0n?price<=limit:price>=limit);
-/** Base maintenance at every level, raised by the size tiers: +100 bps above 5 depth units, +200 above 10. */
-export function perpsMaintenanceBps(params:Params,size:bigint){const units=perpsAbs(size)/params.depthUnit;return BigInt(params.maintenanceBps)+(units<=5n?0n:units<=10n?100n:200n);}
-export const perpsMaintenance=(params:Params,size:bigint,notional:bigint)=>ceil(notional*perpsMaintenanceBps(params,size),BPS);
+/** Base maintenance at every level, raised by the size tiers: +100 bps above 5 depth units, +200 above 10. The size is
+ * the position's entry notional, so a move of the price alone never changes its tier. */
+export function perpsMaintenanceBps(params:Params,entryNotional:bigint){const units=entryNotional/params.depthUnit;return BigInt(params.maintenanceBps)+(units<=5n?0n:units<=10n?100n:200n);}
+export const perpsMaintenance=(params:Params,entryNotional:bigint,notional:bigint)=>ceil(notional*perpsMaintenanceBps(params,entryNotional),BPS);
 /** A level suits a position only while its initial margin is at least twice the position's maintenance. */
-export const perpsLevelFits=(params:Params,size:bigint,level:number)=>BPS*BPS>=2n*perpsMaintenanceBps(params,size)*levelBps(level);
+export const perpsLevelFits=(params:Params,entryNotional:bigint,level:number)=>BPS*BPS>=2n*perpsMaintenanceBps(params,entryNotional)*levelBps(level);
 /** The initial margin of a level: the larger of the entry notional and the notional at `price`, over the leverage. */
 export const perpsRequiredMargin=(entryNotional:bigint,size:bigint,price:bigint,level:number)=>ceil(max(entryNotional,perpsNotional(size,price))*BPS,levelBps(level));
 export function perpsPnl(p:Pick<PerpsPosition,'size'|'entryNotional'>,price:bigint){const value=perpsAbs(p.size)*price-p.entryNotional*SCALE;return clamp128(perpsFloor(p.size>0n?value:-value,SCALE));}
@@ -85,7 +87,7 @@ export function perpsCounterpartyClose(state:Counterparty,fullPnl:bigint,closeSi
 }
 /** px_liquidatable: unpaid funding, equity below maintenance, or the counterparty's own limits. */
 export function perpsLiquidatable(params:Params,p:PerpsPosition,price:bigint,debt:bigint){
- const pnl=perpsPnl(p,price);return debt>0n||p.margin+pnl<perpsMaintenance(params,p.size,perpsNotional(p.size,price))||perpsCounterpartyShouldLiquidate(p.counterparty,pnl,reserveFloor(p.entryNotional));
+ const pnl=perpsPnl(p,price);return debt>0n||p.margin+pnl<perpsMaintenance(params,p.entryNotional,perpsNotional(p.size,price))||perpsCounterpartyShouldLiquidate(p.counterparty,pnl,reserveFloor(p.entryNotional));
 }
 /** A launch pool's market can force a close only for funding left unpaid after applying the collateral. */
 const forceEligible=(launchPool:boolean,params:Params,funded:PerpsPosition,price:bigint,debt:bigint)=>launchPool?debt>0n:perpsLiquidatable(params,funded,price,debt);
@@ -103,9 +105,10 @@ const accept=(position:PerpsPosition,funded:ReturnType<typeof currentPerpsFundin
 const R=PERPS_REASON;
 /** px_plan_open, for an open (`original.size` 0) or an increase, at ladder level `level` and that level's fee. The
  * profit cap is fixed here: min(10 margins, notional). The vault reserves it above the 15% floor, and the added
- * notional's share of it extends the entitlement. */
-export function perpsPlanOpen(params:Params,original:PerpsPosition,index:bigint,delta:bigint,deposit:bigint,price:bigint,forcedPrice:bigint,limit:bigint,level:number,feeBps:number,freshGen:bigint,launchPool:boolean):PerpsPlan{
- if(feeBps>10000||price<=0n||delta===0n||delta===-SIZE_LIMIT||level<0||level>params.ceiling||(original.size!==0n&&((original.size>0n)!==(delta>0n)||original.level!==level)))return refuse(original,R.badTerms);
+ * notional's share of it extends the entitlement. `admit` plans the acceptance; without it the plan is an accepted
+ * order's fill, which governance's ceiling and the market's cap, checked at the acceptance, no longer bind. */
+export function perpsPlanOpen(params:Params,original:PerpsPosition,index:bigint,delta:bigint,deposit:bigint,price:bigint,forcedPrice:bigint,limit:bigint,level:number,feeBps:number,freshGen:bigint,launchPool:boolean,admit=true):PerpsPlan{
+ if(feeBps>10000||price<=0n||delta===0n||delta===-SIZE_LIMIT||level<0||level>=PERPS_LADDER_BPS.length||(admit&&level>params.ceiling)||(original.size!==0n&&((original.size>0n)!==(delta>0n)||original.level!==level)))return refuse(original,R.badTerms);
  const sumSize=original.size+delta;if(perpsAbs(sumSize)>=SIZE_LIMIT)return refuse(original,R.badTerms);
  const funded=currentPerpsFunding(original,index);if(funded.unpaid!==0n)return refuse(original,R.funding);
  // New entitlement cannot fund a claim that already reached the old position's limit.
@@ -113,9 +116,9 @@ export function perpsPlanOpen(params:Params,original:PerpsPosition,index:bigint,
  const fill=currentPerpsFill({params},delta,price);if(fill<=0n||fill>=LIMIT)return refuse(original,R.badTerms);
  if(!withinLimit(delta,fill,limit))return refuse(original,R.limit);
  const added=perpsNotional(delta,fill),notional=original.entryNotional+added;
- if(added<=0n||notional<PERPS_RULES.minEntryNotional||notional>params.oiCap)return refuse(original,R.cap);
+ if(added<=0n||notional<PERPS_RULES.minEntryNotional||(admit&&notional>params.oiCap)||notional>=LIMIT)return refuse(original,R.cap);
  const fee=added*BigInt(feeBps)/BPS,margin=funded.position.margin+deposit-fee,required=perpsRequiredMargin(notional,sumSize,price,level);
- if(margin<required||margin>=LIMIT||!perpsLevelFits(params,sumSize,level))return refuse(original,R.margin);
+ if(margin<required||margin>=LIMIT||!perpsLevelFits(params,notional,level))return refuse(original,R.margin);
  const next=funded.position;next.gen=original.size===0n?freshGen:original.gen;next.level=level;next.size=sumSize;next.entryNotional=notional;next.margin=margin;
  const cap=min(PERPS_RULES.profitCapMargins*margin,notional),cp=next.counterparty;
  cp.reserved=max(cp.reserved,cap+reserveFloor(notional));cp.remainingEntitlement+=cap*added/notional;
@@ -178,7 +181,7 @@ function liquidationSlice(params:Params,original:PerpsPosition,funded:ReturnType
  const loss=cp.state.collectedLoss;next.counterparty={...cp.state,collectedLoss:0n};
  if(!full){
   const restPnl=perpsPnl(next,price),rest=perpsNotional(next.size,price),equity=next.margin+restPnl;
-  if(equity<=perpsMaintenance(params,next.size,rest)||equity<ceil(rest*BPS,levelBps(original.level-1))||perpsCounterpartyShouldLiquidate(next.counterparty,restPnl,reserveFloor(next.entryNotional)))return refuse(original,R.liquidatable);
+  if(equity<=perpsMaintenance(params,next.entryNotional,rest)||equity<ceil(rest*BPS,levelBps(original.level-1))||perpsCounterpartyShouldLiquidate(next.counterparty,restPnl,reserveFloor(next.entryNotional)))return refuse(original,R.liquidatable);
  }
  return accept(next,funded,{payout:full?cash-penalty:0n,penalty,reward:min(closedNotional*PERPS_RULES.liquidationRewardBps/BPS,due),lpPayout:cp.userProfit,loss,notionalDelta:-released,fillPrice:price,unpaidLoss:min(cp.unpaidLoss,LIMIT-1n)});
 }
@@ -188,9 +191,9 @@ function liquidationSlice(params:Params,original:PerpsPosition,funded:ReturnType
  * fee; a partial close pays its owner nothing and a full close pays the owner the rest. */
 export function perpsPlanLiquidate(params:Params,original:PerpsPosition,index:bigint,price:bigint,launchPool:boolean):PerpsPlan{
  if(original.size===0n||price<=0n)return refuse(original,R.badTerms);
- const funded=currentPerpsFunding(original,index),total=perpsAbs(original.size),notional=perpsNotional(total,price),pnl=perpsPnl(funded.position,price),equity=funded.position.margin+pnl,maintenance=perpsMaintenance(params,total,notional);
+ const funded=currentPerpsFunding(original,index),total=perpsAbs(original.size),notional=perpsNotional(total,price),pnl=perpsPnl(funded.position,price),equity=funded.position.margin+pnl,maintenance=perpsMaintenance(params,original.entryNotional,notional);
  if(!(launchPool?funded.unpaid>0n:funded.unpaid>0n||equity<maintenance||perpsCounterpartyShouldLiquidate(funded.position.counterparty,pnl,reserveFloor(original.entryNotional))))return refuse(original,R.liquidatable);
- const penaltyBps=ceil(perpsMaintenanceBps(params,total)*PERPS_RULES.liquidationPenaltyBps,BPS);
+ const penaltyBps=ceil(perpsMaintenanceBps(params,original.entryNotional)*PERPS_RULES.liquidationPenaltyBps,BPS);
  let size=perpsLiquidationSize(original.level,total,equity,notional,penaltyBps);
  if(original.entryNotional-original.entryNotional*size/total<PERPS_RULES.minEntryNotional)size=total;
  let plan=liquidationSlice(params,original,funded,pnl,size,total,price,penaltyBps);
@@ -201,10 +204,10 @@ export function perpsPlanLiquidate(params:Params,original:PerpsPosition,index:bi
 /** apply_plan's split of a trading fee between the insurance fund and the fee sink. */
 export function perpsFeeSplit(fee:bigint){const fund=fee*PERPS_RULES.fundFeeShareBps/BPS;return{fund,accrued:fee-fund};}
 /** px_void_charge: the fee an order would have paid at its level on the notional it was accepted for, at most its
- * deposit. A void, a LEVEL refusal and a CAPACITY refusal at the fill keep it for the insurance fund. */
+ * deposit. A void keeps it for the insurance fund; every other refusal is free. */
 export const perpsVoidCharge=(notional:bigint,fees:PerpsFeeTable,level:number,deposit:bigint)=>min(notional*BigInt(fees[level])/BPS,deposit);
 /** The insurance fund's target over every market (the engine keeps it as PxMarkets.fundTarget), with `added` notional
- * at one market's level and side. */
+ * at one market's level and side. It holds every accepted order's part. */
 export function perpsFundTarget(markets:ReadonlyMap<number,PerpsMarket>,added?:{marketId:number;level:number;long:boolean;notional:bigint}){
  let target=0n;
  for(const[id,market]of markets){
@@ -214,22 +217,29 @@ export function perpsFundTarget(markets:ReadonlyMap<number,PerpsMarket>,added?:{
  }
  return target;
 }
-/** fund_admits: levels below 5x need no fund; 5x and 10x are admitted while the fund covers the target with them. */
+/** fund_admits, asked when an order is accepted: levels below 5x need no fund; 5x and 10x are admitted while the fund covers the target with them. */
 export const perpsFundAdmits=(fund:bigint,markets:ReadonlyMap<number,PerpsMarket>,marketId:number,level:number,long:boolean,notional:bigint)=>level<PERPS_RULES.fundLevel||perpsFundTarget(markets,{marketId,level,long,notional})<=fund;
 /** px_liquidation_commit's insurance-fund side. The penalty goes to the fund. A loss beyond the margin is paid from
- * the fund into lossPending, up to its balance and to the market's remaining draw (its target before this close less
+ * the fund into lossPending, up to its balance and to the market's remaining draw (its perpsDrawLimit before this close less
  * what it drew since its last reset). Then the reward leaves the fund when it is paid to the liquidator. */
-export function perpsLiquidationFund(fund:bigint,plan:Pick<PerpsPlan,'penalty'|'unpaidLoss'|'reward'>,target:bigint,draw:bigint,toPayer:boolean){
- let balance=fund+plan.penalty;const covered=min(plan.unpaidLoss,balance),paid=min(covered,max(target-draw,0n));balance-=paid;
+export function perpsLiquidationFund(fund:bigint,plan:Pick<PerpsPlan,'penalty'|'unpaidLoss'|'reward'>,limit:bigint,draw:bigint,toPayer:boolean){
+ let balance=fund+plan.penalty;const covered=min(plan.unpaidLoss,balance),paid=min(covered,max(limit-draw,0n));balance-=paid;
  const reward=toPayer?min(plan.reward,balance):0n;balance-=reward;
  return{fund:balance,paid,reward,draw:draw+paid,cutShort:paid<covered};
 }
-/** px_observe: one oracle observation of a market's funding. */
+/** px_accrue: the index accrued to `at` at the stored rate, which holds until `validUntil`. A fill accrues it to the
+ * second the engine processes it, from which its position pays funding. */
+export function perpsAccrueFunding(old:PerpsMarket['funding'],at:bigint):PerpsMarket['funding']{
+ if(at<=old.accruedAt)return old;
+ const next={...old},until=min(at,old.validUntil);
+ if(until>old.accruedAt){const numerator=old.rate*(until-old.accruedAt)+old.remainder,change=perpsFloor(numerator,PERPS_RULES.fundingInterval);next.index+=change;next.remainder=numerator-change*PERPS_RULES.fundingInterval;}
+ next.accruedAt=at;return next;
+}
+/** px_observe: one oracle observation of a market's funding. One served before a fill accrued the index sets the rate
+ * from that second on. */
 export function perpsObserveFunding(old:PerpsMarket['funding'],params:Params,e:OracleEvidence,now:bigint):PerpsMarket['funding']{
  if(e.historical||now-e.servedAt>30n||e.servedAt<=old.observedAt)return old;
- const next={...old},until=min(e.servedAt,old.validUntil);
- if(until>old.accruedAt){const numerator=old.rate*(until-old.accruedAt)+old.remainder,change=perpsFloor(numerator,PERPS_RULES.fundingInterval);next.index+=change;next.remainder=numerator-change*PERPS_RULES.fundingInterval;}
- next.accruedAt=e.servedAt;next.observedAt=e.servedAt;
+ const next={...perpsAccrueFunding(old,e.servedAt),observedAt:e.servedAt};
  if(oracleVerdict.priced(e,now)&&oracleVerdict.aligned(e)){const median=oracleVerdict.median(e),raw=perpsFloor((e.short-median)*BPS,median),cap=BigInt(params.fundingCapBps);next.rate=max(-cap,min(cap,raw));next.validUntil=e.servedAt+PERPS_RULES.fundingValidity;}
  return next;
 }

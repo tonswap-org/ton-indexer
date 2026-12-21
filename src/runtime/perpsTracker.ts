@@ -15,14 +15,14 @@
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainSource } from '../data/dataSource';
 import { currentPerpsBindingFromManifest, readBoundCurrentPerpsEngine } from '../ledger/currentPerpsProof';
-import { PERPS_LADDER_BPS, perpsEngineBound, perpsPendingOrders } from '../ledger/perpsEngine';
+import { PERPS_EVENT, PERPS_LADDER_BPS, perpsEngineBound, perpsPendingOrders } from '../ledger/perpsEngine';
 import { PERPS_PENDING_WINDOW, perpsPendingOrderOf, readPerpsEngineBoundary, trackPerpsPendingOrders, type PerpsEngineBoundary } from '../ledger/perpsPendingOrders';
 import { activeOrderAccount, orderShard, verifyOrderTransaction } from '../orders/evidence';
 import { boundaryHash, createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore } from './physicalEvidence';
 import type { PerpsFeedRow, PerpsTxPoint, PostgresPerpsStore } from './perpsStore';
 
-/** What one engine transaction adds to the feed: every event that is not an owner's trade, and every event that did
- * not decode, in the order the transaction logged them. */
+/** What one engine transaction adds to the feed: every event that is not an owner's trade, a position closed for its
+ * owner because its market died, and every event that did not decode, in the order the transaction logged them. */
 export function perpsFeedRows(b: PerpsEngineBoundary): PerpsFeedRow[] {
   const rows: PerpsFeedRow[] = [], add = (detail: Record<string, unknown> & { type: PerpsFeedRow['type']; owner?: string }) =>
     rows.push({ lt: b.ref.lt, position: rows.length, unixTime: b.ref.unixTime, type: detail.type, owner: detail.owner ?? null, detail: { tx: b.ref, ...detail } });
@@ -30,6 +30,7 @@ export function perpsFeedRows(b: PerpsEngineBoundary): PerpsFeedRow[] {
     const head = { marketId: e.marketId, owner: e.owner.toRawString(), queryId: e.queryId.toString() };
     if (e.type === 'liquidation') add({ ...head, type: e.type, sizeRaw: e.size.toString(), priceRaw: e.fill.toString(), penaltyRaw: e.penalty.toString(), rewardRaw: e.reward.toString(),
       fundPaidRaw: e.fundPaid.toString(), unpaidLossRaw: e.unpaidLoss.toString(), overshootBps: e.overshootBps });
+    else if (e.type === 'trade' && e.kind === PERPS_EVENT.close && b.liquidating) add({ ...head, type: 'windDown', priceRaw: e.fill.toString(), feeRaw: e.fee.toString(), lpPayoutRaw: e.lpPayout.toString(), unpaidLossRaw: e.unpaidLoss.toString() });
     else if (e.type === 'fundDeposit') add({ ...head, type: e.type, amountRaw: e.amount.toString() });
     else if (e.type === 'controller') add({ ...head, type: e.type, reason: e.reason, allowedLeverageBps: PERPS_LADDER_BPS[e.allowed], allowedBy: e.allowedBy, failedAt: e.failedAt });
     else if (e.type === 'listed') add({ ...head, type: e.type, pool: e.pool.toRawString(), xMaster: e.xMaster.toRawString(), xDecimals: e.xDecimals, feeRaw: e.fee.toString() });

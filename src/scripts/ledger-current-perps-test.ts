@@ -6,7 +6,7 @@ import { Address, beginCell, Cell } from '@ton/core';
 import { matchesPerpsSettlementDelivery, type NativePerpsProofBinding } from '../ledger/currentPerpsProof';
 import { decodePerpsTrade as decodeNativePerpsTrade, PERPS_OP, PERPS_REASON } from '../ledger/perpsEngine';
 import { currentPerpsEngineBoundary, currentPerpsEvents, inspectNativePerpsEvidence, verifyCurrentPerpsTransaction } from '../ledger/currentPerpsProof';
-import { decodeOracleEvidence, decodeOracleResult, decodePerpsEcho, decodePerpsPosition, perpsMarketTarget, perpsPositionKey } from '../ledger/perpsEngine';
+import { decodeOracleEvidence, decodeOracleResult, decodePerpsEcho, decodePerpsPosition, perpsDrawLimit, perpsPositionKey } from '../ledger/perpsEngine';
 import { perpsLiquidationFund, perpsPlanLiquidate } from '../ledger/currentPerpsEconomics';
 import { perpsStage1Fixture, type PerpsStage1Case } from './support/perpsStage1Fixture';
 import { loadShardAccount, loadTransaction, storeShardAccount, storeTransaction } from '@ton/core';
@@ -59,8 +59,8 @@ const R=PERPS_REASON,EXPECTED:Record<string,Record<string,Expected>>={
   'close-partial':{outcome:'confirmed',fee:'6300000',fund:'1575000',out:'2587700000',leverage:20000},funding:{outcome:'confirmed',fee:'0',fund:'0',out:'0',leverage:20000},close:{outcome:'confirmed',fee:'12600000',fund:'3150000',out:'5175400000'}},
  // An accepted order nobody could fill: the window at its fill second and the one after were not covered.
  void:{open:{outcome:'refunded',reason:R.void,fee:'15000000',fund:'15000000',out:'5985000000'}},
- // The controller's level fell below the order's between its acceptance and its fill.
- level:{open:{outcome:'refunded',reason:R.level,fee:'10000000',fund:'10000000',out:'1990000000'}},
+ // The liveness gate closed after the open was accepted: it fills at its level, and the next request is refused free.
+ commitment:{open:{outcome:'confirmed',fee:'10000000',fund:'2500000',out:'0',leverage:50000,filled:true},increase:{outcome:'refunded',reason:R.level,fee:'0',fund:'0',out:'1000000000'}},
  // The order's own limit against the fill price refunds in full.
  limit:{open:{outcome:'refunded',reason:R.limit,fee:'0',fund:'0',out:'6000000000'}},
  // Refused before it was accepted: no notional, so no charge.
@@ -70,7 +70,10 @@ const R=PERPS_REASON,EXPECTED:Record<string,Record<string,Expected>>={
  ownerNext:{open:{outcome:'confirmed',fee:'15000000',fund:'3750000',out:'0',leverage:20000,filled:true},'close-superseded':{outcome:'rejected',fee:'0',fund:'0',out:'0',superseded:true}},
  // A liquidation of the position overtook the pending increase: its deposit returned in the liquidation's transfer.
  liquidation:{open:{outcome:'confirmed',fee:'10000000',fund:'2500000',out:'0',leverage:100000,filled:true},increase:{outcome:'refunded',reason:R.liquidatable,fee:'0',fund:'0',out:'1000000000'}},
- capacityAtFill:{open:{outcome:'refunded',reason:R.capacity,fee:'15000000',fund:'15000000',out:'5985000000'}},
+ // A listed market pumped between acceptance and fill: the excess does not fit the listed cap, and no refusal but a void is charged.
+ capacityAtFill:{open:{outcome:'refunded',reason:R.capacity,fee:'0',fund:'0',out:'14000000000'}},
+ // The market died: a third party settled the position for its owner, which is no request of the owner's.
+ windDown:{open:{outcome:'confirmed',fee:'15000000',fund:'3750000',out:'0',leverage:20000,filled:true}},
  voidReach:{open:{outcome:'refunded',reason:R.void,fee:'15000000',fund:'15000000',out:'5985000000'}},
  // A market the engine listed: no release manifest names it.
  listing:{'open-listed':{outcome:'confirmed',fee:'6000000',fund:'1500000',out:'0',leverage:10000,filled:true},'open-reclaimed':{outcome:'refunded',reason:R.limit,fee:'0',fund:'0',out:'3000000000'}},
@@ -174,7 +177,7 @@ async function main(){
    assert.deepEqual([e.size,e.fill,e.penalty,e.lpPayout,e.unpaidLoss,e.overshootBps],[plan.position.size,evidence.short,plan.penalty,plan.lpPayout,plan.unpaidLoss,plan.overshootBps],`${c.name}: liquidation plan`);
    const rest=after.book.positions.get(key);assert.deepEqual(rest?decodePerpsPosition(rest,key):null,plan.position.size===0n?null:plan.position,`${c.name}: position after the liquidation`);
    // A targeted liquidation pays its reward to the liquidator; the activity sweep's stays in the fund.
-   const money=perpsLiquidationFund(before.book.fund,plan,perpsMarketTarget(start.totals,start.params),start.risk.draw,echo.kind==='liquidate');
+   const money=perpsLiquidationFund(before.book.fund,plan,perpsDrawLimit(start.totals,start.params),start.risk.draw,echo.kind==='liquidate');
    assert.deepEqual([e.reward,e.fundPaid,after.book.fund,market.risk.draw],[money.reward,money.paid,money.fund,money.draw],`${c.name}: fund accounting of the liquidation`);
    if(echo.kind==='sweep')assert.equal(e.reward,0n);liquidations++;if(plan.position.size!==0n)partial++;if(money.paid>0n)funded++;checks++;
   }

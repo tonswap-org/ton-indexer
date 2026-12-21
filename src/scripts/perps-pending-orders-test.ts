@@ -8,7 +8,7 @@ import { PGlite } from '@electric-sql/pglite';
 import Fastify from 'fastify';
 import { inspectNativePerpsEvidence } from '../ledger/currentPerpsProof';
 import { decodeCurrentPerpsOperations } from '../ledger/currentPerps';
-import { PERPS_FILL, PERPS_REASON } from '../ledger/perpsEngine';
+import { PERPS_EVENT, PERPS_FILL, PERPS_REASON } from '../ledger/perpsEngine';
 import { PERPS_PENDING_WINDOW, perpsPendingHorizon, perpsPendingStatus, readPerpsEngineBoundary, trackPerpsPendingOrders, type PerpsPendingOrder } from '../ledger/perpsPendingOrders';
 import { verifyOrderTransaction } from '../orders/evidence';
 import { collectPerpsOperationEvidence, readPerpsOperationRequest } from '../runtime/perpsOperationEvidence';
@@ -24,10 +24,10 @@ const R = PERPS_REASON;
 /** Every order of each case, oldest first: how it ended, the reason of a refusal and what the refusal returned. */
 const ORDERS: Record<string, [kind: 'open' | 'increase', outcome: PerpsPendingOrder['outcome'], reason: number | null, refund: string | null][]> = {
   lifecycle: [['open', 'committed', null, '0'], ['increase', 'committed', null, '0']],
-  void: [['open', 'voided', R.void, '5985000000']], level: [['open', 'refunded', R.level, '1990000000']], limit: [['open', 'refunded', R.limit, '6000000000']],
+  void: [['open', 'voided', R.void, '5985000000']], commitment: [['open', 'committed', null, '0'], ['increase', 'refunded', R.level, '1000000000']], limit: [['open', 'refunded', R.limit, '6000000000']],
   capacityAtAccept: [['open', 'refunded', R.capacity, '2000000000']], activityFill: [['open', 'committed', null, '0']], expireFill: [['open', 'committed', null, '0']],
   ownerNext: [['open', 'committed', null, '0']], liquidation: [['open', 'committed', null, '0'], ['increase', 'refunded', R.liquidatable, '1000000000']],
-  capacityAtFill: [['open', 'refunded', R.capacity, '5985000000']], voidReach: [['open', 'voided', R.void, '5985000000']],
+  capacityAtFill: [['open', 'refunded', R.capacity, '14000000000']], windDown: [['open', 'committed', null, '0']], voidReach: [['open', 'voided', R.void, '5985000000']],
   listing: [['open', 'committed', null, '0'], ['open', 'refunded', R.limit, '3000000000']],
   selfLiquidation: [['open', 'committed', null, '0'], ['increase', 'refunded', R.liquidatable, '1000000000']], sweep: [['open', 'committed', null, '0'], ['increase', 'refunded', R.liquidatable, '1000000000']],
 };
@@ -44,12 +44,12 @@ async function main() {
       assert(o.requestTx && o.outcomeTx && o.outcomeAt >= o.requestedAt && o.requestTx.unixTime === o.requestedAt && !o.issue, `${c.name}: request and end transactions`);
       assert.equal(o.eventKind, o.outcome === 'committed' ? (o.kind === 'open' ? 1 : 2) : 8, c.name);
       const accepted = o.fillAt !== 0;
-      // Acceptance fixes the fill second 302 s after the price the order was accepted on; a retry moves it 300 s once.
-      if (accepted) assert(o.acceptedTx && o.fillAt - (o.retried ? PERPS_FILL.retry : 0) >= o.requestedAt + PERPS_FILL.delay - PERPS_FILL.grace && BigInt(o.notionalRaw) > 0n, `${c.name}: fill second`);
+      // Acceptance fixes the fill second 302 s after the price the order was accepted on, at most 30 s old by then; a retry moves it 300 s once.
+      if (accepted) assert(o.acceptedTx && o.fillAt - (o.retried ? PERPS_FILL.retry : 0) >= o.requestedAt + PERPS_FILL.delay - 30 && BigInt(o.notionalRaw) > 0n, `${c.name}: fill second`);
       else assert(o.acceptedTx === null && o.notionalRaw === '0' && o.sentTx === null, `${c.name}: never accepted`);
       if (o.outcome === 'committed') assert(o.sentTx && o.reservedTx && o.sentAt >= o.fillAt && o.servedAt >= o.fillAt && BigInt(o.reservedPriceRaw!) > 0n && BigInt(o.outcomeTx.lt) > BigInt(o.reservedTx.lt), `${c.name}: sent, reserved, committed`);
-      // A refusal after acceptance for VOID, LEVEL or CAPACITY returns less than the deposit; any other returns it all.
-      if (o.outcome !== 'committed') assert.equal(BigInt(o.refundAmountRaw!) < BigInt(o.depositRaw), accepted && ([R.void, R.level, R.capacity] as number[]).includes(o.reason!), `${c.name}: charge`);
+      // Only a void returns less than the deposit.
+      if (o.outcome !== 'committed') assert.equal(BigInt(o.refundAmountRaw!) < BigInt(o.depositRaw), o.reason === R.void, `${c.name}: charge`);
       assert.equal(perpsPendingStatus(o, o.outcomeAt), 'ended');
       checks++;
     }
@@ -104,7 +104,7 @@ async function main() {
       assert.equal(steps.at(-1), 'advanced', `${c.name}: ${steps.join()}`); assert.equal(steps.length, Math.ceil(engineSteps / 7), `${c.name}: a long history takes several steps`);
       assert.equal(await stepPerpsTracker(manifest, a.source, a.store, perpsFor(c.name)), 'current', 'a new process continues from the stored cursor');
       const answer = await collectPerpsPending(manifest, a.source, a.store, perps, c.owner);
-      assert.equal(answer.schema, 'tonswap-perps-pending-v1'); assert.deepEqual(answer.rules, { fillDelay: 302, retryDelay: 300, grace: 30, expiry: 600, reach: 16000, replyTtl: 60 });
+      assert.equal(answer.schema, 'tonswap-perps-pending-v1'); assert.deepEqual(answer.rules, { fillDelay: 302, retryDelay: 300, grace: 600, expiry: 600, reach: 16000, replyTtl: 60 });
       assert.deepEqual(answer.coverage, { complete: true, gaps: [], fromUnixTime: start.a.head.utime, readUnixTime: a.head.utime }, c.name);
       // Every order of the run, whatever its age: the 4.8 h window no longer bounds the history.
       assert.deepEqual([...answer.orders].reverse().map(o => [o.kind, o.outcome, o.reason, o.refundAmountRaw]), ORDERS[c.name], `${c.name}: pending answer`);
@@ -133,8 +133,9 @@ async function main() {
       assert(markets.marketCount === markets.markets.length && markets.feesBps.join() === '30,30,30,20,10' && markets.fundRaw === last.fund.toString()
         && markets.markets.reduce((sum, m) => sum + BigInt(m.longOpenRaw) + BigInt(m.shortOpenRaw), 0n).toString() === markets.openNotionalRaw
         && markets.markets.reduce((sum, m) => sum + BigInt(m.fundTargetRaw), 0n).toString() === markets.fundTargetRaw, `${c.name}: market sums`);
-      const feed = await collectPerpsEvents(manifest, a.source, a.store, perps), logged = boundariesOf(c, c.rows.slice(c.setup)).flatMap(b => b.events.events).filter(e => e.type !== 'trade');
-      assert.deepEqual(feed.events.map(e => [e.type, e.marketId, e.queryId]).reverse(), logged.map(e => [e.type, e.marketId, e.queryId.toString()]), `${c.name}: feed`);
+      const feed = await collectPerpsEvents(manifest, a.source, a.store, perps), logged = boundariesOf(c, c.rows.slice(c.setup)).flatMap(b => b.events.events.filter(e => e.type !== 'trade' || b.liquidating && e.kind === PERPS_EVENT.close));
+      assert.deepEqual(feed.events.map(e => [e.type, e.marketId, e.queryId]).reverse(), logged.map(e => [e.type === 'trade' ? 'windDown' : e.type, e.marketId, e.queryId.toString()]), `${c.name}: feed`);
+      if (c.name === 'windDown') { const wound = feed.events.filter(e => e.type === 'windDown'); assert(wound.length === 1 && wound[0].owner === c.owner && markets.openNotionalRaw === '0', 'the owner\'s feed shows the settled position'); }
       assert.deepEqual(feed.coverage, answer.coverage); assert.equal(feed.undecoded.length, 0); assert.equal(feed.nextCursor, null);
       { const paged: string[] = []; let cursor: string | undefined;
         do { const page = await collectPerpsEvents(manifest, a.source, a.store, perps, { limit: 1, cursor }); paged.push(...page.events.map(e => e.tx.lt + e.type)); cursor = page.nextCursor ?? undefined; } while (cursor);
@@ -154,14 +155,15 @@ async function main() {
         assert.equal(new Set((await perps.listings()).map(l => l.marketId)).size, (await perps.listings()).length, 'one listing per market id');
         for (const t of times) await pool.query(`UPDATE current_perps_events SET unix_time=$1 WHERE manifest_hash=$2 AND lt=$3::numeric AND position=$4`, [t.unix_time, hash, t.lt, t.position]); oldListings++; }
       // A filtered read skips every other row and still pages to its end; a cursor from one filter is a place any other can continue from.
-      for (const filter of [{ owner: c.owner }, { owner: c.other }, { type: 'liquidation' as const }, { owner: c.owner, type: 'liquidation' as const }, { type: 'controller' as const }]) {
+      for (const filter of [{ owner: c.owner }, { owner: c.other }, { type: 'liquidation' as const }, { owner: c.owner, type: 'liquidation' as const }, { owner: c.owner, type: 'windDown' as const }, { type: 'controller' as const }]) {
         const want = feed.events.filter(e => (filter.owner === undefined || e.owner === filter.owner) && (!('type' in filter) || e.type === filter.type)).map(e => e.tx.lt + e.type), paged: string[] = []; let cursor: string | undefined, pagesRead = 0;
         do { const page = await collectPerpsEvents(manifest, a.source, a.store, perps, { ...filter, limit: 1, cursor }); assert(page.events.length <= 1 && page.undecoded.length === 0); paged.push(...page.events.map(e => e.tx.lt + e.type)); cursor = page.nextCursor ?? undefined; pagesRead++; } while (cursor);
         assert.deepEqual(paged, want, `${c.name}: filtered feed ${JSON.stringify(filter)}`); assert(pagesRead <= Math.max(1, want.length), `${c.name}: a filtered page is never empty before the end`);
         filtered += want.length; if (want.length && want.length < feed.events.length) narrowed++; }
       await assert.rejects(collectPerpsEvents(manifest, a.source, a.store, perps, { type: 'undecoded' as never }), (e: unknown) => e instanceof ProductEvidenceError && e.status === 400);
       await assert.rejects(collectPerpsEvents(manifest, a.source, a.store, perps, { owner: 'x' }), (e: unknown) => e instanceof ProductEvidenceError && e.status === 400);
-      if (c.name !== 'listing') assert.deepEqual([markets.listingOpen, markets.listedOiRaw, markets.listedOiCapRaw], [false, '0', '0'], `${c.name}: listing closed`);
+      assert.equal(markets.listedNetLossRaw, last.listedNetLoss.toString());
+      if (!['listing', 'capacityAtFill'].includes(c.name)) assert.deepEqual([markets.listingOpen, markets.listedOiRaw, markets.listedOiCapRaw], [false, '0', '0'], `${c.name}: listing closed`);
       if (c.name === 'listing') {
         // list-a, list-b, then b reclaimed: the engine holds one listed market, and the feed has all three events.
         assert.equal(markets.listedOiCapRaw, '7500000000'); assert.equal(markets.listedOiRaw, markets.markets.filter(m => m.listed).reduce((sum, m) => sum + BigInt(m.longOpenRaw) + BigInt(m.shortOpenRaw) + BigInt(m.pendingNotionalRaw), 0n).toString());
@@ -237,7 +239,7 @@ async function main() {
       assert(orders === 2 && events > 0); await perps.prune(cursor.fromUtime + PERPS_HISTORY_SECONDS - 10); assert.deepEqual([await count('current_perps_orders'), await count('current_perps_events')], [orders, events]);
       await pool.query(`UPDATE current_perps_orders SET ended_at=0 WHERE manifest_hash=$1 AND nonce=(SELECT min(nonce) FROM current_perps_orders WHERE manifest_hash=$1)`, [hash]);
       await perps.prune(cursor.readUtime + PERPS_HISTORY_SECONDS + 100_000); assert.deepEqual([await count('current_perps_orders'), await count('current_perps_events')], [1, 0], 'only the open order remains'); checks += 2; }
-    assert.deepEqual([...seenTypes].sort(), ['controller', 'fundDeposit', 'liquidation', 'listed', 'reclaimed'], 'the feed carried every kind'); assert(assetsSeen > 0 && oldListings > 0, 'a listed market carried its token'); assert(filtered > 0 && narrowed > 0, `filters matched rows and left others out: ${filtered}, ${narrowed}`); console.log(`events filters: ${filtered} rows over ${narrowed} narrowed reads`);
+    assert.deepEqual([...seenTypes].sort(), ['controller', 'fundDeposit', 'liquidation', 'listed', 'reclaimed', 'windDown'], 'the feed carried every kind'); assert(assetsSeen > 0 && oldListings > 0, 'a listed market carried its token'); assert(filtered > 0 && narrowed > 0, `filters matched rows and left others out: ${filtered}, ${narrowed}`); console.log(`events filters: ${filtered} rows over ${narrowed} narrowed reads`);
     // The owner filter and the type filter each read their own index in order: no sort, no scan of other owners' rows.
     for (const [where, index] of [["owner='0:" + '11'.repeat(32) + "'", 'current_perps_events_owner'], ["type='liquidation'", 'current_perps_events_type']]) {
       await db.exec('SET enable_seqscan=off; SET enable_bitmapscan=off');

@@ -1,5 +1,5 @@
 import { Address, beginCell, Cell, CellType, Dictionary, loadCommonMessageInfo, loadStateInit, storeMessage, type Slice } from '@ton/core';
-import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
+import { jettonFamily, type RuntimeReleaseManifest } from '../config/runtimeManifest';
 import { verifyOrderTransaction, orderCell, type OrderTransactionEvidence } from '../orders/evidence';
 import { readCurrentT3Wallet } from './currentT3State';
 import { t3Attempt } from './currentT3Wire';
@@ -12,7 +12,7 @@ export type CurrentDlmmConfigBinding={release:RuntimeReleaseManifest;pools:Curre
 export type CurrentDlmmProofBinding={release:RuntimeReleaseManifest;orderWalletAbsences?:import('./currentDlmmOrderAbsence').CurrentOrderWalletAbsence[];routeWallet?:CurrentDlmmWallet;pools:Array<CurrentDlmmPoolConfig&{wallets:CurrentDlmmWallet[]}>};
 export function currentDlmmBindingFromManifest(release:RuntimeReleaseManifest):CurrentDlmmConfigBinding{
  const t3=release.tokens.find(t=>t.symbol==='T3'),hub=release.contracts.T3Hub;if(!hub||!t3||t3.root!==hub.address||t3.masterCodeHash!==hub.codeHash||t3.walletCodeHash!==release.templates.T3Wallet)throw Error('Current DLMM T3 pin');
- return{release,pools:release.spotMarkets.map(market=>{const x=release.tokens.find(t=>t.symbol===market.symbol);if(!x||x.decimals!==market.xDecimals||!(x.masterCodeHash===release.templates.JettonV21Minter&&x.walletCodeHash===release.templates.JettonV21Wallet||x.masterCodeHash===release.vendor.stablecoin.minter.codeHash&&x.walletCodeHash===release.vendor.stablecoin.wallet.codeHash))throw Error('Current DLMM token family');return{pool:market.pool,market,t3,x};})};
+ return{release,pools:release.spotMarkets.map(market=>{const x=release.tokens.find(t=>t.symbol===market.symbol);if(!x||x.decimals!==market.xDecimals||!jettonFamily(release,x))throw Error('Current DLMM token family');return{pool:market.pool,market,t3,x};})};
 }
 export type SpotPoolIdentity=CurrentDlmmPoolConfig&{release:RuntimeReleaseManifest;inSide:0|1};
 type SpotWalletIdentity=CurrentDlmmWallet;
