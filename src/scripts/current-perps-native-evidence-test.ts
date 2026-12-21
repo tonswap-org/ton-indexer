@@ -8,8 +8,7 @@ import { boundaryState } from '../runtime/physicalEvidence';
 import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { decodeNativePerpsRiskState, type NativePerpsProofBinding } from '../ledger/currentPerpsProof';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
-import { readCurrentPerpsEngine, readCurrentPerpsRiskVault } from '../runtime/perpsEvidenceState';
-import { collectPerpsExecutionEvidence, collectPerpsOperationEvidence, readPerpsOperationRequest } from '../runtime/perpsOperationEvidence';
+import { collectPerpsExecutionEvidence, collectPerpsOperationEvidence, readCurrentPerpsEngine, readCurrentPerpsRiskVault, readPerpsOperationRequest } from '../runtime/perpsOperationEvidence';
 import { originalProductCaptureAdapter } from './current-launchpad-native-evidence-test';
 
 export function perpsNativeManifest(c: any) {

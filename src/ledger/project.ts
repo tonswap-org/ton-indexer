@@ -4,7 +4,7 @@ import { currentDlmmMessage, projectCurrentDlmm, type CurrentDlmmLedgerOperation
 import { projectCurrentPerps, type CurrentPerpsLedgerOperation } from './currentPerpsProjection';
 import { CURRENT_OPTIONS_USER_OPS } from './currentOptions';
 import { projectCurrentOptions, type CurrentOptionLedgerOperation } from './currentOptionsProjection';
-import { PERPS_OP } from "./currentPerpsState";
+import { PERPS_OP } from "./perpsEngine";
 import { decodeCurrentPerpsTransfer } from "./currentPerpsProof";
 import { decodeT3, type LedgerT3Hub, type T3LedgerOperation } from "./t3";
 import { CURRENT_T3_OPS, T3_MINT, T3_PAIR, T3_SWAP, T3_HUB_PAYOUT, T3_WALLET_DELIVERY, t3Attempt } from "./currentT3Wire";
@@ -159,8 +159,8 @@ const basicIssues = new Set([
 // authorize settlement by opcode or make an unknown grouped message disappear.
 const currentPerpsMessages = new Set<number>([
   ...Object.values(PERPS_OP), ...CURRENT_T3_OPS,
-  0x4f515259, 0x4f524553, // OQRY / ORES
-  0x52565447, 0x52565441, 0x52565354, 0x52565348, // RVTG / RVTA / RVST / RVSH
+  // OQRY / OQDP / ORES and RVTA are in PERPS_OP.
+  0x52565447, 0x52565354, 0x52565348, // RVTG / RVST / RVSH
 ]);
 function perpsRecoveryMessage(message: RawMessage): boolean {
   const cell = bodyCell(message);

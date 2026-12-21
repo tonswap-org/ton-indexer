@@ -53,6 +53,23 @@ async function world() {
 }
 const raw = (a: { toRawString(): string }) => a.toRawString();
 const hashOf = async (name: string) => (await compile(name)).hash().toString('hex');
+/** What the sandbox's own getters answer at the end of the run, for the T3 root and the wallets an evidence collector
+ * identifies: the collector reads wallets through getters, which no retained cell can stand in for. */
+async function gettersOf(w: World) {
+  const item = (v: any): unknown => v.type === 'int' ? ['num', v.value.toString()] : v.type === 'null' ? ['null'] : v.type === 'tuple' ? ['tuple', v.items.map(item)] : [v.type, v.cell.toBoc().toString('base64')];
+  const out: unknown[] = [], call = async (address: any, method: string, args: any[] = []) => {
+    const r = await w.chain.runGetMethod(address, method, args);
+    out.push({ address: raw(address), method, args: args.map(a => ({ type: a.type, cell: a.cell.toBoc().toString('base64') })), exitCode: r.exitCode, stack: r.stack.map(item) });
+    return r;
+  };
+  await call(w.hub.address, 'get_jetton_data');
+  for (const holder of [w.owner.address, w.other.address, w.perps.address, w.risk.address]) {
+    const r = await call(w.hub.address, 'get_wallet_address', [{ type: 'slice', cell: tolk('node_modules/@ton/core').beginCell().storeAddress(holder).endCell() }]);
+    const wallet = r.stackReader.readAddress();
+    if ((await w.chain.getContract(wallet)).accountState?.type === 'active') await call(wallet, 'get_wallet_data');
+  }
+  return out;
+}
 async function bindingOf(w: World) {
   const code = async (a: unknown) => { const s = (await w.chain.getContract(a)).accountState; if (s?.type !== 'active' || !s.state.code) throw Error('active account required'); return s.state.code.hash().toString('hex'); };
   return { engine: raw(w.perps.address), engineHash: await code(w.perps.address), governance: raw(w.issuer.address), feeSink: raw(w.feeSink.address),
@@ -230,10 +247,13 @@ const CASES: Record<string, (s: ReturnType<typeof scenario>) => Promise<string>>
   },
   async sweep(s) {
     await s.fund(3n * N);
+    const { w } = s;
     await s.open(1000n, 10n * N, 100000, 101n * N / 100n, 101n * N / 100n); await s.fill('open-fill');
+    await s.trade('increase', { kind: 'increase', queryId: 1001n, marketId: 1, gen: await s.gen(), deadline: w.chain.now + 600, size: N, limit: 2n * N }, N,
+      'accepted and still waiting when the sweep below overtakes it: its deposit joins the owner debt the sweep opens');
     await s.price('price-down', 94n * N / 100n);
     await s.activity('sweep', 'PXAC: the refresh reply sights the position and the sweep liquidates it; the reward stays in the fund');
-    return 'A 10x long stepped down by the activity sweep.';
+    return 'A 10x long stepped down by the activity sweep, which overtakes an accepted increase.';
   },
 };
 async function main() {
@@ -244,6 +264,7 @@ async function main() {
     if (process.env.PERPS_STAGE1_CASE && process.env.PERPS_STAGE1_CASE !== name) continue;
     const f = await world(), s = scenario(f), description = await run(s);
     cases.push({ name, description, owner: raw(f.w.owner.address), other: raw(f.w.other.address), binding: await bindingOf(f.w), setup: f.setup, steps: s.steps,
+      now: f.w.chain.now, getters: await gettersOf(f.w),
       transactions: f.rows.map(row => ({ account: row.account, tx: ref(row.transactionBoc), before: ref(row.beforeShardAccountBoc), after: ref(row.afterShardAccountBoc) })) });
     console.log(`${name}: ${f.rows.length - f.setup} transactions after ${f.setup} of setup`);
   }

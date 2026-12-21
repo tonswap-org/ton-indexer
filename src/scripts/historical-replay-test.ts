@@ -9,7 +9,7 @@ import { replayShardInterval, replayHistoricalAccount, type HistoricalReplayStep
 import { decodeOriginalTransaction } from '../data/transactionEvidence';
 import { findTransactionState } from '../ledger/archive';
 import { createPhysicalEvidenceReader, type PhysicalBoundary, type PhysicalEvidenceStore } from '../runtime/physicalEvidence';
-import { decodeNativePerpsState } from '../ledger/currentPerpsState';
+import { decodePerpsEngineState as decodeNativePerpsState } from '../ledger/perpsEngine';
 import { projectOwnerLedger, type ProjectionInput, type LedgerChain } from '../ledger/project';
 import { loadOpcodes } from '../utils/opcodes';
 import type {AccountStateResponse, RawTransaction} from '../data/dataSource';

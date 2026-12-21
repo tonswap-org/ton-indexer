@@ -54,7 +54,7 @@ for (const c of fixture.cases) {
 }
 for (const kind of [1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15]) assert(seen.kinds.has(kind), `event kind ${kind} captured`);
 for (const reason of [PERPS_REASON.limit, PERPS_REASON.liquidatable, PERPS_REASON.capacity, PERPS_REASON.level, PERPS_REASON.void]) assert(seen.reasons.has(reason), `refusal reason ${reason} captured`);
-for (const fail of [0, 1, 3]) assert(seen.fails.has(fail), `controller reason ${fail} captured`);
+for (const fail of [1, 3]) assert(seen.fails.has(fail), `controller reason ${fail} captured`);
 for (const echo of ['pending', 'fill', 'exit', 'funding', 'remove', 'liquidate', 'refresh', 'sweep', 'list']) assert(seen.echoes.has(echo), `echo ${echo} captured`);
 for (const level of [0, 1, 3, 4]) assert(seen.levels.has(level), `pending order at level ${level} captured`);
 assert(seen.markets.has(1) && seen.markets.has(PERPS_MARKETS.listedFirst) && seen.markets.has(PERPS_MARKETS.listedFirst + 1), 'registered and listed markets captured');

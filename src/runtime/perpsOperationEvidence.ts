@@ -1,6 +1,7 @@
 import { productRecoveryChild } from '../ledger/currentRecoveryPayments';
 import { collectProductExecutionGraph } from './productExecutionEvidence';
-import { consumesNativePerpsAdmission, currentPerpsBindingFromManifest, decodeNativePerpsEvent, inspectNativePerpsEvidence, nativePerpsPendingAdmission, verifyCurrentPerpsTransaction } from '../ledger/currentPerpsProof';
+import { consumesNativePerpsAdmission, currentPerpsBindingFromManifest, decodeNativePerpsRiskState, inspectNativePerpsEvidence, nativePerpsPendingAdmission, readBoundCurrentPerpsEngine, verifyCurrentPerpsTransaction } from '../ledger/currentPerpsProof';
+import { decodePerpsTrade, readPerpsEvents, PERPS_EVENT, type PerpsTrade } from '../ledger/perpsEngine';
 import { beginCell, type Cell, type Transaction } from '@ton/core';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainSource } from '../data/dataSource';
@@ -10,23 +11,33 @@ import { activeOrderAccount, orderShard, verifyOrderTransaction } from '../order
 import { createPhysicalEvidenceReader, PhysicalLookupGap, type PhysicalBoundary, type PhysicalEvidenceStore } from './physicalEvidence';
 import { boundProductResponse, collectProductPhysicalGraph, productAddress, productCell, productDispatch, productUint,
   ProductEvidenceError, PRODUCT_EVIDENCE_LIMITS, requireProduct, type ProductDispatch, type ProductPhysicalGraph } from './productEvidence';
-import { perpsCheck, readCurrentPerpsEngine, readCurrentPerpsRiskVault } from './perpsEvidenceState';
 import { EVIDENCE_ANSWER_BYTES } from './evidenceSize';
-const ops = { open: 0x50584f50, increase: 0x50584d44, addMargin: 0x5058414d, removeMargin: 0x5058524d, close: 0x5058434c, funding: 0x50584643 };
+export function perpsCheck(value: unknown): asserts value { if (!value) throw new ProductEvidenceError(503, 'upstream_unavailable'); }
+const identity = <T>(read: () => T) => { try { return read(); } catch (error) { if (error instanceof ProductEvidenceError) throw error; throw new ProductEvidenceError(503, 'upstream_unavailable'); } };
+/** Current PxStorage identity against the release, read by the ledger's one engine decoder. Business position
+ * economics are proved separately from original transport boundaries, never by the current state alone. The pools
+ * are the engine's own markets: the release's registered ones and every market listed since. */
+export function readCurrentPerpsEngine(data: Cell, manifest: RuntimeReleaseManifest) {
+  return identity(() => {
+    const state = readBoundCurrentPerpsEngine(data, currentPerpsBindingFromManifest(manifest)), slot = state.ledger.slots.get(0)!;
+    return { slot: { master: slot.master.toRawString(), wallet: slot.wallet?.toRawString() ?? null, optional: slot.optional },
+      pools: new Map([...state.book.markets].map(([id, market]) => [id, market.pool.toRawString()])) };
+  });
+}
+/** Current RiskVault identity. `current`: the engine's bucket is registered. */
+export function readCurrentPerpsRiskVault(data: Cell, manifest: RuntimeReleaseManifest, current = false) {
+  return identity(() => {
+    const slot = decodeNativePerpsRiskState(data, currentPerpsBindingFromManifest(manifest), current).slots.get(0)!;
+    return { slot: { master: slot.master.toRawString(), wallet: slot.wallet?.toRawString() ?? null, optional: slot.optional } };
+  });
+}
 export type CurrentPerpsEvidenceRequest = { network: string; releaseId: string; manifestHash: string; owner: string; engine: string; riskVault: string;
-  kind: keyof typeof ops; marketId: number; queryId: string; gen: string | null; depositRaw: string; sourceWallet: string | null;
+  kind: PerpsTrade['kind']; marketId: number; queryId: string; gen: string | null; depositRaw: string; sourceWallet: string | null;
   bodyBoc: string; bodyHash: string; valueNano: string; createdAt: number; dispatch: ProductDispatch };
+/** The command a request carries, by the ledger's decoder: its ladder leverage and market id are checked there. */
 function readTrade(body: Cell) {
-  const s = body.beginParse(), op = s.loadUint(32), kind = (Object.keys(ops) as Array<keyof typeof ops>).find(k => ops[k] === op); requireProduct(kind);
-  const query = s.loadUintBig(64), market = s.loadUint(32); requireProduct(market >= 1 && market <= 4);
-  let gen: bigint | null = null, deadline = 0;
-  if (kind !== 'open') { gen = s.loadUintBig(64); deadline = s.loadUint(32); requireProduct(gen > 0n); }
-  if (kind === 'open' || kind === 'increase' || kind === 'close') {
-    const size = s.loadIntBig(128), limit = s.loadCoins(); requireProduct(size > -(1n << 127n) && (kind === 'close' || size !== 0n) && limit > 0n);
-  }
-  if (kind === 'open') { const leverage = s.loadUint(32); requireProduct(leverage >= 1 && leverage <= 10000); deadline = s.loadUint(32); }
-  if (kind === 'removeMargin') requireProduct(s.loadCoins() > 0n);
-  requireProduct(deadline > 0); s.endParse(); return { kind, query, market, gen };
+  let trade: PerpsTrade; try { trade = decodePerpsTrade(body); } catch { throw new ProductEvidenceError(400, 'bad_request'); }
+  return { kind: trade.kind, query: trade.queryId, market: trade.marketId, gen: trade.gen ?? null };
 }
 export function readPerpsOperationRequest(value: unknown, manifest: RuntimeReleaseManifest) {
   try {
@@ -37,7 +48,7 @@ export function readPerpsOperationRequest(value: unknown, manifest: RuntimeRelea
     for (const key of ['owner','engine','riskVault']) productAddress(v[key]); if (v.sourceWallet !== null) productAddress(v.sourceWallet);
     const query = productUint(v.queryId, 64), gen = v.gen === null ? null : productUint(v.gen, 64, true), deposit = productUint(v.depositRaw, 120), dispatch = productDispatch(v.dispatch);
     productUint(v.valueNano, 120, true); requireProduct(v.valueNano === dispatch.valueNano && Number.isSafeInteger(v.createdAt) && Number(v.createdAt) > 0);
-    requireProduct(Number.isInteger(v.marketId) && manifest.perpsMarkets.some(m => m.marketId === v.marketId));
+    requireProduct(Number.isInteger(v.marketId) && Number(v.marketId) >= 1 && Number(v.marketId) <= 0xffffffff);
     const body = productCell(v.bodyBoc, v.bodyHash); let command = body;
     if (v.sourceWallet !== null) {
       const s = body.beginParse(); requireProduct(deposit > 0n && s.loadUint(32) === 0x0f8a7ea5 && s.loadUintBig(64) === query && s.loadCoins() === deposit
@@ -61,7 +72,8 @@ export async function readPerpsEvidenceContext(manifest: RuntimeReleaseManifest,
   const riskShard = orderShard(riskAccount.shardAccountBoc!, p.riskVault).shard;
   const frozenRisk = riskShard.account?.storage.state.type === 'frozen';
   const risk = frozenRisk ? null : readCurrentPerpsRiskVault(activeOrderAccount(riskShard, manifest.contracts.RiskVault!.codeHash).data, manifest, true);
-  perpsCheck(engine.pools.has(p.marketId)); const t3 = manifest.tokens.find(t => t.symbol === 'T3'); perpsCheck(t3 && t3.root === manifest.contracts.T3Hub?.address);
+  // A market is the engine's own record: the release's registered ones and every market listed since.
+  requireProduct(engine.pools.has(p.marketId)); const t3 = manifest.tokens.find(t => t.symbol === 'T3'); perpsCheck(t3 && t3.root === manifest.contracts.T3Hub?.address);
   const wallets = createJettonWalletReader({ source, tokens: [{ master: t3.root, masterCodeHash: t3.masterCodeHash, walletCodeHash: t3.walletCodeHash }] });
   const [ownerWallet, engineWallet, riskWallet] = await Promise.all([p.owner, p.engine, p.riskVault].map(owner => wallets.identity(t3.root, owner, { at: head, signal })));
   perpsCheck(engine.slot.wallet === engineWallet.wallet && (!risk || risk.slot.wallet === riskWallet.wallet));
@@ -108,15 +120,12 @@ async function perpsAdmissionSettlement(manifest: RuntimeReleaseManifest, p: Cur
     const last = verifyOrderTransaction(next.at(-1)!.evidence); lt = last.tx.lt; hash = last.hash;
   }
   if (lt >= head) return [];
-  const query = BigInt(p.queryId), refuses = (tx: Transaction) => tx.outMessages.values().some(m => {
-    if (m.info.type !== 'external-out' || m.info.src.toRawString() !== p.engine) return false;
-    try { const e = decodeNativePerpsEvent(m.body); return e.kind === 8 && e.owner.toRawString() === p.owner && e.marketId === p.marketId && e.queryId === query; }
-    catch { return false; }
-  });
+  const query = BigInt(p.queryId), ends = (tx: Transaction) => readPerpsEvents(tx.outMessages.values(), b.perps.engine).events.some(e =>
+    e.type === 'trade' && ([PERPS_EVENT.open, PERPS_EVENT.increase, PERPS_EVENT.refusal] as number[]).includes(e.kind) && e.owner.toRawString() === p.owner && e.marketId === p.marketId && e.queryId === query);
   let after = admission.intakeLt;
   for (let attempt = 0; attempt < 4; attempt++) {
     let found: PhysicalBoundary;
-    try { found = await reader.firstAfter(p.engine, intake.seqno - 1, tx => tx.lt > after && refuses(tx)); }
+    try { found = await reader.firstAfter(p.engine, intake.seqno - 1, tx => tx.lt > after && ends(tx)); }
     catch (error) { if (error instanceof PhysicalLookupGap && error.code === 'original_request_unobserved') return []; throw error; }
     if (consumes(found)) return [found];
     after = verifyOrderTransaction(found.evidence).tx.lt;

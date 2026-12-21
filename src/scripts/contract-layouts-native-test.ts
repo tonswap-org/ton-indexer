@@ -21,8 +21,8 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { Address, beginCell, Cell, Dictionary } from '@ton/core';
 import { decodeBuybackSwap, decodeObsRing, decodeSwap, factoryPoolSeedLocked, DLMM_POOL_SEED_LOCK, readCurrentDlmmPool, readCurrentPoolFactory } from '../ledger/currentDlmmState';
 import { currentMarketSwap } from '../ledger/currentDlmmMarketProjection';
-import { decodeNativePerpsMarket, decodeNativePerpsPosition, decodeNativePerpsState, nativePerpsPositionKey, perpsLaunchPoolsMatch } from '../ledger/currentPerpsState';
-import { readCurrentPerpsEngine } from '../runtime/perpsEvidenceState';
+import { decodePerpsEngineState as decodeNativePerpsState, decodePerpsMarket, decodePerpsPending, decodePerpsPosition, perpsLaunchPoolsMatch, perpsPositionKey } from '../ledger/perpsEngine';
+import { readCurrentPerpsEngine } from '../runtime/perpsOperationEvidence';
 import { readHolderLedger } from '../runtime/currentOwedState';
 import { readGovernanceStorage } from '../utils/governanceStorage';
 import { readT3Hub } from '../ledger/currentT3State';
@@ -48,7 +48,7 @@ type Fixture = {
   perps: { name: string; boc: string; launchPools: string[] }[];
   holders: { role: 'Governance' | 'RiskVault'; relay: Relay; boc: string }[];
   t3Hub: { relay: string; deployed: string; preBinding: string; bound: string; afterBinding: string };
-  perpsOpen: { owner: string; data: string };
+  perpsOpen: { owner: string; accepted: string; data: string };
   saleChild: string;
   launchpad: {
     initial: { factory: string; creator: string; nonce: string; kind: number; role: number; data: string }[];
@@ -150,7 +150,7 @@ async function produce(): Promise<Fixture> {
   ];
 
   const perpsConfig = (launchPools: any[]) => perpsEngineConfigToCell({ launchPools, governance: addr(1), feeSink: addr(12), riskVault: addr(16), treasury: addr(13),
-    t3: { slot: 0, master: addr(14), ...t3Wallet }, feeBps: 30 });
+    t3: { slot: 0, master: addr(14), ...t3Wallet }, fees: [30, 30, 30, 20, 10] });
   const perps = [[], [addr(41)], [addr(41), addr(42), addr(43)]].map((pools, i) => {
     const data = perpsConfig(pools);
     return { name: `launch-pools-${pools.length}`, boc: boc(data), launchPools: perpsLaunchPools(data).map((a: any) => a.toRawString()) };
@@ -191,9 +191,12 @@ async function produce(): Promise<Fixture> {
   const t3Hub = { relay: relay.toRawString(), deployed, preBinding, bound, afterBinding: await hubData() };
   // PerpsEngine storage after an open position, written by the engine itself.
   const { createPerpsWorld } = need('./tests/fixtures/perpsFresh'), pw = await createPerpsWorld('default');
-  await pw.deposit({ kind: 'open', marketId: 1, deadline: pw.chain.now! + 600, size: core.toNano('5'), limit: core.toNano('1'), leverage: 10000 });
-  const engine = (await pw.chain.getContract(pw.perps.address)).accountState; assert(engine?.type === 'active');
-  const perpsOpen = { owner: pw.owner.address.toRawString(), data: boc(engine.state.data) };
+  // An open is two steps: the engine accepts the order for a fill second, and anyone completes it from then on.
+  const pxOpen = { kind: 'open', marketId: 1, deadline: pw.chain.now! + 600, size: core.toNano('5'), limit: core.toNano('2'), leverage: 20000 };
+  const engineData = async () => { const s = (await pw.chain.getContract(pw.perps.address)).accountState; assert(s?.type === 'active'); return boc(s.state.data); };
+  const pxSent = await pw.request(pxOpen, core.toNano('6')), accepted = await engineData();
+  await pw.complete(pxSent, pw.owner.address, 1);
+  const perpsOpen = { owner: pw.owner.address.toRawString(), accepted, data: await engineData() };
   // A sale SaleFactory created: the child storage with the config the factory writes.
   const { launchpadFixture } = need('./tests/fixtures/launchpad'), lf = await launchpadFixture({});
   const sale = (await lf.chain.getContract(lf.sale.address)).accountState; assert(sale?.type === 'active');
@@ -287,7 +290,8 @@ const rejects = (decode: () => unknown, why: string) => assert.throws(decode, Er
 /** A release manifest naming the engine's own peers, with the given spot pools. */
 function engineManifest(state: ReturnType<typeof decodeNativePerpsState>, spotPools: string[]) {
   const base = runtimeManifestFixture(), role = (key: 'Governance' | 'FeeRouter' | 'RiskVault' | 'Treasury' | 'T3Hub', a: Address) => ({ ...base.contracts[key]!, address: a.toRawString() });
-  return { ...base, spotMarkets: spotPools.map((pool, i) => ({ ...base.spotMarkets[i % base.spotMarkets.length]!, pool })),
+  const master = state.ledger.slots.get(0)!.master.toRawString();
+  return { ...base, perpsMarkets: [], tokens: base.tokens.map(t => t.symbol === 'T3' ? { ...t, root: master } : t), spotMarkets: spotPools.map((pool, i) => ({ ...base.spotMarkets[i % base.spotMarkets.length]!, pool })),
     contracts: { ...base.contracts, Governance: role('Governance', state.governance), FeeRouter: role('FeeRouter', state.peers.feeSink),
       RiskVault: role('RiskVault', state.peers.riskVault), Treasury: role('Treasury', state.peers.treasury), T3Hub: role('T3Hub', state.ledger.slots.get(0)!.master) } };
 }
@@ -369,9 +373,9 @@ function check(f: Fixture) {
   for (const p of f.perps) {
     const state = decodeNativePerpsState(cell(p.boc)), pools = p.launchPools.map(a => Address.parse(a));
     assert.deepEqual(state.peers.launchPools.keys().map(a => a.toRawString()).sort(), [...p.launchPools].sort(), p.name);
-    assert.equal(perpsLaunchPoolsMatch(state, { launchPools: pools }), true, p.name);
-    assert.equal(perpsLaunchPoolsMatch(state, { launchPools: [...pools, Address.parse(`0:${'ee'.repeat(32)}`)] }), false, p.name);
-    if (pools.length) assert.equal(perpsLaunchPoolsMatch(state, { launchPools: pools.slice(1) }), false, p.name);
+    assert.equal(perpsLaunchPoolsMatch(state, pools), true, p.name);
+    assert.equal(perpsLaunchPoolsMatch(state, [...pools, Address.parse(`0:${'ee'.repeat(32)}`)]), false, p.name);
+    if (pools.length) assert.equal(perpsLaunchPoolsMatch(state, pools.slice(1)), false, p.name);
     // The operation evidence reader binds the same set to the manifest's spot pools.
     readCurrentPerpsEngine(cell(p.boc), engineManifest(state, p.launchPools));
     rejects(() => readCurrentPerpsEngine(cell(p.boc), engineManifest(state, [...p.launchPools, `0:${'ee'.repeat(32)}`])), `${p.name}: manifest spot pool outside the launch pools`);
@@ -441,29 +445,36 @@ function check(f: Fixture) {
     rejects(() => readT3Hub(stripped), `T3Hub ${k} without its relay field`); checks++;
   }
 
-  // PerpsEngine after an open: the market's funding ends with its sweep cursor.
+  // PerpsEngine with an accepted order: it holds the order's terms, its fill second and the notional it was accepted for.
+  const perpsAccepted = decodeNativePerpsState(cell(f.perpsOpen.accepted)), acceptedKey = perpsPositionKey(Address.parse(f.perpsOpen.owner), 1);
+  const acceptedOrder = decodePerpsPending(perpsAccepted.book.pendings.get(acceptedKey)!);
+  assert(perpsAccepted.book.positions.size === 0 && acceptedOrder.fillAt > acceptedOrder.requestedAt && acceptedOrder.sentAt === 0 && acceptedOrder.terms.level === 1 && acceptedOrder.notional > 0n && !acceptedOrder.reservation, 'the accepted order waits for its fill second');
+  assert(perpsAccepted.book.pendingNotional === acceptedOrder.notional && perpsAccepted.book.markets.get(1)!.totals.pending === acceptedOrder.notional && perpsAccepted.book.markets.get(1)!.totals.orders === 1); checks++;
+  // PerpsEngine after the open: the position has its ladder level, and the market's funding ends with its sweep cursor.
   const perpsOpen = decodeNativePerpsState(cell(f.perpsOpen.data));
-  assert.equal(perpsOpen.book.positions.size, 1, 'the open position is held');
-  assert.equal(typeof perpsOpen.book.markets.get(1)?.funding.sweepCursor, 'bigint'); checks++;
+  assert.equal(perpsOpen.book.positions.size, 1, 'the open position is held'); assert.equal(perpsOpen.book.pendings.size, 0);
+  assert.deepEqual(perpsOpen.book.fees, [30, 30, 30, 20, 10]); assert(perpsOpen.book.fund > 0n, 'a quarter of the fee is in the fund');
+  assert.equal(perpsOpen.book.markets.get(1)!.totals.long[1], perpsOpen.book.openNotional, 'the open interest is in the 2x lane');
+  assert.equal(typeof perpsOpen.book.markets.get(1)?.funding.sweepFrom, 'bigint'); checks++;
   const marketCell = cell(f.perpsOpen.data).refs[3].refs[0].beginParse().loadDict(Dictionary.Keys.Uint(32), Dictionary.Values.Cell()).get(1)!;
   const replaceRef = (c: Cell, index: number, ref: Cell) => { const b = beginCell().storeBits(c.bits); c.refs.forEach((r, i) => b.storeRef(i === index ? ref : r)); return b.endCell(); };
   const funding = marketCell.refs[2], withoutSweep = replaceRef(marketCell, 2, beginCell().storeBits(funding.bits.substring(0, funding.bits.length - 256)).endCell());
-  assert.equal(decodeNativePerpsMarket(marketCell).funding.sweepCursor, perpsOpen.book.markets.get(1)!.funding.sweepCursor);
-  rejects(() => decodeNativePerpsMarket(withoutSweep), 'Perps funding without its sweep cursor'); checks++;
+  assert.equal(decodePerpsMarket(marketCell).funding.sweepFrom, perpsOpen.book.markets.get(1)!.funding.sweepFrom);
+  rejects(() => decodePerpsMarket(withoutSweep), 'Perps funding without its sweep cursor'); checks++;
   // Operation evidence reads the same engine storage: the open engine binds, the same engine with that market does not.
   const openCell = cell(f.perpsOpen.data), openBook = openCell.refs[3], venue = openBook.refs[0].beginParse();
   const openMarkets = venue.loadDict(Dictionary.Keys.Uint(32), Dictionary.Values.Cell()); openMarkets.set(1, withoutSweep);
   const openWithoutSweep = replaceRef(openCell, 3, replaceRef(openBook, 0, beginCell().storeDict(openMarkets).storeSlice(venue).endCell()));
   const openBase = engineManifest(perpsOpen, perpsOpen.peers.launchPools.keys().map(a => a.toRawString()));
-  const openManifest = { ...openBase, perpsMarkets: [{ ...openBase.perpsMarkets[0]!, marketId: 1, pool: decodeNativePerpsMarket(marketCell).pool.toRawString() }] };
+  const openManifest = { ...openBase, perpsMarkets: [{ ...runtimeManifestFixture().perpsMarkets[0]!, marketId: 1, pool: decodePerpsMarket(marketCell).pool.toRawString() }] };
   assert.equal(readCurrentPerpsEngine(openCell, openManifest).pools.size, 1);
   rejects(() => readCurrentPerpsEngine(openWithoutSweep, openManifest), 'operation evidence: Perps funding without its sweep cursor'); checks++;
   // The position stores its holder field (Cell<PxHolder>?); a position cell without the field is not engine storage.
-  const positionKey = nativePerpsPositionKey(Address.parse(f.perpsOpen.owner), 1), positionCell = perpsOpen.book.positions.get(positionKey)!;
-  assert.notEqual(decodeNativePerpsPosition(positionCell, positionKey).size, 0n);
+  const positionKey = perpsPositionKey(Address.parse(f.perpsOpen.owner), 1), positionCell = perpsOpen.book.positions.get(positionKey)!;
+  assert.notEqual(decodePerpsPosition(positionCell, positionKey).size, 0n); assert.equal(decodePerpsPosition(positionCell, positionKey).level, 1);
   assert(positionCell.bits.at(positionCell.bits.length - 1) && positionCell.refs.length === 2, 'the open position holds its holder');
   const withoutHolder = beginCell().storeBits(positionCell.bits.substring(0, positionCell.bits.length - 1)).storeRef(positionCell.refs[0]).endCell();
-  rejects(() => decodeNativePerpsPosition(withoutHolder, positionKey), 'Perps position without its holder field'); checks++;
+  rejects(() => decodePerpsPosition(withoutHolder, positionKey), 'Perps position without its holder field'); checks++;
 
   // The sale config ends with its settlement reserve; a config ending before it is not one the factory writes.
   const saleConfig = readLaunchChild(cell(f.saleChild)).config!;

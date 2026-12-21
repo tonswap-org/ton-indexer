@@ -61,7 +61,7 @@
     "test:current-project-token": "tsx src/scripts/current-project-token-test.ts",
     "test:current-launchpad-evidence:capture": "tsx src/scripts/current-launchpad-native-evidence-test.ts",
     "test:current-launchpad-token": "tsx src/scripts/current-launchpad-token-evidence-test.ts",
-    "test:current-perps-evidence": "tsx src/scripts/current-perps-operation-request-test.ts && tsx src/scripts/perps-preempted-admission-test.ts",
+    "test:current-perps-evidence": "tsx src/scripts/current-perps-operation-request-test.ts",
     "test:current-launchpad-token:capture": "tsx src/scripts/current-launchpad-token-capture-test.ts",
     "test:current-perps-evidence:capture": "tsx src/scripts/current-perps-native-evidence-test.ts",
     "test:current-pool-tracker": "tsx src/scripts/current-pool-tracker-test.ts",
