@@ -73,7 +73,8 @@ const R=PERPS_REASON,EXPECTED:Record<string,Record<string,Expected>>={
  capacityAtFill:{open:{outcome:'refunded',reason:R.capacity,fee:'15000000',fund:'15000000',out:'5985000000'}},
  voidReach:{open:{outcome:'refunded',reason:R.void,fee:'15000000',fund:'15000000',out:'5985000000'}},
  // A market the engine listed: no release manifest names it.
- listing:{'open-listed':{outcome:'confirmed',fee:'6000000',fund:'1500000',out:'0',leverage:10000,filled:true}},
+ listing:{'open-listed':{outcome:'confirmed',fee:'6000000',fund:'1500000',out:'0',leverage:10000,filled:true},'open-reclaimed':{outcome:'refunded',reason:R.limit,fee:'0',fund:'0',out:'3000000000'}},
+ selfLiquidation:{open:{outcome:'confirmed',fee:'10000000',fund:'2500000',out:'0',leverage:100000,filled:true},increase:{outcome:'refunded',reason:R.liquidatable,fee:'0',fund:'0',out:'1000000000'}},
  // The activity sweep overtook the pending increase: its deposit is owed in the debt account the sweep opened, until
  // the owner claims it.
  sweep:{open:{outcome:'confirmed',fee:'10000000',fund:'2500000',out:'0',leverage:100000,filled:true},increase:{outcome:'accepted',reason:R.liquidatable,fee:'0',fund:'0',out:'0',owed:'1000000000'}},
@@ -117,6 +118,10 @@ async function main(){
     assert(BigInt(e.fillPriceRaw)>=BigInt(e.fill.priceRaw)===(BigInt(e.positionAfter!.sizeRaw)>0n),`${name}: impact against the trade`);
    }
    if(want.outcome==='refunded')assert.equal(BigInt(e.paidOutRaw)+BigInt(e.feeRaw),BigInt(p.depositRaw),`${name}: the refund is the deposit less the charge`);
+   // The order's own part of what came back: the deposit less the charge for every refused order, also one whose deposit
+   // is still owed after a sweep; nothing for any other operation.
+   assert.equal(e.orderRefundRaw,want.reason!==undefined&&(p.kind==='open'||p.kind==='increase')?String(BigInt(p.depositRaw)-BigInt(e.feeRaw)):null,`${name}: order refund`);
+   if(e.orderRefundRaw!==null)assert(BigInt(e.orderRefundRaw)<=BigInt(e.localPayoutRaw)||want.owed,`${name}: the refund is within the transfer`);
    if(want.superseded)assert(e.cash.length===0&&equalJson(e.positionBefore,e.positionAfter),`${name}: the command changed nothing`);
    assert.equal(new Set(e.cash.map(l=>l.ownerTransaction+':'+l.direction)).size,e.cash.length,'cash cannot count twice');checks++;
    // Negative evidence, on one request of each kind of outcome.

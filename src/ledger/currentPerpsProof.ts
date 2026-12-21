@@ -1,7 +1,7 @@
 import { decodeSpotTokenTransfer, findIssuedPayment, findRecordPayment, verifyCurrentT3MessageLink } from './currentRecoveryPayments';
 import { readDebtJournal } from '../runtime/currentOwedState';
 import { Address, beginCell, Cell, Dictionary, contractAddress } from '@ton/core';
-import { decodePerpsPending, decodePerpsPosition, decodePerpsTrade, perpsEngineBound, perpsLevelOf, perpsPositionKey, perpsSlotCodec, readPerpsEngineState, readPerpsEvents, PERPS_EVENT, PERPS_OP, PERPS_REASON, type PerpsBinding, type PerpsEvent, type PerpsLiquidationEvent, type PerpsTradeEvent } from './perpsEngine';
+import { decodeOracleResult, decodePerpsEcho, decodePerpsPending, decodePerpsPosition, decodePerpsTrade, perpsEngineBound, perpsLevelOf, perpsPositionKey, perpsSlotCodec, readPerpsEngineState, readPerpsEvents, PERPS_EVENT, PERPS_OP, PERPS_REASON, type PerpsBinding, type PerpsEvent, type PerpsLiquidationEvent, type PerpsTradeEvent } from './perpsEngine';
 import { perpsFeeSplit, perpsVoidCharge } from './currentPerpsEconomics';
 import { activeOrderAccount, orderCell as currentT3Cell, verifyOrderTransaction, type OrderTransactionEvidence as CurrentT3TransactionEvidence } from '../orders/evidence';
 import { currentT3WalletAddress, readCurrentT3Wallet } from './currentT3State';
@@ -133,8 +133,21 @@ export function currentPerpsCash(source:CurrentT3Transaction,target:CurrentT3Tra
  const direction=from===owner?'out':'in',wallet=direction==='out'?source:target;
  return{direction,amountRaw:amount.toString(),ownerTransaction:wallet.hash,debitTransaction:source.hash,creditTransaction:target.hash,wallet:wallet.account,otherOwner:direction==='out'?to:from,aggregateOwed:false};
 }
-function paid(t:CurrentT3Transaction,wallet:string,from:string,to:string,query:bigint,marker:Cell,b:NativePerpsProofBinding,txs:CurrentT3Transaction[],used?:Set<string>,response=to):{amount:bigint;delivered:boolean;cash:CurrentPerpsCashLeg[]}{
- used?.add(t.hash);const commands=transfers(t,wallet,from,to,query,marker,response);check(commands.length<=1,'unique payment');if(!commands.length)return{amount:0n,delivered:true,cash:[]};const{m,q}=commands[0];
+/** The keeper reward a targeted liquidation in `t` pays to `to`, or zero. The engine sends the owner's transfer first
+ * (px_close_commit) and the reward to the liquidation's payer after it (px_pay), both under the liquidation's query
+ * id. When the owner liquidated their own position both go to one wallet; the payer is the one the oracle answer's
+ * echo names, and the amount is the event's. */
+export function perpsLiquidationRewardTo(t:CurrentT3Transaction,liquidation:PerpsLiquidationEvent,to:string):bigint{
+ if(liquidation.reward===0n||!t.tx.inMessage)return 0n;
+ const echo=maybe(()=>decodePerpsEcho(decodeOracleResult(t.tx.inMessage!.body).echo));
+ return echo&&echo.kind==='liquidate'&&raw(echo.payer)===to?liquidation.reward:0n;
+}
+/** `reward`: a liquidation reward to the same wallet under the same query id (perpsLiquidationRewardTo). It is the
+ * later of the transaction's transfers, and is not the payment asked for. */
+function paid(t:CurrentT3Transaction,wallet:string,from:string,to:string,query:bigint,marker:Cell,b:NativePerpsProofBinding,txs:CurrentT3Transaction[],used?:Set<string>,response=to,reward=0n):{amount:bigint;delivered:boolean;cash:CurrentPerpsCashLeg[]}{
+ used?.add(t.hash);let commands=transfers(t,wallet,from,to,query,marker,response);
+ if(reward>0n){check(commands.length>=1&&commands.at(-1)!.q.amount===reward,'liquidation reward transfer');commands=commands.slice(0,-1);}
+ check(commands.length<=1,'unique payment');if(!commands.length)return{amount:0n,delivered:true,cash:[]};const{m,q}=commands[0];
  const source=one(txs.filter(s=>s.account===wallet&&verifyCurrentT3MessageLink(t,s)&&maybe(()=>input(s,from).body.equals(m.body))===true));
  if(!source)return{amount:q.amount,delivered:false,cash:[]};
  used?.add(source.hash);if(!source.succeeded)return{amount:q.amount,...recoveredOwed(source,q,b,from,to,txs,used)};
@@ -262,7 +275,7 @@ function entryOutcome(p:PerpsEvidenceRequest,b:NativePerpsProofBinding,a:NativeP
  const liquidation=one(logged.filter((l):l is PerpsLiquidationEvent=>l.type==='liquidation'&&raw(l.owner)===p.owner&&l.marketId===p.marketId));
  if(e.reason===PERPS_REASON.liquidatable&&liquidation){
   check(e.fee===0n,'a liquidation keeps no charge');if(deposit===0n)return effect(p,t,'rejected',0n,generation,e.reason);
-  check(wallet,'refund wallet');const refund=paid(t,wallet,p.engine,p.owner,liquidation.queryId,Cell.EMPTY,b,txs);
+  check(wallet,'refund wallet');const refund=paid(t,wallet,p.engine,p.owner,liquidation.queryId,Cell.EMPTY,b,txs,undefined,p.owner,perpsLiquidationRewardTo(t,liquidation,p.owner));
   // A targeted liquidation returns the deposit in its one transfer to the owner: alone while the position stays open,
   // with the owner's remainder when it closed.
   if(refund.amount>0n){check(liquidation.size===0n?refund.amount>=deposit:refund.amount===deposit,'deposit in the liquidation transfer');return effect(p,t,refund.delivered?'refunded':'accepted',deposit,generation,e.reason);}

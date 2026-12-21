@@ -1,7 +1,7 @@
 import { productRecoveryChild } from '../ledger/currentRecoveryPayments';
 import { collectProductExecutionGraph } from './productExecutionEvidence';
 import { consumesNativePerpsAdmission, currentPerpsBindingFromManifest, decodeNativePerpsRiskState, inspectNativePerpsEvidence, nativePerpsPendingAdmission, readBoundCurrentPerpsEngine, verifyCurrentPerpsTransaction } from '../ledger/currentPerpsProof';
-import { decodePerpsPending, decodePerpsTrade, readPerpsEvents, PERPS_EVENT, type PerpsTrade } from '../ledger/perpsEngine';
+import { decodePerpsPending, decodePerpsTrade, readPerpsEngineState, readPerpsEvents, PERPS_EVENT, type PerpsTrade } from '../ledger/perpsEngine';
 import { beginCell, type Cell, type Transaction } from '@ton/core';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainSource } from '../data/dataSource';
@@ -72,8 +72,10 @@ export async function readPerpsEvidenceContext(manifest: RuntimeReleaseManifest,
   const riskShard = orderShard(riskAccount.shardAccountBoc!, p.riskVault).shard;
   const frozenRisk = riskShard.account?.storage.state.type === 'frozen';
   const risk = frozenRisk ? null : readCurrentPerpsRiskVault(activeOrderAccount(riskShard, manifest.contracts.RiskVault!.codeHash).data, manifest, true);
-  // A market is the engine's own record: the release's registered ones and every market listed since.
-  requireProduct(engine.pools.has(p.marketId)); const t3 = manifest.tokens.find(t => t.symbol === 'T3'); perpsCheck(t3 && t3.root === manifest.contracts.T3Hub?.address);
+  // A market is the engine's own record: the release's registered ones and every market listed since. One the
+  // engine no longer holds was reclaimed after the request: its pool is then taken from the engine's state at the
+  // request's own transactions (perpsMarketPoolAt), and the operation resolves as any other.
+  const t3 = manifest.tokens.find(t => t.symbol === 'T3'); perpsCheck(t3 && t3.root === manifest.contracts.T3Hub?.address);
   const wallets = createJettonWalletReader({ source, tokens: [{ master: t3.root, masterCodeHash: t3.masterCodeHash, walletCodeHash: t3.walletCodeHash }] });
   const [ownerWallet, engineWallet, riskWallet] = await Promise.all([p.owner, p.engine, p.riskVault].map(owner => wallets.identity(t3.root, owner, { at: head, signal })));
   perpsCheck(engine.slot.wallet === engineWallet.wallet && (!risk || risk.slot.wallet === riskWallet.wallet));
@@ -97,6 +99,15 @@ export function verifyPerpsEvidenceHistory(manifest: RuntimeReleaseManifest, con
       perpsCheck(state.slot.wallet === null || state.slot.wallet === expected.address);
     }
   }
+}
+/** The pool of `marketId` as the engine held it before or after one of its transactions, or null. */
+function perpsMarketPoolAt(manifest: RuntimeReleaseManifest, tx: ReturnType<typeof verifyOrderTransaction>, marketId: number): string | null {
+  for (const shard of [tx.before, tx.after]) {
+    try { if (shard.account?.storage.state.type !== 'active') continue;
+      const market = readPerpsEngineState(activeOrderAccount(shard, manifest.contracts.PerpsEngine!.codeHash).data).book.markets.get(marketId); if (market) return market.pool.toRawString(); }
+    catch { /* a boundary that does not decode names no pool; the proof reports it */ }
+  }
+  return null;
 }
 const txRef = (row: PhysicalBoundary) => { const t = verifyOrderTransaction(row.evidence); return { account: row.evidence.account, lt: t.tx.lt.toString(), hash: t.hash }; };
 /** How a two-step order ended, when that happened outside the owner's own message graph. `end` is the engine
@@ -177,6 +188,8 @@ export async function collectPerpsOperationEvidence(manifest: RuntimeReleaseMani
     settledBy: async (rows, reader) => { const ended = await perpsAdmissionSettlement(manifest, p, rows, reader, c.pools); found.completion = ended.completion; return ended.rows; },
     onCausal(row) {
       const tx = verifyOrderTransaction(row.evidence);
+      const pool = row.evidence.account === p.engine ? perpsMarketPoolAt(manifest, tx, p.marketId) : null;
+      if (pool && !c.pins.has(pool)) { c.pins.set(pool, manifest.templates.DlmmPool); c.pools.add(pool); }
       if (!tx.succeeded) return;
       const child = productRecoveryChild(tx.tx.inMessage, [p.engine, p.riskVault], c.wallets.map(w => w.address),
         manifest.templates.JettonOwedAccount, manifest.templates.T3WalletRecord);

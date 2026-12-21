@@ -120,8 +120,8 @@ function scenario(f: Awaited<ReturnType<typeof world>>) {
   const fill = (label: string, note?: string, marketId = 1) => step(label, async () => { await toFill(0, marketId); await w.perps.sendFill(w.other.getSender(), await w.perps.getMinValue(OP.PX_FILL), w.owner.address, marketId); }, note);
   const price = (label: string, value: bigint) => step(label, () => w.pool.sendPrice(w.issuer.getSender(), N, value));
   const fund = (amount: bigint) => step('fund-deposit', async () => { await transfer(90n, amount, perpsFundDepositBody(90n), await w.perps.getMinForward(OP.PX_FUND_DEPOSIT)); }, 'PXFD from the owner: PXEV kind 12');
-  const liquidate = (label: string, note?: string) => step(label, async () => { await w.perps.sendLiquidate(w.other.getSender(),
-    (await w.perps.getMinValue(OP.PERPS_LIQUIDATE)) + (await w.risk.getSettlementSurcharge(w.other.address)), w.owner.address, 1); }, note);
+  const liquidate = (label: string, note?: string, by: any = w.other) => step(label, async () => { await w.perps.sendLiquidate(by.getSender(),
+    (await w.perps.getMinValue(OP.PERPS_LIQUIDATE)) + (await w.risk.getSettlementSurcharge(by.address)), w.owner.address, 1); }, note);
   const activity = (label: string, note?: string) => step(label, async () => { await w.perps.sendActivity(w.other.getSender(),
     (await w.perps.getActivityBudget()) + (await w.risk.getSettlementSurcharge(w.other.address)), 1); }, note);
   const gen = async () => (await w.perps.getPosition(w.owner.address, 1)).gen as bigint;
@@ -203,6 +203,16 @@ const CASES: Record<string, (s: ReturnType<typeof scenario>) => Promise<string>>
     await s.liquidate('liquidate-full', 'the rest is closed in full below zero equity: the fund pays the shortfall and the reward');
     return 'A 10x long liquidated in two steps by a third party, the first overtaking an accepted increase.';
   },
+  async selfLiquidation(s) {
+    const { w } = s;
+    await s.fund(3n * N);
+    await s.open(810n, 10n * N, 100000, 101n * N / 100n, 101n * N / 100n); await s.fill('open-fill');
+    await s.trade('increase', { kind: 'increase', queryId: 811n, marketId: 1, gen: await s.gen(), deadline: w.chain.now + 600, size: N, limit: 2n * N }, N,
+      'accepted and still waiting when the owner liquidates their own position');
+    await s.price('price-down', 94n * N / 100n);
+    await s.liquidate('liquidate-self', 'PLIQ from the owner: the engine sends the overtaken deposit and the keeper reward to the same wallet, as two transfers under one query id', w.owner);
+    return 'A 10x long liquidated in part by its own owner, overtaking an accepted increase: two transfers to one wallet under one query id.';
+  },
   async capacityAtFill(s) {
     const { w } = s;
     await s.step('seed-other', () => w.transfer(w.wallet(), w.owner.getSender(), w.other.address, 10n * N, core.beginCell().endCell(), 0n));
@@ -241,9 +251,12 @@ const CASES: Record<string, (s: ReturnType<typeof scenario>) => Promise<string>>
     await s.step('list-b', async () => { await w.perps.sendList(lister.getSender(), await w.perps.getMinValue(OP.PX_LIST), b.pool.address, b.xMaster, 9, 6n); }, 'market 1001');
     await s.open(1300n, 2n * N, 10000, 2n * N, 3n * N, 'open-listed', 'a 1x long on the listed market 1000, which no release manifest names', first);
     await s.fill('open-listed-fill', undefined, first);
+    await s.open(1301n, 2n * N, 10000, 1005n * N / 1000n, 3n * N, 'open-reclaimed', 'a 1x long on market 1001, which is reclaimed after this order ends', first + 1);
+    await s.step('price-b-above-limit', () => b.pool.sendPrice(w.issuer.getSender(), N, 102n * N / 100n));
+    await s.fill('open-reclaimed-fill', 'LIMIT (reason 3) on market 1001: refunded in full, and the market holds nothing', first + 1);
     await s.step('reclaim-b', async () => { w.chain.now += 7 * 86400; await w.perps.sendReclaim(reclaimer.getSender(), await w.perps.getMinValue(OP.PX_RECLAIM), first + 1, 3n); },
       'PXRC: market 1001 had no exposure and no order for seven days: PXEV 15');
-    return 'Permissionless listing: two markets listed on public pools, a 1x position opened on the first and the idle second reclaimed.';
+    return 'Permissionless listing: two markets listed on public pools, a 1x position opened on the first, an order refused on the second, and the idle second reclaimed.';
   },
   async sweep(s) {
     await s.fund(3n * N);

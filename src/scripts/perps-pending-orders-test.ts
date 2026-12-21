@@ -28,7 +28,8 @@ const ORDERS: Record<string, [kind: 'open' | 'increase', outcome: PerpsPendingOr
   capacityAtAccept: [['open', 'refunded', R.capacity, '2000000000']], activityFill: [['open', 'committed', null, '0']], expireFill: [['open', 'committed', null, '0']],
   ownerNext: [['open', 'committed', null, '0']], liquidation: [['open', 'committed', null, '0'], ['increase', 'refunded', R.liquidatable, '1000000000']],
   capacityAtFill: [['open', 'refunded', R.capacity, '5985000000']], voidReach: [['open', 'voided', R.void, '5985000000']],
-  listing: [['open', 'committed', null, '0']], sweep: [['open', 'committed', null, '0'], ['increase', 'refunded', R.liquidatable, '1000000000']],
+  listing: [['open', 'committed', null, '0'], ['open', 'refunded', R.limit, '3000000000']],
+  selfLiquidation: [['open', 'committed', null, '0'], ['increase', 'refunded', R.liquidatable, '1000000000']], sweep: [['open', 'committed', null, '0'], ['increase', 'refunded', R.liquidatable, '1000000000']],
 };
 const boundariesOf = (c: PerpsStage1Case, rows = c.rows) => rows.flatMap(row => { const b = readPerpsEngineBoundary(row, { address: c.binding.perps.engine, codeHash: c.binding.perps.engineHash }); return b ? [b] : []; });
 
@@ -205,7 +206,7 @@ async function main() {
       assert.equal((await follow(manifest, late, perps)).at(-1), 'advanced');
       const answer = await collectPerpsPending(manifest, late.source, late.store, perps, c.owner);
       assert.deepEqual([answer.coverage.complete, answer.coverage.fromUnixTime], [true, next.tx.now]);
-      assert.deepEqual(answer.orders.map(o => [o.nonce, o.outcome, o.issue ?? null]), [['999999', 'unknown', 'perps_tracker_gap'], [answer.orders[1].nonce, 'committed', null]]); checks += 2; }
+      assert.deepEqual(answer.orders.map(o => [o.nonce, o.outcome, o.issue ?? null]), [['999999', 'unknown', 'perps_tracker_gap'], ['2', 'refunded', null], ['1', 'committed', null]]); checks += 2; }
     // Two writers cannot interleave, and old history is dropped while open orders are kept.
     { const perps = perpsFor('lifecycle'), cursor = (await perps.cursor())!, hash = createHash('sha256').update('lifecycle').digest('hex');
       await assert.rejects(perps.apply({ lt: '1', hash: '00'.repeat(32) }, cursor.last, [], [], { done: true, head: null }), PerpsCursorMoved);
