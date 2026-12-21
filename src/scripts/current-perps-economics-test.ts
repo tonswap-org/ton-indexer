@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { currentPerpsFill, currentPerpsFunding, emptyPerpsPosition, perpsFeeSplit, perpsFundAdmits, perpsFundTarget, perpsLevelFits, perpsLiquidationFund, perpsLiquidationSize, perpsMaintenanceBps, perpsPlanClose, perpsPlanLiquidate, perpsPlanOpen, perpsPlanRemove, perpsRequiredMargin, perpsVoidCharge, PERPS_RULES } from '../ledger/currentPerpsEconomics';
-import { PERPS_REASON, type PerpsFeeTable, type PerpsLevelOi, type PerpsMarket, type PerpsPosition } from '../ledger/perpsEngine';
+import { perpsAccrueFunding, currentPerpsFill, currentPerpsFunding, emptyPerpsPosition, perpsFeeSplit, perpsFundAdmits, perpsFundTarget, perpsLevelFits, perpsLiquidationFund, perpsLiquidationSize, perpsMaintenanceBps, perpsPlanClose, perpsPlanLiquidate, perpsPlanOpen, perpsPlanRemove, perpsRequiredMargin, perpsVoidCharge, PERPS_RULES } from '../ledger/currentPerpsEconomics';
+import { perpsDrawLimit, PERPS_REASON, type PerpsFeeTable, type PerpsLevelOi, type PerpsMarket, type PerpsPosition } from '../ledger/perpsEngine';
 /* Stage-1 arithmetic by hand-computed vectors. The same functions are checked against what the engine itself stored
  * and emitted in ledger-current-perps-test.ts; these pin the rules a capture does not reach. */
 const T=1000000000n,FEES:PerpsFeeTable=[30,30,30,20,10],R=PERPS_REASON,lanes=():PerpsLevelOi=>[0n,0n,0n,0n,0n];
@@ -21,14 +21,22 @@ assert.equal(open(T,2n*T,4,T,2n*T,emptyPerpsPosition(),{...params,ceiling:3}).st
 const held=open(10n*T,6n*T,1).position;assert.equal(open(T,T,2,T,2n*T,held).status,R.badTerms);assert.equal(open(-T,T,1,T,1n,held).status,R.badTerms);
 const more=open(T,T,1,T,2n*T,held);assert.equal(more.status,R.ok);assert.equal(more.position.gen,held.gen);assert.equal(more.notionalDelta,T);assert.equal(more.position.entryNotional,11n*T);
 assert.equal(open(T,2n*T,0,T,T-1n).status,R.limit);assert.equal(open(T/2n,T,0).status,R.cap,'below the minimum entry notional');assert.equal(open(101n*T,200n*T,0).status,R.cap,'above the market cap');
-// Maintenance rises with size, and a level fits only while its initial margin is twice the maintenance.
-assert.deepEqual([1n,5999n,6000n,10999n,11000n].map(size=>perpsMaintenanceBps(params,size*T)),[250n,250n,350n,350n,450n]);
+// An accepted order is a commitment: its fill asks for neither the ceiling nor the cap again.
+{const fill=(p:typeof params,size:bigint,deposit:bigint,level:number)=>perpsPlanOpen(p,emptyPerpsPosition(),0n,size,deposit,T,T,2n*T,level,FEES[level],7n,false,false);
+ assert.equal(fill({...params,ceiling:3},T,2n*T,4).status,R.ok);assert.equal(fill(params,101n*T,200n*T,0).status,R.ok);assert.equal(fill(params,T/2n,T,0).status,R.cap,'the minimum still binds');}
+// Maintenance rises with the entry notional in units of the market's depth, whatever the token's price, and a level fits only while its initial margin is twice the maintenance.
+assert.deepEqual([1n,5999n,6000n,10999n,11000n].map(notional=>perpsMaintenanceBps(params,notional*T)),[250n,250n,350n,350n,450n]);
 assert(perpsLevelFits(params,T,4));assert(!perpsLevelFits({...params,maintenanceBps:501},T,4));assert(perpsLevelFits({...params,maintenanceBps:501},T,3));
-// Impact moves the price against the trade and saturates at 350 bps.
+// Impact moves the price against the trade by its value in T3, and saturates at 350 bps.
 const impact={params:{...params,impactAlpha:100n,impactBeta:0n}};assert.equal(currentPerpsFill(impact,1000n*T,T),T+T/100n);assert.equal(currentPerpsFill(impact,-1000n*T,T),T-T/100n);assert.equal(currentPerpsFill(impact,100000n*T,T),T+T*350n/10000n);
+assert.equal(currentPerpsFill(impact,1000000n*T,T/1000n),T/1000n+T/100000n,'a million tokens worth 1,000 T3 cost what 1,000 tokens worth 1,000 T3 do');
 // Funding: a long pays a rising index from its margin; what the margin cannot pay is unpaid.
 const paid=currentPerpsFunding(held,10n);assert.equal(paid.amount,-10n*T/1000n*1n*10n/10n);assert.equal(paid.collected,-paid.amount);assert.equal(paid.position.margin,held.margin+paid.amount);assert.equal(paid.position.counterparty.collectedLoss,paid.collected);
 assert.equal(currentPerpsFunding({...held,margin:1n},10n).unpaid,-paid.amount-1n);
+// The index accrues at the stored rate until the rate expires; a second already accrued changes nothing.
+{const f={index:5n,remainder:0n,rate:10n,accruedAt:100n,observedAt:100n,validUntil:700n,sweepFrom:0n} as PerpsMarket['funding'],step=PERPS_RULES.fundingInterval;
+ const a=perpsAccrueFunding(f,400n);assert.deepEqual([a.index*step+a.remainder,a.accruedAt,a.observedAt],[5n*step+3000n,400n,100n]);
+ const b=perpsAccrueFunding(a,900n);assert.deepEqual([b.index*step+b.remainder,b.accruedAt],[5n*step+6000n,900n]);assert.equal(perpsAccrueFunding(a,400n),a);}
 // Margin removal keeps the initial margin of the position's own level.
 assert.equal(perpsPlanRemove(params,held,0n,held.margin-5n*T,T,T,false).status,R.ok);assert.equal(perpsPlanRemove(params,held,0n,held.margin-5n*T+1n,T,T,false).status,R.margin);
 // A close pays the margin share less the fee at the position's level; a dust remainder closes everything.
@@ -49,11 +57,13 @@ assert.equal(PERPS_RULES.liquidationPenaltyBps,2500n);
 assert.deepEqual(perpsLiquidationFund(100n,{penalty:10n,unpaidLoss:50n,reward:5n},1000n,0n,true),{fund:55n,paid:50n,reward:5n,draw:50n,cutShort:false});
 assert.deepEqual(perpsLiquidationFund(100n,{penalty:10n,unpaidLoss:500n,reward:5n},1000n,0n,false),{fund:0n,paid:110n,reward:0n,draw:110n,cutShort:false});
 assert.deepEqual(perpsLiquidationFund(100n,{penalty:10n,unpaidLoss:50n,reward:5n},40n,30n,true),{fund:95n,paid:10n,reward:5n,draw:40n,cutShort:true});
-// The fund's target counts 5x and 10x open interest only, on the larger side, at the stress gap less maintenance.
-const market=(long:PerpsLevelOi,short:PerpsLevelOi):PerpsMarket=>({params,totals:{pending:0n,long,short,orders:0,activeAt:0}} as PerpsMarket);
+// The fund's target counts 5x and 10x notional only, open and accepted, on the larger side, at the stress gap less maintenance.
+const market=(long:PerpsLevelOi,short:PerpsLevelOi):PerpsMarket=>({params,totals:{pending:0n,long,short,orders:0,activeAt:0,pendingHighLong:0n,pendingHighShort:0n}} as PerpsMarket);
 const markets=new Map([[1,market([100n*T,0n,0n,10n*T,10n*T],[0n,0n,0n,0n,30n*T])],[1000,market(lanes(),lanes())]]);
 assert.equal(perpsFundTarget(markets),30n*T*750n/10000n);assert.equal(perpsFundTarget(markets,{marketId:1000,level:4,long:true,notional:10n*T}),40n*T*750n/10000n);
 assert(perpsFundAdmits(0n,markets,1,2,true,1000n*T),'levels below 5x need no fund');assert(!perpsFundAdmits(30n*T*750n/10000n,markets,1,3,false,T));assert(perpsFundAdmits(31n*T*750n/10000n,markets,1,3,false,T));
-// A void, and a LEVEL or CAPACITY refusal at the fill, keep the fee of the order's level, at most the deposit.
+{const m=market([0n,0n,0n,0n,10n*T],lanes()),totals={...m.totals,pending:5n*T,pendingHighLong:5n*T};assert.equal(perpsFundTarget(new Map([[1,{...m,totals}]])),15n*T*750n/10000n,'accepted 5x and 10x orders are covered');
+ assert.equal(perpsDrawLimit(totals,params),10n*T*750n/10000n,'a market draws for its open interest alone');}
+// A void keeps the fee of the order's level, at most the deposit.
 assert.equal(perpsVoidCharge(5n*T,FEES,1,6n*T),15000000n);assert.equal(perpsVoidCharge(10n*T,FEES,4,T),10000000n);assert.equal(perpsVoidCharge(10n*T,FEES,0,1n),1n);assert.equal(perpsVoidCharge(0n,FEES,0,T),0n);
 console.log('Current Perps economics (stage 1): ladder, fee table and fund share, reserve and cap, entitlement, maintenance tiers, impact, funding, margin removal, close, partial and full liquidation, fund payout, fund target and void-charge vectors passed.');

@@ -421,7 +421,7 @@ CREATE TABLE IF NOT EXISTS current_perps_events (
   unix_time bigint NOT NULL CHECK (unix_time >= 0),
   -- The event's kind by its feed name, and the account it names (none for an
   -- event that did not decode): what a reader filters by.
-  type text NOT NULL CHECK (type IN ('liquidation','fundDeposit','controller','listed','reclaimed','undecoded')),
+  type text NOT NULL CHECK (type IN ('liquidation','windDown','fundDeposit','controller','listed','reclaimed','undecoded')),
   owner text CHECK (owner ~ '^0:[0-9a-f]{64}$'),
   detail jsonb NOT NULL,
   PRIMARY KEY (manifest_hash, lt, position)

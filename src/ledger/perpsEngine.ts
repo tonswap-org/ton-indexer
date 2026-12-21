@@ -33,7 +33,7 @@ export const PERPS_ECHO = { pending: 1, exit: 2, liquidate: 3, refresh: 4, fundi
  * short window ending `servedAt + delay`; an uncovered window is retried once `retry` seconds later; a completion that
  * leaves more than `grace` after the fill second is a liveness failure; PEXO completes from `expiry` after the fill
  * second; and a pool cannot serve a second more than `reach` seconds old, so the order is void from then. */
-export const PERPS_FILL = { delay: 302, retry: 300, grace: 30, expiry: 600, reach: 16000, replyTtl: 60 } as const;
+export const PERPS_FILL = { delay: 302, retry: 300, grace: 600, expiry: 600, reach: 16000, replyTtl: 60 } as const;
 export const PERPS_GLOBAL_OI_CAP = 22_500_000_000n;
 /** Governance registers markets below `listedFirst`; a listing numbers markets from it up and never reuses an id. The
  * engine holds at most `cap` markets at once. */
@@ -118,7 +118,9 @@ function params(c: Cell) {
 function risk(c: Cell) {
   const r = ordinary(c);
   return finish(r, { allowed: level(r.loadUint(8)), allowedBy: r.loadUint(8), droppedAt: r.loadUint(32), raisedAt: r.loadUint(32), failedAt: r.loadUint(32), failure: r.loadUint(8),
-    varianceDay: r.loadUintBig(64), varianceWeek: r.loadUintBig(64), observedAt: r.loadUint(32), observedPrice: r.loadCoins(),
+    varianceDay: r.loadUintBig(64), varianceWeek: r.loadUintBig(64), observedAt: r.loadUint(32),
+    // When the pool was first seen unpriced while the market was exposed, with no priced reply since; 0 otherwise.
+    unpricedSince: r.loadUint(32), observedPrice: r.loadCoins(),
     unsafeSince: r.loadUint(32), unsafeKey: r.loadUintBig(256), draw: r.loadCoins(), liquidations: r.loadUint(32), shortfalls: r.loadUint(32),
     overshootLast: r.loadUint(16), overshootMax: r.loadUint(16), overshootWide: r.loadUint(32) });
 }
@@ -127,7 +129,9 @@ export function decodePerpsMarket(c: Cell) {
   return finish(s, { pool, params: params(p),
     // `orders` counts the market's orders from request to commit or refusal; `activeAt` is the last time it had open
     // interest or accepted notional (its listing time until then).
-    totals: finish(t, { pending: t.loadCoins(), long: lanes(t.loadUintBig(255)), short: lanes(t.loadUintBig(255)), orders: t.loadUint(16), activeAt: t.loadUint(32) }),
+    totals: finish(t, { pending: t.loadCoins(), long: lanes(t.loadUintBig(255)), short: lanes(t.loadUintBig(255)), orders: t.loadUint(16), activeAt: t.loadUint(32),
+      // The parts of `pending` at 5x and 10x by side, which the fund's target covers too.
+      pendingHighLong: t.loadCoins(), pendingHighShort: t.loadCoins() }),
     funding: finish(f, { index: f.loadIntBig(128), remainder: f.loadIntBig(64), rate: f.loadIntBig(64), accruedAt: f.loadUintBig(64), observedAt: f.loadUintBig(64), validUntil: f.loadUintBig(64), sweepFrom: f.loadUintBig(256) }),
     risk: risk(r) });
 }
@@ -135,24 +139,27 @@ export type PerpsMarket = ReturnType<typeof decodePerpsMarket>;
 const marketCells = new WeakMap<Cell, PerpsMarket>();
 /** `decodePerpsMarket`, once per market cell: an engine transaction rewrites one market and shares every other. */
 const readMarket = (c: Cell) => { let m = marketCells.get(c); if (!m) { m = decodePerpsMarket(c); marketCells.set(c, m); } return m; };
-const sideTarget = (oi: PerpsLevelOi, p: PerpsMarket['params']) => { const n = (oi[3] + oi[4]) * BigInt(Math.max(p.stressGapBps - p.maintenanceBps, 0)); return (n + 9_999n) / 10_000n; };
-/** The insurance fund's target for one market: its worse side's 5x and 10x notional times the stress gap beyond
- * maintenance (px_market_target). */
-export const perpsMarketTarget = (totals: PerpsMarket['totals'], p: PerpsMarket['params']) => { const long = sideTarget(totals.long, p), short = sideTarget(totals.short, p); return long > short ? long : short; };
+const sideTarget = (oi: PerpsLevelOi, accepted: bigint, p: PerpsMarket['params']) => { const n = (oi[3] + oi[4] + accepted) * BigInt(Math.max(p.stressGapBps - p.maintenanceBps, 0)); return (n + 9_999n) / 10_000n; };
+/** The insurance fund's target for one market: its worse side's 5x and 10x notional, open and accepted, times the
+ * stress gap beyond maintenance (px_market_target). */
+export const perpsMarketTarget = (totals: PerpsMarket['totals'], p: PerpsMarket['params']) => { const long = sideTarget(totals.long, totals.pendingHighLong, p), short = sideTarget(totals.short, totals.pendingHighShort, p); return long > short ? long : short; };
+/** What the market may draw from the fund for losses beyond margins: the target of its open interest alone (px_draw_limit). */
+export const perpsDrawLimit = (totals: PerpsMarket['totals'], p: PerpsMarket['params']) => perpsMarketTarget({ ...totals, pendingHighLong: 0n, pendingHighShort: 0n }, p);
 
 export function decodePerpsPending(c: Cell) {
   const s = ordinary(c), entry = { owner: address(s), marketId: perpsMarketId(s.loadUint(32)), queryId: s.loadUintBig(64), nonce: s.loadUintBig(64),
     requestedAt: s.loadUint(32), kind: s.loadUint(8), deposit: s.loadCoins(), kept: s.loadCoins() }, t = ordinary(s.loadRef());
   const terms = finish(t, { gen: t.loadUintBig(64), deadline: t.loadUint(32), size: t.loadIntBig(128), limit: t.loadCoins(), level: level(t.loadUint(8)) });
   const fill = { fillAt: s.loadUint(32), sentAt: s.loadUint(32), retried: s.loadBit(), notional: s.loadCoins() }, saved = s.loadMaybeRef(), r = saved ? ordinary(saved) : null;
-  const reservation = r ? finish(r, { servedAt: r.loadUintBig(64), price: r.loadCoins(), basisNotional: r.loadCoins(), basisReserved: r.loadCoins(), targetNotional: r.loadCoins(), targetReserved: r.loadCoins() }) : null;
+  const reservation = r ? finish(r, { servedAt: r.loadUintBig(64), price: r.loadCoins(), index: r.loadIntBig(128), basisNotional: r.loadCoins(), basisReserved: r.loadCoins(), targetNotional: r.loadCoins(), targetReserved: r.loadCoins() }) : null;
   // Kind 1 opens a position, kind 2 increases one.
   if (entry.kind !== 1 && entry.kind !== 2) fail('Invalid Perps pending kind');
   return finish(s, { ...entry, terms, ...fill, reservation });
 }
 export type PerpsPending = ReturnType<typeof decodePerpsPending>;
-/** What PEXO or the sweep does with an order at `now` (px_due, contracts/perps/engine_flow.tolk). `escrowShort` is not
- * knowable from the record alone and is left to the engine: this is the time rule only. */
+/** What PEXO or the sweep does with an order at `now` (px_due, contracts/perps/engine_flow.tolk). This is the time rule
+ * only: a due order whose escrow no longer pays its completion expires with a full refund instead, which depends on
+ * the network's prices at that moment and is left to the engine. */
 export function perpsPendingDue(p: PerpsPending, now: number): 'nothing' | 'expire' | 'fill' | 'void' {
   if (p.reservation) return BigInt(now) > p.reservation.servedAt + BigInt(PERPS_FILL.replyTtl) ? 'expire' : 'nothing';
   if (p.fillAt === 0) return now >= p.requestedAt + PERPS_FILL.replyTtl ? 'expire' : 'nothing';
@@ -197,23 +204,28 @@ function settings(c: Cell) {
   return { fees, listing };
 }
 /** PxMarkets: every market the engine holds, whatever its id; the admission prefixes; each market's pool; the
- * settings; and the sums the engine keeps over its markets, which must be the markets' own. This is the one place
- * the market list is read. */
+ * settings; and the sums the engine keeps over its markets, which must be the markets' own. Governance may register
+ * a pool someone listed: two markets then share it, and its index entry names governance's market. The sums can pass
+ * the engine's open-interest cap, which is asked when an order is accepted, by what the price moved until its fill.
+ * This is the one place the market list is read. */
 function venues(c: Cell) {
   const v = ordinary(c), cells = v.loadDict(Dictionary.Keys.Uint(32), Dictionary.Values.Cell()), prefixes = v.loadDict(Dictionary.Keys.Uint(8), Dictionary.Values.Uint(32)),
     pools = v.loadDict(Dictionary.Keys.Address(), Dictionary.Values.Uint(32)), held = settings(v.loadRef());
-  const sums = finish(v, { count: v.loadUint(16), listed: v.loadUint(32), sampled: v.loadUint(32), sampledListed: v.loadUint(32), open: v.loadCoins(), pending: v.loadCoins(), listedOi: v.loadCoins(), fundTarget: v.loadCoins() });
+  const sums = finish(v, { count: v.loadUint(16), listed: v.loadUint(32), sampled: v.loadUint(32), sampledListed: v.loadUint(32), open: v.loadCoins(), pending: v.loadCoins(), listedOi: v.loadCoins(), fundTarget: v.loadCoins(),
+    // Accepted orders that open a position, whose slots they hold; and what RiskVault lost on listed markets since the terms were set.
+    acceptedOpens: v.loadUint(8), listedNetLoss: v.loadCoins() });
   const markets = new Map([...cells].map(([id, cell]) => [perpsMarketId(id), readMarket(cell)]));
   let open = 0n, pending = 0n, listedOi = 0n, fundTarget = 0n;
   for (const [id, market] of markets) {
-    if (pools.get(market.pool) !== id) fail('Perps market differs from the pool index');
+    const indexed = pools.get(market.pool);
+    if (indexed !== id && !(id >= PERPS_MARKETS.listedFirst && indexed !== undefined && indexed < PERPS_MARKETS.listedFirst)) fail('Perps market differs from the pool index');
     const held = perpsSideOi(market.totals.long) + perpsSideOi(market.totals.short);
     open += held; pending += market.totals.pending; fundTarget += perpsMarketTarget(market.totals, market.params);
     if (id >= PERPS_MARKETS.listedFirst) listedOi += held + market.totals.pending;
   }
-  if (sums.count !== markets.size || pools.size !== markets.size || markets.size > PERPS_MARKETS.cap || sums.open !== open || sums.pending !== pending || sums.listedOi !== listedOi || sums.fundTarget !== fundTarget
-    || open + pending > PERPS_GLOBAL_OI_CAP) fail('Invalid Perps market sums');
-  return { markets, prefixes, ...held, marketCount: sums.count, listedCount: sums.listed, sampled: sums.sampled, sampledListed: sums.sampledListed, openNotional: open, pendingNotional: pending, listedOi, fundTarget };
+  for (const [pool, id] of pools) if (!markets.get(id)?.pool.equals(pool)) fail('Perps market differs from the pool index');
+  if (sums.count !== markets.size || markets.size > PERPS_MARKETS.cap || sums.open !== open || sums.pending !== pending || sums.listedOi !== listedOi || sums.fundTarget !== fundTarget) fail('Invalid Perps market sums');
+  return { markets, prefixes, ...held, marketCount: sums.count, listedCount: sums.listed, sampled: sums.sampled, sampledListed: sums.sampledListed, openNotional: open, pendingNotional: pending, listedOi, fundTarget, acceptedOpens: sums.acceptedOpens, listedNetLoss: sums.listedNetLoss };
 }
 export function decodePerpsEngineState(c: Cell) {
   const s = ordinary(c), governance = address(s), withdrawalsOnly = s.loadBit(), p = ordinary(s.loadRef()), j = ordinary(s.loadRef()), sweeps = s.loadRef(), b = ordinary(s.loadRef());
@@ -227,7 +239,7 @@ export function decodePerpsEngineState(c: Cell) {
     fund: b.loadCoins(), nativeKept: b.loadCoins() };
   const book = finish(b, { ...counters, ...venues(b.loadRef()),
     positions: b.loadDict(Dictionary.Keys.BigUint(256), Dictionary.Values.Cell()), pendings: b.loadDict(Dictionary.Keys.BigUint(256), Dictionary.Values.Cell()), settlements: b.loadDict(Dictionary.Keys.BigUint(256), Dictionary.Values.Cell()) });
-  if (book.positionCount > 30 || book.pendingCount > 512 || book.settleCount > 542
+  if (book.positionCount + book.acceptedOpens > 30 || book.acceptedOpens > book.pendingCount || book.pendingCount > 512 || book.settleCount > 542
     || book.positions.size !== book.positionCount || book.pendings.size !== book.pendingCount || book.settlements.size !== book.settleCount) fail('Invalid Perps book bounds');
   const owedCursor = s.loadUintBig(64);
   return finish(s, { governance, withdrawalsOnly, peers, ledger, sweeps, book, owedCursor });

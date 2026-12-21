@@ -53,6 +53,12 @@ export const SCCP_TON_PROFILES: Readonly<Record<number, Readonly<Pick<RuntimeScc
   [-3]: Object.freeze({ network: 'ton_testnet', networkTag: 0x45, domain: 6, routeId: 'taira_ton_testnet_xor' }),
 });
 
+/** The reviewed implementation family of a jetton with these two code hashes, or null. WrappedGram is a minter of its
+ * own whose wallets run the vendored v2.1 code unchanged, so its wallets are read and derived as that family's. */
+export function jettonFamily(m: Pick<RuntimeReleaseManifest, 'contracts' | 'templates' | 'vendor'>, token: { masterCodeHash: string; walletCodeHash: string }): 'jetton-v21' | 'stablecoin' | null {
+  if (token.walletCodeHash === m.templates.JettonV21Wallet && (token.masterCodeHash === m.templates.JettonV21Minter || token.masterCodeHash === m.contracts.WrappedGram?.codeHash)) return 'jetton-v21';
+  return token.masterCodeHash === m.vendor.stablecoin.minter.codeHash && token.walletCodeHash === m.vendor.stablecoin.wallet.codeHash ? 'stablecoin' : null;
+}
 export const stableJson = (value: unknown): string => {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
   if (value && typeof value === 'object') return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stableJson((value as Record<string, unknown>)[key])}`).join(',')}}`;

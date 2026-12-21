@@ -4,15 +4,16 @@
  * voided or expired. Anyone can cause each step, so the owner's message graph does not hold them. Every successful
  * engine transaction is read here by its two account boundaries: the pending book before and after it, compared by
  * position key and nonce, and the PXEV events it logged. Nothing is inferred from message opcodes. */
+import type { Cell } from '@ton/core';
 import { activeOrderAccount, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
-import { PERPS_EVENT, PERPS_FILL, PERPS_LADDER_BPS, PERPS_REASON, perpsPendingOrders, readPerpsEngineState, readPerpsEvents,
+import { decodeOracleResult, decodePerpsEcho, PERPS_EVENT, PERPS_FILL, PERPS_LADDER_BPS, PERPS_REASON, perpsPendingOrders, readPerpsEngineState, readPerpsEvents,
   type PerpsEngineState, type PerpsPending, type PerpsTradeEvent } from './perpsEngine';
 
 type TxRef = { lt: string; hash: string; unixTime: number };
 /** One order, from its request to its end. Times are unix seconds, 0 while not reached. `fillAt` is the second whose
  * pool price fills the order; a first uncovered window moves it once, 300 s later (`retried`). `outcome` is null while
  * the engine holds the order. `refundAmountRaw` is what a refusal returned: the deposit, less the fee of the order's
- * level when an accepted order was voided or refused for LEVEL or CAPACITY. */
+ * level when an accepted order was voided. */
 export type PerpsPendingOrder = {
   owner: string; marketId: number; queryId: string; nonce: string; kind: 'open' | 'increase';
   requestedAt: number; requestTx: TxRef | null;
@@ -36,14 +37,17 @@ const progress = (p: PerpsPending) => ({ fillAt: p.fillAt, notionalRaw: p.notion
 export const perpsPendingOrderOf = (p: PerpsPending): PerpsPendingOrder => ({ ...terms(p), requestTx: null, ...progress(p), acceptedTx: null, sentTx: null, reservedTx: null,
   outcome: null, outcomeTx: null, outcomeAt: 0, refundAmountRaw: null, eventKind: null, reason: null });
 
-export type PerpsEngineBoundary = { lt: bigint; ref: TxRef; before: PerpsEngineState | null; after: PerpsEngineState; events: ReturnType<typeof readPerpsEvents> };
+/** `liquidating`: the transaction took the pool's reply to a PLIQ. A position it closed with a trade event was wound
+ * down: its market had shown no price for seven days, and anyone may settle it for its owner at the last one. */
+export type PerpsEngineBoundary = { lt: bigint; ref: TxRef; before: PerpsEngineState | null; after: PerpsEngineState; events: ReturnType<typeof readPerpsEvents>; liquidating: boolean };
+const repliesToLiquidation = (body: Cell | undefined) => { try { return !!body && decodePerpsEcho(decodeOracleResult(body).echo).kind === 'liquidate'; } catch { return false; } };
 /** One successful engine transaction as its two decoded boundaries and its events; null for any other transaction. */
 export function readPerpsEngineBoundary(row: OrderTransactionEvidence, engine: { address: { toRawString(): string; equals(other: unknown): boolean }; codeHash: string }): PerpsEngineBoundary | null {
   if (row.account !== engine.address.toRawString()) return null;
   const t = verifyOrderTransaction(row); if (!t.succeeded || t.after.account?.storage.state.type !== 'active') return null;
   const state = (shard: typeof t.after) => readPerpsEngineState(activeOrderAccount(shard, engine.codeHash).data);
   return { lt: t.tx.lt, ref: { lt: t.tx.lt.toString(), hash: t.hash, unixTime: t.tx.now }, before: t.before.account?.storage.state.type === 'active' ? state(t.before) : null, after: state(t.after),
-    events: readPerpsEvents(t.tx.outMessages.values(), engine.address as never) };
+    events: readPerpsEvents(t.tx.outMessages.values(), engine.address as never), liquidating: repliesToLiquidation(t.tx.inMessage?.body) };
 }
 /** Applies engine transactions, oldest first, to the orders seen so far (by nonce). The first boundary's before-state
  * seeds the orders that were already pending: they have no `requestTx`. Boundaries need not be contiguous: each one is

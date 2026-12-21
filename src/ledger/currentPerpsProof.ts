@@ -241,17 +241,14 @@ export function nativePerpsPendingAdmission(p:PerpsEvidenceRequest,b:NativePerps
  }catch{return null;}
 }
 const OWED_CREDITED=0x4a4f5743;
-/** Refusals that keep the fee of the order's level for the insurance fund once the order was accepted: the market's
- * state decided them after the fill second was fixed (px_fill_reply, px_target_answer, px_due_act). */
-const CHARGED:readonly number[]=[PERPS_REASON.void,PERPS_REASON.level,PERPS_REASON.capacity];
 const mine=(e:PerpsEvent,p:PerpsEvidenceRequest,query:bigint):e is PerpsTradeEvent=>e.type==='trade'&&raw(e.owner)===p.owner&&e.marketId===p.marketId&&e.queryId===query;
 /** How a two-step entry ended. The engine transaction that took the order out of the pending book names it by its
  * nonce, whoever sent the message: a third party's PXFI, the activity sweep, PEXO, the owner's next message, the
  * reply to any of them, RiskVault's answer, or a liquidation of the position. That transaction logs exactly one event
  * for the order: the open or increase it committed, or its refusal.
  *  - Committed: RiskVault answered the reservation the fill made and the position holds the order's size and level.
- *  - Refused: the deposit returns in full, except that a void, a LEVEL refusal and a CAPACITY refusal of an accepted
- *    order keep the fee at the order's level (`feeRaw`), which the fund receives in the same transaction.
+ *  - Refused: the deposit returns in full, except that a void of an accepted order keeps the fee at the order's level
+ *    (`feeRaw`), which the fund receives in the same transaction.
  *  - Overtaken by a liquidation: the deposit returns in the liquidation's own transfer to the owner, with the owner's
  *    remainder when the position closed in full, or joins the owner's liquidation debt in a sweep. */
 function entryOutcome(p:PerpsEvidenceRequest,b:NativePerpsProofBinding,a:NativePerpsAdmission,prior:NonNullable<ReturnType<typeof originalPending>>):PerpsEvidence{
@@ -287,8 +284,9 @@ function entryOutcome(p:PerpsEvidenceRequest,b:NativePerpsProofBinding,a:NativeP
   return{...effect(p,t,'accepted',deposit,generation,e.reason),debt:{holder:p.engine,id:log.id.toString(),amountRaw:log.amount.toString()}};
  }
  check(equalCell(before.book.positions.get(key),after.book.positions.get(key)),'refusal preserves position');
- // An order not yet accepted has no notional, so its charge is zero whatever refused it.
- const charge=CHARGED.includes(e.reason)?perpsVoidCharge(last.notional,before.book.fees,last.terms.level,last.deposit):0n,due=deposit-charge,kept=charge>0n?{feeRaw:charge.toString()}:{};
+ // Only an accepted order that ended void keeps its level's fee for the insurance fund: its window was not covered, or
+ // nobody completed it while the pool could still answer (px_fill_reply, px_due_act). Every other refusal is free.
+ const charge=e.reason===PERPS_REASON.void?perpsVoidCharge(last.notional,before.book.fees,last.terms.level,last.deposit):0n,due=deposit-charge,kept=charge>0n?{feeRaw:charge.toString()}:{};
  check(e.fee===charge&&after.book.fund-before.book.fund===charge&&after.book.feesAccrued===before.book.feesAccrued,'refusal charge');
  if(due===0n)return{...effect(p,t,'rejected',0n,generation,e.reason),...kept};
  check(wallet,'refund wallet');const refund=paid(t,wallet,p.engine,p.owner,query,Cell.EMPTY,b,txs);check(refund.amount===due,'exact deposit refund');

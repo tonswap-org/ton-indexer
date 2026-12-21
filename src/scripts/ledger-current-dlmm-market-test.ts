@@ -1,8 +1,9 @@
-import { Cell } from '@ton/core';
+import { Address, beginCell, Cell, Dictionary, storeShardAccount } from '@ton/core';
+import { sha256_sync } from '@ton/crypto';
 import { marketProjectionFingerprint } from '../ledger/marketStore';
 import { freshMasterchainBlock } from '../data/freshRead';
 import { proofBlock, proofMasterchain } from './support/fakeLiteEngine';
-import { validateCurrentMarketHead } from '../ledger/currentDlmmMarketPrecision';
+import { currentDlmmMarketMaster, validateCurrentMarketHead } from '../ledger/currentDlmmMarketPrecision';
 import assert from 'node:assert/strict';
 import { currentDlmmSpotOriginals,currentDlmmMarketOriginals } from './support/currentDlmmFixture';
 import { currentDlmmMarketFixture } from './support/currentDlmmMarketFixture';
@@ -20,7 +21,17 @@ for(const c of currentDlmmMarketOriginals()){
 }
 assert.equal(cases,20);assert(observations>=20);console.log(`Current DLMM market ${cases} native worlds, ${observations} physical trades passed with original request/debit/credit, exact fee allocation, precision and missing-evidence refusals. Mock archive brackets are explicitly synthetic.`);
 
-const offchain=currentDlmmMarketFixture(currentDlmmSpotOriginals()[0]).projection;assert(offchain.observations.length>0);assert(offchain.observations.some(o=>o.assetPrecision.input.status==='unresolved'||o.assetPrecision.output.status==='unresolved'));assert.equal(offchain.historyComplete,false);console.log('Original off-chain-only T3 metadata remains explicitly unresolved.');
+const offchainFixture=currentDlmmMarketFixture(currentDlmmSpotOriginals()[0]),offchain=offchainFixture.projection,offchainBinding=offchainFixture.binding;assert(offchain.observations.length>0);assert(offchain.observations.some(o=>o.assetPrecision.input.status==='unresolved'||o.assetPrecision.output.status==='unresolved'));assert.equal(offchain.historyComplete,false);console.log('Original off-chain-only T3 metadata remains explicitly unresolved.');
+
+// Wrapped GRAM's minter keeps its supply and metadata alone, without an admin; its precision is read from that state.
+{const b=structuredClone(offchainBinding) as any,code=beginCell().storeUint(7,32).endCell(),root='0:'+'77'.repeat(32);
+ b.release.contracts.WrappedGram={address:root,codeHash:code.hash().toString('hex')};b.x={...b.x,symbol:'WGRAM',root,decimals:9,masterCodeHash:code.hash().toString('hex'),walletCodeHash:b.release.templates.JettonV21Wallet};
+ const boc=(decimals:string,admin=false)=>{const values=Dictionary.empty(Dictionary.Keys.Buffer(32),Dictionary.Values.Cell());values.set(sha256_sync('decimals'),beginCell().storeUint(0,8).storeStringTail(decimals).endCell());
+  const metadata=beginCell().storeUint(0,8).storeDict(values).endCell(),data=beginCell().storeCoins(5n);if(admin)data.storeAddress(null).storeAddress(null);
+  return beginCell().store(storeShardAccount({lastTransactionHash:1n,lastTransactionLt:1n,account:{addr:Address.parse(root),storageStats:{used:{cells:1n,bits:1n},storageExtra:null,lastPaid:0,duePayment:null},storage:{lastTransLt:1n,balance:{coins:1n},state:{type:'active',state:{code,data:data.storeRef(metadata).endCell()}}}}} as any)).endCell().toBoc().toString('base64');};
+ const m=currentDlmmMarketMaster(b,root,boc('9'));assert.deepEqual([m.decimals,m.method],[9,'onchain-explicit']);
+ assert.throws(()=>currentDlmmMarketMaster(b,root,boc('6')),/release_decimals/);assert.throws(()=>currentDlmmMarketMaster(b,root,boc('9',true)));
+ delete b.release.contracts.WrappedGram;assert.throws(()=>currentDlmmMarketMaster(b,root,boc('9')));}
 
 const final=currentDlmmMarketFixture(currentDlmmMarketOriginals().find(c=>c.file==='order-0-filled-default.json')),original=final.projection.observations[0];
 const reject=(edit:(o:typeof original)=>void)=>{const o=structuredClone(original);edit(o);assert.throws(()=>validateCurrentDlmmMarketObservation(o,final.binding));};

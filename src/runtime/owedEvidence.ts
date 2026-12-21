@@ -1,5 +1,5 @@
 import { Address, type Cell } from '@ton/core';
-import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
+import { jettonFamily, type RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { AccountStateResponse, ChainSource } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
 import { createJettonWalletReader } from '../data/jettonWallet';
@@ -237,7 +237,7 @@ export async function collectOwedOperationEvidence(manifest:RuntimeReleaseManife
   // to its current head; rows before the dispatch are read for that proof only and never returned.
   for(const address of [c.holderWallet.wallet,c.ownerWallet.wallet]){const state=await reader.current(address);if(orderShard(state.shardAccountBoc!,address).shard.account?.storage.state.type==='frozen')historyOnlyAccounts.push(address);}
   const graph=await collectProductPhysicalGraph(source,store,c.head,{answerBytes:EVIDENCE_ANSWER_BYTES,owner:p.owner,target,body:parsed.body,dispatch:p.dispatch,pins,reader,historyOnlyAccounts,historyLimit:historyOnlyAccounts.length?10000:256,
-    v21Wallets:c.token.masterCodeHash===manifest.templates.JettonV21Minter && c.token.walletCodeHash===manifest.templates.JettonV21Wallet
+    v21Wallets:jettonFamily(manifest,c.token)==='jetton-v21'
       ?new Set([c.holderWallet.wallet,c.ownerWallet.wallet]):undefined,
     products:[...new Set([target,p.holder,c.holderWallet.wallet])],includeAccounts:historyOnlyAccounts.includes(c.ownerWallet.wallet)?[]:[c.ownerWallet.wallet],allowFrozenPins:new Set([c.holderWallet.wallet,c.ownerWallet.wallet])},signal);
   for (const row of graph.transactions) if (row.account === p.holder) {

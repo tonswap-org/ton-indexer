@@ -1,3 +1,4 @@
+import { jettonFamily } from '../config/runtimeManifest';
 import { isDeepStrictEqual } from 'node:util';
 import type { AccountAnchor, ChainHead } from '../data/dataSource';
 import { Address, Cell, CellType } from '@ton/core';
@@ -18,13 +19,15 @@ export function validateCurrentMarketAnchor(a:CurrentDlmmExecutionAnchor,seqno:n
 }
 /** Current master families only. The governed stablecoin's reviewed getter
  * supplies six decimals in code; its stored URI is not precision authority. */
-function master(b:CurrentDlmmMarketBinding,root:string,boc:string){
+export function currentDlmmMarketMaster(b:CurrentDlmmMarketBinding,root:string,boc:string){
  const token=[b.t3,b.x].find(t=>t.root===root);need(token,'market_precision_root');
  const shard=orderShard(boc,root).shard,active=currentT3ActiveState(shard,token.masterCodeHash);let content:Cell,decimals:number,method:'onchain-explicit'|'pinned-stablecoin-6';
  if(root===b.t3.root){const d=readT3Hub(active.data);need(d.walletCodeHash===token.walletCodeHash&&d.proofCodeHash===b.release.templates.T3RecoveryProof,'market_precision_t3_configuration');content=d.metadata;const parsed=readHistoricalPrecisionContent(content);need(parsed.method==='onchain-explicit'&&parsed.decimals!==null,'market_precision_explicit_decimals');decimals=parsed.decimals;method='onchain-explicit';}
- else{const s=active.data.beginParse();s.loadCoins();s.loadMaybeAddress();s.loadMaybeAddress();
-  if(token.masterCodeHash===b.release.templates.JettonV21Minter&&token.walletCodeHash===b.release.templates.JettonV21Wallet){content=s.loadRef();s.endParse();const parsed=readHistoricalPrecisionContent(content);need(parsed.method==='onchain-explicit'&&parsed.decimals!==null,'market_precision_explicit_decimals');decimals=parsed.decimals;method='onchain-explicit';}
-  else{need(token.masterCodeHash===b.release.vendor.stablecoin.minter.codeHash&&token.walletCodeHash===b.release.vendor.stablecoin.wallet.codeHash,'market_precision_family');const code=s.loadRef();need([CellType.Ordinary,CellType.Library].includes(code.type)&&code.hash().toString('hex')===token.walletCodeHash,'market_precision_wallet_pin');content=s.loadRef();s.endParse();decimals=6;method='pinned-stablecoin-6';}
+ else{const s=active.data.beginParse(),family=jettonFamily(b.release,token),wrapped=token.masterCodeHash===b.release.contracts.WrappedGram?.codeHash;s.loadCoins();
+  // WrappedGram's minter has no admin: its state is the supply and the metadata alone.
+  if(!wrapped){s.loadMaybeAddress();s.loadMaybeAddress();}
+  if(family==='jetton-v21'){content=s.loadRef();s.endParse();const parsed=readHistoricalPrecisionContent(content);need(parsed.method==='onchain-explicit'&&parsed.decimals!==null,'market_precision_explicit_decimals');decimals=parsed.decimals;method='onchain-explicit';}
+  else{need(family==='stablecoin','market_precision_family');const code=s.loadRef();need([CellType.Ordinary,CellType.Library].includes(code.type)&&code.hash().toString('hex')===token.walletCodeHash,'market_precision_wallet_pin');content=s.loadRef();s.endParse();decimals=6;method='pinned-stablecoin-6';}
  }
  need(decimals>=0&&decimals<=18&&decimals===token.decimals,'market_precision_release_decimals');return{shard,active,decimals,method,contentHash:content.hash().toString('hex')};
 }
@@ -41,7 +44,7 @@ export function resolveCurrentDlmmMarketPrecision(b:CurrentDlmmMarketBinding,roo
     shardAnchor(s.anchor, s.sourceMasterchain, root);
     need(s.shardAccountBoc && Number.isSafeInteger(s.anchor.genUtime) && s.anchor.genUtime >= 0
       && s.accountState === 'active', 'market_precision_original_root');
-    const p = master(b, root, s.shardAccountBoc);
+    const p = currentDlmmMarketMaster(b, root, s.shardAccountBoc);
     // Historical captures may omit this redundant field. If present it must
     // describe the same code that master authenticated against the release.
     need((!Object.hasOwn(s, 'codeHash') || s.codeHash === p.active.code.hash().toString('hex'))
