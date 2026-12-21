@@ -38,7 +38,9 @@ const PX_OI_MASK = (1 << 51) - 1;
 // and not yet committed or voided. The admission budget and the insurance fund's target read it. `orders` counts the
 // market's orders from request to commit or refusal, and `activeAt` is the last time the market had open interest
 // or accepted notional (its listing time until then): a listed market idle since then may be reclaimed.
-struct PxMarketTotals { pending: coins; long: PxLevelOi; short: PxLevelOi; orders: uint16; activeAt: uint32 }
+// `pendingHighLong` and `pendingHighShort` are the parts of `pending` at 5x and 10x by side: the fund holds the target of
+// accepted orders too, so that orders accepted together cannot exceed what each was checked against.
+struct PxMarketTotals { pending: coins; long: PxLevelOi; short: PxLevelOi; orders: uint16; activeAt: uint32; pendingHighLong: coins; pendingHighShort: coins }
 // The leverage controller's, the liveness gate's and the fund's state of one market; all zero at registration.
 struct PxMarketRisk {
     // The highest ladder index new positions and increases may take, the limit that holds it there (PX_LIMIT_*),
@@ -51,10 +53,14 @@ struct PxMarketRisk {
     failedAt: uint32;
     failure: uint8;
     // Variance per second of the short-window price, squared bps per second times 10^6, with 24 h and 7 d memories,
-    // and the observation they last took.
+    // and the observation they last took. Only a priced reply is an observation, so once a pool stops pricing this is
+    // the last price taken while it was healthy, at which its positions are wound down (px_oracle_result).
     varianceDay: uint64;
     varianceWeek: uint64;
     observedAt: uint32;
+    // When the pool was first seen unpriced with open interest or accepted notional in the market, and no priced reply
+    // since; zero otherwise. It is timed apart from an unsafe position: both can stand at once, and each ends alone.
+    unpricedSince: uint32;
     observedPrice: coins;
     // Liveness scan: when a liquidatable position was first seen, and its key.
     unsafeSince: uint32;
@@ -73,10 +79,12 @@ struct PxMarketRisk {
 struct PxMarket { pool: address; params: Cell<PxParams>; totals: Cell<PxMarketTotals>; funding: Cell<PxFunding>; risk: Cell<PxMarketRisk> }
 struct PxTerms { gen: uint64; deadline: uint32; size: int128; limit: coins; level: uint8 }
 // A filled order's reservation: the fill evidence's serving time, the short-window price it fills at (both the plan's
-// price and its forced price), the position's notional and reserve it was planned on, and the target sent to RiskVault.
+// price and its forced price), the funding index as of the second the fill was processed, from which the new or increased
+// position pays funding, the position's notional and reserve it was planned on, and the target sent to RiskVault.
 struct PxReservation {
     servedAt: uint64;
     price: coins;
+    index: int128;
     basisNotional: coins;
     basisReserved: coins;
     targetNotional: coins;
@@ -119,8 +127,9 @@ struct PxSettings { fees: PxFeeTable; listing: Cell<PxListing>? }
 // The markets, the admission prefixes, each market's pool (`pools`, pool to market id), the settings, and the sums
 // over markets that handlers read instead of visiting every market: how many there are, how many listings there
 // have been (the next listed id is PX_LISTED_FIRST plus that), the governance and the listed market the last rotating
-// notices sampled, open and accepted notional (the 22.5 T3 budget), the listed markets' part of both together (the
-// listing terms' cap) and the insurance fund's target.
+// notices sampled, open and accepted notional (the 22.5 T3 budget), the listed markets' part of both together, the
+// insurance fund's target, how many accepted orders open a position (they hold its slot under PX_POSITION_CAP) and the
+// listed markets' net loss.
 struct PxMarkets {
     markets: map<uint32, Cell<PxMarket>>;
     prefixes: map<uint8, uint32>;
@@ -134,6 +143,10 @@ struct PxMarkets {
     pending: coins;
     listedOi: coins;
     fundTarget: coins;
+    acceptedOpens: uint8;
+    // What RiskVault paid on listed markets' positions, less the losses it collected from them, never below zero, since
+    // the listing terms were last set (PxBook.budget_admits).
+    listedNetLoss: coins;
 }
 struct PxBook {
     nextNonce: uint64;
@@ -178,15 +191,19 @@ fun px_oi_add(oi: PxLevelOi, level: int, delta: int): PxLevelOi {
     return (oi + (delta << (PX_OI_LANE * level))) as PxLevelOi;
 }
 fun PxMarketTotals.open(self): int { return px_oi_sum(self.long) + px_oi_sum(self.short); }
-fun px_empty_totals(nowTs: int): PxMarketTotals { return {pending: 0, long: 0, short: 0, orders: 0, activeAt: nowTs as uint32}; }
+fun px_empty_totals(nowTs: int): PxMarketTotals { return {pending: 0, long: 0, short: 0, orders: 0, activeAt: nowTs as uint32, pendingHighLong: 0, pendingHighShort: 0}; }
 // The insurance fund's target: what a move of each market's stress gap would leave uncollected beyond maintenance
-// on its 5x and 10x open interest. Levels 3x and below count nothing: their margin covers the gap.
-fun px_side_target(oi: PxLevelOi, params: PxParams): int {
-    return px_ceil((px_oi_at(oi, 3) + px_oi_at(oi, 4)) * max(params.stressGapBps - params.maintenanceBps, 0), PX_BPS);
+// on its 5x and 10x open interest and accepted notional. Levels 3x and below count nothing: their margin covers the gap.
+fun px_side_target(oi: PxLevelOi, accepted: int, params: PxParams): int {
+    return px_ceil((px_oi_at(oi, 3) + px_oi_at(oi, 4) + accepted) * max(params.stressGapBps - params.maintenanceBps, 0), PX_BPS);
 }
 // A market's target is its worse side; the fund's target is the sum over markets (PxMarkets.fundTarget).
 fun px_market_target(totals: PxMarketTotals, params: PxParams): int {
-    return max(px_side_target(totals.long, params), px_side_target(totals.short, params));
+    return max(px_side_target(totals.long, totals.pendingHighLong, params), px_side_target(totals.short, totals.pendingHighShort, params));
+}
+// What the market may draw from the fund for losses beyond margins: the target of its open interest alone.
+fun px_draw_limit(totals: PxMarketTotals, params: PxParams): int {
+    return max(px_side_target(totals.long, 0, params), px_side_target(totals.short, 0, params));
 }
 fun PxMarketTotals.add(mutate self, level: int, long: bool, delta: int) {
     if (long) { self.long = px_oi_add(self.long, level, delta); } else { self.short = px_oi_add(self.short, level, delta); }
@@ -216,7 +233,7 @@ fun PxMarkets.rotate(mutate self, listed: bool): uint32 {
 }
 fun px_empty_risk(): PxMarketRisk {
     return { allowed: 0, allowedBy: 0, droppedAt: 0, raisedAt: 0, failedAt: 0, failure: 0, varianceDay: 0, varianceWeek: 0,
-        observedAt: 0, observedPrice: 0, unsafeSince: 0, unsafeKey: 0, draw: 0, liquidations: 0, shortfalls: 0,
+        observedAt: 0, unpricedSince: 0, observedPrice: 0, unsafeSince: 0, unsafeKey: 0, draw: 0, liquidations: 0, shortfalls: 0,
         overshootLast: 0, overshootMax: 0, overshootWide: 0 };
 }
 fun PxBook.position(self, key: uint256): PxPosition {
@@ -227,19 +244,27 @@ fun PxBook.market(self, id: uint32): PxMarket { val v = lazy self.venues.load();
 fun PxBook.put_market(mutate self, id: uint32, market: PxMarket) {
     var venues = lazy self.venues.load(); venues.markets.set(id, market.toCell()); self.venues = venues.toCell();
 }
-// Stores `market` with its totals moved by `opened` notional at `level` on one side (long or short), `accepted`
-// notional of accepted orders and `orders` orders, and in the same write the sums over markets: open and accepted
-// notional, the listed markets' part of them, and the fund's target when open interest at 5x or 10x moved. A move of
-// either notional marks the market active now, so a market is idle from the moment its last exposure ended. Every
-// totals change goes through here, so no handler sums markets.
-fun PxBook.put_totals(mutate self, id: uint32, market0: PxMarket, level: int, long: bool, opened: int, accepted: int, orders: int) {
+// Stores `market` with its totals moved by `opened` open and `accepted` accepted notional at `level` on one side (long or
+// short) and by `orders` orders, and in the same write the sums over markets: open and accepted notional, the listed
+// markets' part of them and, by `lost`, what RiskVault lost on them, the accepted `opens` and the fund's target when
+// notional at 5x or 10x moved. A move of either notional marks the market active now, so a market is idle from the
+// moment its last exposure ended. Every totals change goes through here, so no handler sums markets.
+fun PxBook.put_totals(mutate self, id: uint32, market0: PxMarket, level: int, long: bool, opened: int, accepted: int, orders: int, opens: int = 0, lost: int = 0) {
     var market = market0; val before = market.totals.load(); var after = before;
     if (opened != 0) { after.add(level, long, opened); }
+    if (accepted != 0 && level >= PX_FUND_LEVEL) {
+        if (long) { after.pendingHighLong += accepted; } else { after.pendingHighShort += accepted; }
+    }
     after.pending += accepted; after.orders += orders;
     if (opened != 0 || accepted != 0) { after.activeAt = blockchain.now() as uint32; }
     var venues = lazy self.venues.load();
-    venues.open += opened; venues.pending += accepted; venues.listedOi += id >= PX_LISTED_FIRST ? opened + accepted : 0;
-    if (opened != 0 && level >= PX_FUND_LEVEL) {
+    if (opens != 0) { venues.acceptedOpens += opens; }
+    venues.open += opened; venues.pending += accepted;
+    if (id >= PX_LISTED_FIRST) {
+        venues.listedOi += opened + accepted;
+        if (lost != 0) { venues.listedNetLoss = max(0, venues.listedNetLoss + lost) as coins; }
+    }
+    if ((opened != 0 || accepted != 0) && level >= PX_FUND_LEVEL) {
         val params = market.params.load();
         venues.fundTarget += px_market_target(after, params) - px_market_target(before, params);
     }
@@ -252,12 +277,16 @@ fun PxMarkets.listed_cap(self): coins {
     val listing = self.settings.load().listing;
     return listing == null ? 0 : listing!.load().oiCap;
 }
+// The listed markets' cap bounds their open interest, their accepted notional and their net loss together. A position wins
+// at most its notional, so between two settings of the listing terms all listed markets together cost RiskVault at most
+// the cap (or their open interest when the terms were set, if that was more), however often a lister moves his price.
+fun PxMarkets.listed_admits(self, added: int): bool { return self.listedOi + self.listedNetLoss + added <= self.listed_cap(); }
 // The admission budget: the market's cap, the first release's engine-wide 22.5 T3 and, for a listed market, the listed
-// markets' cap, on open interest and accepted notional with `added` more. Only an accept and a fill ask.
+// markets' cap, on open interest and accepted notional with `added` more. Only an accept asks for it.
 fun PxBook.budget_admits(self, id: uint32, totals: PxMarketTotals, params: PxParams, added: int): bool {
     val v = lazy self.venues.load();
     return totals.open() + totals.pending + added <= params.oiCap && v.open + v.pending + added <= FIRST_RELEASE_PERPS_GLOBAL_OI_CAP
-        && (id < PX_LISTED_FIRST || v.listedOi + added <= v.listed_cap());
+        && (id < PX_LISTED_FIRST || v.listed_admits(added));
 }
 fun PxBook.prefix_counts(self, key: uint256): (int, int) {
     val v = lazy self.venues.load(); val e = v.prefixes.get((key >> 248) as uint8);
@@ -303,13 +332,18 @@ fun PxBook.drop_pending_record(mutate self, key: uint256, p: PxPending) {
 }
 fun PxBook.drop_pending(mutate self, key: uint256, p: PxPending) {
     self.drop_pending_record(key, p);
-    self.put_totals(p.marketId, self.market(p.marketId), 0, true, 0, -p.notional, -1);
+    val terms = lazy p.terms.load();
+    self.put_totals(p.marketId, self.market(p.marketId), terms.level, terms.size > 0, 0, -p.notional, -1, p.kind == 1 && p.fillAt != 0 ? -1 : 0);
 }
-fun PxBook.apply_plan(mutate self, key: uint256, old: PxPosition, plan: PxPlan, marketId: uint32) {
-    // A position keeps its level and side for life, so its notional moves at the level it was opened at.
-    if (plan.notionalDelta != 0) {
+// `booked`: the caller already moved the market's totals and the listed markets' net loss (px_liquidation_commit).
+fun PxBook.apply_plan(mutate self, key: uint256, old: PxPosition, plan: PxPlan, marketId: uint32, booked: bool = false) {
+    // A position keeps its level and side for life, so its notional moves at the level it was opened at. RiskVault owes
+    // the payout and is owed the collected loss from here on; delivering them can only be repeated. Fees and penalties
+    // never reach the vault, and what the insurance fund pays toward a loss does not count.
+    val lost = plan.lpPayout - plan.loss;
+    if (!booked && (plan.notionalDelta != 0 || (lost != 0 && marketId >= PX_LISTED_FIRST))) {
         val opened = old.size == 0 ? plan.position : old;
-        self.put_totals(marketId, self.market(marketId), opened.level, opened.size > 0, plan.notionalDelta, 0, 0);
+        self.put_totals(marketId, self.market(marketId), opened.level, opened.size > 0, plan.notionalDelta, 0, 0, 0, lost);
     }
     self.marginLiability += plan.position.margin - old.margin;
     val share = plan.fee * PX_FUND_FEE_SHARE_BPS / PX_BPS;

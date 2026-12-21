@@ -6,24 +6,19 @@ import "../shared/risk/change_box"
 
 // At least 1.22 times the costliest measured handler, rounded up to the next 1,000: a full-state targeted partial
 // liquidation of a 10x position that overtakes a filled pending increase, returns its deposit with nothing owed to the
-// trader and pays the liquidator's reward in a second transfer, on a book holding PX_MARKET_CAP (1,024) markets
-// (tests/perps/PerpsStateGas.spec.ts): 234,635 gas. The margin ladder and the insurance fund took the deepest
-// liquidation from 216,849 to 221,288 gas; the two-step entry's wider pending record to 221,674; paid partial
-// liquidation (the slice, the penalty, the reward leg, the fund's payment and the market's risk record) to 224,945;
-// the leverage controller and the engine's larger code to 227,237; the evidence's nearby depths (904 bits) to 227,525
-// with four markets. Many markets add the engine-wide sums every market write keeps (open interest, accepted notional,
-// the listed markets' part, the fund's target, the order count and last activity of the market) and a deeper markets
-// dictionary: 229,635 gas with four markets, 234,635 with 1,024 and 235,885 with 4,096, about 600 gas per doubling. The
-// deepest admission, refused when its liveness scan records an unliquidated position, used 207,746 with 1,024 markets.
-const PX_HANDLER_GAS = 287000;
+// trader and pays the liquidator's reward in a second transfer, on a book holding PX_MARKET_CAP (1,024) markets:
+// 243,405 gas (tests/perps/PerpsStateGas.spec.ts), and 463 more on a listed market, whose payout or loss also moves the
+// listed markets' net loss (tests/perps/PerpsListedCap.spec.ts). No handler visits every market, so each doubling of the
+// markets adds only the depth of their dictionary, about 600 gas.
+const PX_HANDLER_GAS = 298000;
 const PX_BOUNCE_GAS = 250000;
 // Refresh reply that evaluates at most PX_SWEEP_SPAN positions from the market's persisted cursor, after the one the
-// liveness scan is timing (px_unsafe), by the same rule: 160,356 gas with PX_MARKET_CAP (1,024) markets, the costliest
+// liveness scan is timing (px_unsafe), by the same rule: 162,521 gas with PX_MARKET_CAP (1,024) markets, the costliest
 // of eight block seeds (which order the activity before it expires), on a full-state book whose reply also takes a
 // sample that drops the level (an event) and resets the market's draw against the fund's kept target, re-evaluates the
 // timed position and records it unliquidated (an event), and queries the pool to liquidate the worst position. It grows
-// about 1,200 gas per doubling of the markets (163,081 with 4,096), so this budget is what bounds PX_MARKET_CAP.
-const PX_SWEEP_GAS = 197000;
+// about 1,200 gas per doubling of the markets, so this budget is what bounds PX_MARKET_CAP.
+const PX_SWEEP_GAS = 199000;
 const PX_SWEEP_SPAN = 6;
 // Positions an admission reply passes to the liveness scan, after the one it is timing (px_unsafe).
 const PX_ADMIT_SPAN = 2;

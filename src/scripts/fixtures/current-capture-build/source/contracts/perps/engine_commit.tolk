@@ -47,8 +47,8 @@ fun px_liquidation_event(owner: address, marketId: uint32, queryId: uint64, plan
 // Economic effects are applied once, before any action. A failed required send
 // rolls these effects back; retries always use the exact stored economic terms.
 fun px_close_commit(mutate b: PxBook, peers: PxPeers, ledger: JettonLedger,
-    key: uint256, owner: address, payer: address, marketId: uint32, queryId: uint64, old: PxPosition, plan: PxPlan, leg: coins) {
-    b.apply_plan(key, old, plan, marketId);
+    key: uint256, owner: address, payer: address, marketId: uint32, queryId: uint64, old: PxPosition, plan: PxPlan, leg: coins, booked: bool = false) {
+    b.apply_plan(key, old, plan, marketId, booked);
     val next = plan.position.counterparty.load();
     val prior = old.counterparty.load();
     if (plan.lpPayout > 0 || old.entryNotional != plan.position.entryNotional || prior.reserved != next.reserved) {
@@ -73,7 +73,7 @@ fun px_liquidated_pending(mutate b: PxBook, key: uint256, p: PxPending, old: PxP
 }
 // Commits a liquidation (px_plan_liquidate) and the insurance fund's side of it. The penalty goes to the fund. A loss
 // beyond the margin (there is then no penalty) is paid first: the fund moves it into lossPending, which the next loss
-// flush delivers to RiskVault's bucket, up to its balance and to the market's remaining draw, the market's fund target
+// flush delivers to RiskVault's bucket, up to its balance and to the market's remaining draw, its px_draw_limit
 // before this close less what the market drew since its last reset. A payment this limit cuts short is a liveness
 // failure of the market. Then, when `toPayer`, the liquidator's reward comes out of the fund: the penalty covers it
 // first and the fund pays what the equity could not, up to its balance; otherwise the reward stays in the fund. The
@@ -83,7 +83,7 @@ fun px_liquidation_commit(mutate b: PxBook, peers: PxPeers, ledger: JettonLedger
     marketId: uint32, market0: PxMarket, params: PxParams, queryId: uint64, old: PxPosition, plan: PxPlan, toPayer: bool,
     overtaken: bool, overtakenNotional: coins): (coins, coins) {
     var market = market0; var risk = market.risk.load();
-    val target = px_market_target(market.totals.load(), params);
+    val target = px_draw_limit(market.totals.load(), params);
     b.fund += plan.penalty;
     val covered = min(plan.unpaidLoss, b.fund);
     val paid = min(covered, max(target - risk.draw, 0)) as coins;
@@ -93,11 +93,11 @@ fun px_liquidation_commit(mutate b: PxBook, peers: PxPeers, ledger: JettonLedger
     val nowTs = blockchain.now();
     if (paid < covered) { risk = px_risk_fail_logged(marketId, risk, PX_FAIL_DRAW, nowTs); }
     market.risk = px_risk_liquidated(risk, key, plan.overshoot, plan.unpaidLoss > 0, nowTs).toCell();
-    // The position's notional leaves the level and side it was opened at, and an overtaken order (its record removed
-    // by px_liquidated_pending) leaves the market's order count and its admission notional the pending total, in the
-    // same write.
-    b.put_totals(marketId, market, old.level, old.size > 0, plan.notionalDelta, overtaken ? -overtakenNotional : 0, overtaken ? -1 : 0);
-    var applied = plan; applied.notionalDelta = 0; applied.payout = 0;
-    px_close_commit(mutate b, peers, ledger, key, owner, payer, marketId, queryId, old, applied, 0);
+    // The position's notional leaves the level and side it was opened at, an overtaken order (its record removed by
+    // px_liquidated_pending) leaves the market's order count and its admission notional the pending total, and a listed
+    // market's payout or loss moves the listed markets' net loss, in the same write.
+    b.put_totals(marketId, market, old.level, old.size > 0, plan.notionalDelta, overtaken ? -overtakenNotional : 0, overtaken ? -1 : 0, 0, plan.lpPayout - plan.loss);
+    var applied = plan; applied.payout = 0;
+    px_close_commit(mutate b, peers, ledger, key, owner, payer, marketId, queryId, old, applied, 0, true);
     return (reward, paid);
 }

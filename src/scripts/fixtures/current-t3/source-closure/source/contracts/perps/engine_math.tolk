@@ -23,9 +23,11 @@ fun px_params_valid(p: PxParams): bool {
         && p.sigmaMultiple > 0 && p.sigmaMultiple <= 100
         && p.costBps <= PX_BPS;
 }
-// Saturation precedes squaring: any nonzero integer coefficient reaches the 350 bps cap at ratio 351.
+// The price a trade of `size` pays or receives. Its impact grows with its notional at `price` in units of `depthUnit`, a
+// T3 amount, so one set of parameters charges the same for the same value whatever one token is worth. Saturation
+// precedes squaring: any nonzero integer coefficient reaches the 350 bps cap at ratio 351.
 fun px_fill(params: PxParams, size: int, price: coins): int {
-    val ratio = min(abs(size) * PX_PRICE_SCALE / params.depthUnit, (PX_IMPACT_CAP + 1) * PX_PRICE_SCALE);
+    val ratio = min(abs(size) * price / params.depthUnit, (PX_IMPACT_CAP + 1) * PX_PRICE_SCALE);
     val linear = params.impactAlpha * ratio / PX_PRICE_SCALE;
     val square = ratio * ratio / PX_PRICE_SCALE;
     val impact = min(PX_IMPACT_CAP, linear + params.impactBeta * square / PX_PRICE_SCALE);
@@ -34,18 +36,20 @@ fun px_fill(params: PxParams, size: int, price: coins): int {
 fun px_limit(size: int, price: coins, limit: coins): bool {
     return limit > 0 && (size > 0 ? price <= limit : price >= limit);
 }
-// Base maintenance at every level, raised by the size tiers: +100 bps above 5 depth units, +200 above 10.
-fun px_maintenance_bps(params: PxParams, size: int): int {
-    val units = abs(size) / params.depthUnit;
+// Base maintenance at every level, raised by the size tiers: +100 bps above 5 depth units, +200 above 10. The size is the
+// position's entry notional, not its value at the price in hand, so a move of the price alone never changes a
+// position's tier, and its margin over maintenance moves with the price in one direction (px_liquidation_price).
+fun px_maintenance_bps(params: PxParams, entryNotional: int): int {
+    val units = entryNotional / params.depthUnit;
     return params.maintenanceBps + (units <= 5 ? 0 : units <= 10 ? 100 : 200);
 }
-fun px_maintenance(params: PxParams, size: int, notional: int): int {
-    return px_ceil(notional * px_maintenance_bps(params, size), PX_BPS);
+fun px_maintenance(params: PxParams, entryNotional: int, notional: int): int {
+    return px_ceil(notional * px_maintenance_bps(params, entryNotional), PX_BPS);
 }
 // A level suits a position only while its initial margin (1 / leverage) is at least twice the position's
 // maintenance; with the size tiers this caps large positions at 5x.
-fun px_level_fits(params: PxParams, size: int, level: int): bool {
-    return PX_BPS * PX_BPS >= 2 * px_maintenance_bps(params, size) * px_level_bps(level);
+fun px_level_fits(params: PxParams, entryNotional: int, level: int): bool {
+    return PX_BPS * PX_BPS >= 2 * px_maintenance_bps(params, entryNotional) * px_level_bps(level);
 }
 fun px_pnl(p: PxPosition, price: coins): int128 {
     val value = abs(p.size) * price - p.entryNotional * PX_PRICE_SCALE;
@@ -77,19 +81,12 @@ fun px_fund(p: PxPosition, index: int128): (PxPosition, coins, coins) {
 }
 fun px_liquidatable(params: PxParams, p: PxPosition, price: coins, debt: coins): bool {
     val pnl = px_pnl(p, price);
-    return debt > 0 || p.margin + pnl < px_maintenance(params, p.size, px_notional(p.size, price))
+    return debt > 0 || p.margin + pnl < px_maintenance(params, p.entryNotional, px_notional(p.size, price))
         || counterparty_should_liquidate(p.counterparty.load(), pnl, px_ceil(p.entryNotional * PX_RESERVE_FLOOR_BPS, PX_BPS) as coins);
-}
-// The funding index accrued to nowTs at the market's current rate, as px_observe accrues it at an observation served
-// at nowTs.
-fun px_index_now(f: PxFunding, nowTs: int): int {
-    val until = min(nowTs, f.validUntil);
-    if (until <= f.accruedAt) { return f.index; }
-    return f.index + (f.rate * (until - f.accruedAt) + f.remainder) / PX_FUNDING_INTERVAL;
 }
 // Whether the position's equity is below its maintenance (with the size add-on) at `price`: px_liquidatable's margin rule.
 fun px_below_maintenance(params: PxParams, p: PxPosition, price: int): bool {
-    return p.margin + px_pnl(p, price as coins) < px_maintenance(params, p.size, px_notional(p.size, price));
+    return p.margin + px_pnl(p, price as coins) < px_maintenance(params, p.entryNotional, px_notional(p.size, price));
 }
 // The margin rule's liquidation price of a funded position: for a long the highest price at which its equity is below
 // maintenance, for a short the lowest; 0 when there is none below PX_COINS_LIMIT. Equity less maintenance moves with
@@ -115,12 +112,12 @@ fun px_force_eligible(launchPool: bool, params: PxParams, funded: PxPosition, pr
 fun px_survives(launchPool: bool, params: PxParams, next: PxPosition, forcedPrice: coins, debt: coins): bool {
     return next.size == 0 || (!px_force_eligible(launchPool, params, next, forcedPrice, debt) && next.margin + px_pnl(next, forcedPrice) >= 0);
 }
-// Pending terms fix the two prices only; the position and its funding are re-read at reservation commit.
-// An increase keeps the position's level; `feeBps` is the fee of that level.
+// An increase keeps the position's level; `feeBps` is the fee of that level. `admit` plans the acceptance; without it the
+// plan is an accepted order's, which governance's ceiling and the market's cap, checked at the acceptance, no longer bind.
 fun px_plan_open(params: PxParams, original: PxPosition, index: int128, delta: int128, deposit: coins,
-    price: coins, forcedPrice: coins, limit: coins, level: int, feeBps: uint16, freshGen: uint64, launchPool: bool): PxPlan {
-    if (!px_params_valid(params) || feeBps > PX_BPS || price <= 0 || delta == 0 || delta == -PX_SIZE_LIMIT || level < 0 || level > params.ceiling
-        || (original.size != 0 && ((original.size > 0) != (delta > 0) || original.level != level))) { return px_refuse(original, PX_BAD_TERMS); }
+    price: coins, forcedPrice: coins, limit: coins, level: int, feeBps: uint16, freshGen: uint64, launchPool: bool, admit: bool = true): PxPlan {
+    if (!px_params_valid(params) || feeBps > PX_BPS || price <= 0 || delta == 0 || delta == -PX_SIZE_LIMIT || level < 0 || level >= PX_LEVELS
+        || (admit && level > params.ceiling) || (original.size != 0 && ((original.size > 0) != (delta > 0) || original.level != level))) { return px_refuse(original, PX_BAD_TERMS); }
     val sumSize = original.size + delta;
     if (abs(sumSize) >= PX_SIZE_LIMIT) { return px_refuse(original, PX_BAD_TERMS); }
     val (funded, collected, debt) = px_fund(original, index);
@@ -134,11 +131,11 @@ fun px_plan_open(params: PxParams, original: PxPosition, index: int128, delta: i
     if (!px_limit(delta, fill, limit)) { return px_refuse(original, PX_LIMIT); }
     val added = px_notional(delta, fill);
     val notional = original.entryNotional + added;
-    if (added <= 0 || notional < MIN_PERPS_ENTRY_NOTIONAL || notional > params.oiCap) { return px_refuse(original, PX_CAP); }
+    if (added <= 0 || notional < MIN_PERPS_ENTRY_NOTIONAL || (admit && notional > params.oiCap) || notional >= PX_COINS_LIMIT) { return px_refuse(original, PX_CAP); }
     val fee = added * feeBps / PX_BPS;
     val margin = funded.margin + deposit - fee;
     val required = px_ceil(max(notional, px_notional(sumSize, price)) * PX_BPS, px_level_bps(level));
-    if (margin < required || margin >= PX_COINS_LIMIT || !px_level_fits(params, sumSize, level)) { return px_refuse(original, PX_MARGIN); }
+    if (margin < required || margin >= PX_COINS_LIMIT || !px_level_fits(params, notional, level)) { return px_refuse(original, PX_MARGIN); }
     var next = funded;
     next.gen = original.size == 0 ? freshGen : original.gen;
     next.level = level as uint8;
@@ -265,7 +262,7 @@ fun px_liquidation_slice(params: PxParams, original: PxPosition, funded: PxPosit
         // launch pool, so the rest survives exactly when the counterparty keeps it and its equity is at or above
         // maintenance, which the strict check below implies.
         val restPnl = px_pnl(next, price); val rest = px_notional(next.size, price); val equity = next.margin + restPnl;
-        if (equity <= px_maintenance(params, next.size, rest) || equity < px_ceil(rest * PX_BPS, px_level_bps(original.level - 1))
+        if (equity <= px_maintenance(params, next.entryNotional, rest) || equity < px_ceil(rest * PX_BPS, px_level_bps(original.level - 1))
             || counterparty_should_liquidate(nextCp, restPnl, px_ceil(next.entryNotional * PX_RESERVE_FLOOR_BPS, PX_BPS) as coins)) {
             return px_refuse(original, PX_LIQUIDATABLE);
         }
@@ -291,13 +288,13 @@ fun px_plan_liquidate(params: PxParams, original: PxPosition, index: int128, pri
     val notional = px_notional(total, price);
     val pnl = px_pnl(funded, price);
     val equity = funded.margin + pnl;
-    val maintenance = px_maintenance(params, total, notional);
+    val maintenance = px_maintenance(params, original.entryNotional, notional);
     // px_force_eligible, with the values in hand.
     if (!(launchPool ? debt > 0 : debt > 0 || equity < maintenance
         || counterparty_should_liquidate(cpState, pnl, px_ceil(original.entryNotional * PX_RESERVE_FLOOR_BPS, PX_BPS) as coins))) {
         return px_refuse(original, PX_LIQUIDATABLE);
     }
-    val penaltyBps = px_ceil(px_maintenance_bps(params, total) * PX_LIQ_PENALTY_BPS, PX_BPS);
+    val penaltyBps = px_ceil(px_maintenance_bps(params, original.entryNotional) * PX_LIQ_PENALTY_BPS, PX_BPS);
     var size = px_liquidation_size(original.level, total, equity, notional, penaltyBps);
     // A dust rest is a complete exit, as for a voluntary close.
     if (original.entryNotional - original.entryNotional * size / total < MIN_PERPS_ENTRY_NOTIONAL) { size = total; }
@@ -307,17 +304,25 @@ fun px_plan_liquidate(params: PxParams, original: PxPosition, index: int128, pri
     plan.overshoot = below <= 0 || notional == 0 ? 0 : min(below * PX_BPS / notional, 0xFFFF);
     return plan;
 }
-fun px_observe(old: PxFunding, params: PxParams, e: Evidence, nowTs: int): PxFunding {
-    if (!oracle_fresh(e, nowTs) || e.servedAt <= old.observedAt) { return old; }
+// Accrues the index to `at` at the stored rate, which holds until `validUntil`; a second already accrued changes nothing.
+fun px_accrue(old: PxFunding, at: int): PxFunding {
+    if (at <= old.accruedAt) { return old; }
     var next = old;
-    val until = min(e.servedAt, old.validUntil);
+    val until = min(at, old.validUntil);
     if (until > old.accruedAt) {
         val numerator = old.rate * (until - old.accruedAt) + old.remainder;
         val change = numerator / PX_FUNDING_INTERVAL;
         next.index += change as int128;
         next.remainder = (numerator - change * PX_FUNDING_INTERVAL) as int64;
     }
-    next.accruedAt = e.servedAt as uint64;
+    next.accruedAt = at as uint64;
+    return next;
+}
+// Takes in an observation of the premium. One served before a fill accrued the index (px_fill_reply) sets the rate from
+// that second on, so no second is ever accrued twice.
+fun px_observe(old: PxFunding, params: PxParams, e: Evidence, nowTs: int): PxFunding {
+    if (!oracle_fresh(e, nowTs) || e.servedAt <= old.observedAt) { return old; }
+    var next = px_accrue(old, e.servedAt);
     next.observedAt = e.servedAt as uint64;
     if (verdict_admission(e, nowTs)) {
         val median = verdict_median(e);

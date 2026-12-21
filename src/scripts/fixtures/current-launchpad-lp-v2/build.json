@@ -1,6 +1,6 @@
 {
-  "source": "5758af9354c19bf1a74d738e5cfea4eac690d98c",
-  "buildHash": "10a0653689219f199e73b03d66cb3fe64f0dec58bcb49451130e65f4d4d2d412",
+  "source": "609e14f302bf1479c5471c40c9e9f5f3f86ea676",
+  "buildHash": "81ad3044d9b5828403746deae195902912957ea332f40366532a402af40a830d",
   "templates": {
     "SaleFixed": "6c95a4d4bfbadea8fc09b33b759370fbd4a7a72042adeb51ce23b64a9190d927",
     "SaleBonding": "6c95a4d4bfbadea8fc09b33b759370fbd4a7a72042adeb51ce23b64a9190d927",

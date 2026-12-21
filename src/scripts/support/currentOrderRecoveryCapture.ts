@@ -14,7 +14,7 @@ export function currentOrderRecoveryCaptures(): any[] {
   const root = join(__dirname, '../fixtures/current-order-recovery-native');
   const read = (file: string) => readFileSync(join(root, file));
   const indexBytes = read('index.json');
-  assert.equal(sha(indexBytes), '72de0fd2aef3b9addef2f51080d06740cd0313389e06fb6e30ed15217ff0b535');
+  assert.equal(sha(indexBytes), '32887cca39f7e5097cb6a8246eccc28c43571b1a17f8536ac532b30c0d87f239');
   const index = JSON.parse(indexBytes.toString());
   assert.equal(index.schema, 'tonswap-current-order-recovery-fixture-v1');
   const inventoryBytes = read('inventory.json'); assert.equal(sha(inventoryBytes), index.inventorySha256);

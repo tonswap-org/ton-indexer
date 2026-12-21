@@ -9,12 +9,12 @@
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "5aee74924b288276e3b676591d44ad984caaa6447899a5f30118643db1279bb9",
+  "logSha256": "a49adb95bb92f149c2e721d90491c66707726f6c885bcbfe84f235e431632a12",
   "build": {
     "file": "build-binding.json",
-    "sha256": "95bad4bfb7728b2ade73bdd48ed4a055c10ad543ca5fc81f4595e68fd32f93ce",
-    "manifestSha256": "3b5cf84c2e293e2d9bb402c70ea8d7cd6a40fba77f512db9b5cc019bf13292da",
-    "buildHash": "10a0653689219f199e73b03d66cb3fe64f0dec58bcb49451130e65f4d4d2d412"
+    "sha256": "b1b15184ea282688cf255df721fcfa66df28d1dae825290cdc922803decec759",
+    "manifestSha256": "c5351d84c6a9f1b7651c96bd6ac90b486846226e5ab540ab255f8c9fee798b58",
+    "buildHash": "81ad3044d9b5828403746deae195902912957ea332f40366532a402af40a830d"
   },
   "compiled": {
     "EmissionsSplitter": {
@@ -40,9 +40,9 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "95bad4bfb7728b2ade73bdd48ed4a055c10ad543ca5fc81f4595e68fd32f93ce",
-    "case-01.json": "be2192116a431cdc217bf72deaa3e5e5008abd5095a9c2c4bf5fbaa13fe857a9",
-    "case-02.json": "5a0d8c713bdc87f52ef6cf762136b2f1b66027781801239edd2cc3fdba8f1f14",
+    "build-binding.json": "b1b15184ea282688cf255df721fcfa66df28d1dae825290cdc922803decec759",
+    "case-01.json": "c7df35cce25d7c7d2c80028a39ccc8aefe6e60b36e343e15a18449f8d23d6d05",
+    "case-02.json": "2a5c7d85faee82c2fd1dc2a1bc831da6dcb558d2af89469708de4a3864e6bdbe",
     "compiler/EmissionsSplitter.boc": "ca63d3b553a13512557793d808115a6102e44e68cd252e90fa69dedb9b648759",
     "compiler/MerkleClaim.boc": "dd3efb9740bbe594a47f6744504ff8b690447c82c18d90038dcb5d1e7e618738",
     "compiler/Treasury.boc": "9c2c5f83d36af6f30065faa97e7ef0178fa70ae7c702d395fd8dc8053d32c4b3",

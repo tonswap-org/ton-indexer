@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.js';
-import { currentNativeDexManifest, signDexManifest } from './dexFixtures.js';
+import { mainnetDexManifest } from './dexFixtures.js';
 
 describe('mainnet platform startup validates every manifest service host', () => {
   const services = {
@@ -16,12 +16,7 @@ describe('mainnet platform startup validates every manifest service host', () =>
   afterAll(() => { rmSync(directory, { recursive: true, force: true }); });
 
   function startWithManifest(endpoints: typeof services) {
-    const native = currentNativeDexManifest();
-    const { TestnetFaucet: _faucet, ...contracts } = native.contracts;
-    const manifest = signDexManifest({
-      ...native, network: 'ton:mainnet', globalId: -239, contracts,
-      releaseId: `mainnet-schema-${native.source.build.slice(0, 12)}`, services: endpoints,
-    });
+    const manifest = mainnetDexManifest(endpoints);
     const path = join(directory, 'manifest.json');
     writeFileSync(path, JSON.stringify(manifest));
     return loadConfig({

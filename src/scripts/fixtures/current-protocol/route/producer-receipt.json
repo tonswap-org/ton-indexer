@@ -9,12 +9,12 @@
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "70295bf3b862b88bd70696127ed22c91a9568de2a030de11055a02a9377249c5",
+  "logSha256": "a2ca30425f06006cbf2a3a9d8b9ec976a3b9af36081835daa40d405b7e6da536",
   "build": {
     "file": "build-binding.json",
-    "sha256": "54445f1f3d126402e5e7f4b547c537e2efd65c7555f5235ed169a5c15f63d095",
-    "manifestSha256": "3b5cf84c2e293e2d9bb402c70ea8d7cd6a40fba77f512db9b5cc019bf13292da",
-    "buildHash": "10a0653689219f199e73b03d66cb3fe64f0dec58bcb49451130e65f4d4d2d412"
+    "sha256": "41369cdb30a06ce8106421ba2584b6a0c08fb7439a0049c9cd048a52a8eddd64",
+    "manifestSha256": "c5351d84c6a9f1b7651c96bd6ac90b486846226e5ab540ab255f8c9fee798b58",
+    "buildHash": "81ad3044d9b5828403746deae195902912957ea332f40366532a402af40a830d"
   },
   "compiled": {
     "DlmmPool": {
@@ -33,7 +33,7 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "54445f1f3d126402e5e7f4b547c537e2efd65c7555f5235ed169a5c15f63d095",
+    "build-binding.json": "41369cdb30a06ce8106421ba2584b6a0c08fb7439a0049c9cd048a52a8eddd64",
     "case-01.json": "81f5cd13e25e6a3123c79164a55d0abddf3a29f97e25ebd3106dce9146a52754",
     "case-02.json": "0855344788948bcc044842574ec19060df1216e5ae3218039edd5263ff06a8ea",
     "case-03.json": "5896ff704a2bd757047f260417b40b0c38a3ecf29b64bd100bc03de1941094d2",

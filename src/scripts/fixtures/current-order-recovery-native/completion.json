@@ -1,7 +1,7 @@
 {
   "schema": "order-ledger-native-run-v1",
   "command": [
-    "/opt/homebrew/Cellar/node@22/22.24.0/bin/node",
+    "/opt/homebrew/opt/node@22/bin/node",
     "./node_modules/vitest/vitest.mjs",
     "--configLoader",
     "runner",
@@ -13,74 +13,74 @@
     "--hookTimeout=3600000"
   ],
   "cwd": "<web>",
-  "startedAt": "2026-12-21T05:14:28.884807+00:00",
-  "completedAt": "2026-12-21T05:15:36.150534+00:00",
+  "startedAt": "2026-12-21T12:08:56.946741+00:00",
+  "completedAt": "2026-12-21T12:10:19.137778+00:00",
   "exitCode": 0,
-  "sourceLockSha256": "35f499d64cf28702b2da5440b70f2c9a3d48fffa5e40d2a60f8deafb2a5946f1",
+  "sourceLockSha256": "e5a2589623e04a0dec1890bebd2f7db5c9752b43aeade9c8821706ec06150dd9",
   "changedSources": [],
   "outputs": [
     {
       "path": "captures/order-0-failed-first-leg-default.json",
       "bytes": 34605046,
-      "sha256": "52e4b67dd97f81f791a77016806a4e9290db53083089c158265e803ce8c4097f"
+      "sha256": "62928bab9446d5a5dbdc4d133eb4ea864b1ca2c496104344b5d02fcfb0938323"
     },
     {
       "path": "captures/order-0-failed-first-leg-x6.json",
       "bytes": 34608582,
-      "sha256": "a9ae111bb7588f70cfaffa44c4398036459f815c39f78c0fcaff6887c0019cb0"
+      "sha256": "bf5b449bd7e9a5878ab088dc2342d775280e5db24de57987fdfee795c335503d"
     },
     {
       "path": "captures/order-0-failed-owner-refund-default.json",
       "bytes": 25316582,
-      "sha256": "e41559fa98655d5e97adb103612618164d4046242a4379f68a39595c1e9f84cd"
+      "sha256": "3f7f38b6303ca634bb2a0703ad582b4a0a8d0c1ea95795fbacb3ffa92c76f48f"
     },
     {
       "path": "captures/order-0-failed-owner-refund-x6.json",
       "bytes": 25319068,
-      "sha256": "675956e30adcc827377eec8861b37303ae82abfdb4d626977b26dfdbd7678870"
+      "sha256": "31497f784eb86bfa9ef71513ac7edf84bd88607f8deb4899427c3182a05dcca8"
     },
     {
       "path": "captures/order-0-never-funded-cancelled-default.json",
       "bytes": 8442098,
-      "sha256": "5f829004e64b204779ff918172aa22ef5f8128ae733af290ccd2e4dec3a92f51"
+      "sha256": "14726816fb66ec78737deb4b726982197bb362c30433085737c63c21ec268efc"
     },
     {
       "path": "captures/order-0-never-funded-cancelled-x6.json",
       "bytes": 8442955,
-      "sha256": "d05e0305e8580890e5684b169c72d4bae940214411bd77759f27c0301ac0c97a"
+      "sha256": "b02fe506bcbbddae57728e7d5de5a377b198c848b0440cb658b167d79ea8557e"
     },
     {
       "path": "captures/order-0-never-funded-expired-default.json",
       "bytes": 11363212,
-      "sha256": "c792fae66b20b5fc279bc0e8a63a62e07513828cf24d90a85f4fe74eed762a61"
+      "sha256": "f51e558ef96a843bbad23206a98bc6a76c769cb47723af438a40ee49e2bd394f"
     },
     {
       "path": "captures/order-0-never-funded-expired-x6.json",
       "bytes": 11364416,
-      "sha256": "655e0ed24e81ccb04b419a113847b295717c9a980335dcc5c440d5358bf661a4"
+      "sha256": "262672c2eebd109a1568cb18fb7e26fae538f1b963415f19a55ef600b1a716a6"
     },
     {
       "path": "captures/order-1-never-funded-cancelled-default.json",
       "bytes": 13672127,
-      "sha256": "05e21c7f0c8d7cd00fb1387618671c1cab902c879a4c16c977d8f747993f61c2"
+      "sha256": "d05514185a6ab8e47af1efc3ceaafe990a2d403fd792406b27cc19483fd83b3b"
     },
     {
       "path": "captures/order-1-never-funded-cancelled-x6.json",
       "bytes": 13673334,
-      "sha256": "8573141ff9ce002616d5b59028baa66650cead36b5757dbc9bff55fa0795735d"
+      "sha256": "e51a33f0ae4eb88a0ab1a66362d3ebac0cb4d1c986795a21ca01efe775c519bc"
     },
     {
       "path": "captures/order-1-never-funded-expired-default.json",
       "bytes": 16545333,
-      "sha256": "8440d7a827b20bd54bfd218d6aa37994e0a5f20f3872581963a108bdac29d7e6"
+      "sha256": "09d63c544160547273d0b130d90559425d970904055db8fa9963d28bb5132be2"
     },
     {
       "path": "captures/order-1-never-funded-expired-x6.json",
       "bytes": 16546903,
-      "sha256": "d2a48b00c0c54f891893dfcd582be4102c40a0210ef78bf8f44d43a0a76b0bcb"
+      "sha256": "14914095c9e3f8e7f587ee53b3e720e0e43c94f795901d4a00820ff16797a94c"
     }
   ],
-  "logSha256": "9fff81237934355e9a758b054f608b16198c55fa2a0b4eea9f6a93ed7879924b",
+  "logSha256": "69958d2f574b899f6bdaebad28cd5aa5367e5fb694fe22f9dc67373edaf7e9f7",
   "patches": [],
   "timeoutScale": 10
 }

@@ -9,12 +9,12 @@
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "66a5bc1580fce02eef9a1571f349d95e663f77a497f15c0bddef075b3d7e3e9a",
+  "logSha256": "5ce11295d9761a91b9efa371d572e794429fc8a7564e28807f045161ee78cc7c",
   "build": {
     "file": "build-binding.json",
-    "sha256": "03c20696a68a5e6aad73c96c12e266c5f3a9fd44febc434de68cc9f1de9d28e8",
-    "manifestSha256": "3b5cf84c2e293e2d9bb402c70ea8d7cd6a40fba77f512db9b5cc019bf13292da",
-    "buildHash": "10a0653689219f199e73b03d66cb3fe64f0dec58bcb49451130e65f4d4d2d412"
+    "sha256": "3fdc0eb59d936db2878c85dc1959016be35896b1cdd3af7a5effae2b6bce7385",
+    "manifestSha256": "c5351d84c6a9f1b7651c96bd6ac90b486846226e5ab540ab255f8c9fee798b58",
+    "buildHash": "81ad3044d9b5828403746deae195902912957ea332f40366532a402af40a830d"
   },
   "compiled": {
     "Governance": {
@@ -26,9 +26,9 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "03c20696a68a5e6aad73c96c12e266c5f3a9fd44febc434de68cc9f1de9d28e8",
-    "case-01.json": "1bf6d8942eaa7a11658066d7b1d9a693e1a3009eb3d4771d95614feb209d07f1",
-    "case-02.json": "ab10d1fd603f8135872d08896f4ec26c71d60224ba908cd804842167954ea3b7",
+    "build-binding.json": "3fdc0eb59d936db2878c85dc1959016be35896b1cdd3af7a5effae2b6bce7385",
+    "case-01.json": "056fe24887b4927cad41268dff036b0ee7c0148ec82aa655d6987e51d13221fa",
+    "case-02.json": "16262517c8677c24d40c24ae2aeeec05ae822185b9c6a8d330d6e0893dc23f0e",
     "compiler/Governance.boc": "4d8a265bd99237425a116ccc04d1663b6f6f726c15a4a68940add59af9f3bc65",
     "current-compiled/Governance.json": "12a655bedf4859b39c929404950024733467fd967556e725e14eb86d35d80922"
   }

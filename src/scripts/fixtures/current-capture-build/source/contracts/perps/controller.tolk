@@ -92,10 +92,12 @@ fun PxMarketRisk.move(mutate self, ceiling: int, speed: int, nowTs: int) {
 fun px_risk_decay(memory: int, sample: int, counted: int, span: int): uint64 {
     return ((memory * (span - counted) + sample * counted) / span) as uint64;
 }
-// Whether `e` is a sample: current evidence with a covered short window, a short window or more after the last.
+// Whether `e` is a sample: a priced reply, a short window or more after the last. An unhealthy or half-covered pool
+// samples nothing: nothing is admitted on it either, the first priced reply measures the whole move since the last
+// sample, and the last sample stays a price taken while the pool was healthy.
 @inline
 fun px_risk_sample_due(observedAt: int, observedPrice: int, e: Evidence, nowTs: int): bool {
-    return oracle_fresh(e, nowTs) && e.short != 0 && (observedPrice == 0 || e.servedAt - observedAt >= PX_RISK_SAMPLE);
+    return oracle_priced(e, nowTs) && (observedPrice == 0 || e.servedAt - observedAt >= PX_RISK_SAMPLE);
 }
 // Takes the sample in place when it is due; returns whether it did.
 fun PxMarketRisk.observe(mutate self, params: PxParams, e: Evidence, nowTs: int): bool {
@@ -116,7 +118,7 @@ fun PxMarketRisk.observe(mutate self, params: PxParams, e: Evidence, nowTs: int)
 }
 
 // Takes in one fresh observation of the market: called right after px_observe whenever the evidence is fresh.
-// Only current evidence with a covered short window counts, and only once a short window after the last sample.
+// Only a priced reply counts, and only once a short window after the last sample.
 // The first observation records the price and starts both memories just above the calm threshold, so a market
 // with no history reads as fast and any evidence moves it to the side its data is on. A registered market starts
 // at 1x and climbs one level a day from its first observation: 2x after 24 h, 3x after 48 h, 5x after 72 h and,
@@ -176,7 +178,7 @@ fun px_risk_gone(risk: PxMarketRisk, key: uint256): PxMarketRisk {
     return next;
 }
 
-// Whether a reply is a liveness failure: current evidence that is not priced (oracle_priced). Evidence that does not
+// Whether a reply is unpriced: current evidence that is not priced (oracle_priced). Evidence that does not
 // decode is evidence_decode's `none`, with no flags, so it is one too; historical evidence answers a past second and
 // is judged by its own rule. Without branches: every reply asks.
 @inline
@@ -184,49 +186,51 @@ fun px_risk_unpriced(e: Evidence, nowTs: int): bool {
     val need = ORACLE_FLAG_HEALTHY_NOW | ORACLE_FLAG_SHORT_OK | ORACLE_FLAG_MEDIUM_OK | ORACLE_FLAG_LONG_OK;
     return ((e.flags & ORACLE_FLAG_HISTORICAL) == 0) & (((e.flags & need) != need) | (nowTs - e.servedAt > ORACLE_MAX_AGE));
 }
-// The controller's step on one reply: fresh evidence is observed, and an unpriced reply is a failure while the
-// market is `exposed` (it has open interest or accepted orders): with nothing at risk an unpriced pool fails no one.
-// Returns the state, whether it changed, and what to log: -1 nothing, 0 a level change, else the kind of the failure
-// recorded.
-fun px_risk_reply(risk: PxMarketRisk, params: PxParams, e: Evidence, nowTs: int, exposed: bool): (PxMarketRisk, bool, int) {
+// The controller's step on one reply. `sample` (every reply but a liquidation's) lets a priced one be observed. An
+// unpriced reply while the market is `exposed` (it has open interest or accepted orders; with nothing at risk an
+// unpriced pool fails no one) is timed as an unsafe position is: the first starts the pool's sighting, a priced reply
+// ends it, and every one PX_RISK_UNSAFE_WAIT or more after the first is a failure. One bad reply is therefore none:
+// nothing is admitted while the pool is unpriced, whatever the gate says. Returns the state, whether it changed, and
+// what to log: -1 nothing, 0 a level change, else the kind of the failure recorded.
+fun px_risk_reply(risk: PxMarketRisk, params: PxParams, e: Evidence, nowTs: int, exposed: bool, sample: bool = true): (PxMarketRisk, bool, int) {
     var next = risk;
-    val observed = next.observe(params, e, nowTs);
     if (exposed & px_risk_unpriced(e, nowTs)) {
-        next.failedAt = nowTs as uint32; next.failure = PX_FAIL_UNPRICED as uint8;
-        return (next, true, PX_FAIL_UNPRICED);
+        if (risk.unpricedSince == 0) { next.unpricedSince = nowTs as uint32; return (next, true, -1); }
+        if (nowTs - risk.unpricedSince < PX_RISK_UNSAFE_WAIT) { return (next, false, -1); }
+        return (px_risk_fail(next, PX_FAIL_UNPRICED, nowTs), true, PX_FAIL_UNPRICED);
     }
-    return (next, observed, next.allowed != risk.allowed ? 0 : -1);
+    next.unpricedSince = 0;
+    val observed = sample && next.observe(params, e, nowTs);
+    return (next, observed | (risk.unpricedSince != 0), next.allowed != risk.allowed ? 0 : -1);
 }
 // The reply prologue on the stored state: the new state when px_risk_reply changes it (its event logged), else null.
-// Most replies change nothing, so a priced reply first reads only the last sample. Without `sample` (the liquidation
-// commits, the deepest callbacks) only an unpriced reply counts: the market's next reply measures the same move over
-// the longer gap, and every admission samples before it checks the level. The prologue calls it only for a reply
-// that samples or is unpriced, and keeps it out of line with cells for arguments, so that the deepest callbacks
-// pay for two tests. At each sample the market's draw on the insurance fund returns to zero while the fund (`fund`,
-// the book's balance) covers the target of every market in `venues` (px_draw_reset); an unpriced reply that is no
-// sample leaves it. `totals` decides whether an unpriced reply finds the market exposed, and is read only for an
-// unpriced one.
+// Most replies change nothing, so a priced reply first reads only the last sample and the pool's sighting. A liquidation's
+// reply takes no sample (the deepest callbacks): the market's next reply measures the same move over the longer gap, and
+// every admission samples before it checks the level. Kept out of line with cells for arguments, so that the deepest
+// callbacks pay for the tests alone. At each sample the market's draw on the insurance fund returns to zero while the
+// fund (`fund`, the book's balance) covers the target of every market in `venues` (px_draw_reset). `totals` decides
+// whether an unpriced reply finds the market exposed, and is read only for an unpriced one.
 @noinline
 fun px_risk_on_reply(stored: Cell<PxMarketRisk>, params: Cell<PxParams>, evidence: cell, nowTs: int, sample: bool,
     marketId: uint32, fund: coins, venues: Cell<PxMarkets>, totals: Cell<PxMarketTotals>): Cell<PxMarketRisk>? {
     val (_, e) = evidence_decode(evidence);
-    val failing = px_risk_unpriced(e, nowTs) && px_exposed(totals.load());
-    if (!failing) {
-        if (!sample) { return null; }
+    val exposed = px_risk_unpriced(e, nowTs) && px_exposed(totals.load());
+    if (!exposed) {
         val last = lazy stored.load();
-        if (!px_risk_sample_due(last.observedAt, last.observedPrice, e, nowTs)) { return null; }
-    } else if (!sample) {
-        val failed = px_risk_fail(stored.load(), PX_FAIL_UNPRICED, nowTs);
-        px_risk_event(marketId, failed, PX_FAIL_UNPRICED);
-        return failed.toCell();
+        if (last.unpricedSince == 0 && !(sample && px_risk_sample_due(last.observedAt, last.observedPrice, e, nowTs))) { return null; }
     }
     val before = stored.load();
-    var (risk, _, logged) = px_risk_reply(before, params.load(), e, nowTs, failing);
+    var (risk, changed, logged) = px_risk_reply(before, params.load(), e, nowTs, exposed, sample);
+    if (!changed) { return null; }
     if (logged >= 0) { px_risk_event(marketId, risk, logged); }
     if ((risk.observedAt != before.observedAt) & (risk.draw != 0)) {
         val v = lazy venues.load(); risk = px_draw_reset(risk, fund, v.fundTarget);
     }
     return risk.toCell();
+}
+// Whether the market's pool has been seen unpriced for `span` seconds with no priced reply in between.
+fun px_unpriced_for(risk: Cell<PxMarketRisk>, span: int): bool {
+    val r = lazy risk.load(); return r.unpricedSince != 0 && blockchain.now() - r.unpricedSince >= span;
 }
 // Whether a market has anything at risk: open interest or accepted orders' notional.
 fun px_exposed(t: PxMarketTotals): bool { return t.open() + t.pending > 0; }

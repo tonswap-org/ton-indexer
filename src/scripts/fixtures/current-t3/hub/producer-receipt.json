@@ -9,12 +9,12 @@
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "aba401a6d097369bf859dbb198ab59b020f1599c3430d6dcb9909945b0d657d3",
+  "logSha256": "4e74aff378fc01ae96684aa074172a45a3ab4de0f039be7ee8bdfb96af2584a0",
   "build": {
     "file": "build-binding.json",
-    "sha256": "9fe0d3b068d2e1839a9d0731420dfc9fa04eb309fb972aa56aff454983ecc1f0",
-    "manifestSha256": "3b5cf84c2e293e2d9bb402c70ea8d7cd6a40fba77f512db9b5cc019bf13292da",
-    "buildHash": "10a0653689219f199e73b03d66cb3fe64f0dec58bcb49451130e65f4d4d2d412"
+    "sha256": "18fb3cb75cb03bca4480c476b2cd7774beb1d8260618a9162da737efd6ba4ef7",
+    "manifestSha256": "c5351d84c6a9f1b7651c96bd6ac90b486846226e5ab540ab255f8c9fee798b58",
+    "buildHash": "81ad3044d9b5828403746deae195902912957ea332f40366532a402af40a830d"
   },
   "compiled": {
     "CoverVault": {
@@ -89,10 +89,10 @@
     },
     "PerpsEngine": {
       "file": "current-compiled/PerpsEngine.json",
-      "sha256": "d41ea99a7b487014997ac702d6f97f58eebe1cf7490c2685c8dcb75cda69244d",
-      "codeHash": "2b8b904a3a2a7192a0c677c8e14f6ccf029630708327ac89edd881aa6becc146",
+      "sha256": "0101156ad62fdd633ed418fb3ff88b2a1d1086bba0ee1bfa98eee10028fd10fd",
+      "codeHash": "5fcbe427647158c5c3c98ed1b2cf1b3843b27e2ffc5bae2c16fac090acc58f95",
       "boc": "compiler/PerpsEngine.boc",
-      "bocSha256": "d33bd8f47e584123a0097b4d3442e1cc244418301242e4bc1f1957db06ff6968"
+      "bocSha256": "21a979f573fc8be849abbd60948d32aa53f56722978fe3cab8a80198e83214d7"
     },
     "Remint": {
       "file": "current-compiled/Remint.json",
@@ -187,9 +187,9 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "9fe0d3b068d2e1839a9d0731420dfc9fa04eb309fb972aa56aff454983ecc1f0",
-    "case-01.json": "51bae5e2243bbe7b64f16518f486d1861a44a03354c421e2319028425100e33b",
-    "case-02.json": "045deea7158505a0d860e6ff4ca10fab84d3f4ab717ff394fdb06a39dc1a7575",
+    "build-binding.json": "18fb3cb75cb03bca4480c476b2cd7774beb1d8260618a9162da737efd6ba4ef7",
+    "case-01.json": "48567af6109f070f7a85e2b129b04f93dd3395472efe9c7f0f10bba7492caa28",
+    "case-02.json": "4575cd50f46033753aefc1c2c594faaec144fafaf26a7f6515f3da6f5bdf6d68",
     "compiler/CoverVault.boc": "3ed95c2614093363724b88ef6ff594b6e9ca4de1aab61e737aee454819207b4f",
     "compiler/DlmmPool.boc": "fcffbc59f7ad2eb6985341cfc608d7a34bc79b97adff508d45a6b2784cc82a7c",
     "compiler/EmissionsSplitter.boc": "ca63d3b553a13512557793d808115a6102e44e68cd252e90fa69dedb9b648759",
@@ -200,7 +200,7 @@
     "compiler/LpVault.boc": "857e22cf1d10d5c2fd8c2087f54aff80e79348c96e68c50290b118082913141d",
     "compiler/MerkleClaim.boc": "dd3efb9740bbe594a47f6744504ff8b690447c82c18d90038dcb5d1e7e618738",
     "compiler/OptionVault.boc": "e5188adbbda01e05c4c7d83ee13e4eb643f7e475e0162fcada80bc805e0ad9fe",
-    "compiler/PerpsEngine.boc": "d33bd8f47e584123a0097b4d3442e1cc244418301242e4bc1f1957db06ff6968",
+    "compiler/PerpsEngine.boc": "21a979f573fc8be849abbd60948d32aa53f56722978fe3cab8a80198e83214d7",
     "compiler/Remint.boc": "2661319fedcecc612f6f3ae3927b6b2e6053f4636b647a2cc09d8d249309402d",
     "compiler/RiskVault.boc": "1d597bf4319569cb304bc1bc5bed1c937c6f28726ef643c7aba90925b54ff721",
     "compiler/SaleAuction.boc": "b75e227e0b2287f3ac793bf97206f9eca831fa71d5468ad418225793bb289aa3",
@@ -224,7 +224,7 @@
     "current-compiled/LpVault.json": "aeaf6a3ffcab9aa87d2a3a6d971b33e363e82f07531ff4c368a5284717f38d20",
     "current-compiled/MerkleClaim.json": "af27d607f14009aea537a17a4ca9fab4bfb5f7e4b5ee3c995a601d3c97cb2de9",
     "current-compiled/OptionVault.json": "496dea58c638e828776fac45144d2825ad8b05987f31fa43522a2cf285885fa3",
-    "current-compiled/PerpsEngine.json": "d41ea99a7b487014997ac702d6f97f58eebe1cf7490c2685c8dcb75cda69244d",
+    "current-compiled/PerpsEngine.json": "0101156ad62fdd633ed418fb3ff88b2a1d1086bba0ee1bfa98eee10028fd10fd",
     "current-compiled/Remint.json": "d6041c051419ce93d3e5cf31be5b9be5b3ff804ff61b3f20f8cd7ed2fd003573",
     "current-compiled/RiskVault.json": "c7d91fa88467c60942f4c7bd8c013447fcc7b74294559f9a96e860fd90582d7a",
     "current-compiled/SaleAuction.json": "cc0afd61890b6311575d7086bb82cdeeddef294dbd4932491464fe6d18815dea",

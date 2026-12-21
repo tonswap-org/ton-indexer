@@ -9,8 +9,8 @@ import { assertLockedFiles } from './producerLock';
 
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const root = join(__dirname, '../fixtures/current-t3-basket');
-const sourceHash = '29065a9c3b3465b0e3537920055d9f8052bb1a19d8c4a64be3b6a1669e42703e';
-const originalsHash = '52215b55e42e2eda13d45c72de6a536df59a6a86f12148b11858a2c6e2da59bd';
+const sourceHash = 'a56c61d5f49516ae8068bb630d3d170acf585945381c06167c6a2b1536ff04a5';
+const originalsHash = 'e843b2f4129d1e96595ce50328db4c5d5cafe14a19dfbe904649da450c092134';
 
 /** The full immutable producer source, the original worker's build manifest and
  * transport source (its executable by identity: support/producerLock.ts), compiler inputs,
@@ -50,7 +50,7 @@ export function currentT3BasketFixture() {
     const nativeRoot = join(cache, 'source/contracts');
     const snapshot = readCurrentCaptureManifest({ nativeRoot, artifactRoot: join(nativeRoot, 'build'),
       manifestPath: join(nativeRoot, 'build/manifest.json'),
-      expectedManifestSha256: '3b5cf84c2e293e2d9bb402c70ea8d7cd6a40fba77f512db9b5cc019bf13292da' });
+      expectedManifestSha256: 'c5351d84c6a9f1b7651c96bd6ac90b486846226e5ab540ab255f8c9fee798b58' });
     targets = assertCurrentCaptureTargets(snapshot, Object.keys(snapshot.manifest.targets)); buildHash = snapshot.manifest.buildHash;
   } finally { rmSync(cache, { recursive: true, force: true }); }
   const originalBytes = readFileSync(join(root, 'originals.json.gz'));

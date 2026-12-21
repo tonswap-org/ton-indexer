@@ -8,7 +8,7 @@ import { loadConfig } from '../src/config.js';
 import { mainnetHostCases } from '../../../src/scripts/mainnet-host-cases.js';
 import { PushSender } from '../src/push.js';
 import { encrypt, decrypt } from '../src/crypto.js';
-import { currentNativeDexManifest, signDexManifest } from './dexFixtures.js';
+import { currentNativeDexManifest, mainnetDexManifest, signDexManifest } from './dexFixtures.js';
 import { workTimeout } from '../vitest.config.js';
 const environment = { DATABASE_URL: 'postgres://localhost/tonswap', DATA_ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'),
   APP_ORIGIN: 'https://app.example.test', PLATFORM_URL: 'https://app.example.test/platform' };
@@ -146,8 +146,7 @@ describe('mainnet has no development or testnet default', () => {
     fs.mkdirSync(base, { recursive: true, mode: 0o700 });
     const directory = fs.mkdtempSync(join(base, 'mainnet-'));
     const native = currentNativeDexManifest();
-    const mainnet = signDexManifest({ ...native, network: 'ton:mainnet', globalId: -239,
-      releaseId: `mainnet-schema-${native.source.build.slice(0, 12)}`, services });
+    const mainnet = mainnetDexManifest(services);
     manifestPath = join(directory, 'mainnet-release.json'); fs.writeFileSync(manifestPath, JSON.stringify(mainnet));
     testnetManifestPath = join(directory, 'testnet-release.json'); fs.writeFileSync(testnetManifestPath, JSON.stringify(native));
   });

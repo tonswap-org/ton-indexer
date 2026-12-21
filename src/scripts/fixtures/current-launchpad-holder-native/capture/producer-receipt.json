@@ -13,16 +13,16 @@
     "--hookTimeout=3600000"
   ],
   "cwd": "<web>",
-  "startedAt": "2026-12-21T05:17:11.671073+00:00",
-  "completedAt": "2026-12-21T05:17:50.065280+00:00",
+  "startedAt": "2026-12-21T12:05:17.434153+00:00",
+  "completedAt": "2026-12-21T12:05:53.790350+00:00",
   "exitCode": 0,
-  "sourceLockSha256": "2d4d095eff4c734d18f4662efad36a666a4052ac95047b091202f23852ad1e04",
+  "sourceLockSha256": "836ef346be40e5bb163e593e124e99d2a9f6d4fc572cc943e169af7b55c13e40",
   "changedSources": [],
   "outputs": [
     {
       "path": "captures/lost-bounce-default/0-default-complete.json",
       "bytes": 11779277,
-      "sha256": "966f16be9b8b13a2df730659558a3781c22caf96f0d7ffdc2d0a849298065364"
+      "sha256": "3d5f9e2d889d36e87ecf8ebf4a9effd3a426718850807028663eb94b61c7e910"
     },
     {
       "path": "captures/lost-bounce-default/original.json",
@@ -32,7 +32,7 @@
     {
       "path": "captures/lost-bounce-x6/0-x6-complete.json",
       "bytes": 11780651,
-      "sha256": "82913764a4a6d595a092e55185ae76473da8416dc390e1e191278668f3ea9c40"
+      "sha256": "2b3c3996245383b2936296c8690dd6be4546b16da88f6792ccb14aad60887cd4"
     },
     {
       "path": "captures/lost-bounce-x6/original.json",
@@ -42,7 +42,7 @@
     {
       "path": "captures/notification-default/0-default-complete.json",
       "bytes": 9821772,
-      "sha256": "5e4d30ec01bc421c5eee18d28aeab87a17d49045affcd2a04e2b098ed2dbad6f"
+      "sha256": "9a31d902f32499a75bc647ab71befc14b470e59c9ab0b411b6d882b8e2a6dfd6"
     },
     {
       "path": "captures/notification-default/original.json",
@@ -52,7 +52,7 @@
     {
       "path": "captures/notification-x6/0-x6-complete.json",
       "bytes": 9822698,
-      "sha256": "87be16ec4579bf0adda547d382df45de213a74b30c83264833e9381e773add52"
+      "sha256": "502dcc4aab4e53edd8428105881c3089055073b5136ab00cc8ca7394b23dec8a"
     },
     {
       "path": "captures/notification-x6/original.json",
@@ -60,7 +60,7 @@
       "sha256": "5d9f3a82cd964fb38a885e34554d547f507020159443f53f686a13ce5601bb20"
     }
   ],
-  "logSha256": "723bbad13247d3a72240839a016570072074e7db0b7cd44391b5c1a64cc68161",
+  "logSha256": "de225cf949aabbb6e3a84bc910c1836f026d3ae6275fb9f6fe78c6ab55a12033",
   "patches": [],
   "timeoutScale": 10
 }

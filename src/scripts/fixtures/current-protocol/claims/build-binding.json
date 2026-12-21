@@ -4,8 +4,8 @@
   "suite": "tests/system/ReleaseGovernance.spec.ts",
   "tolkVersion": "1.5.0",
   "sandboxVersion": "0.45.0",
-  "manifestSha256": "3b5cf84c2e293e2d9bb402c70ea8d7cd6a40fba77f512db9b5cc019bf13292da",
-  "buildHash": "10a0653689219f199e73b03d66cb3fe64f0dec58bcb49451130e65f4d4d2d412",
+  "manifestSha256": "c5351d84c6a9f1b7651c96bd6ac90b486846226e5ab540ab255f8c9fee798b58",
+  "buildHash": "81ad3044d9b5828403746deae195902912957ea332f40366532a402af40a830d",
   "targets": {
     "EmissionsSplitter": {
       "source": "contracts/referral/emissions_splitter.tolk",

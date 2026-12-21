@@ -144,12 +144,13 @@ function manifestRefusals() {
   const services = { indexer: 'https://indexer.mainnet.example/api/indexer', tonRpc: 'https://rpc.mainnet.example/jsonRPC',
     platform: 'https://indexer.mainnet.example/api/platform' };
   const base = runtimeManifestFixture();
-  const { TestnetFaucet: _faucet, ...contracts } = base.contracts;
   const mainnet = (overrides: Record<string, unknown> = {}) => runtimeManifestFixture({ network: 'ton:mainnet', globalId: -239,
-    releaseId: `mainnet-unit-${'b'.repeat(12)}`, services, contracts, ...overrides });
+    releaseId: `mainnet-unit-${'b'.repeat(12)}`, services, ...overrides });
   assert.equal(parseRuntimeReleaseManifest(mainnet(), 'mainnet').network, 'ton:mainnet');
-  assert.throws(() => parseRuntimeReleaseManifest(mainnet({ contracts: base.contracts }), 'mainnet'),
+  assert.throws(() => parseRuntimeReleaseManifest(mainnet({ contracts: { ...mainnet().contracts, TestnetFaucet: base.contracts.TestnetFaucet } }), 'mainnet'),
     /^Error: Release manifest for ton:mainnet must not name a TestnetFaucet contract\.$/);
+  assert.throws(() => parseRuntimeReleaseManifest(mainnet({ contracts: { ...mainnet().contracts, WrappedGram: base.contracts.WrappedGram } }), 'mainnet'),
+    /contracts\.WrappedGram is not a mainnet role/);
   // Plain http on a public host is already invalid on every network; on mainnet loopback http and test hosts are too.
   assert.throws(() => parseRuntimeReleaseManifest(mainnet({ services: { ...services, indexer: 'http://indexer.mainnet.example/api/indexer' } }), 'mainnet'),
     /^Error: Release manifest is invalid: services/);

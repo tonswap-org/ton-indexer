@@ -92,7 +92,7 @@ fun px_unsafe_tracked(b: PxBook, marketId: uint32, params: PxParams, index: int1
     if (risk.failedAt != risk0.failedAt || risk.failure != risk0.failure) { px_risk_event(marketId, risk, risk.failure); }
     if (!unsafe || b.settlements.exists(key)) { return (risk, null, 0, 0); }
     return (risk, pos.holder!.load(), pos.gen,
-        px_maintenance(params, funded.size, px_notional(funded.size, forced)) - funded.margin - px_pnl(funded, forced));
+        px_maintenance(params, funded.entryNotional, px_notional(funded.size, forced)) - funded.margin - px_pnl(funded, forced));
 }
 // One pass of the liveness scan (px_risk_scan) over the market's positions at the forced price: first the position
 // the scan is timing, if any (px_unsafe_tracked); then at most `span` live positions from the market's persisted
@@ -123,7 +123,7 @@ fun px_unsafe(b: PxBook, marketId: uint32, params: PxParams, index: int128, forc
                 if (px_force_eligible(launchPool, params, funded, forced, debt)) {
                     if (!sighted) { sighted = true; sight = key; }
                     if (!b.settlements.exists(key)) {
-                        val deficit = px_maintenance(params, funded.size, px_notional(funded.size, forced)) - funded.margin - px_pnl(funded, forced);
+                        val deficit = px_maintenance(params, funded.entryNotional, px_notional(funded.size, forced)) - funded.margin - px_pnl(funded, forced);
                         if (worst == null || deficit > worstDeficit) { worst = holder; worstGen = pos.gen; worstDeficit = deficit; }
                     }
                 }
@@ -156,8 +156,9 @@ fun px_resume(mutate s: PxStorage, b: PxBook, peers: PxPeers, ledger: JettonLedg
 }
 // What a pending order is due for at nowTs: 0 nothing yet; EXPIRE when its current-price reply, its completion's reply
 // or its reservation's answer is past the request life (a refund in full; never while it can still commit); FILL once
-// its fill second has passed; VOID when its window is beyond the ring's reach or its escrow cannot pay a completion
-// round and the reservation on top of `hold` (px_fill_hold), which stays in the engine while the completion is out.
+// its fill second has passed; VOID when its window is beyond the ring's reach. An order whose escrow cannot pay a
+// completion round and the reservation on top of `hold` (px_fill_hold), which stays in the engine while the completion
+// is out, expires too: network prices rose under it, which is no fault of the order.
 const PX_DUE_EXPIRE = 1;
 const PX_DUE_FILL = 2;
 const PX_DUE_VOID = 3;
@@ -166,7 +167,8 @@ fun px_due(p: PxPending, nowTs: int, hold: coins): int {
     if (p.fillAt == 0) { return nowTs >= p.requestedAt + ORACLE_REQUEST_TTL ? PX_DUE_EXPIRE : 0; }
     if (p.sentAt != 0) { return nowTs > p.sentAt + ORACLE_REQUEST_TTL ? PX_DUE_EXPIRE : 0; }
     if (nowTs < p.fillAt) { return 0; }
-    return nowTs > p.fillAt + PX_FILL_REACH || p.kept < hold + px_fill_round() + px_rv_send() ? PX_DUE_VOID : PX_DUE_FILL;
+    if (nowTs > p.fillAt + PX_FILL_REACH) { return PX_DUE_VOID; }
+    return p.kept < hold + px_fill_round() + px_rv_send() ? PX_DUE_EXPIRE : PX_DUE_FILL;
 }
 // The first of at most PX_EXPIRY_SCAN orders from a random start that is due for anything, and what it is due for.
 fun px_overdue(b: PxBook, hold: coins): (uint256, PxPending?, int) {
@@ -245,18 +247,19 @@ fun px_begin(mutate b: PxBook, ledger: JettonLedger, owner: address, cmd: PxComm
 // pool's 500 bps depth band, about which the pool reports nothing. Exits, margin, funding and liquidations never
 // come here.
 const PX_DEPTH_SHARE = 5;
-fun px_depth_admits(e: Evidence, params: PxParams, totals: PxMarketTotals, size: int, added: int): bool {
+fun px_depth_admits(e: Evidence, params: PxParams, totals: PxMarketTotals, size: int, entryNotional: int, added: int): bool {
     val long = size > 0; val side = px_oi_sum(long ? totals.long : totals.short) + totals.pending + added;
-    return side * PX_DEPTH_SHARE <= oracle_depth_to_move(e, px_maintenance_bps(params, size), long);
+    return side * PX_DEPTH_SHARE <= oracle_depth_to_move(e, px_maintenance_bps(params, entryNotional), long);
 }
-// `admit` plans the acceptance at the current price: the deadline binds there, and the limit does not, because only the
-// fill's price is traded at. From then on the fill second is fixed, so the fill and the commit check the limit only.
-fun px_pending_plan(b: PxBook, peers: PxPeers, p: PxPending, price: coins, forcedPrice: coins, admit: bool): PxPlan {
+// Plans a pending order at `price` and the funding index `index`, its position re-read. `admit` plans the acceptance: the
+// deadline, the ceiling and the market's cap bind there only, because from then on the fill second is fixed and the
+// order's place reserved. The limit binds at both: an order that could not fill at the price it is accepted on would
+// only hold the budget, and the fill's price is the one traded at.
+fun px_pending_plan(b: PxBook, peers: PxPeers, p: PxPending, index: int128, price: coins, forcedPrice: coins, admit: bool): PxPlan {
     val market = b.market(p.marketId); val terms = p.terms.load(); val old = b.position(px_position_key(p.owner, p.marketId));
     if ((admit && blockchain.now() > terms.deadline) || (p.kind == 1 ? old.size != 0 : old.size == 0 || old.gen != terms.gen)) { return px_refuse(old, PX_STALE); }
-    val limit = !admit ? terms.limit : terms.size > 0 ? (PX_COINS_LIMIT - 1) as coins : 1 as coins;
-    return px_plan_open(market.params.load(), old, market.funding.load().index, terms.size, p.deposit, price, forcedPrice,
-        limit, terms.level, b.fees().at(terms.level), terms.gen, peers.launchPools.exists(market.pool));
+    return px_plan_open(market.params.load(), old, index, terms.size, p.deposit, price, forcedPrice,
+        terms.limit, terms.level, b.fees().at(terms.level), terms.gen, peers.launchPools.exists(market.pool), admit);
 }
 // What a rejection sends: the deposit leg, any release, and its event and change.
 fun px_reject_sends(leg: coins, release: bool): coins {
@@ -328,7 +331,7 @@ fun px_due_act(mutate b: PxBook, ledger: JettonLedger, peers: PxPeers, key: uint
         return (-1, 0);
     }
     // An accepted order that ends unfilled after the grace is a liveness failure of its market: voided because nobody
-    // completed it, or expired because its completion's or its reservation's reply was lost.
+    // completed it, or expired because its completion's or its reservation's reply was lost or its escrow fell short.
     if (p.fillAt != 0 && blockchain.now() > p.fillAt + PX_FILL_GRACE) {
         var market = b.market(p.marketId); market.risk = px_risk_fail_logged(p.marketId, market.risk.load(), PX_FAIL_FILL, blockchain.now()).toCell(); b.put_market(p.marketId, market);
     }
@@ -403,13 +406,24 @@ fun px_liquidate_commit(s0: PxStorage, b0: PxBook, ledger: JettonLedger, peers: 
     px_liquidation_event(echo.owner, echo.marketId, queryId, plan, old, reward, paid); px_return(echo.payer);
 }
 // The reply to a completion (echo kind FILL). Historical evidence for exactly the order's fill second fills it at that
-// second's short window, adjusted for size: the plan, the controller's level, the capacity rule and the admission
-// budget are checked again there, and the reservation follows at that price whatever the current price is. A first
-// uncovered window moves the fill one window later and keeps the returned escrow for it; a second voids the order.
-// A refusal the order's own terms decide against the fill (its limit, its margin) or a failure of the protocol refunds
-// in full. A refusal by market state that other orders can change after this one was accepted (the controller's level,
-// the capacity rule, the admission budget) costs the void charge like an unreadable window: once the window is known,
-// a trader could otherwise make such a refusal happen and keep only the fills that favour them.
+// second's short window, adjusted for size, and the reservation follows at that price whatever the current price is. A
+// first uncovered window moves the fill one window later and keeps the returned escrow for it; a second voids the order.
+//
+// An accepted order is a commitment by both sides. The controller's level, the open-interest caps, the position cap and
+// the fund's target were checked at the acceptance and its share of each is held until the order ends, so nothing that
+// happens to the controller, the caps or other orders in between refuses it here. A trader who has seen the window thus
+// has no such refusal to bring about, which is why those that are left cost nothing (the void charge is for an uncovered
+// window, and in px_due_act for an order nobody completed in reach):
+//  - LIMIT, MARGIN, CAP (under the least notional), LIQUIDATABLE, FUNDING: the fill's price against the order's own
+//    limit, deposit and position, which the trader fixed before the window. A limit gives up the fills beyond it, a
+//    deposit with nothing to spare those whose price rose, an order of the least notional those whose price fell. The
+//    margin stays required because the level does: a rise of the price would otherwise open a position above it.
+//  - ORACLE, BUSY, FUNDING for the reply's value, STALE, CAPACITY for a full settlement journal: a late or malformed
+//    reply, governance's pause, network prices, or the engine's own state. The protocol failed the order.
+//  - CAPACITY on a listed market: the fill's notional exceeds what the order reserved and the listed cap has no room
+//    for the excess. On a governance market the caps give way to that difference, a price move of one window. A lister
+//    sets his own price: his order, accepted small on a large deposit, could fill at many times its notional.
+// RiskVault can still refuse the reservation (CAP, px_target_answer) when its bucket's free capital is gone.
 fun px_fill_reply(s0: PxStorage, b0: PxBook, ledger: JettonLedger, peers: PxPeers, market0: PxMarket, params: PxParams, echo: PxEcho,
     queryId: uint64, evidence: Evidence, valid: bool, value: coins, key: uint256) {
     var s = s0; var b = b0; var market = market0;
@@ -431,28 +445,28 @@ fun px_fill_reply(s0: PxStorage, b0: PxBook, ledger: JettonLedger, peers: PxPeer
     }
     if (reason == PX_OK && !covered) { reason = PX_VOID; }
     if (reason == PX_OK && (b.settlements.exists(key) || s.gate.withdrawalsOnly)) { reason = PX_BUSY; }
-    val price = evidence.short as coins;
-    val plan = reason == PX_OK ? px_pending_plan(b, peers, p, price, price, false) : px_refuse(b.position(key), reason);
+    // The position pays funding from this second: its price is fixed here, and the engine processes the fill here, while
+    // `fillAt` may lie hours back. The market accrues to the same second, so later observations continue from the index
+    // the position starts at, and the commit plans at the same index and so on the same margin.
+    val price = evidence.short as coins; val funding = px_accrue(market.funding.load(), blockchain.now());
+    val plan = reason == PX_OK ? px_pending_plan(b, peers, p, funding.index, price, price, false) : px_refuse(b.position(key), reason);
     if (plan.status != PX_OK) { reason = plan.status; }
-    if (reason == PX_OK && p.terms.load().level > px_risk_allowed(market.risk.load(), params, blockchain.now())) { reason = PX_LEVEL; }
-    val totals = market.totals.load();
-    if (reason == PX_OK && (!b.budget_admits(p.marketId, totals, params, plan.notionalDelta - p.notional) || !b.has_commit_space(key)
-        || (p.kind == 1 && b.positionCount >= PX_POSITION_CAP) || !b.fund_admits(totals, params, plan.position.level, plan.position.size > 0, plan.notionalDelta))) { reason = PX_CAPACITY; }
+    val excess = plan.notionalDelta - p.notional;
+    if (reason == PX_OK && (!b.has_commit_space(key) || (p.marketId >= PX_LISTED_FIRST && excess > 0 && !b.venues.load().listed_admits(excess)))) { reason = PX_CAPACITY; }
     if (reason == PX_OK && value < calculateGasFee(BASECHAIN, PX_HANDLER_GAS) + px_rv_send()) { reason = PX_FUNDING; }
-    // A late completion counts against the market only after its own order was judged on the state it found.
     px_fill_late(mutate b, mutate market, p, echo, reason);
     if (reason != PX_OK) {
-        val charged = reason == PX_VOID || reason == PX_LEVEL || reason == PX_CAPACITY;
-        px_finish_reject(s, b, ledger, key, p, value, false, reason, charged ? px_void_charge(b, p) : 0); return;
+        px_finish_reject(s, b, ledger, key, p, value, false, reason, reason == PX_VOID ? px_void_charge(b, p) : 0); return;
     }
     val old = b.position(key);
     var filled = p; filled.notional = plan.notionalDelta as coins;
-    filled.reservation = PxReservation {servedAt: evidence.servedAt, price, basisNotional: old.entryNotional, basisReserved: old.counterparty.load().reserved,
+    filled.reservation = PxReservation {servedAt: evidence.servedAt, price, index: funding.index, basisNotional: old.entryNotional, basisReserved: old.counterparty.load().reserved,
         targetNotional: plan.position.entryNotional, targetReserved: plan.position.counterparty.load().reserved}.toCell();
     // The reservation leg carries its quote; the rest of the returned escrow stays with the order until it ends.
     val keep = value - calculateGasFee(BASECHAIN, PX_HANDLER_GAS) - px_rv_send();
     filled.kept = p.kept + keep; b.nativeKept += keep; b.pendings.set(key, filled.toCell());
-    b.put_totals(p.marketId, market, 0, true, 0, plan.notionalDelta - p.notional, 0);
+    market.funding = funding.toCell();
+    b.put_totals(p.marketId, market, plan.position.level, plan.position.size > 0, 0, excess, 0);
     s.book = b.toCell(); s.save(); px_reserve(value, keep);
     createMessage({bounce: BounceMode.RichBounce, value: 0, dest: peers.riskVault,
         body: RvTarget {actionId: p.nonce, bucketId: peers.riskBucketId, positionId: key,
@@ -484,7 +498,7 @@ fun px_oracle_result(sender: address, value: coins, body: slice) {
     // does not decode is unpriced, so every reply stores the market: its funding observation or its failure.
     val fill = echo.kind == PX_ECHO_FILL;
     val sample = (echo.kind != PX_ECHO_LIQUIDATE) & (echo.kind != PX_ECHO_SWEEP) & !fill;
-    if (sample | (!fill & px_risk_unpriced(evidence, blockchain.now()))) {
+    if (!fill) {
         val risk = px_risk_on_reply(market.risk, market.params, reply.evidence, blockchain.now(), sample, echo.marketId, b.fund, b.venues, market.totals);
         if (risk != null) { market.risk = risk; }
     }
@@ -506,23 +520,27 @@ fun px_oracle_result(sender: address, value: coins, body: slice) {
                 peers.launchPools.exists(market.pool), market.risk.load(), PX_ADMIT_SPAN);
             funding.sweepFrom = cursor; market.funding = funding.toCell(); market.risk = scanned.toCell(); b.put_market(echo.marketId, market);
         }
-        // Accept: rule A, the order planned at the current price, the controller's level, the capacity rule and the
-        // admission budget with every accepted order's notional. Nothing trades at this price; the order fills at the
-        // short window that ends PX_FILL_DELAY seconds after it.
+        // Accept: rule A, the order planned at the current price with its limit, the controller's level, a slot under the
+        // position cap, the admission budget and the capacity rule, each with every accepted order counted. What is
+        // checked here is reserved here and not asked again (px_fill_reply). Nothing trades at this price; the order
+        // fills at the short window that ends PX_FILL_DELAY seconds after it.
         var reason = PX_OK;
         if (!valid || !oracle_request_live(echo.sentAt, blockchain.now()) || !verdict_admission(evidence, blockchain.now())) { reason = PX_ORACLE; }
         if (b.settlements.exists(key) || s.gate.withdrawalsOnly) { reason = PX_BUSY; }
-        val plan = reason == PX_OK ? px_pending_plan(b, peers, p, evidence.spot as coins, evidence.short as coins, true) : px_refuse(b.position(key), reason);
+        val plan = reason == PX_OK ? px_pending_plan(b, peers, p, funding.index, evidence.spot as coins, evidence.short as coins, true) : px_refuse(b.position(key), reason);
         if (plan.status != PX_OK) { reason = plan.status; }
         if (reason == PX_OK && p.terms.load().level > px_risk_allowed(market.risk.load(), params, blockchain.now())) { reason = PX_LEVEL; }
         val totals = market.totals.load();
-        if (reason == PX_OK && (!b.budget_admits(p.marketId, totals, params, plan.notionalDelta) || !b.has_commit_space(key)
-            || !px_depth_admits(evidence, params, totals, plan.position.size, plan.notionalDelta)
+        if (reason == PX_OK && ((p.kind == 1 && b.positionCount + b.venues.load().acceptedOpens >= PX_POSITION_CAP)
+            || !b.budget_admits(p.marketId, totals, params, plan.notionalDelta) || !b.has_commit_space(key)
+            || !px_depth_admits(evidence, params, totals, plan.position.size, plan.position.entryNotional, plan.notionalDelta)
             || !b.fund_admits(totals, params, plan.position.level, plan.position.size > 0, plan.notionalDelta))) { reason = PX_CAPACITY; }
         if (reason == PX_OK && value < calculateGasFee(BASECHAIN, PX_HANDLER_GAS) + calculateForwardFee(BASECHAIN, 2500, 4)) { reason = PX_FUNDING; }
         if (reason != PX_OK) { px_finish_reject(s, b, ledger, key, p, value, false, reason, 0); return; }
         var accepted = p; accepted.fillAt = (evidence.servedAt + PX_FILL_DELAY) as uint32; accepted.notional = plan.notionalDelta as coins;
-        b.pendings.set(key, accepted.toCell()); b.put_totals(p.marketId, market, 0, true, 0, plan.notionalDelta, 0); s.book = b.toCell(); s.save();
+        b.pendings.set(key, accepted.toCell());
+        b.put_totals(p.marketId, market, plan.position.level, plan.position.size > 0, 0, plan.notionalDelta, 0, p.kind == 1 ? 1 : 0);
+        s.book = b.toCell(); s.save();
         px_reserve(value, 0); px_return(p.owner);
         return;
     }
@@ -546,17 +564,26 @@ fun px_oracle_result(sender: address, value: coins, body: slice) {
         px_reserve(value, 0); px_return(echo.payer); return;
     }
     if (echo.kind == PX_ECHO_SWEEP) { px_sweep_commit(s, b, ledger, peers, market, params, funding.index, echo, reply.queryId, evidence, valid, value, key); return; }
-    if (echo.kind == PX_ECHO_LIQUIDATE) { px_liquidate_commit(s, b, ledger, peers, market, params, funding.index, echo, reply.queryId, evidence, valid, value, key); return; }
+    // A pool that stopped pricing would hold its positions for good, and with them the shared caps. Once it has been
+    // seen unpriced for PX_RECLAIM_IDLE with no priced reply in between, and still answers unpriced now, PLIQ settles the
+    // position it names instead: a voluntary close in full at the market's last priced observation, which nobody can move
+    // any more, for its owner and paid by the sender.
+    val windDown = echo.kind == PX_ECHO_LIQUIDATE && valid && !oracle_priced(evidence, blockchain.now()) && oracle_fresh(evidence, blockchain.now())
+        && px_unpriced_for(market.risk, PX_RECLAIM_IDLE);
+    if (echo.kind == PX_ECHO_LIQUIDATE && !windDown) { px_liquidate_commit(s, b, ledger, peers, market, params, funding.index, echo, reply.queryId, evidence, valid, value, key); return; }
+    if (windDown) { b.put_market(echo.marketId, market); }
     val old = b.position(key); var reason = PX_OK;
-    if (!valid || !oracle_request_live(echo.sentAt, blockchain.now()) || !(echo.kind == PX_ECHO_REMOVE ? verdict_admission(evidence, blockchain.now()) : verdict_exit(evidence, blockchain.now()))) { reason = PX_ORACLE; }
-    if (old.size == 0 || old.gen != echo.gen || blockchain.now() > echo.deadline) { reason = PX_STALE; }
+    if (!windDown && (!valid || !oracle_request_live(echo.sentAt, blockchain.now()) || !(echo.kind == PX_ECHO_REMOVE ? verdict_admission(evidence, blockchain.now()) : verdict_exit(evidence, blockchain.now())))) { reason = PX_ORACLE; }
+    if (old.size == 0 || old.gen != echo.gen || (!windDown && blockchain.now() > echo.deadline)) { reason = PX_STALE; }
     if (b.settlements.exists(key) || b.pendings.exists(key)) { reason = PX_BUSY; }
     val kind = echo.kind == PX_ECHO_FUNDING ? 3 : 1;
     val launchPool = peers.launchPools.exists(market.pool);
+    val forced = windDown ? market.risk.load().observedPrice : evidence.short as coins;
+    val price = windDown ? forced : verdict_fill(evidence, echo.kind == PX_ECHO_REMOVE ? old.size > 0 : old.size < 0) as coins;
+    val limit = windDown ? (old.size > 0 ? 1 : PX_COINS_LIMIT - 1) as coins : echo.limit;
     val plan = reason == PX_OK ? (echo.kind == PX_ECHO_REMOVE
-        ? px_plan_remove(params, old, funding.index, echo.size as coins, verdict_fill(evidence, old.size > 0) as coins, evidence.short as coins, launchPool)
-        : px_plan_close(params, old, funding.index, echo.size,
-        verdict_fill(evidence, old.size < 0) as coins, evidence.short as coins, echo.limit, kind, b.fees().at(old.level), launchPool)) : px_refuse(old, reason);
+        ? px_plan_remove(params, old, funding.index, echo.size as coins, price, forced, launchPool)
+        : px_plan_close(params, old, funding.index, echo.size, price, forced, limit, kind, b.fees().at(old.level), launchPool)) : px_refuse(old, reason);
     if (plan.status != PX_OK) { reason = plan.status; }
     val leg = px_leg(ledger);
     if (value < px_commit_value_leg(ledger, leg) + rv_settlement_surcharge(echo.payer) + activity_pool_cost() || b.nextNonce == (1 << 64) - 1) { reason = PX_FUNDING; }
@@ -581,21 +608,19 @@ fun px_target_answer(sender: address, value: coins, body: slice) {
     if (s.gate.withdrawalsOnly || b.settlements.exists(msg.positionId)) { reason = PX_BUSY; }
     val late = blockchain.now() - r.servedAt > 60;
     if (late || old.entryNotional != r.basisNotional || old.counterparty.load().reserved != r.basisReserved) { reason = PX_STALE; }
-    if (!b.has_commit_space(msg.positionId) || (old.size == 0 && b.positionCount >= PX_POSITION_CAP)) { reason = PX_CAPACITY; }
-    val plan = reason == PX_OK ? px_pending_plan(b, peers, p, r.price, r.price, false) : px_refuse(old, reason);
+    if (reason == PX_OK && !b.has_commit_space(msg.positionId)) { reason = PX_CAPACITY; }
+    val plan = reason == PX_OK ? px_pending_plan(b, peers, p, r.index, r.price, r.price, false) : px_refuse(old, reason);
     if (plan.status != PX_OK) { reason = plan.status; }
-    val market = b.market(p.marketId); val totals = market.totals.load();
+    val market = b.market(p.marketId);
     // A refused plan keeps the old position, so only an accepted plan is compared with the reserved target.
-    if (reason == PX_OK && (totals.open() + totals.pending > market.params.load().oiCap || plan.position.entryNotional != r.targetNotional || plan.position.counterparty.load().reserved != r.targetReserved)) { reason = PX_CAP; }
-    if (reason == PX_OK && !b.fund_admits(totals, market.params.load(), plan.position.level, plan.position.size > 0, plan.notionalDelta)) { reason = PX_CAPACITY; }
+    if (reason == PX_OK && (plan.position.entryNotional != r.targetNotional || plan.position.counterparty.load().reserved != r.targetReserved)) { reason = PX_CAP; }
     if (value < calculateGasFee(BASECHAIN, PX_HANDLER_GAS) + calculateForwardFee(BASECHAIN, 2500, 4) + activity_pool_cost()) { reason = PX_FUNDING; }
     if (reason != PX_OK) {
         // An answer that outlived its reservation ends the order unfilled, as the expiry of a lost answer would.
         if (late && blockchain.now() > p.fillAt + PX_FILL_GRACE) {
             var failed = market; failed.risk = px_risk_fail_logged(p.marketId, market.risk.load(), PX_FAIL_FILL, blockchain.now()).toCell(); b.put_market(p.marketId, failed);
         }
-        // Capacity others can take between the fill and its commit costs the void charge, as at the fill.
-        px_finish_reject(s, b, ledger, msg.positionId, p, value, msg.status == RV_TARGET_APPLIED, reason, reason == PX_CAPACITY ? px_void_charge(b, p) : 0);
+        px_finish_reject(s, b, ledger, msg.positionId, p, value, msg.status == RV_TARGET_APPLIED, reason, 0);
         return;
     }
     var committed = plan; if (old.size == 0) { committed.position.holder = PxHolder { owner: p.owner, marketId: p.marketId }.toCell(); }

@@ -40,8 +40,8 @@ try {
   assert.deepEqual(parsed.contracts, contracts);
   assert.equal(parsed.registryHash, hashRegistry(contracts));
   assert.equal(parsed.manifestHash, fixture.manifestHash);
-  assert.equal(parsed.markets.length, 1);
-  assert.equal(parsed.spotMarkets.length, 3);
+  assert.deepEqual(parsed.markets.map(m => [m.perpsMarketId, m.assetSymbol]), [[1, 'USDT'], [2, 'TS'], [3, 'WGRAM']]);
+  assert.deepEqual(parsed.spotMarkets.map(m => m.assetSymbol), ['TS', 'USDC', 'USDT', 'WGRAM']);
   assert.equal(parsed.markets[0].perpsCandleMarketKey, 'perps-oracle:1');
   assert.equal(parsed.markets[0].perpsPoolCodeHash, fixture.templates.DlmmPool);
   assert.equal(parsed.markets[0].optionAddress, undefined, 'an independent option catalog never invents a perps-series pair');
@@ -64,9 +64,11 @@ try {
   const nativeBindings = deriveRuntimeManifestBindings(native.runtime);
   assert.equal(native.runtime.schema, 'tonswap-release-v2');
   assert.equal(nativeBindings.network, 'localnet');
+  assert.deepEqual(nativeBindings.currentPerpsBinding.perps.launchPools.map(pool => pool.toRawString()),
+    native.runtime.spotMarkets.filter(m => ['USDT', 'USDC'].includes(m.symbol)).map(m => m.pool));
   assert.equal(nativeBindings.currentSpotMarkets.length, native.runtime.spotMarkets.length);
   assert.equal(nativeBindings.t3Hub, native.runtime.contracts.T3Hub!.address);
-  assert.equal(native.manifestHash, '5531c316ca3366f055a0b3bcfb165fc8be306d8850b3d2593d997c81ee2f18eb');
+  assert.equal(native.manifestHash, '57d398977e3814e029efb7e290339d57a99523b35260a03f9d7553ea16383e25');
   // A release without code templates is refused.
   const { templates: _templates, manifestHash: _nativeHash, ...untemplated } = JSON.parse(nativeLocalnetManifestText);
   assert.throws(() => parseCanonicalReleaseManifest({ ...untemplated, manifestHash: hashReleaseManifest(untemplated) }, 'localnet'), /templates/);
@@ -86,20 +88,19 @@ try {
     assert.equal(deriveRuntimeManifestBindings(current.runtime).t3Hub, current.runtime.contracts.T3Hub!.address);
   }
   const spotOnly = readCanonicalReleaseManifest(writeManifest('spot-only.json', { perpsMarkets: [], options: [] }), 'testnet');
-  assert.equal(spotOnly.markets.length, 0); assert.equal(spotOnly.spotMarkets.length, 3);
+  assert.equal(spotOnly.markets.length, 0); assert.equal(spotOnly.spotMarkets.length, fixture.spotMarkets.length);
   const withSeries = readCanonicalReleaseManifest(writeManifest('two-series.json', { options: [fixture.options[0],
     { ...fixture.options[0], seriesId: '2', option: runtimeAddress(301) }, fixture.options[1]] }), 'testnet');
   assert.equal(withSeries.runtime.options.length, 3);
   // A mainnet release names public https services (`.example` names here; reserved names are refused) and no testnet faucet.
-  const { TestnetFaucet: _faucet, ...mainnetContracts } = fixture.contracts;
-  const mainnetShape = { services: { indexer: 'https://indexer.mainnet.example/api/indexer', tonRpc: 'https://rpc.mainnet.example/jsonRPC',
-    platform: 'https://indexer.mainnet.example/api/platform' }, contracts: mainnetContracts };
+  const mainnetServices = { indexer: 'https://indexer.mainnet.example/api/indexer', tonRpc: 'https://rpc.mainnet.example/jsonRPC',
+    platform: 'https://indexer.mainnet.example/api/platform' };
   for (const network of ['mainnet', 'localnet'] as const) {
     const current = writeManifest(network + '.json', { network: `ton:${network}`, globalId: network === 'mainnet' ? -239 : -3,
-      releaseId: `${network}-unit-${fixture.source.build.slice(0, 12)}`, ...(network === 'mainnet' ? mainnetShape : {}) });
+      releaseId: `${network}-unit-${fixture.source.build.slice(0, 12)}`, ...(network === 'mainnet' ? { services: mainnetServices } : {}) });
     assert.equal(readCanonicalReleaseManifest(current, network).runtime.globalId, network === 'mainnet' ? -239 : -3);
   }
-  const testnetShapedMainnet = writeManifest('mainnet-testnet-shape.json', { network: 'ton:mainnet', globalId: -239,
+  const testnetShapedMainnet = writeManifest('mainnet-testnet-shape.json', { services: fixture.services, network: 'ton:mainnet', globalId: -239,
     releaseId: `mainnet-unit-${fixture.source.build.slice(0, 12)}` });
   assert.throws(() => readCanonicalReleaseManifest(testnetShapedMainnet, 'mainnet'), /services\.indexer must be an https URL on a public host for ton:mainnet/);
   assert.throws(() => readCanonicalReleaseManifest(path, 'mainnet'), /network mismatch/);
@@ -165,7 +166,7 @@ try {
   assert.deepEqual(bound.jettonRoots, fixture.tokens.map(token => ({ master: token.root, symbol: token.symbol,
     decimals: token.decimals, masterCodeHash: token.masterCodeHash, walletCodeHash: token.walletCodeHash })));
   assert.equal(new Set(bound.jettonRoots.map(token => token.walletCodeHash)).size, 3, 'tokens retain three distinct wallet implementations');
-  assert.equal(bound.currentSpotMarkets.length, 3);
+  assert.equal(bound.currentSpotMarkets.length, fixture.spotMarkets.length);
   assert.deepEqual(bound.currentSpotMarkets[0].walletBudgetX, fixture.spotMarkets[0].walletBudgetX);
   assert.equal(bound.currentSpotMarkets[0].tokenX.masterCodeHash, fixture.tokens.find(t => t.symbol === 'USDT')!.masterCodeHash);
   assert.equal(bound.currentSpotMarkets[0].tokenT.walletCodeHash, fixture.templates.T3Wallet);

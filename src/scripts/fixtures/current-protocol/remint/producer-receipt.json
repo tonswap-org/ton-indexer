@@ -9,12 +9,12 @@
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "71e353e3a9c6db2f3e6a07f19d0866b4719ba96e189871d2807b2555f5ef4683",
+  "logSha256": "6d38607b937d7fc54d3292feb659661f0b1bee62f1aba12f3935f7798963cc93",
   "build": {
     "file": "build-binding.json",
-    "sha256": "e81448eeb85c00819b05072309320120e5c15077d89c374bd8739e13017a8517",
-    "manifestSha256": "3b5cf84c2e293e2d9bb402c70ea8d7cd6a40fba77f512db9b5cc019bf13292da",
-    "buildHash": "10a0653689219f199e73b03d66cb3fe64f0dec58bcb49451130e65f4d4d2d412"
+    "sha256": "9042b4f059bab9e205220e7ec55f6800662075fe41ebb879280a8cb0b30047b9",
+    "manifestSha256": "c5351d84c6a9f1b7651c96bd6ac90b486846226e5ab540ab255f8c9fee798b58",
+    "buildHash": "81ad3044d9b5828403746deae195902912957ea332f40366532a402af40a830d"
   },
   "compiled": {
     "JettonV21Minter": {
@@ -54,9 +54,9 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "e81448eeb85c00819b05072309320120e5c15077d89c374bd8739e13017a8517",
-    "case-01.json": "ea085f59110c51fe9ce2f309eea96fe24f5d7ab1879749281c6b6166cc30c627",
-    "case-02.json": "a3dbdaaa703a457b52a99624298687c127ee1214ddc5a57ba2eddf447e533f40",
+    "build-binding.json": "9042b4f059bab9e205220e7ec55f6800662075fe41ebb879280a8cb0b30047b9",
+    "case-01.json": "1d9ed6acc90ec9491e5069a495d5ad7b32df2c0a3c944ba674a1b7174aa045ef",
+    "case-02.json": "0c153413ec1abda1c938b1ad2063491ae18ba22fc0da433128e06b4b7792a14d",
     "compiler/JettonV21Minter.boc": "e6e9ca2348b06b4414b966592fd895f4fcd7bbfc0ca3290bf9ad3c0722292234",
     "compiler/JettonV21Wallet.boc": "332b673ea75b5d30f7b467299ea8c6b8814dc6f439f573184843ee3ed640152c",
     "compiler/Remint.boc": "2661319fedcecc612f6f3ae3927b6b2e6053f4636b647a2cc09d8d249309402d",

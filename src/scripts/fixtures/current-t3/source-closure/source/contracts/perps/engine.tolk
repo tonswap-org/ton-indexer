@@ -43,10 +43,12 @@ import "engine_listing"
 import "@stdlib/gas-payments"
 import "@stdlib/exotic-cells"
 
-// The engine's peers and every market's pool, which its index of pools answers without visiting markets.
-fun px_is_peer(s: PxStorage, a: address): bool {
+// The engine's peers and every market's pool, which its index of pools answers without visiting markets. With
+// `governed`, only the pools the index gives to a governance market.
+fun px_is_peer(s: PxStorage, a: address, governed: bool = false): bool {
     val p = s.peers.load(); if (a == s.gate.governance || a == p.feeSink || a == p.riskVault || a == p.treasury) { return true; }
-    val v = lazy s.book.load().venues.load(); return v.pools.exists(a);
+    val v = lazy s.book.load().venues.load(); val found = v.pools.get(a);
+    return found.isFound && (!governed || found.loadValue() < PX_LISTED_FIRST);
 }
 fun px_collection_forward(ledger: JettonLedger,op:int): coins {
     if (op == OP_HOLDER_FEE_SWEEP || op == OP_PX_COLLECT_FEE) { return fee_router_min_forward(); }
@@ -227,7 +229,12 @@ fun handle_perps(sender: address, value: coins, body: slice) {
     if (op == OP_SWEEP_PROBE) { val msg = SweepProbe.fromSlice(body); var sweeps = s.sweeps.load(); sweeps.probe(ledger, msg.slot, s.liabilities(), sender, value, PX_BOUNCE_GAS, s.jetton.load().recovery.reconciliation(msg.slot)); s.sweeps = sweeps.toCell(); s.save(); return; }
     if (op == OP_PX_CONFIG) { gate_require_governance(s.gate, sender); val msg = PxConfig.fromSlice(body);
         assert (msg.fees.valid() && (msg.listing == null || px_listing_valid(msg.listing!.load()))) throw 9031;
-        var venues = b.venues.load(); venues.settings = PxSettings {fees: msg.fees, listing: msg.listing}.toCell(); b.venues = venues.toCell();
+        var venues = b.venues.load();
+        // New listing terms, or terms set after listing was closed, start the count of the listed markets' losses again; a
+        // message that only changes the fees repeats the terms and leaves the count.
+        val previous = venues.settings.load().listing;
+        if (msg.listing != null && (previous == null || previous!.hash() != msg.listing!.hash())) { venues.listedNetLoss = 0; }
+        venues.settings = PxSettings {fees: msg.fees, listing: msg.listing}.toCell(); b.venues = venues.toCell();
         s.book = b.toCell(); s.save(); px_reserve(value, 0); px_return(sender); return; }
     if (op == OP_PX_MARKET || op == OP_PX_MARKET_UPDATE) {
         gate_require_governance(s.gate, sender); var marketId: uint32 = 0; var pool = sender; var paramsCell: Cell<PxParams>;
@@ -235,9 +242,11 @@ fun handle_perps(sender: address, value: coins, body: slice) {
         else { val msg = PxMarketUpdate.fromSlice(body); marketId = msg.marketId; paramsCell = msg.params; }
         val params = paramsCell.load(); var venues = b.venues.load();
         val old = venues.markets.get(marketId);
-        // Governance numbers its markets below PX_LISTED_FIRST; it may update a listed market's parameters.
+        // Governance numbers its markets below PX_LISTED_FIRST; it may update a listed market's parameters. It may also
+        // register a pool someone listed: the index of pools then names governance's market, the listed one trades on until
+        // it is reclaimed, and nobody can list the pool again while either exists.
         assert (px_params_valid(params) && (op == OP_PX_MARKET
-            ? marketId >= 1 && marketId < PX_LISTED_FIRST && !old.isFound && venues.count < PX_MARKET_CAP && ledger.canPay(pool) && !px_is_peer(s, pool)
+            ? marketId >= 1 && marketId < PX_LISTED_FIRST && !old.isFound && venues.count < PX_MARKET_CAP && ledger.canPay(pool) && !px_is_peer(s, pool, true)
             : old.isFound)) throw 9032;
         // A launch pool forces a close only for unpaid funding, so no price move liquidates there: it stays at 1x.
         assert (params.ceiling == 0 || !peers.launchPools.exists(old.isFound ? old.loadValue().load().pool : pool)) throw 9032;
@@ -275,7 +284,10 @@ fun handle_perps(sender: address, value: coins, body: slice) {
         assert (msg.marketId >= PX_LISTED_FIRST && found.isFound) throw 9042;
         val market = found.loadValue().load(); val totals = market.totals.load();
         assert (totals.open() == 0 && totals.pending == 0 && totals.orders == 0 && blockchain.now() >= totals.activeAt + PX_RECLAIM_IDLE) throw 9042;
-        venues.markets.delete(msg.marketId); venues.pools.delete(market.pool); venues.count -= 1; b.venues = venues.toCell();
+        venues.markets.delete(msg.marketId); venues.count -= 1;
+        // The pool's index entry names this market, or the one governance registered on the same pool since; that one stays.
+        if (venues.pools.mustGet(market.pool) >= PX_LISTED_FIRST) { venues.pools.delete(market.pool); }
+        b.venues = venues.toCell();
         s.book = b.toCell(); s.save(); px_reserve(value, 0);
         px_log(PX_EVENT_RECLAIM, 0, sender, msg.marketId, msg.queryId, beginCell().storeAddress(market.pool).storeUint(totals.activeAt, 32).endCell());
         px_return(sender); return;
@@ -307,8 +319,9 @@ fun handle_perps(sender: address, value: coins, body: slice) {
     if (op == OP_PERPS_EXPIRE_OPEN || op == OP_PX_FILL) {
         var fields = body; fields.skipBits(32 + 64); val owner = fields.loadAddress(); val marketId = fields.loadUint(32); fields.assertEnd();
         val key = px_position_key(owner, marketId); val p = b.pendings.mustGet(key, 9035).load(); val hold = px_fill_hold(ledger); val due = px_due(p, blockchain.now(), hold);
-        // PXFI completes a due fill, or voids one past the ring's reach. PEXO expires an order whose reply is lost and,
-        // from PX_FILL_EXPIRY after its fill second, does what PXFI does: an accepted order is never refunded in full.
+        // PXFI completes a due fill, or voids one past the ring's reach. PEXO expires an order whose reply is lost or
+        // whose escrow no longer pays its completion and, from PX_FILL_EXPIRY after its fill second, does what PXFI does:
+        // an accepted order that can still be completed is never refunded instead.
         val completes = due == PX_DUE_FILL || due == PX_DUE_VOID;
         assert (op == OP_PX_FILL ? completes : due == PX_DUE_EXPIRE || (completes && blockchain.now() >= p.fillAt + PX_FILL_EXPIRY)) throw 9035;
         // As for PXAC: the order's escrow pays its own refund or completion; its unused part goes to its owner and the
@@ -503,8 +516,8 @@ get fun get_liquidation(owner: address, marketId: int, price: int): (int, int, i
     if (pos.size == 0) { return (0, 0, 0, false); }
     val market = b.market(marketId as uint32); val params = market.params.load();
     val launchPool = s.peers.load().launchPools.exists(market.pool);
-    val (funded, _, debt) = px_fund(pos, px_index_now(market.funding.load(), blockchain.now()) as int128);
-    return (funded.margin + px_pnl(funded, price as coins), px_maintenance(params, funded.size, px_notional(funded.size, price)),
+    val (funded, _, debt) = px_fund(pos, px_accrue(market.funding.load(), blockchain.now()).index);
+    return (funded.margin + px_pnl(funded, price as coins), px_maintenance(params, funded.entryNotional, px_notional(funded.size, price)),
         launchPool ? 0 : px_liquidation_price(params, funded), px_force_eligible(launchPool, params, funded, price as coins, debt));
 }
 // The engine-wide admission budget (each market's oiCap binds within it), its first-release ceiling, open interest and
@@ -514,10 +527,11 @@ get fun get_exposure_cap(): (coins, coins, coins, coins) {
     return (FIRST_RELEASE_PERPS_GLOBAL_OI_CAP, FIRST_RELEASE_PERPS_GLOBAL_OI_CAP, v.open, v.pending);
 }
 // Listing: its terms (null while closed), the non-refundable fee, the markets held and their cap, the next listed id,
-// and the listed markets' open interest and accepted notional, which the terms' cap bounds.
-get fun get_listing(): (Cell<PxListing>?, coins, int, int, int, coins) {
+// the listed markets' open interest and accepted notional, and their net loss to RiskVault since the terms were set: the
+// terms' cap bounds the last two together.
+get fun get_listing(): (Cell<PxListing>?, coins, int, int, int, coins, coins) {
     val v = PxStorage.load().book.load().venues.load();
-    return (v.settings.load().listing, px_list_fee(), v.count, PX_MARKET_CAP, PX_LISTED_FIRST + v.listed, v.listedOi);
+    return (v.settings.load().listing, px_list_fee(), v.count, PX_MARKET_CAP, PX_LISTED_FIRST + v.listed, v.listedOi, v.listedNetLoss);
 }
 get fun get_market_id(pool: address): int { val found = PxStorage.load().book.load().venues.load().pools.get(pool); return found.isFound ? found.loadValue() : 0; }
 get fun get_capacity(owner: address, marketId: uint32): (int, int, int, int, int, bool) {

@@ -1,18 +1,18 @@
 {
   "schema": "tonswap-current-launchpad-fixtures-v1",
   "qualification": "Unmodified original native capture JSON compressed losslessly. The producer completion receipt, its source lock and the whole locked source closure are retained portably; installed npm dependency bytes are not reconstructed from lockfiles. Source/head envelopes are synthetic sandbox evidence, not public consensus/deployment authority. The capture build is the retained current-capture-build.",
-  "manifestSha256": "3b5cf84c2e293e2d9bb402c70ea8d7cd6a40fba77f512db9b5cc019bf13292da",
+  "manifestSha256": "c5351d84c6a9f1b7651c96bd6ac90b486846226e5ab540ab255f8c9fee798b58",
   "buildFixture": "../current-capture-build",
-  "producerReceiptSha256": "282f1ee77237a10edc64ade080e1cc3c5ae4fb45df2c0bc653233c830ae979bc",
-  "sourceInventorySha256": "3790350e053bee070e2816231da6b31b8ed78fb08b8948fd39ed59f3e96a317b",
-  "sourceTreeSha256": "09c06b7019c5d53cff2f0a5bfe1fdb549fdfa60a65e038cc30ebd0a84bd5483b",
-  "logSha256": "a1cf6066a15bafaf1c241fc0c91eb5e19bf3664d714d67ac6f60f3ce62efe99e",
+  "producerReceiptSha256": "37520224b5e36493c1e17b929fa920ca0aeaa0d2b0b69c011246273d881efa18",
+  "sourceInventorySha256": "adc12357644c71507e252263014e55a01d996fe628220b4cfbe9388ab4c5eff0",
+  "sourceTreeSha256": "100f88d068c517ba3651e029affa41aa541171af0a749078d9a32dc75bcdff73",
+  "logSha256": "5e6a04ea58fd73133ab5784855f173f6feed0760c29626f93582c39758fda39a",
   "producerRunnerSha256": "9cfd9e5a797eca78d8499957c1892505e664ebeb2af63d6ba4172e6b9880b929",
   "producerSourceArchive": {
     "file": "producer-source.tar.gz",
-    "sha256": "5ebbb605f24bdba463c2be2bf16258c6e26034b179413f3da771e13bfd2b4785",
+    "sha256": "8f6d60933169761a476b960d35d069c30b7494c59f3bd45bd2f94819e9dc82f4",
     "files": 420,
-    "originalBytes": 4218149
+    "originalBytes": 4226166
   },
   "buildTargets": [
     "BounceWallet",
@@ -370,66 +370,66 @@
     {
       "kind": "complete",
       "file": "complete/0-default-complete.json.gz",
-      "sha256": "6341962a367837679a9082295bbed70fed86b4f011ed7cccf3f36c77ecd0860c",
+      "sha256": "18f3cc3f90bff3794dcad241086341d04560d601d2fed0c6e3a7c668c96bbf9a",
       "originalFile": "complete/0-default-complete.json",
       "originalBytes": 13340806,
-      "originalSha256": "f2af4cb0101744a7410226e7fce74207d10ae95f042068e7d49a33abda5f1738"
+      "originalSha256": "aa77add6476823ed1276a2593bc61b38cc968114d673821eee9ebc53d7f6a1b6"
     },
     {
       "kind": "complete",
       "file": "complete/0-x6-complete.json.gz",
-      "sha256": "b32ee1f7be3dd9b842e72139bebe8b42a08a562712ba81da055b3766c1533354",
+      "sha256": "64bcdfa45d0039360020a9c26e77e602393f918bf4532d63b02a3d477d5ba7e5",
       "originalFile": "complete/0-x6-complete.json",
       "originalBytes": 13341819,
-      "originalSha256": "5856d5ca69fc0529013ac537fa62f0aa6bb1541c4f9a2c0958953c2ea3dbbe9a"
+      "originalSha256": "a26369aeb59d0920a6eb396d7e709f7e32313ca82af3293ca0a51732db175c8d"
     },
     {
       "kind": "complete",
       "file": "complete/1-default-complete.json.gz",
-      "sha256": "71191de4cfe0858dd05d9976d8e4d9ab9db377c30fb849e381bb507fc0a4c3c2",
+      "sha256": "a9404df79618c4ee9292707826b5ccf222de7b8e962acfcc490c7a8105b1bba7",
       "originalFile": "complete/1-default-complete.json",
       "originalBytes": 13388618,
-      "originalSha256": "eec0f4affaf6c6a36a34fbe7931e630b1c8cc5880789280075551fd2041d95bf"
+      "originalSha256": "9cfa3761834d106dc738fbb36d03186332efab7b5c28ca94bce559438f6a3de3"
     },
     {
       "kind": "complete",
       "file": "complete/1-x6-complete.json.gz",
-      "sha256": "a468bf5f6406f0874d7fe82b8782d11b4ae6096b382f4f9df71ceb0d52a63b79",
+      "sha256": "850e3efb9d1e0bc15e6dfbfb0a293231f2727eca3cfade2697c2af38ac3ea5ef",
       "originalFile": "complete/1-x6-complete.json",
       "originalBytes": 13389639,
-      "originalSha256": "f880385f583c1963d71a796ebf722057bd45b5a7b8e594b3cf692f9e386dd509"
+      "originalSha256": "8fe84ef4505ff32bb033d066396815b53036c996591afa2bfda3112ccae0dfe6"
     },
     {
       "kind": "complete",
       "file": "complete/2-default-complete.json.gz",
-      "sha256": "48b6ed801b5e13ffcf29efa82179f7fbddd7f0990d9e034a5db89f20213a8eac",
+      "sha256": "65542d87ada377e7bc69f69bb7b3d18eda176b25d64a0d10ea4bcabd266c2c25",
       "originalFile": "complete/2-default-complete.json",
       "originalBytes": 13400374,
-      "originalSha256": "64c15d76c37822169fc96f62d03704489a1567d9ceb2939b4f2fdf76ebfcd9ec"
+      "originalSha256": "2f81c2bab64a8e6cf06f6fa1c8823e5081072acfa68874e5f609dade233339d7"
     },
     {
       "kind": "complete",
       "file": "complete/2-x6-complete.json.gz",
-      "sha256": "1be224d457d24f278634b5fcb12c4bdab34bc6f718e145fe7d6276c74753118f",
+      "sha256": "523105181aaa04dcef2f163aa7a0933f652ac3209c184486d27208679d103ee4",
       "originalFile": "complete/2-x6-complete.json",
       "originalBytes": 13401411,
-      "originalSha256": "f26474f428569e3d3cf956dfefb91a1202135982c0506586750cefcd6c580c9e"
+      "originalSha256": "263d7406ab59d4a405bd7d91fe3680a962e3fd5d5ff13b83e8a5d679fb2f583c"
     },
     {
       "kind": "refund",
       "file": "refund/0-default-complete.json.gz",
-      "sha256": "14b2059237df00792aff581fe7d2f4a6d13d1cb873f48f87f4075c6dade80cda",
+      "sha256": "1a2d6a3d4e09ef79fcfa628b2b72c9180ed7ff9b79750ec6db3465903aa19473",
       "originalFile": "refund/0-default-complete.json",
       "originalBytes": 10467675,
-      "originalSha256": "521eaaf43f56a062fe2272f3a90b0826ac00006349a54125fb7b6eb720152c28"
+      "originalSha256": "47e9cd3c9f8491941dbd8dd5a7706d706342b0001d61ee1166ed2770d916c888"
     },
     {
       "kind": "refund",
       "file": "refund/0-x6-complete.json.gz",
-      "sha256": "2e6df1a28c9e8a1fac2d427dfd52ee5b302e210dd8f3a22865d7a159cf57189f",
+      "sha256": "9d1bf3831700d2cb20f18fdf3594a00858fcab2efdea93c08653d03cf5c67b66",
       "originalFile": "refund/0-x6-complete.json",
       "originalBytes": 10468472,
-      "originalSha256": "9f3784e7bcae5085030d80ef06bd1802dbf1f10dc2f5ee1d4fce83e63ebf6e26"
+      "originalSha256": "d0eaca3637804ad55bad42033f673fc689252abddc5f4af24204745b855b15be"
     }
   ]
 }

@@ -2,15 +2,15 @@ The `runner` config loader is deprecated and will be removed in Vite 9. Use `bun
 
  RUN  v5.0.5 <web>
 
- ✓ tests/wire/launchpadHolderCapture.wire.test.ts (4 tests) 35877ms
+ ✓ tests/wire/launchpadHolderCapture.wire.test.ts (4 tests) 34165ms
    ✓ current Launchpad holder loss evidence (4)
-     ✓ notification retains exact original and current holder recovery state (default) 8323ms
-     ✓ notification retains exact original and current holder recovery state (x6) 7258ms
-     ✓ lost-bounce retains exact original and current holder recovery state (default) 10114ms
-     ✓ lost-bounce retains exact original and current holder recovery state (x6) 10180ms
+     ✓ notification retains exact original and current holder recovery state (default) 7372ms
+     ✓ notification retains exact original and current holder recovery state (x6) 6644ms
+     ✓ lost-bounce retains exact original and current holder recovery state (default) 9871ms
+     ✓ lost-bounce retains exact original and current holder recovery state (x6) 10277ms
 
  Test Files  1 passed (1)
       Tests  4 passed (4)
-   Start at  14:17:12
-   Duration  37.54s (tests 96%, transform 3%)
+   Start at  21:05:18
+   Duration  35.63s (tests 96%, transform 3%)
 

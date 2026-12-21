@@ -14,8 +14,8 @@ import "@stdlib/gas-payments"
 // pairing T3 with any jetton. Three handlers, each within PX_LIST_GAS: the request (engine.tolk), the pool's current
 // evidence (px_list_reply) and the factory's answer (px_listed), which authenticates the pool. A reclaim (PXRC) is
 // one handler within it too. At least 1.22 times the costliest, rounded up to the next 1,000: the answer that creates
-// the last market of a full engine, 30,886 gas (a reclaim there 29,012; tests/perps/PerpsListing.spec.ts).
-const PX_LIST_GAS = 38000;
+// the last market of a full engine, 31,342 gas (a reclaim there 29,853; tests/perps/PerpsListing.spec.ts).
+const PX_LIST_GAS = 39000;
 // What a listed market adds to the engine's state at most: its record (market, parameters, totals, funding and
 // controller cells), its entries in the markets and pools dictionaries and a fork in each.
 const PX_MARKET_RECORD_BITS = 4000;

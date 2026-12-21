@@ -10,10 +10,13 @@ import "../shared/oracle/evidence"
 const PX_FILL_DELAY = 302;
 // An uncovered window is retried once, at the window that follows it.
 const PX_FILL_RETRY = 300;
-// A completion that leaves more than this many seconds after its fill second is a liveness failure of the market.
-const PX_FILL_GRACE = 30;
 // PEXO completes an accepted order from this many seconds after its fill second.
 const PX_FILL_EXPIRY = 600;
+// A completion that leaves more than this many seconds after its fill second is a liveness failure of the market. One
+// late completion is a single event, such as one lost message of the keeper, and hurts nobody else: the fill's price is
+// fixed. Ten minutes are several turns of GasVault's activity, so by then neither it, nor a keeper, nor the owner
+// reaches the market. A position nobody liquidates is timed on its own and far tighter (PX_RISK_UNSAFE_WAIT).
+const PX_FILL_GRACE = PX_FILL_EXPIRY;
 // A pool's ring keeps at least 16,384 seconds. A window that starts earlier than that may be gone, so an order still
 // not completed this many seconds after its fill second voids without a query.
 const PX_FILL_REACH = 16000;
