@@ -46,7 +46,7 @@ async function main() {
   registerRoutes(app, { network: 'testnet' }, {  } as IndexerService,
     undefined, undefined, undefined, undefined, bundle.contracts, bundle.metadata, { source: {} as any, orders: { page: async () => { throw Error(); },
       perpsExecutionEvidence: async (_p, signal) => { read(signal); return { schema: 'tonswap-perps-execution-evidence-v1', ...common, transactions: [] }; },
-      perpsOperationEvidence: async (_p, signal) => { read(signal); return { schema: 'tonswap-perps-operation-evidence-v1', ...common, transactions: [] }; }
+      perpsOperationEvidence: async (_p, signal) => { read(signal); return { schema: 'tonswap-perps-operation-evidence-v1', ...common, completion: null, transactions: [] }; }
     } });
   try {
     for (const [path, endpoint] of [['execution-evidence','perpsExecutionEvidence'],['operation-evidence','perpsOperationEvidence']]) {

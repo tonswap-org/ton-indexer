@@ -49,6 +49,7 @@ import { readLaunchpadHolderRecoveryRequest } from '../runtime/launchpadHolderRe
 import { readLaunchpadHolderProofSessionRequest } from '../runtime/launchpadHolderProofSession';
 import { readLaunchpadSalesRequest } from '../runtime/launchpadSalesEvidence';
 import { readPerpsOperationRequest } from '../runtime/perpsOperationEvidence';
+import { PERPS_PENDING_PATH, registerPerpsRoutes } from './perpsRoutes';
 import { readWalletTransferEvidenceRequest } from '../runtime/walletTransferEvidence';
 import { readLaunchpadTokenRequest } from '../runtime/launchpadTokenEvidence';
 import { readLaunchpadOperationRequest } from '../runtime/launchpadOperationEvidence';
@@ -325,7 +326,7 @@ export const registerRoutes = (
   rateLimiter?: RateLimiter,
   contracts?: Record<string, string>,
   registryMetadata?: RegistryMetadata,
-  runtime: { source?: ChainSource; orders?: Pick<CurrentOrdersRuntime, 'page'> & Partial<Pick<CurrentOrdersRuntime, 'operationEvidence' | 'walletClaimEvidence' | 'orderWalletClaimEvidence' | 'spotOperationEvidence' | 'optionsOperationEvidence' | 'faucetOperationEvidence' | 'faucetRecoveryEvidence' | 'faucetProofSession' | 't3ProofMaterial' | 'launchpadOperationEvidence' | 'owedEvidence' | 'owedOperationEvidence' | 'owedJournal' | 'launchpadHolderRecoveryEvidence' | 'launchpadHolderProofSession' | 'launchpadSales' | 'perpsExecutionEvidence' | 'perpsOperationEvidence' | 'walletTransferEvidence' | 'launchpadTokenEvidence' | 'poolExecutionEvidence' | 'poolOperationEvidence'>>; balances?: Pick<BalanceService, 'read'>; streams?: Pick<BalanceStreamHub, 'subscribe'>; metrics?: RuntimeMetrics; logger?: Logger } = {}
+  runtime: { source?: ChainSource; orders?: Pick<CurrentOrdersRuntime, 'page'> & Partial<Pick<CurrentOrdersRuntime, 'operationEvidence' | 'walletClaimEvidence' | 'orderWalletClaimEvidence' | 'spotOperationEvidence' | 'optionsOperationEvidence' | 'faucetOperationEvidence' | 'faucetRecoveryEvidence' | 'faucetProofSession' | 't3ProofMaterial' | 'launchpadOperationEvidence' | 'owedEvidence' | 'owedOperationEvidence' | 'owedJournal' | 'launchpadHolderRecoveryEvidence' | 'launchpadHolderProofSession' | 'launchpadSales' | 'perpsExecutionEvidence' | 'perpsOperationEvidence' | 'perpsPending' | 'walletTransferEvidence' | 'launchpadTokenEvidence' | 'poolExecutionEvidence' | 'poolOperationEvidence'>>; balances?: Pick<BalanceService, 'read'>; streams?: Pick<BalanceStreamHub, 'subscribe'>; metrics?: RuntimeMetrics; logger?: Logger } = {}
 ) => {
   installErrorHandlers(app);
   installReleaseIdentity(app, config.network, registryMetadata);
@@ -435,6 +436,7 @@ export const registerRoutes = (
       ...(freshReads && runtime.orders?.launchpadTokenEvidence ? { launchpadTokenEvidence: '/api/indexer/v1/launchpad/token-evidence' } : {}),
       ...(freshReads && runtime.orders?.perpsExecutionEvidence ? { perpsExecutionEvidence: '/api/indexer/v1/perps/execution-evidence' } : {}),
       ...(freshReads && runtime.orders?.perpsOperationEvidence ? { perpsOperationEvidence: '/api/indexer/v1/perps/operation-evidence' } : {}),
+      ...(freshReads && runtime.orders?.perpsPending ? { perpsPending: PERPS_PENDING_PATH } : {}),
       ...(freshReads && runtime.orders?.walletTransferEvidence ? { walletTransferEvidence: '/api/indexer/v1/wallet/transfers/evidence' } : {}),
       ...(freshReads && runtime.orders?.owedEvidence ? { owedEvidence: '/api/indexer/v1/owed/evidence' } : {}),
       ...(freshReads && runtime.orders?.owedOperationEvidence ? { owedOperationEvidence: '/api/indexer/v1/owed/operation-evidence' } : {}),
@@ -536,6 +538,9 @@ export const registerRoutes = (
       return sendError(reply, 503, 'upstream_unavailable', 'Current Launchpad discovery is unavailable.');
     }
   });
+  const perpsPending = runtime.orders?.perpsPending;
+  registerPerpsRoutes(app, { pending: nativeRuntime && perpsPending ? (owner, signal, client) => perpsPending(owner, signal, client) : undefined,
+    visitor, sendError, sendBusy: sendEvidenceBusy, warn: (message, error) => runtime.logger?.warn(message, { error: errorDiagnostic(error) }) });
   app.post('/api/indexer/v1/perps/execution-evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {
     reply.header('cache-control', 'no-store');
     if (!nativeRuntime || !runtime.orders?.perpsExecutionEvidence) return sendError(reply, 503, 'upstream_unavailable', 'Current Perps execution evidence is unavailable.');

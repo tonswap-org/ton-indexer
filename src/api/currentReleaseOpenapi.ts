@@ -15,6 +15,9 @@ const productRequestIdentity = { network: { enum: ['mainnet', 'testnet', 'localn
   owner: address, bodyBoc: { type: 'string', maxLength: 131072 }, bodyHash: hash, valueNano: uint,
   createdAt: { type: 'integer', minimum: 1, maximum: 9007199254740991, description: 'Original local request creation time in milliseconds' }, dispatch: object({ lt: uint, hash, valueNano: uint }) };
 const nullable = (schema: unknown) => ({ anyOf: [schema, { type: 'null' }] });
+const seconds = { type: 'integer', minimum: 0, maximum: 4294967295 };
+const txRef = object({ account: address, lt: uint, hash });
+const orderTx = object({ lt: uint, hash, unixTime: seconds });
 const productEvidence = (schema: string, kinds: string[]) => object({ schema: { const: schema }, ...identity,
   request: object({ kind: { enum: kinds }, owner: address, bodyHash: hash }),
   coverage: object({ complete: { type: 'boolean' }, gaps: { type: 'array', maxItems: 256, items: gap } }),
@@ -52,7 +55,19 @@ export const currentReleaseSchemas = {
   OwedOperationEvidenceResponse: object({...productEvidence('tonswap-owed-operation-evidence-v1',['account']).properties,request:object({kind:{const:'account'},debtId:uint,owner:address,holder:address,slot:owedRequest.slot,bodyHash:hash})}),
   CurrentPerpsEvidenceRequest: object({...productRequestIdentity,kind:{enum:['open','increase','addMargin','removeMargin','close','funding']},engine:address,riskVault:address,marketId:{type:'integer',minimum:1,maximum:4},queryId:uint,gen:nullable(uint),depositRaw:uint,sourceWallet:nullable(address)}),
   PerpsExecutionEvidenceResponse: productEvidence('tonswap-perps-execution-evidence-v1',['open','close']),
-  PerpsOperationEvidenceResponse: productEvidence('tonswap-perps-operation-evidence-v1',['open','increase','addMargin','removeMargin','close','funding']),
+  PerpsOperationEvidenceResponse: (() => { const base = productEvidence('tonswap-perps-operation-evidence-v1',['open','increase','addMargin','removeMargin','close','funding']);
+    return object({ ...base.properties, completion: { ...nullable(object({ nonce: uint, fillAt: { type: 'integer', minimum: 0 }, sender: nullable(address), start: nullable(txRef), end: txRef, transactions: { type: 'array', maxItems: 8, items: txRef } })),
+      description: 'Set for an open or increase whose pending order was ended outside the owner\'s message graph: end is the engine transaction that removed the order, start the engine transaction a completing message (PXFI, PXAC, PEXO, a liquidation or the owner\'s next message) began, sender the account that sent it, transactions the hops between them. Their rows are in transactions.' } }); })(),
+  PerpsPendingResponse: object({ schema: { const: 'tonswap-perps-pending-v1' }, ...identity, owner: address, engine: address,
+    rules: object({ fillDelay: seconds, retryDelay: seconds, grace: seconds, expiry: seconds, reach: seconds, replyTtl: seconds }),
+    coverage: object({ complete: { type: 'boolean' }, gaps: { type: 'array', maxItems: 256, items: gap }, fromUnixTime: seconds }),
+    orders: { type: 'array', maxItems: 4096, items: (() => { const o = object({ owner: address, marketId: { type: 'integer', minimum: 1, maximum: 4294967295 }, queryId: uint, nonce: uint, kind: { enum: ['open', 'increase'] },
+      requestedAt: seconds, requestTx: nullable(orderTx), depositRaw: uint, sizeRaw: { type: 'string', pattern: '^-?(0|[1-9][0-9]*)$' }, limitRaw: uint, leverageBps: { enum: [10000, 20000, 30000, 50000, 100000] }, deadline: seconds, generation: uint,
+      fillAt: seconds, acceptedTx: nullable(orderTx), notionalRaw: uint, sentAt: seconds, sentTx: nullable(orderTx), retried: { type: 'boolean' }, servedAt: seconds, reservedPriceRaw: nullable(uint), reservedTx: nullable(orderTx),
+      outcome: { enum: [null, 'committed', 'refunded', 'voided', 'expired', 'unknown'] }, outcomeTx: nullable(orderTx), outcomeAt: seconds, refundAmountRaw: nullable(uint),
+      eventKind: nullable({ enum: [1, 2, 8] }), reason: nullable({ type: 'integer', minimum: 1, maximum: 12 }),
+      status: { enum: ['requested', 'accepted', 'due', 'sent', 'reserved', 'expirable', 'voidable', 'ended'] }, endsBy: seconds, issue: { type: 'string' } });
+      return { ...o, required: o.required.filter(key => key !== 'issue') }; })() } }),
   CurrentWalletTransferEvidenceRequest: object({...productRequestIdentity,recipient:address,root:address,senderWallet:address,recipientWallet:address,queryId:uint,amountRaw:uint}),
   WalletTransferEvidenceResponse: object({schema:{const:'tonswap-wallet-transfer-evidence-v1'},...identity,request:object({owner:address,recipient:address,root:address,senderWallet:address,recipientWallet:address,bodyHash:hash}),
     coverage:object({complete:{type:'boolean'},gaps:{type:'array',maxItems:256,items:gap}}),transactions:{type:'array',maxItems:256,items:object({account:address,transactionBoc:{type:'string'},beforeShardAccountBoc:{type:'string'},afterShardAccountBoc:{type:'string'}})}}),
@@ -226,6 +241,12 @@ export const currentReleasePaths = {
     description:'Read-only. Exact current six-kind request and owner TON dispatch, pinned engine/RiskVault/market identities and canonical T3 wallets bind complete product histories plus physical message graph. Current recipient intervals retain later retry credits without inventing execution. Business effects and actual payment are independently verified by the browser. Shared live gate, exact release header, no cache,192KiB request/8MiB response and explicit incomplete gaps.',
     requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentPerpsEvidenceRequest'}}}},
     responses:{200:response('PerpsOperationEvidenceResponse','Original evidence and explicit coverage'),400:error('Invalid exact request'),409:error('Release mismatch'),413:error('Request exceeds192KiB'),422:error('evidence_too_large: the original evidence exceeds one 8 MiB answer; final for this operation'),503:error('Original evidence unavailable')},
+  } },
+  '/api/indexer/v1/perps/pending': { get: {
+    summary:'List one owner\'s two-step Perps orders',
+    description:'Read-only. An open or increase is a pending order until the engine ends it, and anyone can complete it, so its steps are not in the owner\'s message graph. Every engine transaction from coverage.fromUnixTime to a fresh head is read by its two account boundaries: the pending book is compared by position key and nonce, and an order\'s end is the PXEV event of the transaction that removed it. One row per order: request, acceptance for a fill second, completion sent, reservation, and outcome with what a refusal returned. Orders the current book holds are always listed; ended ones are complete only when coverage.complete. The same original rows are served by the operation evidence endpoint, which a client verifies independently. Shared live gate, no cache.',
+    parameters:[{name:'owner',in:'query',required:true,schema:{type:'string',maxLength:80},description:'Basechain owner address, raw or friendly'}],
+    responses:{200:response('PerpsPendingResponse','The owner\'s orders with explicit coverage'),400:error('Missing or invalid owner, or another query parameter'),503:error('Current engine state or history unavailable')},
   } },
   '/api/indexer/v1/wallet/transfers/evidence': { post: {
     summary:'Read original current wallet transfer evidence',
