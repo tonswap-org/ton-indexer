@@ -6,7 +6,8 @@ import { PERPS_FILL, PERPS_LADDER_BPS, PERPS_MARKETS, perpsMarketTarget, perpsPe
 import { perpsPendingHorizon, perpsPendingOrderOf, perpsPendingStatus, type PerpsPendingOrder } from '../ledger/perpsPendingOrders';
 import { activeOrderAccount, orderShard } from '../orders/evidence';
 import { boundaryHash, createPhysicalEvidenceReader, type PhysicalEvidenceStore, type PhysicalGap } from './physicalEvidence';
-import { PERPS_HISTORY_SECONDS, type PerpsReadStore } from './perpsStore';
+import { PERPS_FEED_TYPES, PERPS_HISTORY_SECONDS, type PerpsFeedFilter, type PerpsReadStore } from './perpsStore';
+export type { PerpsFeedFilter } from './perpsStore';
 import { ProductEvidenceError } from './productEvidence';
 
 /** One owner's two-step orders: every order the engine's book holds now, and the ones that ended since
@@ -129,6 +130,7 @@ export type CurrentPerpsEvents = { schema: 'tonswap-perps-events-v1' } & Identit
     | { type: 'controller'; reason: number; allowedLeverageBps: number; allowedBy: number; failedAt: number }
     | { type: 'listed'; pool: string; xMaster: string; xDecimals: number; feeRaw: string }
     | { type: 'reclaimed'; pool: string; activeAt: number }))[];
+  /** Events that did not decode. They name no owner and no type, so a filtered answer lists none. */
   undecoded: { tx: FeedTx; bodyHash: string }[];
   /** Set when older rows remain: pass it as `cursor` for the next page. */
   nextCursor: string | null };
@@ -136,9 +138,10 @@ const feedCursor = { write: (row: { lt: string; position: number }) => Buffer.fr
   read: (cursor: string) => { const m = cursor.length <= 60 && /^[A-Za-z0-9_-]+$/.test(cursor) ? /^([1-9][0-9]{0,19})\.(0|[1-9][0-9]{0,5})$/.exec(Buffer.from(cursor, 'base64url').toString()) : null;
     if (!m) throw invalid(); return { lt: m[1], position: Number(m[2]) }; } };
 export async function collectPerpsEvents(manifest: RuntimeReleaseManifest, source: ChainSource, store: PhysicalEvidenceStore, perps: PerpsReadStore,
-  page: PerpsPageRequest = {}, signal?: AbortSignal): Promise<CurrentPerpsEvents> {
+  page: PerpsPageRequest & PerpsFeedFilter = {}, signal?: AbortSignal): Promise<CurrentPerpsEvents> {
+  if (page.owner !== undefined && !/^0:[0-9a-f]{64}$/.test(page.owner) || page.type !== undefined && !PERPS_FEED_TYPES.includes(page.type)) throw invalid();
   const limit = pageLimit(page, PERPS_PAGE.events), before = page.cursor === undefined ? null : feedCursor.read(page.cursor);
-  const w = await readPerpsPresent(manifest, source, store, perps, signal), rows = w.tracked ? await perps.events(w.keptFrom, before, limit + 1) : [];
+  const w = await readPerpsPresent(manifest, source, store, perps, signal), rows = w.tracked ? await perps.events(w.keptFrom, before, limit + 1, { owner: page.owner, type: page.type }) : [];
   const events: CurrentPerpsEvents['events'] = [], undecoded: CurrentPerpsEvents['undecoded'] = [];
   for (const row of rows.slice(0, limit)) {
     if (row.detail.type === 'undecoded') undecoded.push({ tx: row.detail.tx as FeedTx, bodyHash: String(row.detail.bodyHash) });

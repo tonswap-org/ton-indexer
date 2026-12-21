@@ -24,7 +24,8 @@ import type { PerpsFeedRow, PerpsTxPoint, PostgresPerpsStore } from './perpsStor
 /** What one engine transaction adds to the feed: every event that is not an owner's trade, and every event that did
  * not decode, in the order the transaction logged them. */
 export function perpsFeedRows(b: PerpsEngineBoundary): PerpsFeedRow[] {
-  const rows: PerpsFeedRow[] = [], add = (detail: Record<string, unknown>) => rows.push({ lt: b.ref.lt, position: rows.length, unixTime: b.ref.unixTime, detail: { tx: b.ref, ...detail } });
+  const rows: PerpsFeedRow[] = [], add = (detail: Record<string, unknown> & { type: PerpsFeedRow['type']; owner?: string }) =>
+    rows.push({ lt: b.ref.lt, position: rows.length, unixTime: b.ref.unixTime, type: detail.type, owner: detail.owner ?? null, detail: { tx: b.ref, ...detail } });
   for (const e of b.events.events) {
     const head = { marketId: e.marketId, owner: e.owner.toRawString(), queryId: e.queryId.toString() };
     if (e.type === 'liquidation') add({ ...head, type: e.type, sizeRaw: e.size.toString(), priceRaw: e.fill.toString(), penaltyRaw: e.penalty.toString(), rewardRaw: e.reward.toString(),

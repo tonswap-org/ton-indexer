@@ -81,7 +81,7 @@ async function main() {
     const garbled = boundaries.map(b => b === end ? { ...b, events: { events: [], undecoded: [{ bodyHash: 'ee'.repeat(32), error: 'x' }] } } : b);
     assert.equal([...trackPerpsPendingOrders(garbled).values()][0].issue, 'perps_event_undecoded:' + 'ee'.repeat(32)); checks += 2; }
 
-  const seenTypes = new Set<string>(), db = new PGlite(), pool: LedgerSqlPool = { query: async (sql, params) => !params && sql.includes(';') ? { rows: (await db.exec(sql)).at(-1)?.rows ?? [] } : db.query(sql, params), connect: async () => pool, end: async () => {} };
+  let filtered = 0, narrowed = 0; const seenTypes = new Set<string>(), db = new PGlite(), pool: LedgerSqlPool = { query: async (sql, params) => !params && sql.includes(';') ? { rows: (await db.exec(sql)).at(-1)?.rows ?? [] } : db.query(sql, params), connect: async () => pool, end: async () => {} };
   await new PostgresLedgerStore(pool).initialize();
   // One database, one release per case: the tables are bound by manifest hash.
   const perpsFor = (name: string) => new PostgresPerpsStore(pool, createHash('sha256').update(name).digest('hex'));
@@ -140,6 +140,14 @@ async function main() {
         do { const page = await collectPerpsEvents(manifest, a.source, a.store, perps, { limit: 1, cursor }); paged.push(...page.events.map(e => e.tx.lt + e.type)); cursor = page.nextCursor ?? undefined; } while (cursor);
         assert.deepEqual(paged, feed.events.map(e => e.tx.lt + e.type), `${c.name}: feed pages`); }
       for (const e of feed.events) seenTypes.add(e.type);
+      // A filtered read skips every other row and still pages to its end; a cursor from one filter is a place any other can continue from.
+      for (const filter of [{ owner: c.owner }, { owner: c.other }, { type: 'liquidation' as const }, { owner: c.owner, type: 'liquidation' as const }, { type: 'controller' as const }]) {
+        const want = feed.events.filter(e => (filter.owner === undefined || e.owner === filter.owner) && (!('type' in filter) || e.type === filter.type)).map(e => e.tx.lt + e.type), paged: string[] = []; let cursor: string | undefined, pagesRead = 0;
+        do { const page = await collectPerpsEvents(manifest, a.source, a.store, perps, { ...filter, limit: 1, cursor }); assert(page.events.length <= 1 && page.undecoded.length === 0); paged.push(...page.events.map(e => e.tx.lt + e.type)); cursor = page.nextCursor ?? undefined; pagesRead++; } while (cursor);
+        assert.deepEqual(paged, want, `${c.name}: filtered feed ${JSON.stringify(filter)}`); assert(pagesRead <= Math.max(1, want.length), `${c.name}: a filtered page is never empty before the end`);
+        filtered += want.length; if (want.length && want.length < feed.events.length) narrowed++; }
+      await assert.rejects(collectPerpsEvents(manifest, a.source, a.store, perps, { type: 'undecoded' as never }), (e: unknown) => e instanceof ProductEvidenceError && e.status === 400);
+      await assert.rejects(collectPerpsEvents(manifest, a.source, a.store, perps, { owner: 'x' }), (e: unknown) => e instanceof ProductEvidenceError && e.status === 400);
       if (c.name !== 'listing') assert.deepEqual([markets.listingOpen, markets.listedOiRaw, markets.listedOiCapRaw], [false, '0', '0'], `${c.name}: listing closed`);
       if (c.name === 'listing') {
         // list-a, list-b, then b reclaimed: the engine holds one listed market, and the feed has all three events.
@@ -216,7 +224,12 @@ async function main() {
       assert(orders === 2 && events > 0); await perps.prune(cursor.fromUtime + PERPS_HISTORY_SECONDS - 10); assert.deepEqual([await count('current_perps_orders'), await count('current_perps_events')], [orders, events]);
       await pool.query(`UPDATE current_perps_orders SET ended_at=0 WHERE manifest_hash=$1 AND nonce=(SELECT min(nonce) FROM current_perps_orders WHERE manifest_hash=$1)`, [hash]);
       await perps.prune(cursor.readUtime + PERPS_HISTORY_SECONDS + 100_000); assert.deepEqual([await count('current_perps_orders'), await count('current_perps_events')], [1, 0], 'only the open order remains'); checks += 2; }
-    assert.deepEqual([...seenTypes].sort(), ['controller', 'fundDeposit', 'liquidation', 'listed', 'reclaimed'], 'the feed carried every kind');
+    assert.deepEqual([...seenTypes].sort(), ['controller', 'fundDeposit', 'liquidation', 'listed', 'reclaimed'], 'the feed carried every kind'); assert(filtered > 0 && narrowed > 0, `filters matched rows and left others out: ${filtered}, ${narrowed}`); console.log(`events filters: ${filtered} rows over ${narrowed} narrowed reads`);
+    // The owner filter and the type filter each read their own index in order: no sort, no scan of other owners' rows.
+    for (const [where, index] of [["owner='0:" + '11'.repeat(32) + "'", 'current_perps_events_owner'], ["type='liquidation'", 'current_perps_events_type']]) {
+      await db.exec('SET enable_seqscan=off; SET enable_bitmapscan=off');
+      const plan = JSON.stringify((await db.query(`EXPLAIN (FORMAT JSON) SELECT lt FROM current_perps_events WHERE manifest_hash='${'ab'.repeat(32)}' AND unix_time>=0 AND ${where} ORDER BY lt DESC,position DESC LIMIT 21`)).rows);
+      assert(plan.includes(index) && !plan.includes('"Sort"'), `${index}: ${plan}`); checks++; }
   } finally { Date.now = realNow; await db.close(); }
 
   // The route: exactly one owner parameter, raw or friendly, and the runtime's answer or its refusal.
@@ -238,7 +251,10 @@ async function main() {
     assert.equal((await off.inject({ method: 'GET', url: `${PERPS_PENDING_PATH}?owner=${owner}` })).statusCode, 503); checks += 5;
     for (const [path, schema] of [[PERPS_MARKETS_PATH, 'tonswap-perps-markets-v1'], [PERPS_EVENTS_PATH, 'tonswap-perps-events-v1']]) {
       const read = await app.inject({ method: 'GET', url: path }); assert.equal(read.statusCode, 200); assert.equal(read.headers['cache-control'], 'no-store'); assert.equal(read.json().schema, schema);
-      assert.equal((await app.inject({ method: 'GET', url: `${path}?marketId=1` })).statusCode, 400); assert.equal((await app.inject({ method: 'GET', url: `${path}?limit=5` })).statusCode, path === PERPS_EVENTS_PATH ? 200 : 400); assert.equal((await off.inject({ method: 'GET', url: path })).statusCode, 503); checks++;
+      assert.equal((await app.inject({ method: 'GET', url: `${path}?marketId=1` })).statusCode, 400);
+      if (path === PERPS_EVENTS_PATH) { pages.splice(0);
+        assert.equal((await app.inject({ method: 'GET', url: `${path}?owner=${Address.parse(owner).toString()}&type=liquidation&limit=20` })).statusCode, 200); assert.deepEqual(pages.splice(0), [{ limit: 20, owner, type: 'liquidation' }]);
+        for (const bad of ['owner=x', 'type=undecoded', 'type=trade', `owner=${owner}&owner=${owner}`, 'type=liquidation&type=listed', `owner=-1:${'0'.repeat(64)}`]) assert.equal((await app.inject({ method: 'GET', url: `${path}?${bad}` })).statusCode, 400, bad); } assert.equal((await app.inject({ method: 'GET', url: `${path}?limit=5` })).statusCode, path === PERPS_EVENTS_PATH ? 200 : 400); assert.equal((await off.inject({ method: 'GET', url: path })).statusCode, 503); checks++;
     }
   } finally { await app.close(); await off.close(); }
   console.log(`Perps pending orders (stage 1): ${checks} tracker, pending-answer, completion-evidence and route checks passed on sandbox captures of contracts ${fixture.contractsCommit.slice(0, 8)}. The contracts are the frozen stage-1 commit; block identities and the price pool are the sandbox's.`);

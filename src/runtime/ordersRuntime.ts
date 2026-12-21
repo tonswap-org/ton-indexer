@@ -27,7 +27,7 @@ import { collectLaunchpadOperationEvidence, type CurrentLaunchpadOperationEviden
 import { collectLaunchpadSalesEvidence, type CurrentLaunchpadSalesEvidence, type CurrentLaunchpadSalesRequest } from './launchpadSalesEvidence';
 import { collectPoolExecutionEvidence, type CurrentPoolExecutionEvidence, collectPoolOperationEvidence, type CurrentPoolOperationEvidence, type readPoolOperationRequest } from './poolOperationEvidence';
 import { collectLaunchpadTokenEvidence, type CurrentLaunchpadTokenEvidence, type readLaunchpadTokenRequest } from './launchpadTokenEvidence';
-import { collectPerpsEvents, collectPerpsMarkets, collectPerpsPending, type CurrentPerpsEvents, type CurrentPerpsMarkets, type CurrentPerpsPending, type PerpsPageRequest } from './perpsPendingEvidence';
+import { collectPerpsEvents, collectPerpsMarkets, collectPerpsPending, type CurrentPerpsEvents, type CurrentPerpsMarkets, type CurrentPerpsPending, type PerpsFeedFilter, type PerpsPageRequest } from './perpsPendingEvidence';
 import { PostgresPerpsStore } from './perpsStore';
 import { stepPerpsTracker } from './perpsTracker';
 import { collectPerpsExecutionEvidence, collectPerpsOperationEvidence, type CurrentPerpsExecutionEvidence, type CurrentPerpsOperationEvidence, type readPerpsOperationRequest } from './perpsOperationEvidence';
@@ -53,7 +53,7 @@ export type CurrentOrdersRuntime = { start(): void; stop(): Promise<void>; statu
   perpsOperationEvidence(request: ReturnType<typeof readPerpsOperationRequest>, signal?: AbortSignal, client?: string): Promise<CurrentPerpsOperationEvidence>;
   perpsPending(owner: string, page?: PerpsPageRequest, signal?: AbortSignal, client?: string): Promise<CurrentPerpsPending>;
   perpsMarkets(signal?: AbortSignal, client?: string): Promise<CurrentPerpsMarkets>;
-  perpsEvents(page?: PerpsPageRequest, signal?: AbortSignal, client?: string): Promise<CurrentPerpsEvents>;
+  perpsEvents(page?: PerpsPageRequest & PerpsFeedFilter, signal?: AbortSignal, client?: string): Promise<CurrentPerpsEvents>;
   walletTransferEvidence(request: ReturnType<typeof readWalletTransferEvidenceRequest>, signal?: AbortSignal, client?: string): Promise<CurrentWalletTransferEvidence>;
   owedEvidence(request: OwedRequest, signal?: AbortSignal, client?: string): Promise<Awaited<ReturnType<typeof collectReleaseOwedEvidence>>>;
   owedOperationEvidence(request: ReturnType<typeof readOwedOperationRequest>, signal?: AbortSignal, client?: string): Promise<Awaited<ReturnType<typeof collectOwedOperationEvidence>>>;

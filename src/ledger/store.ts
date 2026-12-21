@@ -405,7 +405,7 @@ export class PostgresLedgerStore {
         await client.query("SELECT generation_order,backoff_seconds,retry_after FROM ledger_perps_ranges LIMIT 0");
         await client.query("SELECT engine,from_utime,last_lt,last_hash,read_utime,read_seqno,tip_lt,tip_hash,frontier_lt,frontier_hash FROM current_perps_cursor LIMIT 0");
         await client.query("SELECT nonce,owner,ended_at,detail FROM current_perps_orders LIMIT 0");
-        await client.query("SELECT lt,position,unix_time,detail FROM current_perps_events LIMIT 0");
+        await client.query("SELECT lt,position,unix_time,type,owner,detail FROM current_perps_events LIMIT 0");
       } catch (error) {
         // A column, table or type the canonical SQL expects is missing or different, or a constraint it adds
         // does not hold for stored rows: an earlier build made these tables, and there is no migration.

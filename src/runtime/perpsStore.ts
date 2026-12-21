@@ -8,7 +8,11 @@ export type PerpsTxPoint = { lt: string; hash: string };
  * it has fetched walking back from `tip`; `frontier` is null once that walk has met `last`. */
 export type PerpsCursor = { engine: string; fromUtime: number; last: PerpsTxPoint; readUtime: number; readSeqno: number; tip: PerpsTxPoint | null; frontier: PerpsTxPoint | null };
 /** One engine event that is not an owner's trade, or one that did not decode (`detail.type === 'undecoded'`). */
-export type PerpsFeedRow = { lt: string; position: number; unixTime: number; detail: Record<string, unknown> };
+export type PerpsFeedRow = { lt: string; position: number; unixTime: number; type: PerpsFeedType | 'undecoded'; owner: string | null; detail: Record<string, unknown> };
+export const PERPS_FEED_TYPES = ['liquidation', 'fundDeposit', 'controller', 'listed', 'reclaimed'] as const;
+export type PerpsFeedType = typeof PERPS_FEED_TYPES[number];
+/** Rows of one owner, of one type, or both. Any filter leaves out the events that did not decode: they name neither. */
+export type PerpsFeedFilter = { owner?: string; type?: PerpsFeedType };
 /** Ended orders and feed events are kept this long. */
 export const PERPS_HISTORY_SECONDS = 90 * 86_400;
 export class PerpsCursorMoved extends Error { constructor() { super('Perps tracker cursor moved'); } }
@@ -72,8 +76,8 @@ export class PostgresPerpsStore {
   async apply(last: PerpsTxPoint, next: PerpsTxPoint, orders: readonly PerpsPendingOrder[], events: readonly PerpsFeedRow[], end: { done: boolean; head: { utime: number; seqno: number } | null }) {
     await ledgerTransaction(this.pool, async client => {
       await this.held(client, last); await this.putOrders(client, orders);
-      if (events.length) await client.query(`INSERT INTO current_perps_events(manifest_hash,lt,position,unix_time,detail)
-        SELECT $1,(d->>'lt')::numeric,(d->>'position')::integer,(d->>'unixTime')::bigint,d->'detail' FROM jsonb_array_elements($2::jsonb) AS d
+      if (events.length) await client.query(`INSERT INTO current_perps_events(manifest_hash,lt,position,unix_time,type,owner,detail)
+        SELECT $1,(d->>'lt')::numeric,(d->>'position')::integer,(d->>'unixTime')::bigint,d->>'type',d->>'owner',d->'detail' FROM jsonb_array_elements($2::jsonb) AS d
         ON CONFLICT(manifest_hash,lt,position) DO NOTHING`, [this.manifestHash, JSON.stringify(events)]);
       await client.query(`UPDATE current_perps_cursor SET last_lt=$2,last_hash=$3,read_utime=GREATEST(read_utime,$4),read_seqno=GREATEST(read_seqno,$5)
         ${end.done ? ',tip_lt=NULL,tip_hash=NULL,frontier_lt=NULL,frontier_hash=NULL' : ''} WHERE manifest_hash=$1`, [this.manifestHash, next.lt, next.hash, end.head?.utime ?? 0, end.head?.seqno ?? 0]);
@@ -100,11 +104,15 @@ export class PostgresPerpsStore {
     return (await this.pool.query(`SELECT detail FROM current_perps_orders WHERE manifest_hash=$1 AND owner=$2 AND ended_at>0 AND ended_at>=$3
       AND ($4::numeric IS NULL OR nonce<$4::numeric) ORDER BY nonce DESC LIMIT $5`, [this.manifestHash, owner, from, before, limit])).rows.map(r => r.detail as PerpsPendingOrder);
   }
-  /** Feed rows newest first, at or after `from`, strictly before `before` when given. */
-  async events(from: number, before: { lt: string; position: number } | null, limit: number): Promise<PerpsFeedRow[]> {
-    return (await this.pool.query(`SELECT lt::text AS lt,position,unix_time,detail FROM current_perps_events WHERE manifest_hash=$1 AND unix_time>=$2
-      AND ($3::numeric IS NULL OR (lt,position)<($3::numeric,$4::integer)) ORDER BY lt DESC,position DESC LIMIT $5`, [this.manifestHash, from, before?.lt ?? null, before?.position ?? 0, limit]))
-      .rows.map(r => ({ lt: r.lt, position: Number(r.position), unixTime: Number(r.unix_time), detail: r.detail }));
+  /** Feed rows newest first, at or after `from`, strictly before `before` when given, of one owner or type when asked.
+   * `before` is a place in the engine's history, so it pages any filter. Each filter reads its own index in order. */
+  async events(from: number, before: { lt: string; position: number } | null, limit: number, filter: PerpsFeedFilter = {}): Promise<PerpsFeedRow[]> {
+    const params: unknown[] = [this.manifestHash, from, before?.lt ?? null, before?.position ?? 0, limit]; let where = '';
+    if (filter.owner !== undefined) { params.push(filter.owner); where += ` AND owner=$${params.length}`; }
+    if (filter.type !== undefined) { params.push(filter.type); where += ` AND type=$${params.length}`; }
+    return (await this.pool.query(`SELECT lt::text AS lt,position,unix_time,type,owner,detail FROM current_perps_events WHERE manifest_hash=$1 AND unix_time>=$2
+      AND ($3::numeric IS NULL OR (lt,position)<($3::numeric,$4::integer))${where} ORDER BY lt DESC,position DESC LIMIT $5`, params as any[]))
+      .rows.map(r => ({ lt: r.lt, position: Number(r.position), unixTime: Number(r.unix_time), type: r.type, owner: r.owner, detail: r.detail }));
   }
   /** Drops ended orders and events older than the history kept. Open orders are never dropped. */
   async prune(now: number) {

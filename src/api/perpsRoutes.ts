@@ -1,6 +1,7 @@
 import { Address } from '@ton/core';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import type { CurrentPerpsEvents, CurrentPerpsMarkets, CurrentPerpsPending, PerpsPageRequest } from '../runtime/perpsPendingEvidence';
+import type { CurrentPerpsEvents, CurrentPerpsMarkets, CurrentPerpsPending, PerpsFeedFilter, PerpsPageRequest } from '../runtime/perpsPendingEvidence';
+import { PERPS_FEED_TYPES } from '../runtime/perpsStore';
 import { ProductEvidenceError } from '../runtime/productEvidence';
 import { EvidenceBusyError } from '../runtime/operationEvidenceGate';
 import { requestDeadline, ROUTE_DEADLINE_MS } from './deadline';
@@ -11,7 +12,7 @@ export type PerpsRouteContext = {
   /** Undefined when the current release or its evidence store is not running. */
   pending?: (owner: string, page: PerpsPageRequest, signal?: AbortSignal, client?: string) => Promise<CurrentPerpsPending>;
   markets?: (signal?: AbortSignal, client?: string) => Promise<CurrentPerpsMarkets>;
-  events?: (page: PerpsPageRequest, signal?: AbortSignal, client?: string) => Promise<CurrentPerpsEvents>;
+  events?: (page: PerpsPageRequest & PerpsFeedFilter, signal?: AbortSignal, client?: string) => Promise<CurrentPerpsEvents>;
   visitor(request: FastifyRequest): string;
   sendError(reply: FastifyReply, status: number, code: string, message: string): unknown;
   sendBusy(reply: FastifyReply, error: EvidenceBusyError): unknown;
@@ -60,8 +61,11 @@ export function registerPerpsRoutes(app: FastifyInstance, context: PerpsRouteCon
   app.get(PERPS_EVENTS_PATH, async (request, reply) => {
     reply.header('cache-control', 'no-store'); const events = context.events;
     if (!events) return context.sendError(reply, 503, 'upstream_unavailable', 'Current Perps events are unavailable.');
-    const query = queryOf(request), page = only(query, ['limit', 'cursor']) ? pageOf(query) : null;
-    if (!page) return context.sendError(reply, 400, 'bad_request', 'Expected at most limit (1 to 200) and cursor.');
+    const query = queryOf(request), page: (PerpsPageRequest & PerpsFeedFilter) | null = only(query, ['limit', 'cursor', 'owner', 'type']) ? pageOf(query) : null;
+    const owner = query.owner === undefined ? undefined : ownerAddress(query.owner), type = PERPS_FEED_TYPES.find(name => name === query.type);
+    if (!page || owner === null || query.type !== undefined && !type)
+      return context.sendError(reply, 400, 'bad_request', `Expected at most owner (a basechain address), type (${PERPS_FEED_TYPES.join(', ')}), limit (1 to 200) and cursor.`);
+    if (owner) page.owner = owner; if (type) page.type = type;
     return serve(request, reply, 'events', (signal, client) => events(page, signal, client));
   });
 }

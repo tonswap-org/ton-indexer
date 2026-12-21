@@ -419,8 +419,16 @@ CREATE TABLE IF NOT EXISTS current_perps_events (
   lt numeric(20,0) NOT NULL CHECK (lt > 0),
   position integer NOT NULL CHECK (position >= 0),
   unix_time bigint NOT NULL CHECK (unix_time >= 0),
+  -- The event's kind by its feed name, and the account it names (none for an
+  -- event that did not decode): what a reader filters by.
+  type text NOT NULL CHECK (type IN ('liquidation','fundDeposit','controller','listed','reclaimed','undecoded')),
+  owner text CHECK (owner ~ '^0:[0-9a-f]{64}$'),
   detail jsonb NOT NULL,
   PRIMARY KEY (manifest_hash, lt, position)
 );
 CREATE INDEX IF NOT EXISTS current_perps_events_time
   ON current_perps_events(manifest_hash, unix_time);
+CREATE INDEX IF NOT EXISTS current_perps_events_owner
+  ON current_perps_events(manifest_hash, owner, lt DESC, position DESC);
+CREATE INDEX IF NOT EXISTS current_perps_events_type
+  ON current_perps_events(manifest_hash, type, lt DESC, position DESC);
