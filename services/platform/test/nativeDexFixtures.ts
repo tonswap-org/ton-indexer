@@ -1,13 +1,17 @@
 import { Cell, loadShardAccount } from '@ton/core';
-import { currentPerpsCaptures } from '../../../src/scripts/support/currentPerpsCaptures.js';
+import { readFileSync } from 'node:fs';
 import { currentNativeDexManifest, signDexManifest } from './dexFixtures.js';
 import { parseDexReleaseManifest } from '../src/dexPrices.js';
 
-/** Original source-qualified pool/getter cells; the HTTP envelope and release identity are synthetic. */
+type PoolCapture = { name: string; head: { seqno: number; utime: number; rootHashHex: string }; pool: string;
+  poolAccount: { state: string; balance: string; codeBoc: string; dataBoc: string }; getters: { method: string; exitCode: number; stack: any[] }[];
+  rootAccounts: { address: string; shardAccountBoc: string }[] };
+/** Original pool, token-root and getter cells of the frozen stage-1 contracts (dex-pool-stage1.json, written by the
+ * indexer's src/scripts/stage1/perps-stage1-price-producer.ts); the HTTP envelope and release identity are synthetic. */
 export function* nativeDexFixtures() {
-  for (const { file, capture } of currentPerpsCaptures()) {
-    if (!['open-default.json', 'open-x6.json'].includes(file)) continue;
-    const snapshot = capture.readSnapshots[0], state = snapshot.response.results[2].stack;
+  const captured = JSON.parse(readFileSync(new URL('./fixtures/dex-pool-stage1.json', import.meta.url), 'utf8')) as { scope: string; contractsCommit: string; cases: PoolCapture[] };
+  for (const capture of captured.cases) {
+    const file = capture.name, state = capture.getters[0]!.stack;
     const slice = Cell.fromBase64(state[0][1].bytes).beginParse();
     const xMaster = slice.loadAddress().toRawString(), binSpacing = slice.loadUint(16), feePips = slice.loadUint(32), xDecimals = slice.loadUint(8);
     const walletGasX = slice.loadUint(32), walletGramX = slice.loadCoins().toString(), budget = slice.loadRef().beginParse(); slice.endParse();
@@ -17,7 +21,7 @@ export function* nativeDexFixtures() {
       transferCopies: budget.loadUint(8), creditProtection: budget.loadBit() }; budget.endParse();
     const peer = (index: number) => Cell.fromBase64(state[index][1].bytes).beginParse().loadAddress().toRawString();
     const account = (address: string) => {
-      const row = capture.currentAccounts.find((row: any) => row.address === address);
+      const row = capture.rootAccounts.find(row => row.address === address);
       if (!row) throw new Error('Native original root account missing');
       const decoded = loadShardAccount(Cell.fromBase64(row.shardAccountBoc).beginParse()).account!;
       if (decoded.storage.state.type !== 'active' || !decoded.storage.state.state.code || !decoded.storage.state.state.data) throw new Error('Native root is not active');
@@ -25,25 +29,27 @@ export function* nativeDexFixtures() {
         // The indexer's code: 'hash' answer: the representation hash of the proven code root.
         code_hash:decoded.storage.state.state.code.hash().toString('hex'), data_boc:decoded.storage.state.state.data.toBoc().toString('base64') };
     };
-    const pool = snapshot.calls[1].address, t3Root = peer(4), t3 = account(t3Root), x = account(xMaster);
+    const pool = capture.pool, t3Root = peer(4), t3 = account(t3Root), x = account(xMaster);
     const manifest = currentNativeDexManifest();
     // The captured sandbox pool has no Treasury seed lock. Its synthetic release
     // uses the ordinary KUSD market profile, whose flags match the original getter.
     const symbol = 'KUSD';
     for (const [role,address] of [['T3Hub',t3Root],[symbol,xMaster],['DlmmPoolFactory',peer(1)],['FeeRouter',peer(2)],['Treasury',peer(3)]]) manifest.contracts[role!].address=address;
     manifest.contracts.T3Hub.codeHash=t3.code_hash;
+    // The manifest text is from an earlier contracts build: the pool template is the captured pool's own code.
+    manifest.templates.DlmmPool=Cell.fromBase64(capture.poolAccount.codeBoc).hash().toString('hex');
     manifest.contracts[symbol].codeHash=x.code_hash;
     manifest.tokens=[{symbol:'T3',root:t3Root,decimals:9,masterCodeHash:manifest.contracts.T3Hub.codeHash,walletCodeHash:manifest.templates.T3Wallet},
       {symbol,root:xMaster,decimals:xDecimals,masterCodeHash:manifest.contracts[symbol].codeHash,walletCodeHash:manifest.templates.JettonV21Wallet}];
     manifest.spotMarkets=[{symbol,pool,binSpacing,feePips,xDecimals,walletGasX,walletGramX,walletBudgetX}]; manifest.perpsMarkets=[];manifest.options=[];
-    const signed=signDexManifest(manifest), release=parseDexReleaseManifest(signed), original=snapshot.response.results[1], head=snapshot.response.head;
+    const signed=signDexManifest(manifest), release=parseDexReleaseManifest(signed), original=capture.poolAccount, head=capture.head;
     const response={network:'testnet',release:{releaseId:release.releaseId,manifestHash:release.manifestHash},
       readContext:{source:'lite',queriedAt:head.utime*1000+1000,head:{...head,workchain:-1,shard:'-9223372036854775808',fileHashHex:'2'.repeat(64)}},
       // Synthetic envelope: the sandbox pool shares the head's time, as the indexer's shard anchor would report it.
       results:[t3,x,{kind:'account',address:pool,account_state:original.state,balance_raw:original.balance,code_hash:Cell.fromBase64(original.codeBoc).hash().toString('hex'),data_boc:original.dataBoc,
         shard_block:{workchain:0,shard:'-9223372036854775808',seqno:head.seqno,rootHashHex:'3'.repeat(64),fileHashHex:'4'.repeat(64)},shard_utime:head.utime},
-        ...snapshot.response.results.slice(2).map((result:any)=>({kind:'getter',address:pool,exit_code:result.exitCode,stack:result.stack,gas_used:null}))]};
+        ...capture.getters.map(result=>({kind:'getter',address:pool,exit_code:result.exitCode,stack:result.stack,gas_used:null}))]};
     yield { file, manifest:signed, release, response, now:head.utime*1000+1000, assetId:xMaster,
-      provenance:{scope:capture.scope,originalPoolSnapshot:snapshot,rootAccounts:capture.currentAccounts.filter((row:any)=>[t3Root,xMaster].includes(row.address))} };
+      provenance:{scope:captured.scope,contractsCommit:captured.contractsCommit,originalPoolSnapshot:capture,rootAccounts:capture.rootAccounts} };
   }
 }

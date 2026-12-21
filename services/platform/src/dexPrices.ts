@@ -327,15 +327,22 @@ const tupleCell = (stack: unknown[], index: number): { boc: string; cell: Cell }
   const boc = record(tuple[1]).bytes;
   return { boc: boc as string, cell: cell(boc) };
 };
+/** OracleEvidence (tonswap_tolk contracts/shared/oracle/evidence.tolk), 904 bits and no reference: servedAt u64, at
+ * u64, flags u8 (1 healthy now, 2 short, 4 medium, 8 long window covered, 16 historical), then six uint128: the spot
+ * price, the three window prices, and the book depth below and above the price. The pool's getter answers the
+ * current second with both depths. A price is quoted only from current evidence of a healthy pool with all three
+ * windows covered. */
+export const DEX_ORACLE_BITS = 904;
 export function decodeDexOracle(boc: unknown) {
   const original = cell(boc);
-  requireValue(original.bits.length === 648 && original.refs.length === 0, 'dex_invalid_oracle');
+  requireValue(original.bits.length === DEX_ORACLE_BITS && original.refs.length === 0, 'dex_invalid_oracle');
   const s = original.beginParse();
   const servedAt = s.loadUintBig(64), at = s.loadUintBig(64), flags = s.loadUint(8);
-  const prices = [s.loadUintBig(128), s.loadUintBig(128), s.loadUintBig(128), s.loadUintBig(128)]; s.endParse();
+  const prices = [s.loadUintBig(128), s.loadUintBig(128), s.loadUintBig(128), s.loadUintBig(128)];
+  const depthDown = s.loadUintBig(128), depthUp = s.loadUintBig(128); s.endParse();
   requireValue(flags === 15 && servedAt === at && prices.every(price => price >= 1_000_000n && price < 1n << 120n), 'dex_twap_unavailable');
   const median = prices.slice(1).sort((a, b) => a < b ? -1 : a > b ? 1 : 0)[1]!;
-  return { servedAt, at, flags, median, ratio: dexTwapRatio(median) };
+  return { servedAt, at, flags, median, depthDown, depthUp, ratio: dexTwapRatio(median) };
 }
 /** Pool flags of a quotable release pool: initialized (1), not paused (2 clear), and the Treasury seed lock (4)
  * that the USDT and USDC reserve pools carry from StateInit (tonswap_tolk deploy/contracts.ts releasePools). */

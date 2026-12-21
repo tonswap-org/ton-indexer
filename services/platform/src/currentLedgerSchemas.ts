@@ -50,12 +50,14 @@ export const currentDlmmSchema = z.object({
 const position = z.object({
   generation: uint, sizeRaw: int, marginRaw: uint, entryNotionalRaw: uint, lastFundingIndexRaw: int,
   reservedRaw: uint, pendingFundingRaw: uint, collectedLossRaw: uint, remainingEntitlementRaw: uint,
+  leverageBps: z.union([z.literal(10000), z.literal(20000), z.literal(30000), z.literal(50000), z.literal(100000)]),
 }).strict().nullable();
 export const currentPerpsSchema = z.object({
   ...common, kind: z.enum(['open', 'increase', 'close', 'addMargin', 'removeMargin', 'funding']),
   outcome: z.enum(['unresolved', 'accepted', 'confirmed', 'refunded', 'rejected']),
-  engine: address, riskVault: address, marketId: z.number().int().min(1).max(4), generation: uint.nullable(),
-  positionBefore: position, positionAfter: position, depositRaw: uint, feeRaw: uint, fundingAccruedRaw: int,
+  engine: address, riskVault: address, marketId: z.number().int().min(1).max(4294967294), generation: uint.nullable(),
+  positionBefore: position, positionAfter: position, depositRaw: uint, feeRaw: uint, fundFeeRaw: uint, orderRefundRaw: uint.nullable(),
+  fill: z.object({ fillAt: z.number().int().min(1), servedAt: uint, priceRaw: uint, retried: z.boolean() }).strict().nullable(), fundingAccruedRaw: int,
   fundingCollectedRaw: uint, fundingCancelledRaw: uint, unpaidLossRaw: uint, realizedLossRaw: uint,
   fillPriceRaw: uint, entryNotionalDeltaRaw: int, lpPayoutRaw: uint, localPayoutRaw: uint,
   paidInRaw: uint, paidOutRaw: uint, pendingOutRaw: uint,

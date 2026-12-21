@@ -47,9 +47,9 @@ const addr = (value: string) => ['slice', { bytes: beginCell().storeAddress(Addr
 export interface FixtureCall { kind: string; address: string; code?: string; method?: string; stack?: unknown[] }
 export function oracleFixture(overrides: Record<string, number | bigint> = {}): string {
   const t = BigInt(Math.floor(NOW.getTime() / 1000) - 1);
-  const v = { servedAt: t, at: t, flags: 15, spot: 1_000_000_000n, short: 1_000_000_000n, medium: 1_000_000_000n, long: 1_000_000_000n, ...overrides };
+  const v = { servedAt: t, at: t, flags: 15, spot: 1_000_000_000n, short: 1_000_000_000n, medium: 1_000_000_000n, long: 1_000_000_000n, depthDown: 5_000_000_000n, depthUp: 5_000_000_000n, ...overrides };
   return beginCell().storeUint(v.servedAt!,64).storeUint(v.at!,64).storeUint(v.flags!,8).storeUint(v.spot!,128)
-    .storeUint(v.short!,128).storeUint(v.medium!,128).storeUint(v.long!,128).endCell().toBoc().toString('base64');
+    .storeUint(v.short!,128).storeUint(v.medium!,128).storeUint(v.long!,128).storeUint(v.depthDown!,128).storeUint(v.depthUp!,128).endCell().toBoc().toString('base64');
 }
 export function poolIdFixture(overrides: Record<string, any> = {}): string {
   const market = dexManifest().spotMarkets[0], v = { ...market, xMaster: ASSET, ...overrides }, budget = beginCell();

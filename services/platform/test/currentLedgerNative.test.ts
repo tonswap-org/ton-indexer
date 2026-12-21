@@ -15,8 +15,7 @@ import { currentDlmmHistoryOriginals, currentDlmmRecoveryOriginals, currentDlmmF
 import { currentDlmmProjectionFixture } from '../../../src/scripts/support/currentDlmmProjectionFixture';
 import { currentDlmmLedgerInput, currentDlmmRouteBinding } from '../../../src/scripts/support/currentDlmmLedger';
 import { currentRouteFixture } from '../../../src/scripts/support/currentRouteFixture';
-import { currentPerpsCaptures } from '../../../src/scripts/support/currentPerpsCaptures';
-import { perpsCaptureBinding } from '../../../src/scripts/ledger-current-perps-test';
+import { perpsStage1Case } from '../../../src/scripts/support/perpsStage1Fixture';
 import { currentPerpsProjectionFixture } from '../../../src/scripts/support/currentPerpsFixture';
 import { currentOptionsProjectionFixture } from '../../../src/scripts/support/currentOptionsFixture';
 import { currentLaunchpadCaptures } from '../../../src/scripts/support/currentLaunchpadCaptures';
@@ -100,13 +99,11 @@ describe('current native ledger platform consumption', () => {
       await add(`route:${file}`, currentDlmmLedgerInput(currentDlmmRouteBinding(capture), capture.request.owner, capture.completeTransactions));
     }
     expect(routesWanted.size).toBe(0);
-    const perpsWanted = new Set(['open-default.json', 'refund-default.json']);
-    for (const { file, capture } of currentPerpsCaptures()) {
-      if (!perpsWanted.delete(file)) continue;
-      await add(file, currentPerpsProjectionFixture({ ...capture, binding: perpsCaptureBinding(capture) }));
-      if (!perpsWanted.size) break;
-    }
-    expect(perpsWanted.size).toBe(0);
+    // Stage-1 two-step orders (sandbox captures of the frozen contracts): a whole lifecycle, and an order refused at
+    // its fill with a charge.
+    for (const name of ['lifecycle', 'void']) { const c = perpsStage1Case(name);
+      await add(`perps:${name}`, currentPerpsProjectionFixture({ binding: c.binding, request: { owner: c.owner }, transactions: c.rows })); }
+    expect(samples.some(s => s.event.settlement?.currentPerps?.fill) && samples.some(s => s.event.settlement?.currentPerps?.orderRefundRaw)).toBe(true);
     for (const file of ['buy-default.json', 'refund-default.json', 'payout-default.json', 'owed-default.json', 'refund-owed-default.json'])
       await add(`options:${file}`, currentOptionsProjectionFixture(optionsCapture(file)));
     const world = currentLaunchpadCaptures().next().value!;
