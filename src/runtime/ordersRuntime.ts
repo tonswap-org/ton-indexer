@@ -27,7 +27,7 @@ import { collectLaunchpadOperationEvidence, type CurrentLaunchpadOperationEviden
 import { collectLaunchpadSalesEvidence, type CurrentLaunchpadSalesEvidence, type CurrentLaunchpadSalesRequest } from './launchpadSalesEvidence';
 import { collectPoolExecutionEvidence, type CurrentPoolExecutionEvidence, collectPoolOperationEvidence, type CurrentPoolOperationEvidence, type readPoolOperationRequest } from './poolOperationEvidence';
 import { collectLaunchpadTokenEvidence, type CurrentLaunchpadTokenEvidence, type readLaunchpadTokenRequest } from './launchpadTokenEvidence';
-import { collectPerpsPending, type CurrentPerpsPending } from './perpsPendingEvidence';
+import { collectPerpsEvents, collectPerpsMarkets, collectPerpsPending, type CurrentPerpsEvents, type CurrentPerpsMarkets, type CurrentPerpsPending } from './perpsPendingEvidence';
 import { collectPerpsExecutionEvidence, collectPerpsOperationEvidence, type CurrentPerpsExecutionEvidence, type CurrentPerpsOperationEvidence, type readPerpsOperationRequest } from './perpsOperationEvidence';
 import { collectWalletTransferEvidence, type CurrentWalletTransferEvidence, type readWalletTransferEvidenceRequest } from './walletTransferEvidence';
 import { collectLaunchpadHolderRecoveryEvidence, type CurrentLaunchpadHolderRecoveryEvidence, type readLaunchpadHolderRecoveryRequest } from './launchpadHolderRecoveryEvidence';
@@ -50,6 +50,8 @@ export type CurrentOrdersRuntime = { start(): void; stop(): Promise<void>; statu
   perpsExecutionEvidence(request: ReturnType<typeof readPerpsOperationRequest>, signal?: AbortSignal, client?: string): Promise<CurrentPerpsExecutionEvidence>;
   perpsOperationEvidence(request: ReturnType<typeof readPerpsOperationRequest>, signal?: AbortSignal, client?: string): Promise<CurrentPerpsOperationEvidence>;
   perpsPending(owner: string, signal?: AbortSignal, client?: string): Promise<CurrentPerpsPending>;
+  perpsMarkets(signal?: AbortSignal, client?: string): Promise<CurrentPerpsMarkets>;
+  perpsEvents(signal?: AbortSignal, client?: string): Promise<CurrentPerpsEvents>;
   walletTransferEvidence(request: ReturnType<typeof readWalletTransferEvidenceRequest>, signal?: AbortSignal, client?: string): Promise<CurrentWalletTransferEvidence>;
   owedEvidence(request: OwedRequest, signal?: AbortSignal, client?: string): Promise<Awaited<ReturnType<typeof collectReleaseOwedEvidence>>>;
   owedOperationEvidence(request: ReturnType<typeof readOwedOperationRequest>, signal?: AbortSignal, client?: string): Promise<Awaited<ReturnType<typeof collectOwedOperationEvidence>>>;
@@ -214,6 +216,12 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
     perpsPending(owner, signal, client) {
       return evidence((store, active) => collectPerpsPending(native, source, store, owner, active),
         () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
+    },
+    perpsMarkets(signal, client) {
+      return evidence((store, active) => collectPerpsMarkets(native, source, store, active), () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
+    },
+    perpsEvents(signal, client) {
+      return evidence((store, active) => collectPerpsEvents(native, source, store, active), () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
     },
     walletTransferEvidence(request, signal, client) {
       return evidence((store, active) => collectWalletTransferEvidence(native, source, store, request, active),

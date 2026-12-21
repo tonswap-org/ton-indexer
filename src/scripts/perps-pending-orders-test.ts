@@ -11,9 +11,9 @@ import { PERPS_FILL, PERPS_REASON } from '../ledger/perpsEngine';
 import { PERPS_PENDING_WINDOW, perpsPendingHorizon, perpsPendingStatus, readPerpsEngineBoundary, trackPerpsPendingOrders, type PerpsPendingOrder } from '../ledger/perpsPendingOrders';
 import { verifyOrderTransaction } from '../orders/evidence';
 import { collectPerpsOperationEvidence, readPerpsOperationRequest } from '../runtime/perpsOperationEvidence';
-import { collectPerpsPending } from '../runtime/perpsPendingEvidence';
+import { collectPerpsEvents, collectPerpsMarkets, collectPerpsPending } from '../runtime/perpsPendingEvidence';
 import { ProductEvidenceError } from '../runtime/productEvidence';
-import { PERPS_PENDING_PATH, registerPerpsRoutes } from '../api/perpsRoutes';
+import { PERPS_EVENTS_PATH, PERPS_MARKETS_PATH, PERPS_PENDING_PATH, registerPerpsRoutes } from '../api/perpsRoutes';
 import { perpsStage1Adapter, perpsStage1Fixture, perpsStage1Manifest, type PerpsStage1Case } from './support/perpsStage1Fixture';
 
 const R = PERPS_REASON;
@@ -76,7 +76,7 @@ async function main() {
     const garbled = boundaries.map(b => b === end ? { ...b, events: { events: [], undecoded: [{ bodyHash: 'ee'.repeat(32), error: 'x' }] } } : b);
     assert.equal([...trackPerpsPendingOrders(garbled).values()][0].issue, 'perps_event_undecoded:' + 'ee'.repeat(32)); checks += 2; }
 
-  const reached = { seam: 0, window: 0 };
+  const reached = { seam: 0, window: 0 }, seenTypes = new Set<string>();
   try {
     for (const c of fixture.cases) {
       const manifest = perpsStage1Manifest(c) as any, a = perpsStage1Adapter(c); Date.now = () => a.head.utime * 1000;
@@ -102,6 +102,25 @@ async function main() {
         assert(!partial.coverage.complete && partial.coverage.gaps.length === 1 && partial.orders.length === 0, `${c.name}: history withheld`); checks++; }
       const wrong = { ...manifest, contracts: { ...manifest.contracts, PerpsEngine: { ...manifest.contracts.PerpsEngine, codeHash: '00'.repeat(32) } } };
       await assert.rejects(collectPerpsPending(wrong, a.source, a.store, c.owner), (e: unknown) => e instanceof ProductEvidenceError && e.status === 503); checks++;
+
+      // The market list is the engine's, whatever the ids; the feed is every engine event that is not an owner's trade.
+      const markets = await collectPerpsMarkets(manifest, a.source, a.store), last = boundariesOf(c).at(-1)!.after.book;
+      assert.deepEqual(markets.markets.map(m => [m.marketId, m.pool, m.listed]), [...last.markets].sort(([x], [y]) => x - y).map(([id, m]) => [id, m.pool.toRawString(), id >= 1000]), `${c.name}: markets`);
+      assert(markets.marketCount === markets.markets.length && markets.feesBps.join() === '30,30,30,20,10' && markets.fundRaw === last.fund.toString()
+        && markets.markets.reduce((sum, m) => sum + BigInt(m.longOpenRaw) + BigInt(m.shortOpenRaw), 0n).toString() === markets.openNotionalRaw
+        && markets.markets.reduce((sum, m) => sum + BigInt(m.fundTargetRaw), 0n).toString() === markets.fundTargetRaw, `${c.name}: market sums`);
+      const feed = await collectPerpsEvents(manifest, a.source, a.store), logged = boundariesOf(c).filter(b => b.ref.unixTime >= feed.coverage.fromUnixTime).flatMap(b => b.events.events).filter(e => e.type !== 'trade');
+      assert.deepEqual(feed.events.map(e => [e.type, e.marketId, e.queryId]).reverse(), logged.map(e => [e.type, e.marketId, e.queryId.toString()]), `${c.name}: feed`);
+      assert.deepEqual(feed.coverage, answer.coverage); assert.equal(feed.undecoded.length, 0);
+      for (const e of feed.events) seenTypes.add(e.type);
+      if (c.name === 'listing') {
+        // list-a, list-b, then b reclaimed: the engine holds one listed market, and the feed has all three events.
+        assert(markets.listingOpen && markets.markets.filter(m => m.listed).length === 1 && markets.markets.some(m => m.listed && m.marketId === 1000 && m.symbol === null && BigInt(m.longOpenRaw) + BigInt(m.shortOpenRaw) > 0n), 'the listed market is in the list');
+        // A reclaim needs the market idle for longer than the window, so the two listings are older than the feed reaches.
+        assert.deepEqual(boundariesOf(c).flatMap(b => b.events.events).filter(e => e.type === 'listed' || e.type === 'reclaimed').map(e => [e.type, e.marketId]), [['listed', 1000], ['listed', 1001], ['reclaimed', 1001]]);
+        assert.deepEqual(feed.events.filter(e => e.type === 'listed' || e.type === 'reclaimed').map(e => [e.type, e.marketId]), [['reclaimed', 1001]]);
+      }
+      checks += 2;
 
       // Operation evidence: an order someone else ended is found by its nonce, and the answer names how it ended.
       for (const step of c.steps) {
@@ -136,13 +155,15 @@ async function main() {
       assert.deepEqual(answer.orders.map(o => [o.kind, o.outcome, o.status, o.fillAt, o.endsBy, o.sentAt]), [['open', null, 'accepted', order.fillAt, order.fillAt + 16600, 0]]); checks++;
       const evidence = await collectPerpsOperationEvidence(manifest, a.source, a.store, readPerpsOperationRequest(open, manifest));
       assert.equal(evidence.completion, null); assert.equal(inspectNativePerpsEvidence(open, c.binding, evidence.transactions).status, 'pending'); checks++; }
+    assert.deepEqual([...seenTypes].sort(), ['controller', 'fundDeposit', 'liquidation', 'reclaimed'], 'the feed carried every kind the window holds');
     assert(reached.window > 0 && reached.seam > 0, `complete and gapped histories are both covered: ${JSON.stringify(reached)}`);
   } finally { Date.now = realNow; }
 
   // The route: exactly one owner parameter, raw or friendly, and the runtime's answer or its refusal.
   const app = Fastify(), owner = fixture.cases[0].owner, seen: string[] = []; let fail: Error | null = null;
   const sendError = (reply: any, status: number, code: string, message: string) => reply.status(status).send({ error: { code, message } });
-  registerPerpsRoutes(app, { pending: async (o, signal) => { assert(signal); seen.push(o); if (fail) throw fail; return { schema: 'tonswap-perps-pending-v1', owner: o } as never; },
+  registerPerpsRoutes(app, { markets: async signal => { assert(signal); return { schema: 'tonswap-perps-markets-v1' } as never; }, events: async signal => { assert(signal); return { schema: 'tonswap-perps-events-v1' } as never; },
+    pending: async (o, signal) => { assert(signal); seen.push(o); if (fail) throw fail; return { schema: 'tonswap-perps-pending-v1', owner: o } as never; },
     visitor: () => 'test', sendError, sendBusy: (reply, error) => sendError(reply, error.status, 'busy', error.message), warn: () => {} });
   const off = Fastify(); registerPerpsRoutes(off, { visitor: () => 'test', sendError, sendBusy: () => {}, warn: () => {} });
   try {
@@ -154,6 +175,10 @@ async function main() {
     fail = new ProductEvidenceError(503, 'upstream_unavailable'); assert.equal((await app.inject({ method: 'GET', url: `${PERPS_PENDING_PATH}?owner=${owner}` })).statusCode, 503);
     fail = Error('unexpected'); const hidden = await app.inject({ method: 'GET', url: `${PERPS_PENDING_PATH}?owner=${owner}` }); assert.equal(hidden.statusCode, 503); assert(!hidden.body.includes('unexpected'));
     assert.equal((await off.inject({ method: 'GET', url: `${PERPS_PENDING_PATH}?owner=${owner}` })).statusCode, 503); checks += 5;
+    for (const [path, schema] of [[PERPS_MARKETS_PATH, 'tonswap-perps-markets-v1'], [PERPS_EVENTS_PATH, 'tonswap-perps-events-v1']]) {
+      const read = await app.inject({ method: 'GET', url: path }); assert.equal(read.statusCode, 200); assert.equal(read.headers['cache-control'], 'no-store'); assert.equal(read.json().schema, schema);
+      assert.equal((await app.inject({ method: 'GET', url: `${path}?marketId=1` })).statusCode, 400); assert.equal((await off.inject({ method: 'GET', url: path })).statusCode, 503); checks++;
+    }
   } finally { await app.close(); await off.close(); }
   console.log(`Perps pending orders (stage 1): ${checks} tracker, pending-answer, completion-evidence and route checks passed on sandbox captures of contracts ${fixture.contractsCommit.slice(0, 8)}. Recapture at the contract freeze.`);
 }

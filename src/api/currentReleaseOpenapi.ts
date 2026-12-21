@@ -18,6 +18,9 @@ const nullable = (schema: unknown) => ({ anyOf: [schema, { type: 'null' }] });
 const seconds = { type: 'integer', minimum: 0, maximum: 4294967295 };
 const txRef = object({ account: address, lt: uint, hash });
 const orderTx = object({ lt: uint, hash, unixTime: seconds });
+const int = { type: 'string', pattern: '^-?(0|[1-9][0-9]*)$' };
+const leverage = { enum: [10000, 20000, 30000, 50000, 100000] };
+const feedHead = { tx: orderTx, marketId: { type: 'integer', minimum: 0, maximum: 4294967295 }, owner: address, queryId: uint };
 const productEvidence = (schema: string, kinds: string[]) => object({ schema: { const: schema }, ...identity,
   request: object({ kind: { enum: kinds }, owner: address, bodyHash: hash }),
   coverage: object({ complete: { type: 'boolean' }, gaps: { type: 'array', maxItems: 256, items: gap } }),
@@ -58,6 +61,20 @@ export const currentReleaseSchemas = {
   PerpsOperationEvidenceResponse: (() => { const base = productEvidence('tonswap-perps-operation-evidence-v1',['open','increase','addMargin','removeMargin','close','funding']);
     return object({ ...base.properties, completion: { ...nullable(object({ nonce: uint, fillAt: { type: 'integer', minimum: 0 }, sender: nullable(address), start: nullable(txRef), end: txRef, transactions: { type: 'array', maxItems: 8, items: txRef } })),
       description: 'Set for an open or increase whose pending order was ended outside the owner\'s message graph: end is the engine transaction that removed the order, start the engine transaction a completing message (PXFI, PXAC, PEXO, a liquidation or the owner\'s next message) began, sender the account that sent it, transactions the hops between them. Their rows are in transactions.' } }); })(),
+  PerpsMarketsResponse: object({ schema: { const: 'tonswap-perps-markets-v1' }, ...identity, engine: address, feesBps: { type: 'array', minItems: 5, maxItems: 5, items: { type: 'integer', minimum: 0, maximum: 1000 } },
+    ladderBps: { type: 'array', minItems: 5, maxItems: 5, items: leverage }, marketCount: { type: 'integer', minimum: 0, maximum: 1024 }, listedCount: seconds, openNotionalRaw: uint, pendingNotionalRaw: uint, fundRaw: uint, fundTargetRaw: uint, listingOpen: { type: 'boolean' },
+    markets: { type: 'array', maxItems: 1024, items: object({ marketId: { type: 'integer', minimum: 1, maximum: 4294967295 }, listed: { type: 'boolean' }, pool: address, symbol: nullable({ type: 'string' }),
+      allowedLeverageBps: leverage, ceilingLeverageBps: leverage, depthUnitRaw: uint, oiCapRaw: uint, maintenanceBps: { type: 'integer' }, fundingCapBps: { type: 'integer' }, longOpenRaw: uint, shortOpenRaw: uint, pendingNotionalRaw: uint,
+      orders: { type: 'integer', minimum: 0 }, activeAt: seconds, fundTargetRaw: uint, fundingRate: int, fundingValidUntil: seconds, failedAt: seconds, failure: { type: 'integer', minimum: 0, maximum: 255 }, liquidations: seconds, shortfalls: seconds }) } }),
+  PerpsEventsResponse: object({ schema: { const: 'tonswap-perps-events-v1' }, ...identity, engine: address,
+    coverage: object({ complete: { type: 'boolean' }, gaps: { type: 'array', maxItems: 256, items: gap }, fromUnixTime: seconds }),
+    events: { type: 'array', maxItems: 4096, items: { oneOf: [
+      object({ ...feedHead, type: { const: 'liquidation' }, sizeRaw: int, priceRaw: uint, penaltyRaw: uint, rewardRaw: uint, fundPaidRaw: uint, unpaidLossRaw: uint, overshootBps: { type: 'integer', minimum: 0, maximum: 65535 } }),
+      object({ ...feedHead, type: { const: 'fundDeposit' }, amountRaw: uint }),
+      object({ ...feedHead, type: { const: 'controller' }, reason: { type: 'integer', minimum: 0, maximum: 65535 }, allowedLeverageBps: leverage, allowedBy: { type: 'integer', minimum: 0, maximum: 255 }, failedAt: seconds }),
+      object({ ...feedHead, type: { const: 'listed' }, pool: address, xMaster: address, xDecimals: { type: 'integer', minimum: 0, maximum: 255 }, feeRaw: uint }),
+      object({ ...feedHead, type: { const: 'reclaimed' }, pool: address, activeAt: seconds })] } },
+    undecoded: { type: 'array', maxItems: 4096, items: object({ tx: orderTx, bodyHash: hash }) } }),
   PerpsPendingResponse: object({ schema: { const: 'tonswap-perps-pending-v1' }, ...identity, owner: address, engine: address,
     rules: object({ fillDelay: seconds, retryDelay: seconds, grace: seconds, expiry: seconds, reach: seconds, replyTtl: seconds }),
     coverage: object({ complete: { type: 'boolean' }, gaps: { type: 'array', maxItems: 256, items: gap }, fromUnixTime: seconds }),
@@ -241,6 +258,16 @@ export const currentReleasePaths = {
     description:'Read-only. Exact current six-kind request and owner TON dispatch, pinned engine/RiskVault/market identities and canonical T3 wallets bind complete product histories plus physical message graph. Current recipient intervals retain later retry credits without inventing execution. Business effects and actual payment are independently verified by the browser. Shared live gate, exact release header, no cache,192KiB request/8MiB response and explicit incomplete gaps.',
     requestBody:{required:true,content:{'application/json':{schema:{$ref:'#/components/schemas/CurrentPerpsEvidenceRequest'}}}},
     responses:{200:response('PerpsOperationEvidenceResponse','Original evidence and explicit coverage'),400:error('Invalid exact request'),409:error('Release mismatch'),413:error('Request exceeds192KiB'),422:error('evidence_too_large: the original evidence exceeds one 8 MiB answer; final for this operation'),503:error('Original evidence unavailable')},
+  } },
+  '/api/indexer/v1/perps/markets': { get: {
+    summary:'List the Perps markets the engine holds',
+    description:'Read-only. The market list comes from the engine\'s own state at a fresh head, not from the release manifest: governance markets (ids below 1000) and listed markets (from 1000), up to 1,024. Each has its pool, the leverage it admits now and its ceiling, open and pending notional, the insurance target and its liveness record. symbol is the manifest\'s name where it has one. Takes no parameters. Shared live gate, no cache.',
+    responses:{200:response('PerpsMarketsResponse','Every market of the engine'),400:error('A query parameter was sent'),503:error('Current engine state unavailable')},
+  } },
+  '/api/indexer/v1/perps/events': { get: {
+    summary:'Read recent Perps engine events that are not one owner\'s trade',
+    description:'Read-only. Liquidations (PXEV 6), insurance-fund deposits (12), controller changes and liveness failures (13), listings (14) and reclaims (15) from the engine\'s transactions between coverage.fromUnixTime and a fresh head, newest first. An event that does not decode is listed in undecoded. Takes no parameters. Shared live gate, no cache.',
+    responses:{200:response('PerpsEventsResponse','Events with explicit coverage'),400:error('A query parameter was sent'),503:error('Current engine state or history unavailable')},
   } },
   '/api/indexer/v1/perps/pending': { get: {
     summary:'List one owner\'s two-step Perps orders',
