@@ -17,6 +17,16 @@ const writeManifest = (name: string, overrides: Record<string, unknown> = {}) =>
 const fixture = runtimeManifestFixture();
 const contracts = Object.fromEntries(Object.entries(fixture.contracts).map(([role, c]) => [role, c!.address]));
 try {
+  // The off-mainnet release carries wrapped GRAM: its token is bound to the WrappedGram role and the TEP-74 wallet.
+  const wgram = () => { const m = runtimeManifestFixture() as any, c = { address: runtimeAddress(0x9999), codeHash: 'ab'.repeat(32) };
+    m.contracts.WrappedGram = c; m.tokens.push({ symbol: 'WGRAM', root: c.address, decimals: 9, masterCodeHash: c.codeHash, walletCodeHash: m.templates.JettonV21Wallet });
+    return m; };
+  const wgramErrors = (change: (m: any) => void) => { const m = wgram(); change(m); m.manifestHash = hashReleaseManifest(m);
+    const r = validateReleaseManifest(m); return r.ok ? [] : r.errors; };
+  assert.deepEqual(wgramErrors(() => {}), []);
+  assert(wgramErrors(m => { delete m.contracts.WrappedGram; }).some(e => e.includes('tokens.WGRAM master')));
+  assert(wgramErrors(m => { m.tokens.at(-1).walletCodeHash = 'cd'.repeat(32); }).some(e => e.includes('tokens.WGRAM wallet')));
+  assert(wgramErrors(m => { m.network = 'ton:mainnet'; }).some(e => e.includes('contracts.WrappedGram is not a mainnet role')));
   const path = writeManifest('good.json');
   const parsed = readCanonicalReleaseManifest(path, 'testnet');
   assert.deepEqual(parsed.contracts, contracts);

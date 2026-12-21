@@ -111,6 +111,17 @@ describe('release-bound DEX configuration', () => {
     const manifest = dexManifest(); change(manifest);
     expect(() => parseDexReleaseManifest(signDexManifest(manifest))).toThrow();
   });
+  it('binds wrapped GRAM to its role and wallet', () => {
+    const wgram = (change: (m: any) => void = () => {}) => {
+      const m = dexManifest() as any, c = { address: `0:${'9a'.repeat(32)}`, codeHash: 'ab'.repeat(32) };
+      m.contracts.WrappedGram = c;
+      m.tokens.push({ symbol: 'WGRAM', root: c.address, decimals: 9, masterCodeHash: c.codeHash, walletCodeHash: m.templates.JettonV21Wallet });
+      change(m); return () => parseDexReleaseManifest(signDexManifest(m));
+    };
+    expect(wgram()).not.toThrow();
+    expect(wgram(m => { delete m.contracts.WrappedGram; })).toThrow('current release role');
+    expect(wgram(m => { m.tokens.at(-1).walletCodeHash = 'cd'.repeat(32); })).toThrow('current release role');
+  });
   it('loads an explicit manifest and refuses a different configured release endpoint or network', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'tonswap-dex-test-')); directories.push(directory);
     const path = join(directory, 'release-manifest.json'); writeFileSync(path, JSON.stringify(dexManifest()));

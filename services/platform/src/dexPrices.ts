@@ -48,7 +48,7 @@ const symbol = z.string().regex(/^[A-Z0-9_.$-]{1,32}$/);
 const roles = ['Governance', 'USDT', 'USDC', 'KUSD', 'T3Hub', 'Treasury', 'GasVault', 'BuybackExecutor', 'FeeRouter',
   'DlmmPoolFactory', 'SwapCoordinator', 'SpotOrderFactory', 'EmissionsSplitter', 'ReferralRegistry', 'SaleFactory',
   'RiskVault', 'PerpsEngine', 'OptionVault', 'OptionFactory', 'OptionSeriesManager', 'CoverVault', 'ParisianPolicyManager',
-  'CoverAutomationUpkeep', 'GenesisDistributor', 'TSMinter', 'MerkleClaim', 'Remint', 'TestnetFaucet'] as const;
+  'CoverAutomationUpkeep', 'GenesisDistributor', 'TSMinter', 'MerkleClaim', 'Remint', 'TestnetFaucet', 'WrappedGram'] as const;
 const templates = ['T3Wallet', 'T3WalletRecord', 'T3HubRecord', 'T3RecoveryProof', 'JettonOwedAccount', 'JettonV21Wallet', 'DlmmPool', 'SpotOrder', 'ShoutOption',
   'OutperformanceOption', 'SaleFixed', 'SaleBonding', 'SaleAuction', 'VestingVault', 'LpVault', 'JettonV21Minter'] as const;
 const uint = (bits: number, minimum = 0) => z.number().int().min(minimum).max(2 ** bits - 1);
@@ -174,6 +174,8 @@ export function parseDexReleaseManifest(value: unknown): DexReleaseBinding {
     throw new Error('DEX manifest indexer must use the canonical HTTPS /api/indexer mount.');
   }
   if (BigInt(manifest.supplyBase) > BigInt(manifest.campaign.total)) throw new Error('DEX release supplyBase exceeds its campaign.');
+  // Wrapped GRAM exists only where the deploy seeds its own GRAM pool.
+  if (network === 'mainnet' && manifest.contracts.WrappedGram) throw new Error('DEX release names WrappedGram on mainnet.');
   const contracts = Object.values(manifest.contracts);
   const unique = (values: string[]) => new Set(values).size === values.length;
   const identities = [...contracts.map(contract => contract.address),
@@ -182,10 +184,11 @@ export function parseDexReleaseManifest(value: unknown): DexReleaseBinding {
   if (!unique(manifest.tokens.map(token => token.symbol)) || !unique(manifest.tokens.map(token => token.root)) ||
     !unique(manifest.spotMarkets.map(market => market.symbol)) || !unique(identities)) throw new Error('DEX release contains duplicate identities.');
   const tokens = manifest.tokens.map(token => {
-    const role = token.symbol === 'T3' ? 'T3Hub' : token.symbol === 'TS' ? 'TSMinter' : token.symbol;
+    const role = token.symbol === 'T3' ? 'T3Hub' : token.symbol === 'TS' ? 'TSMinter' : token.symbol === 'WGRAM' ? 'WrappedGram' : token.symbol;
     const contract = manifest.contracts[role as typeof roles[number]];
     if (!contract || contract.address !== token.root || contract.codeHash !== token.masterCodeHash ||
       (token.symbol === 'T3' && token.walletCodeHash !== manifest.templates.T3Wallet) ||
+      (token.symbol === 'WGRAM' && token.walletCodeHash !== manifest.templates.JettonV21Wallet) ||
       (token.symbol === 'TS' && (token.walletCodeHash !== manifest.templates.JettonV21Wallet || token.masterCodeHash !== manifest.templates.JettonV21Minter))) {
       throw new Error('DEX token root or code pins do not match its current release role.');
     }
