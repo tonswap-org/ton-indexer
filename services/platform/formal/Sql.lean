@@ -141,6 +141,29 @@ def answer (c : Ctx) (ps : List V) (s : Sel) (tabs : String → List V) (base : 
 def sameKey (key : List String) (a b : V) : Bool := key.all fun k => a.col k ≠ .null && a.col k = b.col k
 def keysOf (sch : List Table) (tbl : String) : List (List String) := ((sch.find? (·.name = tbl)).map (·.keys)).getD []
 
+/-- DO NOTHING gives up at once on a row that another transaction only locks: it does not wait for the lock. -/
+def Ins.skips (c : Ctx) (ps : List V) (s : Ins) (l : List Slot) : Bool :=
+  s.sets.isNone && l.any fun x => x.com = x.cur && x.cur.any fun x => s.keys.any fun k => sameKey k (outputs Φ c ps noGroup scope0 s.row) x
+/-- Another transaction holds a row that has, or will have, one of these keys of `r`. -/
+def busy (me : Nat) (keys : List (List String)) (r : V) (l : List Slot) : Bool :=
+  l.any fun x => !x.free me && keys.any fun k => x.com.any (sameKey k r) || x.cur.any (sameKey k r)
+/-- A conflict on a handled key is settled first; the other unique keys matter only for a row that is really added. -/
+def Ins.write (sch : List Table) (c : Ctx) (me : Nat) (now : Tabs) (ps : List V) (s : Ins) : Option (Tabs × List V) :=
+  let r := outputs Φ c ps noGroup scope0 s.row
+  let keys := s.keys ++ keysOf sch s.tbl
+  let l := now s.tbl
+  if busy me s.keys r l then none
+  else
+    let p := fun x => s.keys.any fun k => sameKey k r x
+    if l.any (fun x => x.cur.any p) then
+      match s.sets with
+      | none => some (now, [])
+      | some sets =>
+        let f := fun x => assign Φ c ps ((scope0.with "" x).with "excluded" r) sets x
+        some (now.with s.tbl (l.map fun x => if x.cur.any p then { x with cur := x.cur.map f, own := some me } else x),
+          (l.filterMap fun x => if x.cur.any p then x.cur.map f else none).map fun x => outputs Φ c ps noGroup (scope0.with "" x) s.ret)
+    else if busy me keys r l || l.any (fun x => x.cur.any fun x => keys.any fun k => sameKey k r x) then none
+    else some (now.with s.tbl (l ++ [{ init := r, com := none, cur := some r, own := some me }]), [outputs Φ c ps noGroup (scope0.with "" r) s.ret])
 /-- The effect of a statement and its rows, or nothing while it has to wait and when it violates a unique key.
 `old` is what the tables held when the statement began and `now` what they hold at the moment it takes effect. -/
 def Stmt.exec (sch : List Table) (c : Ctx) (me : Nat) (old now : Tabs) (ps : List V) : Stmt → Option (Tabs × List V)
@@ -162,22 +185,7 @@ def Stmt.exec (sch : List Table) (c : Ctx) (me : Nat) (old now : Tabs) (ps : Lis
     let p := fun r => s.cond.holds Φ c ps (scope0.with "" r)
     if waits me p (old s.tbl) (now s.tbl) then none
     else some (now.with s.tbl (touch me p (fun _ => none) (old s.tbl) (now s.tbl)), [])
-  | .ins s =>
-    let r := outputs Φ c ps noGroup scope0 s.row
-    let keys := s.keys ++ keysOf sch s.tbl
-    let l := now s.tbl
-    if l.any (fun x => !x.free me && keys.any fun k => x.com.any (sameKey k r) || x.cur.any (sameKey k r)) then none
-    else
-      let p := fun x => s.keys.any fun k => sameKey k r x
-      if l.any (fun x => x.cur.any p) then
-        match s.sets with
-        | none => some (now, [])
-        | some sets =>
-          let f := fun x => assign Φ c ps ((scope0.with "" x).with "excluded" r) sets x
-          some (now.with s.tbl (l.map fun x => if x.cur.any p then { x with cur := x.cur.map f, own := some me } else x),
-            (l.filterMap fun x => if x.cur.any p then x.cur.map f else none).map fun x => outputs Φ c ps noGroup (scope0.with "" x) s.ret)
-      else if l.any (fun x => x.cur.any fun x => keys.any fun k => sameKey k r x) then none
-      else some (now.with s.tbl (l ++ [{ init := r, com := none, cur := some r, own := some me }]), [outputs Φ c ps noGroup (scope0.with "" r) s.ret])
+  | .ins s => if s.skips Φ c ps (now s.tbl) then some (now, []) else s.write Φ sch c me now ps
 /-- The advisory locks a statement takes. They are held to the end of the transaction. -/
 def Stmt.locks (c : Ctx) (ps : List V) : Stmt → List V
   | .bare _ l => l.map (·.eval Φ c ps noGroup scope0)

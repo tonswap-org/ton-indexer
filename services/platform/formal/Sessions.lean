@@ -209,7 +209,8 @@ theorem new_last (h : s.exec Φ sch c t old d.tabs ps = some (T, rows)) {n : Str
     simp only [Stmt.exec] at h; split at h; · cases h
     simp only [Option.some.injEq, Prod.mk.injEq] at h; rw [← h.1]; exact hw _ _ (by rw [ht]; omega)
   | ins s =>
-    simp only [Stmt.exec] at h; split at h; · cases h
+    refine (ins_cases h).elim (fun h => by rw [h.1]; omega) (fun h => ?_)
+    simp only [Ins.write] at h; split at h; · cases h
     split at h
     · split at h
       · simp only [Option.some.injEq, Prod.mk.injEq] at h; rw [← h.1]; omega
@@ -321,7 +322,9 @@ theorem creates_effect (hs : creates s = true) (h : s.exec Φ sch c t old d.tabs
   | ins s =>
     simp only [creates, Bool.and_eq_true, beq_iff_eq] at hs
     obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := hs
-    simp only [Stmt.exec, h2, h1, List.any_nil] at h
+    have hk : s.skips Φ c ps (d.tabs SES) = false := by
+      simp only [Ins.skips, h2, List.any_nil, Bool.and_eq_false_iff, List.any_eq_false]; exact .inr fun x _ => by cases x.cur <;> simp
+    simp only [Stmt.exec, h2, hk, Bool.false_eq_true, ite_false, Ins.write, h1, List.any_nil] at h
     split at h; · cases h
     have : ((d.tabs SES).any fun x => x.cur.any fun _ => false) = false := by
       rw [List.any_eq_false]; intro x _; cases x.cur <;> simp

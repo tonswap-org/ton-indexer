@@ -387,6 +387,9 @@ export class Reader {
       try {
         const { value, out } = this.inside((): S => {
           const args = node.arguments[1] ? this.sqlArguments(node.arguments[1], scope, self, known) : [], { name, parsed } = this.statements.add(this.sqlText(node.arguments[0]!, scope, self, known), node);
+          // Without RETURNING there are no rows, where the model has an empty one for each row it wrote.
+          let user: Node = node.parent; while (ts.isAwaitExpression(user) || ts.isParenthesizedExpression(user)) user = user.parent;
+          if (!parsed.rows && !ts.isExpressionStatement(user)) refuse(node, 'The answer of a statement that gives no rows is used');
           if (parsed.parameters !== args.length) refuse(node, `The statement has ${parsed.parameters} parameters and is given ${args.length}`);
           return { k: 'sql', x, tx, q: name, a: args };
         });

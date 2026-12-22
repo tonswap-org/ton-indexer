@@ -169,6 +169,12 @@ theorem sameKey_symm (k : List String) (a b : V) : sameKey k a b = sameKey k b a
     | cons x xs ih => simp only [List.all_cons, ih]; congr 1; by_cases h : a.col x = b.col x <;> simp [h, eq_comm]
   exact this k
 
+/-- An insert ends early without a change, or writes. -/
+theorem ins_cases {Φ : Lib} {sch c t old now ps T rows} {s : Ins} (h : Stmt.exec Φ sch c t old now ps (.ins s) = some (T, rows)) :
+    (T = now ∧ rows = []) ∨ s.write Φ sch c t now ps = some (T, rows) := by
+  simp only [Stmt.exec] at h; split at h
+  · simp only [Option.some.injEq, Prod.mk.injEq] at h; exact .inl ⟨h.1.symm, h.2.symm⟩
+  · exact .inr h
 theorem exec_moves {Φ : Lib} {sch c t old now ps s T rows} (h : Stmt.exec Φ sch c t old now ps s = some (T, rows)) (n : String) :
     (s.table ≠ some n → T n = now n) ∧ Moves t (s.change Φ c ps) (s.adds Φ c ps) (now n) (T n) := by
   cases s with
@@ -223,10 +229,11 @@ theorem exec_moves {Φ : Lib} {sch c t old now ps s T rows} (h : Stmt.exec Φ sc
       exact touch_moves (fun i o x ho hx hr => waits_get (by simpa using hw) i o x ho hx (by simp only [reached, Bool.and_eq_true] at hr; exact hr.1)) fun r hr => ⟨hr, rfl⟩
     · rw [Tabs.with_other _ _ _ _ hn]; exact .same ..
   | ins s =>
-    simp only [Stmt.exec] at h
+    refine (ins_cases h).elim (fun h => by rw [h.1]; exact ⟨fun _ => rfl, .same ..⟩) (fun h => ?_)
+    simp only [Ins.write] at h
     split at h; · cases h
     next hb =>
-    simp only [Bool.not_eq_true, List.any_eq_false, Bool.and_eq_true, not_and, Bool.not_eq_true'] at hb
+    simp only [Bool.not_eq_true, List.any_eq_false, Bool.and_eq_true, not_and, Bool.not_eq_true', busy] at hb
     split at h
     next hc =>
       split at h
@@ -284,10 +291,11 @@ theorem exec_new {Φ : Lib} {sch c t old now ps s T rows} (h : Stmt.exec Φ sch 
     · subst hn
       have hxr : x.init = outputs Φ c ps noGroup scope0 s.row := hm.2.2.2
       rw [hxr]
-      simp only [Stmt.exec] at h
+      refine (ins_cases h).elim (fun h => by rw [h.1, hi] at hx; cases hx) (fun h => ?_)
+      simp only [Ins.write] at h
       split at h; · cases h
       next hb =>
-      simp only [Bool.not_eq_true, List.any_eq_false, Bool.and_eq_true, not_and, Bool.not_eq_true'] at hb
+      simp only [Bool.not_eq_true, List.any_eq_false, Bool.and_eq_true, not_and, Bool.not_eq_true', busy] at hb
       split at h
       next =>
         split at h <;> (simp only [Option.some.injEq, Prod.mk.injEq] at h; rw [← h.1] at hx)
@@ -296,7 +304,7 @@ theorem exec_new {Φ : Lib} {sch c t old now ps s T rows} (h : Stmt.exec Φ sch 
       next =>
         split at h; · cases h
         next hd =>
-        simp only [Bool.not_eq_true, List.any_eq_false] at hd
+        simp only [Bool.not_eq_true, Bool.or_eq_false_iff, List.any_eq_false, Bool.and_eq_true, not_and, Bool.not_eq_true', busy] at hd; obtain ⟨hb, hd⟩ := hd
         constructor
         · intro r hr
           have := hd y hy
@@ -441,7 +449,8 @@ theorem exec_unique {Φ : Lib} {sch c t old now ps s T rows} (h : Stmt.exec Φ s
         have h3 := (List.getElem?_eq_some_iff.mp ha').1
         have h4 := (List.getElem?_eq_some_iff.mp hb').1
         have : (T s.tbl).length ≤ (now s.tbl).length + 1 := by
-          simp only [Stmt.exec] at h
+          refine (ins_cases h).elim (fun h => by rw [h.1]; omega) (fun h => ?_)
+          simp only [Ins.write] at h
           split at h; · cases h
           split at h
           · split at h <;> (simp only [Option.some.injEq, Prod.mk.injEq] at h; rw [← h.1]; simp)

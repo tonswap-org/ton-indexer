@@ -1,4 +1,4 @@
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 
 /** How many times its CPU time a test may take on the hosts the gates run on. On the shared 16-core host at load
  * ~950 (2026-12-19) platform tests took up to 9 times their CPU time (test/launchpadAutomaticPage, 1.5 s of CPU, in
@@ -18,6 +18,8 @@ export default defineConfig({
   test: {
     fsModuleCache: false,
     globalSetup: ['test/globalSetup.ts'],
+    // These need Lean: npm run test:lean.
+    exclude: [...configDefaults.exclude, 'test/formal/**'],
     // A test or hook without a bound of its own spends at most 1.5 s of CPU (measured 2026-12-20: the heaviest are
     // test/launchpadAutomaticPage at 1.4-1.5 s and schemaShape's refusals at 1.2-1.3 s; a hook that copies the
     // migrated database spends under 0.9 s). 2 s leaves room for CPU time that varies with the cores a run lands on.

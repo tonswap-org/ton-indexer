@@ -246,7 +246,8 @@ class Parser {
   }
 }
 
-export interface Statement { lean: string; parameters: number; tables: string[]; kind: 'select' | 'none' | 'insert' | 'update' | 'delete' }
+/** `rows` says whether it gives any. */
+export interface Statement { lean: string; rows: boolean; parameters: number; tables: string[]; kind: 'select' | 'none' | 'insert' | 'update' | 'delete' }
 const TRUE = '(.lit (.bool true))';
 
 function insert(parser: Parser): string {
@@ -328,7 +329,7 @@ export function parseStatement(sql: string, schema: Schema): Statement {
   const parser = new Parser(sql, schema), done = (kind: Statement['kind'], lean: string): Statement => {
     parser.end(); const indexes = [...parser.parameters.keys()].sort((a, b) => a - b);
     if (indexes.some((index, at) => index !== at + 1)) refuse('Parameters must be $1 to $n without gaps');
-    return { lean, kind, parameters: indexes.length, tables: [...parser.tables] };
+    return { lean, kind, rows: kind !== 'delete' && !lean.includes('ret := []'), parameters: indexes.length, tables: [...parser.tables] };
   };
   if (parser.take('select')) { const { lean, kind } = select(parser); return done(kind, lean); }
   if (parser.take('with')) {
