@@ -45,7 +45,7 @@ theorem authenticated_returns {Φ : Lib} {N : Nat} {ρ : Env} {l : List (Act × 
       have e1 : v.get "id" = ((a.get "rows").nth 0).get "id" := by simp [hv]
       have e2 : v.get "walletAddress" = ((a.get "rows").nth 0).get "wallet_address" := by simp [hv]
       have e3 : v.get "network" = ((a.get "rows").nth 0).get "network" := by simp [hv]
-      refine ⟨stmt18, a, by decide +kernel, ha, hrow, e1, e2, e3, fun h => ?_, fun hw => ⟨(ho hw).1, (ho hw).2, (hx hw).2⟩⟩
+      refine ⟨sql_session_1, a, by decide +kernel, ha, hrow, e1, e2, e3, fun h => ?_, fun hw => ⟨(ho hw).1, (ho hw).2, (hx hw).2⟩⟩
       have := hh (or_assoc.mpr h)
       exact ⟨(truth_eq _ _ this.1).trans e2.symm, (truth_eq _ _ this.2).trans e3.symm⟩
   · cases h

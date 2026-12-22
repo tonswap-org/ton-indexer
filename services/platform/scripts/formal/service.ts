@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type * as TypeScript from 'typescript';
-import { data, readSource, Reader, refuse, showS, Statements, ts, type FunctionNode, type S, type Scope, type Source } from './program.js';
+import { data, enclosing, readSource, Reader, refuse, showS, Statements, ts, type FunctionNode, type S, type Scope, type Source } from './program.js';
 import { cipherLayout, proofLayout, walletLayouts } from './bytes.js';
 import { parseSchema, schemaLean, text } from './sql.js';
 
@@ -34,7 +34,6 @@ function texts(node: TypeScript.Expression): string[] {
   }
   return refuse(node, 'SQL text built from something other than constants');
 }
-const enclosing = (node: Node): string => { for (let at: Node | undefined = node; at; at = at.parent) if (ts.isMethodDeclaration(at) || ts.isFunctionDeclaration(at)) return at.name?.getText() ?? ''; return ''; };
 
 export function readService(root: string): Service {
   const files = readdirSync(join(root, 'src')).filter(file => file.endsWith('.ts')).sort();

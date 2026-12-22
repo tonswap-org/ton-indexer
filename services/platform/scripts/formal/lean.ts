@@ -23,8 +23,9 @@ function run(args: string[], cwd: string, path: string): Promise<{ code: number 
 const code = (text: string) => text.replace(/\/-[\s\S]*?-\//g, ' ').replace(/--.*$/gm, ' ').replace(/"(?:\\.|[^"\\])*"/g, '""');
 
 export interface Checked { theorems: string[]; seconds: number }
-/** Compiles the generated files, by name, with the files of `root`/formal in `build`. `only` limits it to these files and what they import. */
-export async function check(root: string, generated: Record<string, string>, build: string, only?: string[]): Promise<Checked> {
+/** Compiles the generated files, by name, with the files of `root`/formal in `build`. `only` limits it to these files and what they import.
+ * `ready` is an earlier build of the same formal files: what rests on no generated file is taken from there. */
+export async function check(root: string, generated: Record<string, string>, build: string, only?: string[], ready?: string): Promise<Checked> {
   const started = Date.now(), formal = join(root, 'formal');
   rmSync(build, { recursive: true, force: true }); mkdirSync(build, { recursive: true });
   for (const file of readdirSync(formal)) copyFileSync(join(formal, file), join(build, file));
@@ -35,10 +36,12 @@ export async function check(root: string, generated: Record<string, string>, bui
   }));
   const wanted = new Set<string>(), want = (name: string): void => { if (wanted.has(name)) return; const needs = files.get(name); if (!needs) return; wanted.add(name); needs.forEach(want); };
   (only ?? [...files.keys()]).forEach(want);
+  const rests = (name: string): boolean => name in generated || (files.get(name) ?? []).some(rests);
   const compiled = new Map<string, Promise<void>>();
   const compile = (name: string): Promise<void> => {
     const known = compiled.get(name); if (known) return known;
     const work = Promise.all((files.get(name) ?? []).filter(need => files.has(need)).map(compile)).then(async () => {
+      if (ready && !rests(name)) return copyFileSync(join(ready, `${name}.olean`), join(build, `${name}.olean`));
       const { code, output } = await run(['-DwarningAsError=true', '-o', `${name}.olean`, `${name}.lean`], build, build);
       if (code !== 0 || output.trim()) throw new ProofError(`${name}.lean does not hold:\n${output.slice(0, 4000)}`);
     });

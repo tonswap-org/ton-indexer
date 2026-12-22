@@ -56,14 +56,17 @@ export function readSource(path: string): Source {
 const where = (node: Node) => { const file = node.getSourceFile(), at = file.getLineAndCharacterOfPosition(node.getStart()); return `${basename(file.fileName)}:${at.line + 1}`; };
 export const refuse = (node: Node, message: string): never => { throw new Unmodelled(`${where(node)}: ${message}: ${node.getText().replace(/\s+/g, ' ').slice(0, 120)}`); };
 
-/** The statements met so far, each a definition of its own in the generated file. */
+/** The method or function a node is in. */
+export const enclosing = (node: Node): string => { for (let at: Node | undefined = node; at; at = at.parent) if (ts.isMethodDeclaration(at) || ts.isFunctionDeclaration(at)) return at.name?.getText() ?? ''; return ''; };
+
+/** The statements met so far, each a definition of its own in the generated file, named after the method that sends it. */
 export class Statements {
   readonly found: { name: string; where: string; sql: string; parsed: Statement }[] = [];
   constructor(readonly schema: Schema) {}
   add(sql: string, node: Node): { name: string; parsed: Statement } {
     const known = this.found.find(item => item.sql === sql); if (known) return known;
     let parsed: Statement; try { parsed = parseStatement(sql, this.schema); } catch (error) { return refuse(node, error instanceof Error ? error.message : String(error)); }
-    const item = { name: `stmt${this.found.length}`, where: where(node), sql, parsed }; this.found.push(item); return item;
+    const from = `sql_${enclosing(node) || basename(node.getSourceFile().fileName, '.ts')}_`, item = { name: `${from}${this.found.filter(item => item.name.startsWith(from)).length + 1}`, where: where(node), sql, parsed }; this.found.push(item); return item;
   }
 }
 

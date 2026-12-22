@@ -86,7 +86,7 @@ theorem sent_after_check {Φ : Lib} {N : Nat} {ρ : Env} {l : List (Act × Answe
     | false => simp only [hi, Bool.false_eq_true, ite_false] at h2; exact absurd h2 (by simp [V.truthy])
     | true =>
       simp only [str_eq, truthy_bool, hi, eq_self, ite_true, String.reduceEq, decide_true, decide_false, Bool.false_eq_true, Bool.true_eq_false, false_and, true_and, or_false, false_or] at h
-      obtain ⟨v'', hc, hk, e⟩ : ∃ v'', (Act.sql stmt37 [((v.get "rows").nth 0).get "id", ((v.get "rows").nth 0).get "wallet_address", ((v.get "rows").nth 0).get "network", ((v.get "rows").nth 0).get "application_server_key",
+      obtain ⟨v'', hc, hk, e⟩ : ∃ v'', (Act.sql sql_deliveryRegistration_1 [((v.get "rows").nth 0).get "id", ((v.get "rows").nth 0).get "wallet_address", ((v.get "rows").nth 0).get "network", ((v.get "rows").nth 0).get "application_server_key",
           ((v.get "rows").nth 0).get "encrypted_subscription"], Except.ok v'') ∈ l ∧ (count Φ v'').truthy = true ∧ _ = a := by descend h => h
       exact ⟨device, wallet, network, note, v, v', v'', _, _, _, _, by decide +kernel, hv, hr, h1, by decide +kernel, hn, hi, by decide +kernel, hc, hk, e.symm⟩
 
@@ -108,9 +108,9 @@ theorem takeover_needs_keys {Φ : Lib} {N : Nat} {ρ : Env} {l : List (Act × An
   have h := before_act (by simp) (by simp) h
   read [«POST /v1/push/subscriptions», S.keeps, S.binds] at h
   have no : ∀ {t : Stmt}, registers t = false → t ≠ s := fun h e => by rw [e, hs] at h; cases h
-  simp only [no (t := stmt28) (by decide +kernel), no (t := stmt29) (by decide +kernel), no (t := stmt30) (by decide +kernel), no (t := stmt31) (by decide +kernel), no (t := stmt32) (by decide +kernel), no (t := stmt33) (by decide +kernel), false_and, false_or] at h
+  simp only [no (t := sql_saveSubscription_1) (by decide +kernel), no (t := sql_saveSubscription_2) (by decide +kernel), no (t := sql_saveSubscription_3) (by decide +kernel), no (t := sql_saveSubscription_4) (by decide +kernel), no (t := sql_saveSubscription_5) (by decide +kernel), no (t := sql_saveSubscription_6) (by decide +kernel), false_and, false_or] at h
   obtain ⟨_, body, hp, _, _, _, _, _, _, _, v, hv, h⟩ := h
-  obtain ⟨hk, id, name, e, he, _, hps⟩ : (((v.get "rows").nth 0).truthy = true → _ ∧ _ ∧ _) ∧ ∃ id name e, (Act.ext "encrypt" _, Except.ok e) ∈ l ∧ stmt34 = s ∧ [id, _, _, _, _, e, name, _] = ps := by
+  obtain ⟨hk, id, name, e, he, _, hps⟩ : (((v.get "rows").nth 0).truthy = true → _ ∧ _ ∧ _) ∧ ∃ id name e, (Act.ext "encrypt" _, Except.ok e) ∈ l ∧ sql_saveSubscription_7 = s ∧ [id, _, _, _, _, e, name, _] = ps := by
     rcases h with ⟨_, ⟨⟨h1, h2⟩, h3⟩, h⟩ | ⟨h0, h⟩
     · refine ⟨fun _ => ⟨h1, h2, h3⟩, ?_⟩
       descend h => ⟨_, _, _, h⟩
