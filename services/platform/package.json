@@ -12,8 +12,9 @@
     "start": "node dist/main.js",
     "worker": "PLATFORM_MODE=worker node dist/main.js",
     "migrate": "tsx src/migrate.ts",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc -p scripts/tsconfig.json",
     "test": "vitest run",
+    "verify:lean": "tsx scripts/formal/verify.ts",
     "test:native-ledger": "node scripts/test-native-postgres.mjs",
     "verify": "npm run typecheck && npm test && npm run build"
   },
