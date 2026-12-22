@@ -14,7 +14,7 @@ def Route.main (r : Route) : S := match r.auth with
   | .write => .let_ "write" (.lit (.bool true)) (.call "session" authenticated r.body)
 /-- Methods whose statements are read as part of the routes that call them. The gate checks that nothing else does. -/
 def sessionMethods : List String := ["createSession", "logout", "saveSubscription"]
-def others : List Stmt := (statements.filter fun p => !sessionMethods.contains p.1).map (·.2)
+def others : List Stmt := (statements.filter fun p => !sessionMethods.contains p.method).map (·.stmt)
 /-- A program that sends nothing but these statements, in any order, with any parameters, in any transactions. -/
 def Sends (l : List Stmt) (p : Proc) : Prop := Follows ⟨Unit, fun _ a => match a with | .sql s _ => s ∈ l | _ => True, fun _ _ _ => ()⟩ () p
 /-- What may start at any moment: a request to any route that reaches the database, with any contents and settings, or any

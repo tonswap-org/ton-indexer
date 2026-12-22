@@ -58,10 +58,10 @@ export function readService(root: string): Service {
   if (transactions !== 1) throw Error('db.ts must have one transaction()');
 
   // Every statement in the source, wherever it is sent from.
-  const sent: { name: string; from: string }[] = [];
+  const sent: { name: string; file: string; from: string }[] = [];
   for (const [path, { node }] of sources) if (!SCHEMA_FILES.has(basename(path))) each(node, child => {
     if (!ts.isCallExpression(child) || !ts.isPropertyAccessExpression(child.expression) || child.expression.name.text !== 'query') return;
-    for (const sql of texts(child.arguments[0]!)) { const item = { name: statements.add(sql, child).name, from: enclosing(child) }; if (!sent.some(known => known.name === item.name && known.from === item.from)) sent.push(item); }
+    for (const sql of texts(child.arguments[0]!)) { const item = { name: statements.add(sql, child).name, file: basename(path), from: enclosing(child) }; if (!sent.some(known => known.name === item.name && known.file === item.file && known.from === item.from)) sent.push(item); }
   });
   // The session methods are the browser API's alone; the worker never calls them.
   for (const [path, { node }] of sources) each(node, child => {
@@ -70,6 +70,9 @@ export function readService(root: string): Service {
 
   // Routes.
   const server = source('server.ts').node.statements.find((node): node is TypeScript.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === 'createServer') ?? (() => { throw Error('createServer is missing'); })();
+  // What the API builds: the store, and services that may use the database but never the store's data.
+  for (const [path, { node }] of sources) each(node, child => { if (ts.isNewExpression(child) && child.expression.getText() === 'Store' && !['server.ts', 'main.ts'].includes(basename(path))) refuse(child, 'Another store'); });
+  each(source('server.ts').node, node => { if (ts.isImportDeclaration(node) && node.moduleSpecifier.getText().includes('worker')) refuse(node, 'The API reaches the worker'); });
   const lazy = new Map<string, TypeScript.Expression>(), scope: Scope = { names: new Map(Object.entries({ ...data(['config']) })), up: null, lazy };
   scope.names.set('db', { t: 'sql', tx: false }); scope.names.set('store', { t: 'self', of: 'Store' });
   for (const name of ['push', 'dex', 'alertObservations']) scope.names.set(name, data([name])[name]!);
@@ -77,6 +80,7 @@ export function readService(root: string): Service {
   for (const statement of server.body!.statements) {
     if (ts.isVariableStatement(statement)) { for (const item of statement.declarationList.declarations) if (item.initializer) {
       const name = item.name.getText(); if (name === 'app') { seen.add(item.name); continue; }
+      if (name !== 'store') each(item.initializer, child => { if (ts.isIdentifier(child) && child.text === 'store' && !ts.isArrowFunction(item.initializer!)) refuse(child, 'A constant built from the store'); });
       if (ts.isArrowFunction(item.initializer)) { closures.set(name, item.initializer); scope.names.set(name, { t: 'fun', node: item.initializer, scope, self: null }); } else if (!scope.names.has(name)) lazy.set(name, item.initializer);
     } continue; }
     if (ts.isReturnStatement(statement) && statement.expression?.getText() === 'app') { seen.add(statement.expression); continue; }
@@ -131,8 +135,8 @@ ${statements.found.map(({ name, where, sql, parsed }) => `
 /-- ${where}: \`${sql.replace(/\s+/g, ' ').replaceAll('-/', '- /')}\` -/
 def ${name} : Stmt := ${parsed.lean}`).join('\n')}
 
-/-- Every statement of the service with the method that sends it. -/
-def statements : List (String × Stmt) := [${sent.map(({ name, from }) => `(${text(from)}, ${name})`).join(', ')}]
+/-- Every statement of the service with the file and method that send it. -/
+def statements : List Sent := [${sent.map(({ name, file, from }) => `⟨${text(file)}, ${text(from)}, ${name}⟩`).join(', ')}]
 ${programs.map(([name, note, body]) => `\n/-- ${note} -/\ndef ${name} : S :=${showS(body, 2)}`).join('\n')}
 ${routes.map(route => route.database ? `\ndef «${route.method} ${route.path}» : S :=${showS(route.body, 2)}` : '').filter(Boolean).join('\n')}
 

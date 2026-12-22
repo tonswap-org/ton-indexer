@@ -22,6 +22,10 @@ def nth : V → Nat → V
   | cons _ v _, 0 => v
   | cons _ _ r, n + 1 => r.nth n
   | _, _ => undef
+def index : V → V → V
+  | v, num n => v.nth n.toNat
+  | v, str s => v.get s
+  | _, _ => undef
 def len : V → Nat
   | cons _ _ r => r.len + 1
   | _ => 0
@@ -47,6 +51,8 @@ def toList : V → List V
   induction o with
   | cons k v r _ ih => by_cases h : k = f <;> by_cases h' : k = g <;> by_cases h'' : f = g <;> simp_all [put, get]
   | _ => simp [put, get]
+@[simp] theorem index_num (v : V) (n : Int) : v.index (num n) = v.nth n.toNat := rfl
+@[simp] theorem index_str (v : V) (s : String) : v.index (str s) = v.get s := rfl
 @[simp] theorem get_nil (f : String) : nil.get f = undef := rfl
 @[simp] theorem get_undef (f : String) : undef.get f = undef := rfl
 @[simp] theorem get_null (f : String) : null.get f = undef := rfl
@@ -131,6 +137,11 @@ structure Table where
   keys : List (List String)
   /-- The tables whose rows take the rows here with them when they are deleted. -/
   follows : List String
+/-- A statement with the file and method that send it. -/
+structure Sent where
+  file : String
+  method : String
+  stmt : Stmt
 inductive Auth | none | read | write deriving DecidableEq, Repr
 structure Route where
   method : String
@@ -164,7 +175,7 @@ def E.eval (ρ : Env) : E → V
   | .v x => ρ x
   | .lit c => c
   | .fld e f => V.field Φ (e.eval ρ) f
-  | .at e i => match i.eval ρ with | .num n => (e.eval ρ).nth n.toNat | .str s => (e.eval ρ).get s | _ => .undef
+  | .at e i => (e.eval ρ).index (i.eval ρ)
   | .not a => .bool (!(a.eval ρ).truthy)
   | .and a b => if (a.eval ρ).truthy then b.eval ρ else a.eval ρ
   | .or a b => if (a.eval ρ).truthy then a.eval ρ else b.eval ρ
