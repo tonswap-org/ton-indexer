@@ -87,7 +87,7 @@ export class Store {
   async logout(session: Session): Promise<void> {
     await this.db.transaction(async sql => {
       await sql.query('UPDATE platform_sessions SET revoked_at=now() WHERE id=$1', [session.id]);
-      await sql.query("UPDATE platform_subscriptions SET active=false,retired_at=now(),retirement_reason='session_logout' WHERE session_id=$1", [session.id]);
+      await sql.query("UPDATE platform_subscriptions SET active=false,retired_at=now(),retirement_reason='session_logout' WHERE session_id=$1 AND active", [session.id]);
     });
   }
   async preferences(wallet: string, network: Network, sql: Sql = this.db): Promise<Preferences> {
@@ -151,6 +151,11 @@ export class Store {
   }
   async saveSubscription(session: Session, input: SubscriptionInput, replacesSubscriptionId?: string): Promise<{ id: string; active: true; applicationServerKey: string }> {
     return this.db.transaction(async sql => {
+      // Logout takes the same session row first. Either it waits for this registration and then retires the device,
+      // or this statement waits for it and finds the session revoked.
+      const live = await sql.query(`SELECT id FROM platform_sessions
+        WHERE id=$1 AND wallet_address=$2 AND network=$3 AND revoked_at IS NULL AND expires_at>now() FOR UPDATE`, [session.id, session.walletAddress, session.network]);
+      if (!live.rows.length) throw new ApiError(401, 'authentication_required', 'Verify wallet ownership to use notifications.');
       // Serialize this wallet's device limit and a shared browser endpoint's ownership transition.
       await sql.query('SELECT wallet_address FROM platform_preferences WHERE wallet_address=$1 AND network=$2 FOR UPDATE', [session.walletAddress, session.network]);
       await sql.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [hash(input.endpoint)]);
