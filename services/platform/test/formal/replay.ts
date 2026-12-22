@@ -1,6 +1,6 @@
 /** The model of the database in formal/, run by Lean on recorded statements, and the values both sides use. */
-import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { copyFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -40,28 +40,31 @@ export function typed(value: unknown, type: string): Value {
   return type === 'uuid' ? String(value).toLowerCase() : String(value);
 }
 
-export class Replay {
+/** A Lean program of this directory that answers one line of JSON with one line of JSON, over the generated file. */
+export class Program {
   private readonly child; private readonly waiting: ((line: string) => void)[] = [];
-  private constructor(readonly service: Service, build: string) {
-    this.child = spawn('lean', ['--run', 'Replay.lean'], { cwd: build, env: { ...process.env, PATH: `${process.env.PATH ?? ''}:${join(homedir(), '.elan/bin')}`, LEAN_PATH: build }, stdio: ['pipe', 'pipe', 'inherit'] });
+  protected constructor(readonly service: Service, build: string, file: string) {
+    this.child = spawn('lean', ['--run', file], { cwd: build, env: { ...process.env, PATH: `${process.env.PATH ?? ''}:${join(homedir(), '.elan/bin')}`, LEAN_PATH: build }, stdio: ['pipe', 'pipe', 'inherit'] });
     createInterface({ input: this.child.stdout }).on('line', line => this.waiting.shift()?.(line));
     this.child.on('exit', () => { for (const done of this.waiting.splice(0)) done('{"error":"Lean has stopped"}'); });
   }
-  static async start(name: string): Promise<Replay> {
+  /** Checks `modules`, with the proofs they rest on, and starts `file` on them. */
+  static async start(name: string, file = 'Replay.lean', modules = ['World', 'Numbered']): Promise<Replay> {
     const service = readService(root), build = join(root, 'node_modules/.cache', `platform-lean-${name}`);
-    const numbered = `import Source\nnamespace Numbered\ndef statements : Array Platform.Stmt := #[${service.statements.found.map(item => `Platform.Source.${item.name}`).join(', ')}]\nend Numbered\n`;
-    await check(root, { Source: service.lean, Numbered: numbered }, build, ['World', 'Numbered']);
-    copyFileSync(join(root, 'test/formal/Replay.lean'), join(build, 'Replay.lean'));
-    return new Replay(service, build);
+    const numbered = `import Source\nnamespace Numbered\ndef statements : Array Platform.Stmt := #[${service.statements.found.map(item => `Platform.Source.${item.name}`).join(', ')}]\ndef programs : List (String × Platform.S) := [${[...service.lean.matchAll(/^def (\w+) : S :=/gm)].map(([, name]) => `("${name}", Platform.Source.${name})`).join(', ')}]\nend Numbered\n`;
+    await check(root, { Source: service.lean, Numbered: numbered }, build, modules);
+    copyFileSync(join(root, 'test/formal', file), join(build, file)); return new Replay(service, build, file);
   }
-  private async ask(question: object): Promise<unknown> {
+  async ask(question: object): Promise<unknown> {
     const line = await new Promise<string>(resolve => { this.waiting.push(resolve); this.child.stdin.write(`${JSON.stringify(question)}\n`); });
     const answer = JSON.parse(line) as { error?: string } | null; if (answer?.error) throw Error(answer.error); return answer;
   }
+  stop(): void { this.child.kill(); }
+}
+export class Replay extends Program {
   /** What the model says of one statement: null when it cannot run. */
   alone(tables: Tables, first: Sent): Promise<Result | null> { return this.ask({ tables, first }) as Promise<Result | null>; }
   race(tables: Tables, first: Sent, second: Sent, end: 'commit' | 'rollback'): Promise<{ early: Result | null; late: Result | null } | null> { return this.ask({ tables, first, second, end }) as never; }
-  stop(): void { this.child.kill(); }
 
   /** What the tables hold, with every microsecond and every digit. */
   async dump(sql: Sql): Promise<Tables> {

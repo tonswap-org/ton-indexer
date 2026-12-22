@@ -228,8 +228,9 @@ structure K where
   ret : Env → V → Proc
   thr : Env → V → Proc
 
-/-- Evaluating an expression may throw at any point (a field of `undefined`), whatever the values are. -/
-def may (ρ : Env) (k : K) (p : Proc) : Proc := .act (.ext "fault" .nil) fun | .ok _ => p | .error e => k.thr ρ e
+/-- Evaluating an expression may throw at any point (a field of `undefined`), whatever the values are. Inlined, a run of the
+program in test/formal evaluates it only after the answer, as JavaScript does. -/
+@[macro_inline] def may (ρ : Env) (k : K) (p : Proc) : Proc := .act (.ext "fault" .nil) fun | .ok _ => p | .error e => k.thr ρ e
 /-- `Database.transaction` of db.ts around `body`, whose ways out are `out`. -/
 def transaction (thr : V → Proc) (body : (done : V → (V → Proc) → Proc) → (fail : V → Proc) → Proc) : Proc :=
   .act (.ctl .begin) fun
