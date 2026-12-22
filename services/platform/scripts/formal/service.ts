@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type * as TypeScript from 'typescript';
 import { data, readSource, Reader, refuse, showS, Statements, ts, type FunctionNode, type S, type Scope, type Source } from './program.js';
+import { cipherLayout, proofLayout, walletLayouts } from './bytes.js';
 import { parseSchema, schemaLean, text } from './sql.js';
 
 type Node = TypeScript.Node;
@@ -141,6 +142,10 @@ ${programs.map(([name, note, body]) => `\n/-- ${note} -/\ndef ${name} : S :=${sh
 ${routes.map(route => route.database ? `\ndef «${route.method} ${route.path}» : S :=${showS(route.body, 2)}` : '').filter(Boolean).join('\n')}
 
 def routes : List Route := [${routes.map(route => `\n  { method := ${text(route.method)}, path := ${text(route.path)}, auth := .${route.auth}, database := ${route.database}, body := ${route.database ? `«${route.method} ${route.path}»` : '.nil'} }`).join(',')}]
+
+${proofLayout(source('tonProof.ts'))}
+${walletLayouts(source('tonProof.ts'), root)}
+${cipherLayout(source('crypto.ts'))}
 
 end Platform.Source
 `;

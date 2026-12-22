@@ -151,6 +151,19 @@ structure Route where
   database : Bool
   body : S
 
+/-- A part of the message a wallet signs. -/
+inductive Piece | text (s : String) | raw (l : List UInt8) | workchain | hash | length | domain | timestamp | payload | inner
+  deriving DecidableEq, Repr
+/-- Where `encrypt` puts and `decrypt` finds the parts of a stored value, in bytes. -/
+structure Layout where
+  nonce : Nat
+  cut : Nat
+  tag : Nat
+  tagFrom : Nat
+  tagTo : Nat
+  body : Nat
+  deriving DecidableEq, Repr
+
 abbrev Env := String → V
 def Env.set (ρ : Env) (x : String) (v : V) : Env := fun y => if x = y then v else ρ y
 @[simp] theorem Env.set_same (ρ : Env) (x : String) (v : V) : ρ.set x v x = v := by simp [Env.set]
