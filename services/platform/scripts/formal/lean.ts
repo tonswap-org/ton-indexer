@@ -23,12 +23,12 @@ function run(args: string[], cwd: string, path: string): Promise<{ code: number 
 const code = (text: string) => text.replace(/\/-[\s\S]*?-\//g, ' ').replace(/--.*$/gm, ' ').replace(/"(?:\\.|[^"\\])*"/g, '""');
 
 export interface Checked { theorems: string[]; seconds: number }
-/** Compiles `generated` as Source.lean with the files of `root`/formal in `build`. `only` limits it to these files and what they import. */
-export async function check(root: string, generated: string, build: string, only?: string[]): Promise<Checked> {
+/** Compiles the generated files, by name, with the files of `root`/formal in `build`. `only` limits it to these files and what they import. */
+export async function check(root: string, generated: Record<string, string>, build: string, only?: string[]): Promise<Checked> {
   const started = Date.now(), formal = join(root, 'formal');
   rmSync(build, { recursive: true, force: true }); mkdirSync(build, { recursive: true });
   for (const file of readdirSync(formal)) copyFileSync(join(formal, file), join(build, file));
-  writeFileSync(join(build, 'Source.lean'), generated);
+  for (const [name, text] of Object.entries(generated)) writeFileSync(join(build, `${name}.lean`), text);
   const files = new Map(readdirSync(build).filter(file => file.endsWith('.lean')).map(file => {
     const text = readFileSync(join(build, file), 'utf8'), found = BANNED.exec(code(text)); if (found) throw new ProofError(`${file} uses ${found[0]}`);
     return [file.slice(0, -5), [...text.matchAll(/^import (\w+)$/gm)].map(match => match[1]!)] as const;
