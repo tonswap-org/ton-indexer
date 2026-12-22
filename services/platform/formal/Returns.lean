@@ -390,4 +390,216 @@ theorem before_act {Φ : Lib} {N : Nat} {s : S} {ρ : Env} {l : List (Act × Ans
   · rintro ρ' _ ⟨l, _, h⟩; cases h with | done _ h => exact h
   · rintro ρ' x _ ⟨l, _, h⟩; cases h with | done _ h => exact h
   · rintro ρ' x _ ⟨l, _, h⟩; cases h
+
+/-! ### Only what leads to one kind of effect -/
+/-- Whether the block may fall through. -/
+def S.falls : S → Bool
+  | .nil => true
+  | .brk | .ret _ | .throw _ => false
+  | .let_ _ _ r | .ext _ _ _ r | .sql _ _ _ _ r | .call _ _ r | .txn _ _ r | .each _ _ _ r | .loop _ _ r | .fin _ _ r => r.falls
+  | .ite _ a b r | .attempt a _ b r => (a.falls || b.falls) && r.falls
+def S.has (f : String) (s : S) : Bool := s.effects.contains f
+def S.stop : S := .ret (.lit .undef)
+/-- A block that neither has the effect nor lets anything after it run. -/
+def S.dead (f : String) (s : S) : S := if s.has f || s.falls then s else .stop
+/-- The block without the parts from which the effect `f` cannot follow, when nothing follows the block itself. -/
+def S.slice (f : String) (s : S) : S := if s.has f then
+    match s with
+    | .let_ x e r => .let_ x e (r.slice f)
+    | .ext x g a r => .ext x g a (r.slice f)
+    | .sql x tx t as r => .sql x tx t as (r.slice f)
+    | .call x b r => .call x b (r.slice f)
+    | .ite c a b r => if r.has f then .ite c (a.dead f) (b.dead f) (r.slice f) else .ite c (a.slice f) (b.slice f) .stop
+    | .attempt b x h r => if h.has f || r.has f then .attempt b x h r else b.slice f
+    | s => s
+  else .stop
+section
+variable {Φ : Lib} {f : String} {M : Act → Answer → Prop} {H : Act → Prop}
+def nowhere : Out := ⟨fun _ => False, fun _ => False, fun _ _ => False, fun _ _ => False⟩
+/-- A block without the effect does nothing here but go on to one of its ways out. -/
+theorem out_quiet (hH : ∀ a, H a → ∃ v, a = .ext f v) (s : S) {ρ : Env} {k : Out} (hs : s.has f = false) (h : s.out Φ M H ρ k) :
+    (s.falls = true ∧ ∃ ρ', k.next ρ') ∨ (∃ ρ', k.brk ρ') ∨ (∃ ρ' v, k.ret ρ' v) ∨ ∃ ρ' v, k.thr ρ' v := by
+  have app : ∀ {a b : List String}, (a ++ b).contains f = false → a.contains f = false ∧ b.contains f = false := by
+    intro a b h; simpa [not_or] using h
+  induction s generalizing ρ k with
+  | nil => exact .inl ⟨rfl, _, h⟩
+  | brk => exact .inr (.inl ⟨_, h⟩)
+  | ret e => exact .inr (.inr (h.elim (fun h => .inr ⟨_, h⟩) fun h => .inl ⟨_, _, h⟩))
+  | throw e => exact .inr (.inr (.inr (h.elim (fun h => ⟨_, h⟩) fun h => ⟨_, _, h⟩)))
+  | let_ x e r ih => exact h.elim (fun h => .inr (.inr (.inr ⟨_, h⟩))) (ih hs)
+  | ext x g a r ih =>
+    have hs : f ≠ g ∧ r.has f = false := by simpa only [S.has, S.effects, List.contains_cons, Bool.or_eq_false_iff, beq_eq_false_iff_ne] using hs
+    rcases h with h | h | ⟨v, _, h⟩
+    · exact .inr (.inr (.inr ⟨_, h⟩))
+    · obtain ⟨v, h⟩ := hH _ h; cases h; exact absurd rfl hs.1
+    · exact ih hs.2 h
+  | sql x tx t as r ih =>
+    rcases h with h | h | ⟨v, _, h⟩
+    · exact .inr (.inr (.inr ⟨_, h⟩))
+    · obtain ⟨v, h⟩ := hH _ h; cases h
+    · exact ih hs h
+  | call x b r ihb ihr =>
+    obtain ⟨h1, h2⟩ := app hs
+    rcases ihb h1 h with ⟨_, ρ', h⟩ | h | ⟨ρ', v, h⟩ | h
+    · exact ihr h2 h
+    · exact .inr (.inl h)
+    · exact ihr h2 h
+    · exact .inr (.inr (.inr h))
+  | txn x b r ihb ihr =>
+    obtain ⟨h1, h2⟩ := app hs
+    rcases h with h | h
+    · exact .inr (.inr (.inr ⟨_, h⟩))
+    rcases ihb h1 h with ⟨_, ρ', h⟩ | ⟨_, h⟩ | ⟨ρ', v, h⟩ | ⟨_, h⟩
+    · exact ihr h2 h
+    · exact h.elim
+    · exact ihr h2 h
+    · exact .inr (.inr (.inr ⟨_, h⟩))
+  | ite c a b r iha ihb ihr =>
+    obtain ⟨h0, h2⟩ := app hs
+    obtain ⟨h0, h1⟩ := app h0
+    rcases h with h | ⟨_, h⟩ | ⟨_, h⟩
+    · exact .inr (.inr (.inr ⟨_, h⟩))
+    · rcases iha h0 h with ⟨h3, ρ', h⟩ | h | h | h
+      · exact (ihr h2 h).imp (fun h => ⟨by simp [S.falls, h3, h.1], h.2⟩) id
+      · exact .inr (.inl h)
+      · exact .inr (.inr (.inl h))
+      · exact .inr (.inr (.inr h))
+    · rcases ihb h1 h with ⟨h3, ρ', h⟩ | h | h | h
+      · exact (ihr h2 h).imp (fun h => ⟨by simp [S.falls, h3, h.1], h.2⟩) id
+      · exact .inr (.inl h)
+      · exact .inr (.inr (.inl h))
+      · exact .inr (.inr (.inr h))
+  | each x e b r ihb ihr =>
+    obtain ⟨h1, h2⟩ := app hs
+    rcases h with h | ⟨_, _, h⟩ | ⟨_, _, _, h⟩
+    · exact .inr (.inr (.inr ⟨_, h⟩))
+    · exact ihr h2 h
+    · rcases ihb h1 h with ⟨_, _, h⟩ | ⟨_, h⟩ | h
+      · exact h.elim
+      · exact h.elim
+      · exact .inr (.inr h)
+  | loop c b r ihb ihr =>
+    obtain ⟨h1, h2⟩ := app hs
+    rcases h with ⟨_, _, h⟩ | ⟨_, _, h⟩
+    · exact ihr h2 h
+    · rcases ihb h1 h with ⟨_, _, h⟩ | ⟨_, h⟩ | h
+      · exact h.elim
+      · exact h.elim
+      · exact .inr (.inr h)
+  | attempt a x b r iha ihb ihr =>
+    obtain ⟨h0, h2⟩ := app hs
+    obtain ⟨h0, h1⟩ := app h0
+    rcases iha h0 h with ⟨h3, ρ', h⟩ | h | h | ⟨ρ', e, h⟩
+    · exact (ihr h2 h).imp (fun h => ⟨by simp [S.falls, h3, h.1], h.2⟩) id
+    · exact .inr (.inl h)
+    · exact .inr (.inr (.inl h))
+    · rcases ihb h1 h with ⟨h3, ρ', h⟩ | h | h | h
+      · exact (ihr h2 h).imp (fun h => ⟨by simp [S.falls, h3, h.1], h.2⟩) id
+      · exact .inr (.inl h)
+      · exact .inr (.inr (.inl h))
+      · exact .inr (.inr (.inr h))
+  | fin a b r iha ihb ihr =>
+    obtain ⟨h0, h2⟩ := app hs
+    obtain ⟨h0, h1⟩ := app h0
+    rcases iha h0 h with ⟨_, ρ', h⟩ | ⟨ρ', h⟩ | ⟨ρ', v, h⟩ | ⟨ρ', v, h⟩ <;> rcases ihb h1 h with ⟨_, ρ', h⟩ | h | h | h
+    · exact ihr h2 h
+    · exact .inr (.inl h)
+    · exact .inr (.inr (.inl h))
+    · exact .inr (.inr (.inr h))
+    · exact .inr (.inl ⟨_, h⟩)
+    · exact .inr (.inl h)
+    · exact .inr (.inr (.inl h))
+    · exact .inr (.inr (.inr h))
+    · exact .inr (.inr (.inl ⟨_, _, h⟩))
+    · exact .inr (.inl h)
+    · exact .inr (.inr (.inl h))
+    · exact .inr (.inr (.inr h))
+    · exact .inr (.inr (.inr ⟨_, _, h⟩))
+    · exact .inr (.inl h)
+    · exact .inr (.inr (.inl h))
+    · exact .inr (.inr (.inr h))
+theorem quiet_nowhere (hH : ∀ a, H a → ∃ v, a = .ext f v) {s : S} {ρ : Env} (hs : s.has f = false) : ¬ s.out Φ M H ρ nowhere := by
+  intro h; rcases out_quiet hH s hs h with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> exact h
+theorem out_dead (hH : ∀ a, H a → ∃ v, a = .ext f v) {s : S} {ρ : Env} {next : Env → Prop} (h : s.out Φ M H ρ { nowhere with next := next }) : (s.dead f).out Φ M H ρ { nowhere with next := next } := by
+  unfold S.dead; split
+  · exact h
+  · next hs =>
+    simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at hs
+    rcases out_quiet hH s hs.1 h with ⟨h, _⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩
+    · rw [hs.2] at h; cases h
+    all_goals exact h.elim
+/-- Whatever leads to the effect in a whole program leads to it in its slice. -/
+theorem out_slice (hH : ∀ a, H a → ∃ v, a = .ext f v) (s : S) {ρ : Env} (h : s.out Φ M H ρ nowhere) : (s.slice f).out Φ M H ρ nowhere := by
+  cases hs : s.has f with
+  | false => exact absurd h (quiet_nowhere hH hs)
+  | true =>
+  -- After the last such effect nothing that follows matters.
+  have rest : ∀ {r : S}, r.has f = false → (fun ρ => r.out Φ M H ρ nowhere) = fun _ => False := fun hr => funext fun ρ => propext ⟨quiet_nowhere hH hr, False.elim⟩
+  induction s generalizing ρ with
+  | let_ x e r ih =>
+    unfold S.slice; simp only [hs, ite_true]
+    exact h.imp id fun h => ih h hs
+  | ext x g a r ih =>
+    unfold S.slice; simp only [hs, ite_true]
+    refine h.imp id (Or.imp id fun ⟨v, h1, h2⟩ => ⟨v, h1, ?_⟩)
+    cases hr : r.has f with
+    | false => exact absurd h2 (quiet_nowhere hH hr)
+    | true => exact ih h2 hr
+  | sql x tx t as r ih =>
+    unfold S.slice; simp only [hs, ite_true]
+    exact h.imp id (Or.imp id fun ⟨v, h1, h2⟩ => ⟨v, h1, ih h2 hs⟩)
+  | call x b r ihb ihr =>
+    unfold S.slice; simp only [hs, ite_true]
+    refine S.out_mono b ?_ h
+    constructor <;> dsimp only
+    · intro ρ' _ h
+      cases hr : r.has f with
+      | false => exact absurd h (quiet_nowhere hH hr)
+      | true => exact ihr h hr
+    · exact fun _ _ => id
+    · intro ρ' v _ h
+      cases hr : r.has f with
+      | false => exact absurd h (quiet_nowhere hH hr)
+      | true => exact ihr h hr
+    · exact fun _ _ _ => id
+  | ite c a b r iha ihb ihr =>
+    unfold S.slice; simp only [hs, ite_true]
+    cases hr : r.has f with
+    | true =>
+      simp only [ite_true]
+      have step : ∀ (s : S) ρ, s.out Φ M H ρ { nowhere with next := fun ρ => r.out Φ M H ρ nowhere } → (s.dead f).out Φ M H ρ { nowhere with next := fun ρ => (r.slice f).out Φ M H ρ nowhere } := fun s ρ h =>
+        out_dead hH (S.out_mono (j := { nowhere with next := fun ρ => r.out Φ M H ρ nowhere }) s ⟨fun ρ' _ h => ihr h hr, fun _ _ => id, fun _ _ _ => id, fun _ _ _ => id⟩ h)
+      exact h.imp id (Or.imp (And.imp id (step a _)) (And.imp id (step b _)))
+    | false =>
+      simp only [Bool.false_eq_true, ite_false]
+      have step : ∀ (s : S), (∀ {ρ}, s.out Φ M H ρ nowhere → s.has f = true → (s.slice f).out Φ M H ρ nowhere) → ∀ ρ, s.out Φ M H ρ { nowhere with next := fun ρ => r.out Φ M H ρ nowhere } → (s.slice f).out Φ M H ρ { nowhere with next := fun ρ => S.stop.out Φ M H ρ nowhere } := by
+        intro s ih ρ h
+        rw [rest hr] at h
+        cases hs : s.has f with
+        | false => exact absurd h (quiet_nowhere hH hs)
+        | true => exact S.out_mono (j := nowhere) _ ⟨fun _ _ h => False.elim h, fun _ _ => id, fun _ _ _ => id, fun _ _ _ => id⟩ (ih h hs)
+      exact h.imp id (Or.imp (And.imp id (step a iha _)) (And.imp id (step b ihb _)))
+  | attempt b x t r ihb ihh ihr =>
+    unfold S.slice; simp only [hs, ite_true]
+    split
+    · exact h
+    · next hn =>
+      simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at hn
+      have e : S.out Φ M H (.attempt b x t r) ρ nowhere = b.out Φ M H ρ nowhere := by
+        show S.out Φ M H b ρ { nowhere with next := fun ρ => r.out Φ M H ρ nowhere, thr := fun ρ e => t.out Φ M H (ρ.set x e) { nowhere with next := fun ρ => r.out Φ M H ρ nowhere } } = _
+        rw [rest hn.2]
+        have : (fun ρ e => t.out Φ M H (Env.set ρ x e) { nowhere with next := fun _ => False }) = fun _ _ => False :=
+          funext fun ρ => funext fun e => propext ⟨quiet_nowhere hH hn.1, False.elim⟩
+        rw [this]; rfl
+      rw [e] at h
+      refine ihb h ?_
+      cases hb : b.has f with
+      | true => rfl
+      | false => exact absurd h (quiet_nowhere hH hb)
+  | _ => unfold S.slice; simp only [hs, ite_true]; exact h
+end
+/-- `before_act` for a call of `f`, on the slice of the program. -/
+theorem before_call {Φ : Lib} {N : Nat} {f : String} {s : S} {ρ : Env} {l : List (Act × Answer)} {a : V} (hf : f ≠ "fault") (h : Sees (· = .ext f a) (fun _ => False) (s.main Φ N ρ) l) :
+    (s.slice f).out Φ (fun a r => (a, r) ∈ l) (· = .ext f a) ρ nowhere :=
+  out_slice (by rintro _ rfl; exact ⟨a, rfl⟩) s (before_act (fun h => hf (by cases h; rfl)) (by simp) h)
 end Platform
