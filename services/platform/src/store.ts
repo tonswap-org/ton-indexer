@@ -182,10 +182,9 @@ export class Store {
       return { id, active: true, applicationServerKey: input.applicationServerKey };
     });
   }
-  async retireSubscription(id: string, reason: string, session?: Session): Promise<void> {
-    const scope = session ? ' AND wallet_address=$3 AND network=$4' : '';
-    await this.db.query(`UPDATE platform_subscriptions SET active=false,retired_at=now(),retirement_reason=$2,updated_at=now() WHERE id=$1${scope}`,
-      session ? [id, reason, session.walletAddress, session.network] : [id, reason]);
+  async retireSubscription(id: string, reason: string, session: Session): Promise<void> {
+    await this.db.query('UPDATE platform_subscriptions SET active=false,retired_at=now(),retirement_reason=$2,updated_at=now() WHERE id=$1 AND wallet_address=$3 AND network=$4',
+      [id, reason, session.walletAddress, session.network]);
   }
   async subscription(id: string, wallet: string, network: Network): Promise<PushSubscriptionRecord | null> {
     const row = (await this.db.query<{ id: string; wallet_address: string; network: Network; encrypted_subscription: string; active: boolean; application_server_key: string }>(

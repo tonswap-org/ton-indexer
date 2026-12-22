@@ -59,7 +59,7 @@ describe('devices of a session that ends', () => {
   });
   it('keeps why and when a device was retired before the logout', async () => {
     const owner = await session(store), saved = await store.saveSubscription(owner, device());
-    await store.retireSubscription(saved.id, 'provider_expired');
+    await store.retireSubscription(saved.id, 'provider_expired', owner);
     const retired = async () => (await db.query('SELECT retirement_reason,retired_at FROM platform_subscriptions WHERE id=$1', [saved.id])).rows[0];
     const before = await retired();
     await store.logout(owner);
