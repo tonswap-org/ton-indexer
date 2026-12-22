@@ -12,7 +12,8 @@ export function encrypt(value: unknown, key: Buffer): string {
 }
 export function decrypt<T>(value: string, key: Buffer): T {
   const packed = Buffer.from(value, 'base64');
-  const cipher = createDecipheriv('aes-256-gcm', key, packed.subarray(0, 12));
+  // Without a length here, a shortened value would choose a tag of as little as 32 bits.
+  const cipher = createDecipheriv('aes-256-gcm', key, packed.subarray(0, 12), { authTagLength: 16 });
   cipher.setAuthTag(packed.subarray(12, 28));
   return JSON.parse(Buffer.concat([cipher.update(packed.subarray(28)), cipher.final()]).toString()) as T;
 }
