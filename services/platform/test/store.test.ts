@@ -60,7 +60,7 @@ describe('PostgreSQL durable storage', () => {
     expect(row.encrypted_subscription).not.toContain('private-endpoint-token');
     expect(row.endpoint_hash).not.toContain('private-endpoint-token');
     await store.logout(current);
-    expect((await store.subscription(saved.id))?.active).toBe(false);
+    expect((await store.subscription(saved.id, address, 'testnet'))?.active).toBe(false);
     expect(await store.session(current.token)).toBeNull();
   });
   it('atomically replaces only this wallet and network device while keeping other devices enabled', async () => {
@@ -70,13 +70,13 @@ describe('PostgreSQL durable storage', () => {
     const old = await store.saveSubscription(first, input);
     const remote = await store.saveSubscription(first, { ...input, endpoint: input.endpoint + '-remote' });
     const replacement = await store.saveSubscription(first, { ...input, endpoint: input.endpoint + '-renewed' }, old.id);
-    expect((await store.subscription(old.id))?.active).toBe(false);
-    expect((await store.subscription(remote.id))?.active).toBe(true);
-    expect((await store.subscription(replacement.id))?.active).toBe(true);
+    expect((await store.subscription(old.id, address, 'testnet'))?.active).toBe(false);
+    expect((await store.subscription(remote.id, address, 'testnet'))?.active).toBe(true);
+    expect((await store.subscription(replacement.id, address, 'testnet'))?.active).toBe(true);
     await store.saveSubscription(other, { ...input, endpoint: input.endpoint + '-other' }, remote.id);
-    expect((await store.subscription(remote.id))?.active).toBe(true);
+    expect((await store.subscription(remote.id, address, 'testnet'))?.active).toBe(true);
     await store.retireSubscription(remote.id, 'user_disabled', other);
-    expect((await store.subscription(remote.id))?.active).toBe(true);
+    expect((await store.subscription(remote.id, address, 'testnet'))?.active).toBe(true);
     const devices = await store.listSubscriptions(first);
     expect(devices).toContainEqual(expect.objectContaining({ id: replacement.id, endpointHash: expect.stringMatching(/^[a-f0-9]{64}$/) }));
     expect(JSON.stringify(devices)).not.toContain('https://');

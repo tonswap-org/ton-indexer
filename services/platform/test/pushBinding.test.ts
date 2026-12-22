@@ -129,7 +129,8 @@ describe('canonical VAPID registration and delivery binding', () => {
     d.send.mockImplementation(async () => { await store.saveSubscription(other, input()); });
     await d.worker.deliver(d.job);
     expect(await row(d.saved.id)).toMatchObject({ active: true, last_sent_at: null });
-    expect((await store.subscription(d.saved.id))?.walletAddress).toBe(secondAddress);
+    expect(await store.subscription(d.saved.id, secondAddress, 'testnet')).toMatchObject({ walletAddress: secondAddress });
+    expect(await store.subscription(d.saved.id, address, 'testnet')).toBeNull();
     expect((await store.inbox(other, 20)).notifications).toEqual([]);
   });
   it('rejects a lost lease before sending and after provider completion', async () => {

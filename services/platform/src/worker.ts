@@ -406,10 +406,10 @@ export class Worker {
     const subscriptionId = z.string().uuid().parse(job.payload.subscriptionId);
     const noticeId = z.string().uuid().parse(job.payload.notificationId);
     const applicationServerKey = z.string().parse(job.payload.applicationServerKey);
+    const wallet = z.string().parse(job.payload.walletAddress), network = z.enum(['mainnet', 'testnet']).parse(job.payload.network);
     validateApplicationServerKey(applicationServerKey);
-    const subscription = await this.store.subscription(subscriptionId);
+    const subscription = await this.store.subscription(subscriptionId, wallet, network);
     if (!subscription?.active) return;
-    if (subscription.walletAddress !== job.payload.walletAddress || subscription.network !== job.payload.network) return;
     if (subscription.applicationServerKey !== applicationServerKey) return;
     // A corrupted outbox reference must never load another wallet or network's
     // private inbox item. Returning completes this invalid job without retry.

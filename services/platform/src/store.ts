@@ -187,9 +187,9 @@ export class Store {
     await this.db.query(`UPDATE platform_subscriptions SET active=false,retired_at=now(),retirement_reason=$2,updated_at=now() WHERE id=$1${scope}`,
       session ? [id, reason, session.walletAddress, session.network] : [id, reason]);
   }
-  async subscription(id: string): Promise<PushSubscriptionRecord | null> {
+  async subscription(id: string, wallet: string, network: Network): Promise<PushSubscriptionRecord | null> {
     const row = (await this.db.query<{ id: string; wallet_address: string; network: Network; encrypted_subscription: string; active: boolean; application_server_key: string }>(
-      'SELECT id,wallet_address,network,encrypted_subscription,active,application_server_key FROM platform_subscriptions WHERE id=$1', [id])).rows[0];
+      'SELECT id,wallet_address,network,encrypted_subscription,active,application_server_key FROM platform_subscriptions WHERE id=$1 AND wallet_address=$2 AND network=$3', [id, wallet, network])).rows[0];
     return row ? { ...decrypt<SubscriptionInput>(row.encrypted_subscription, this.config.encryptionKey), id: row.id,
       walletAddress: row.wallet_address, network: row.network, active: row.active, applicationServerKey: row.application_server_key,
       registrationIdentity: row.encrypted_subscription } : null;

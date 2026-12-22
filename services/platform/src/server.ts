@@ -309,9 +309,8 @@ export async function createServer(config: Config, db: Database, dependencies: S
   app.post('/v1/push/test', { config: { rateLimit: { max: 5, timeWindow: '5 minutes' } } }, async request => {
     const session = await authenticated(request, true);
     const { subscriptionId } = z.object({ subscriptionId: z.string().uuid() }).strict().parse(request.body);
-    const subscription = await store.subscription(subscriptionId);
-    if (!subscription?.active || subscription.walletAddress !== session.walletAddress || subscription.network !== session.network)
-      throw new ApiError(404, 'subscription_not_found', 'This device is not registered for the current wallet.');
+    const subscription = await store.subscription(subscriptionId, session.walletAddress, session.network);
+    if (!subscription?.active) throw new ApiError(404, 'subscription_not_found', 'This device is not registered for the current wallet.');
     if (!push.available) throw new ApiError(503, 'push_unavailable', 'Push notifications are not configured.');
     requireApplicationServerKey(subscription.applicationServerKey, config.vapidPublicKey);
     const id = await store.emit(session.walletAddress, session.network, { category: 'walletProtocol', sourceEventId: `test:${randomUUID()}`,
