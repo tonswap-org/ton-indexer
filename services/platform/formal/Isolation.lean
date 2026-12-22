@@ -42,8 +42,6 @@ def part (w n : V) (T : String → List V) (tbl : String) : List V :=
 section
 variable {Φ : Lib} {c : Ctx} {ps : List V}
 
-/-- A wallet or network as the columns hold it. -/
-def asText (Φ : Lib) (v : V) : V := nn (cast Φ "text" v)
 theorem pins_spec {ρ : Env} {al col : String} {e : E} {a : List E} {q : Q} {sc : Scope} (h : pins al col e a q = true) (hq : q.holds Φ c (a.map (·.eval Φ ρ)) sc = true) :
     (sc al).col col = asText Φ (e.eval Φ ρ) := by
   simp only [pins, List.any_eq_true] at h

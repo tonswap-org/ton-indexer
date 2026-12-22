@@ -19,6 +19,9 @@ def nn : V → V
   | v => v
 @[simp] theorem nn_col (r : V) (f : String) : nn (r.col f) = r.col f := by
   unfold V.col; cases r.get f <;> rfl
+/-- A parameter as a text column holds it. -/
+def asText (Φ : Lib) (v : V) : V := nn (cast Φ "text" v)
+theorem as_text {Φ : Lib} {r : V} {f : String} {v : V} (h : r.col f = cast Φ "text" v) : r.col f = asText Φ v := by rw [asText, ← h, nn_col]
 theorem col_put_same (o : V) (f : String) (x : V) : (o.put f x).col f = nn x := by simp [V.col, nn]; split <;> simp_all
 theorem col_ne_undef (r : V) (f : String) : r.col f ≠ .undef := by unfold V.col; split <;> simp_all
 theorem cast_ne (Φ : Lib) (ty : String) (v : V) : cast Φ ty .null = .null ∧ cast Φ ty .undef = .null := ⟨rfl, rfl⟩
