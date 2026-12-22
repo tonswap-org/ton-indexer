@@ -88,7 +88,7 @@ export function readService(root: string): Service {
     const call = ts.isExpressionStatement(statement) ? ts.isAwaitExpression(statement.expression) ? statement.expression.expression : statement.expression : null;
     if (!call || !ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression) || call.expression.expression.getText() !== 'app') return refuse(statement, 'Unmodelled statement in createServer');
     seen.add(call.expression.expression); const kind = call.expression.name.text;
-    if (kind === 'addHook' || kind === 'setErrorHandler') { each(call, child => { if (ts.isIdentifier(child) && ['store', 'db'].includes(child.text)) refuse(child, 'A hook that reaches the database'); }); continue; }
+    if (['addHook', 'setErrorHandler', 'setNotFoundHandler'].includes(kind)) { each(call, child => { if (ts.isIdentifier(child) && ['store', 'db'].includes(child.text)) refuse(child, 'A hook that reaches the database'); }); continue; }
     if (kind === 'register' && ['cookie', 'cors', 'rateLimit'].includes(call.arguments[0]?.getText() ?? '')) continue;
     if (!['get', 'post', 'put', 'patch', 'delete'].includes(kind)) return refuse(statement, 'Unmodelled way to add a route');
     const path = call.arguments[0]!, handler = call.arguments.at(-1)!;

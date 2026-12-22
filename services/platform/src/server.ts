@@ -106,6 +106,8 @@ export async function createServer(config: Config, db: Database, dependencies: S
     return reply.code(status).send({ error: { code: status === 503 ? 'service_unavailable' : 'invalid_request',
       message: status === 503 ? 'Auxiliary service temporarily unavailable. Trading remains available.' : 'Request could not be processed.' } });
   });
+  // The framework's own answer and log line repeat the whole URL, with the query that the request log leaves out.
+  app.setNotFoundHandler(() => { throw new ApiError(404, 'not_found', 'No such route.'); });
   app.get('/v1/health', async (_request, reply) => {
     try {
       await db.query('SELECT 1');
