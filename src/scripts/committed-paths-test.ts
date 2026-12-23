@@ -1,4 +1,6 @@
 /**
+ * GitHub refuses a push that holds a file over 100 MiB, so no tracked file reaches that size.
+ *
  * No committed file names a directory of the machine that recorded, built or tested it. Every file git tracks is
  * searched, and so is every file inside it: gzip and brotli data, tar members, and base64 strings (gzip ones included),
  * to any depth. A path under a home root (the macOS and Linux ones) fails the test; a URL with a host is not a path.
@@ -113,15 +115,17 @@ function selfTest() {
 
 selfTest();
 const files = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT }).toString('utf8').split('\0').filter(Boolean);
-const found: string[] = [];
+const found: string[] = [], tooLarge: string[] = [], GITHUB_FILE_LIMIT = 100 * 1024 * 1024;
 let scanned = 0;
 for (const file of files) {
-  if (ALLOWED.some(prefix => file.startsWith(prefix))) continue;
   const path = join(ROOT, file);
   let stat;
   try { stat = lstatSync(path); } catch { continue; }
   if (!stat.isFile()) continue;
+  if (stat.size > GITHUB_FILE_LIMIT) tooLarge.push(`${file} (${stat.size} bytes)`);
+  if (ALLOWED.some(prefix => file.startsWith(prefix))) continue;
   homePaths(readFileSync(path), file, found); scanned++;
 }
+assert.deepEqual(tooLarge, [], 'files GitHub refuses; keep them compressed');
 assert.equal(found.length, 0, `${found.length} home-directory paths in committed files:\n${found.slice(0, 40).join('\n')}${found.length > 40 ? '\n...' : ''}`);
 console.log(`committed paths: ${scanned} tracked files (and every archive, compressed and base64 file inside them) name no home directory`);

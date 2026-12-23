@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, rmSync, renameSync, symlinkSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { brotliCompressSync } from 'node:zlib';
 import { beginCell } from '@ton/core';
-import { assertCurrentCaptureBinding, assertCurrentCaptureCode, assertCurrentCaptureTargets, assertCurrentCaptureProducer, currentCaptureSha256 as sha,
+import { assertCurrentCaptureBinding, assertCurrentCaptureCode, assertCurrentCaptureTargets, assertCurrentCaptureProducer, currentCaptureFile, currentCaptureSha256 as sha,
   CURRENT_CAPTURE_COMPILER, CURRENT_CAPTURE_RUNTIME, readCurrentCaptureManifest, type CurrentCaptureManifest, type CurrentCaptureBinding } from './current-capture-build';
 
 // Synthetic adversarial metadata exercises the verifier. It never qualifies a
@@ -105,6 +106,12 @@ try {
     const output=Buffer.from(malformed),r=clone(receipt);r.logSha256=sha(output);reject(()=>producer(r,output),/fully pass|terminal result/);
   }
   write(join(capture,'case-01.json'),'changed original bytes');reject(()=>producer(),/artifact differs/);write(join(capture,'case-01.json'),artifacts['case-01.json']);
+  // A capture kept packed is authenticated by the digest of its original bytes, and never beside a plain copy.
+  const plain=join(capture,'case-01.json'),pack=(bytes:string)=>write(`${plain}.br`,brotliCompressSync(Buffer.from(bytes)));
+  pack(artifacts['case-01.json'] as string);reject(()=>producer(),/kept twice/);unlinkSync(plain);
+  assert.equal(producer().receipt.producer,receipt.producer);assert.equal(currentCaptureFile(capture,'case-01.json').toString(),artifacts['case-01.json']);checks++;
+  pack('changed original bytes');reject(()=>producer(),/artifact differs/);
+  unlinkSync(`${plain}.br`);reject(()=>producer(),/ENOENT/);write(plain,artifacts['case-01.json']);
   reject(()=>producer(receipt,Buffer.from('other log')),/log differs/);
   assert.equal(producer().binding.producer,'fixture');checks++;
   // The T3 wallet imports its own code geometry, which the verifier regenerates from the authenticated wallet artifact.
