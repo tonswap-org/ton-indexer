@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join, posix } from 'node:path';
 import { brotliCompressSync, constants } from 'node:zlib';
 import { sha256 } from './pool';
 import { json, readRun, resetFixture } from './packRun';
 import { repin } from './pins';
+import { recordedPath } from '../support/recordedPath';
 
 const LOADER = 'support/currentPoolFactoryFixture.ts';
 const KEPT = ['public-outside-add-1-default.json', 'public-outside-add-1-x6.json'];
@@ -21,17 +22,17 @@ export function packPoolFactory(run: string, fixture: string, manifestSha256: st
   assert(counts && Number(counts[1]) + Number(counts[2]) === Number(counts[3]), 'a filtered run reports passed and skipped tests');
   const build = r.lock.files.find((f: any) => f.path.endsWith('/build/manifest.json'));
   assert(build && build.sha256 === manifestSha256, 'the run used the capture build');
-  const buildDir = dirname(build.path);
+  const buildDir = posix.dirname(build.path);
   const captures = Object.fromEntries(r.receipt.outputs.map((o: any) => [o.path.replace(/^captures\//, ''), o.sha256]));
   for (const file of KEPT) assert(captures[file], file);
   const provenance = { schema: 'tonswap-native-pool-producer-provenance-v1',
     scope: 'Fresh native outside-manifest public pool execution. Exact runtime account BOCs are retained alongside getters at each synthetic sandbox head. No live consensus attestation. Sources copied before execution and verified unchanged afterwards.',
     workingDirectory: r.receipt.cwd,
-    command: [`TONSWAP_POOL_EVIDENCE_OUTPUT=${join(run, 'captures')}`, `TONSWAP_CONTRACT_BUILD_DIR=${buildDir}`, 'TONSWAP_REQUIRE_WIRE_CONFORMANCE=1', ...r.receipt.command].join(' '),
-    result: { selectedTestsPassed: Number(counts[1]), unselectedTests: Number(counts[2]), log: join(run, r.logName), logSha256: sha256(r.log) },
-    sources: Object.fromEntries(r.lock.files.filter((f: any) => dirname(f.path) !== buildDir).map((f: any) => [f.path, f.sha256])),
-    buildBocs: Object.fromEntries(r.lock.files.filter((f: any) => dirname(f.path) === buildDir && f.path.endsWith('.boc')).map((f: any) => [f.path, f.sha256])),
-    captures, sourceCopiesRoot: join(run, 'source'),
+    command: [`TONSWAP_POOL_EVIDENCE_OUTPUT=${recordedPath(join(run, 'captures'))}`, `TONSWAP_CONTRACT_BUILD_DIR=${buildDir}`, 'TONSWAP_REQUIRE_WIRE_CONFORMANCE=1', ...r.receipt.command].join(' '),
+    result: { selectedTestsPassed: Number(counts[1]), unselectedTests: Number(counts[2]), log: recordedPath(join(run, r.logName)), logSha256: sha256(r.log) },
+    sources: Object.fromEntries(r.lock.files.filter((f: any) => posix.dirname(f.path) !== buildDir).map((f: any) => [f.path, f.sha256])),
+    buildBocs: Object.fromEntries(r.lock.files.filter((f: any) => posix.dirname(f.path) === buildDir && f.path.endsWith('.boc')).map((f: any) => [f.path, f.sha256])),
+    captures, sourceCopiesRoot: recordedPath(join(run, 'source')),
     runnerReceiptSha256: sha256(r.receiptBytes), sourceLockSha256: r.receipt.sourceLockSha256 };
   resetFixture(fixture);
   const receiptBytes = Buffer.from(json(provenance));

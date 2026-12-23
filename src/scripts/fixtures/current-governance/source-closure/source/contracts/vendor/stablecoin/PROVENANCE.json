@@ -22,8 +22,9 @@
     "The account was active at the block above with 1071.855079362 GRAM and the code and data that the files below and this list describe.",
     "get_jetton_data at that block: total supply 1429976002510000 units, mintable, admin EQBkQP48aUEDg5Y5RRc8SxFHm_C5tNcJDlh3e9pYHC-ZmG2M.",
     "Its content is TEP-64 on-chain metadata with two entries: uri https://tether.to/usdt-ton.json and decimals 6.",
-    "Its wallet code is an exotic library reference cell (8 bits 0x02, then a 256-bit hash). The hash begins 8f452d7a and ends 3d68, as the wallet code hash of plan amendment 7 does.",
+    "Its wallet code is an exotic library reference cell (8 bits 0x02, then a 256-bit hash). The hash it names begins 8f452d7a and ends 3d68: the library, JettonWallet.code.boc below. The reference cell itself has the hash 89468f02...e37b (walletLibraryCell below). Every wallet's StateInit holds the reference cell, so its hash is the reserve wallet-code pin the hub compares; plan amendment 7 named the library hash instead, which the reserve preflight refuses (deploy/reservePins.ts).",
     "getLibraries returned one cell for that hash, and the representation hash of the cell is that hash.",
+    "Read again on 2026-12-19 at masterchain block 112819236: the same master code hash and wallet code cell, and the wallets of the two largest holders hold the reference cell 89468f02...e37b as their code. tether.to lists this master for USDT on TON.",
     "Not checked: the document behind the uri (name and symbol), and the issuer's own list of contract addresses. Only toncenter was read."
   ],
   "files": {
@@ -35,13 +36,13 @@
     "JettonWallet.code.boc": {
       "sha256": "b3675b699237150e722ca3106c2d0203aaabd835468e4a29894207cdc58efb3e",
       "cellHash": "8f452d7a4dfd74066b682365177259ed05734435be76b5fd4bd5d8af2b7c3d68",
-      "what": "The library that the master's wallet code cell names: 15 cells. This is the pinned wallet code hash of plan amendment 7."
+      "what": "The library that the master's wallet code cell names: 15 cells. No wallet StateInit holds this cell, so its hash is not the reserve pin."
     }
   },
   "walletLibraryCell": {
     "bits": "028f452d7a4dfd74066b682365177259ed05734435be76b5fd4bd5d8af2b7c3d68",
     "hash": "89468f02c78e570802e39979c8516fc38df07ea76a48357e0536f2ba7b3ee37b",
-    "what": "The wallet code cell that the master stores and puts into every wallet StateInit. The default configuration of the sandbox lists this hash in parameter 45 as precompiled with 1000 gas; the live parameter was not read."
+    "what": "The wallet code cell that the master stores and puts into every wallet StateInit, and so the reserve wallet-code pin (MAINNET_USDT in deploy/mainnet.ts). Mainnet parameter 45, read on 2026-12-19, lists this hash as precompiled with 1000 gas."
   },
   "refetch": [
     "GET https://toncenter.com/api/v2/getMasterchainInfo gives last.seqno.",

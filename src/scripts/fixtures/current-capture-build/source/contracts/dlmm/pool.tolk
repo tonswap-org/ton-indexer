@@ -182,13 +182,14 @@ fun pool_keep(root: PoolStorage, value: coins): coins {
 }
 @inline_ref
 fun pool_touch(mutate root: PoolStorage, ready: bool, amm: PoolAmm) {
-    val entry = amm.bins.get(root.activeBin);
-    var healthy = false;
-    if (ready && (root.flags & 2) == 0 && entry.isFound) {
-        val b = entry.loadValue();
-        healthy = pool_bin_healthy(b);
-    }
+    val healthy = ready && (root.flags & 2) == 0 && pool_depth_healthy(amm.bins, root.activeBin, root.binSpacing, root.xDecimals);
     root.oracle = ring_touch(root.oracle, blockchain.now(), root.activeBin, healthy);
+}
+// The depths that current evidence answering a depth query carries: those of a ready pool that the ring records as
+// healthy now. Every other answer carries zeros and reads no book.
+fun pool_evidence_depth(root: PoolStorage, ready: bool, at: int): (int, int) {
+    if (at != 0 || !ready || !ObsRing.fromCell(root.oracle).curHealthy) { return (0, 0); }
+    return pool_depth(root.amm.load().bins, root.activeBin, root.binSpacing, root.xDecimals, ORACLE_DEPTH_LIMIT);
 }
 fun pool_store_book(mutate root: PoolStorage, ready: bool, mutate cold: PoolCold, book: BookState) {
     root.activeBin = book.activeBin; root.binCount = book.binCount; root.positionCount = book.positionCount;
@@ -458,9 +459,8 @@ fun pool_swap(mutate root: PoolStorage, mutate jet: PoolJet, c: JettonCredit, va
     }
     pool_dispatch(mutate root,mutate jet,1 - c.slot,plan.amountOut);
     root.amm = plan.amm.toCell(); root.activeBin = plan.lastBin; root.protocolFeesT3 += plan.protocolFeeT3;
-    // Admission verified readiness and pause state. The final updated bin
-    // determines the observation without reopening its dictionary path.
-    root.oracle = ring_touch(root.oracle, blockchain.now(), root.activeBin, plan.lastHealthy);
+    // Admission verified readiness and pause state.
+    pool_touch(mutate root, true, plan.amm);
     contract.setData(root.toCell());
     pool_swap_event(root, c, origin, SWAP_EXECUTED, 0, plan.amountOut, plan.grossFeeT3, plan.protocolFeeT3, plan.loaded);
     if (req.notifyOrigin) { pool_swap_outcome(c, SWAP_EXECUTED, 0, plan.amountOut); }
@@ -720,20 +720,28 @@ fun onInternalMessage(in: InMessage) {
         createMessage({bounce:BounceMode.NoBounce,dest:in.senderAddress,value:0,
             body:PoolSeedReply{id:q.id,side:q.side,binId:q.binId,amount:q.amount,payer:q.payer,allowed}}).send(128|2);return;
     }
-    if (op == OP_ORACLE_QUERY) {
+    if (op == OP_ORACLE_QUERY || op == OP_ORACLE_DEPTH_QUERY) {
+        val depth = op == OP_ORACLE_DEPTH_QUERY;
+        val query = oracle_query_admit(in.valueCoins, in.body, depth);
         val root = PoolStorage.fromCell(contract.getData());
-        oracle_serve(in.senderAddress, in.valueCoins, in.body, root.oracle, pool_ready(root, root.jet.load().ledger), root.binSpacing);
+        val ready = pool_ready(root, root.jet.load().ledger);
+        var down = 0; var up = 0;
+        if (depth) { (down, up) = pool_evidence_depth(root, ready, query.at); }
+        oracle_serve(in.senderAddress, query, root.oracle, ready, root.binSpacing, down, up);
         return;
     }
-    if (op == OP_ORACLE_MARK || op == OP_ORACLE_UNMARK) {
+    if (op == OP_ORACLE_MARK) {
         var root = PoolStorage.fromCell(contract.getData());
-        if (op == OP_ORACLE_MARK) {
-            val msg = OracleMark.fromSlice(in.body);
-            pool_require_option_child(root.oracle, in.senderAddress, msg.seriesId, msg.optionKind);
-        }
-        root.oracle = op == OP_ORACLE_MARK
-            ? oracle_mark(in.senderAddress, in.valueCoins, in.body, root.oracle, pool_ready(root, root.jet.load().ledger), root.binSpacing)
-            : oracle_unmark(in.senderAddress, in.valueCoins, in.body, root.oracle);
+        val msg = OracleMark.fromSlice(in.body);
+        pool_require_option_child(root.oracle, in.senderAddress, msg.seriesId, msg.optionKind);
+        val ready = pool_ready(root, root.jet.load().ledger);
+        root.oracle = oracle_mark(in.senderAddress, in.valueCoins, in.body, root.oracle, ready, root.binSpacing);
+        contract.setData(root.toCell());
+        return;
+    }
+    if (op == OP_ORACLE_UNMARK) {
+        var root = PoolStorage.fromCell(contract.getData());
+        root.oracle = oracle_unmark(in.senderAddress, in.valueCoins, in.body, root.oracle);
         contract.setData(root.toCell());
         return;
     }
@@ -1025,9 +1033,12 @@ get fun get_fill_limit(inSide: int): (int, int) {
     val (status, out, _, _, _, _) = get_quote(inSide, amount);
     return status == 0 ? (amount, out as int) : (0, 0);
 }
+// Current evidence with the depths a depth query would carry.
 get fun oracle_evidence(at: int): cell {
     val root = PoolStorage.fromCell(contract.getData());
-    return oracle_evidence_cell(root.oracle, pool_ready(root, root.jet.load().ledger), root.binSpacing, blockchain.now(), at);
+    val ready = pool_ready(root, root.jet.load().ledger);
+    val (down, up) = pool_evidence_depth(root, ready, at);
+    return oracle_evidence_cell(root.oracle, ready, root.binSpacing, blockchain.now(), at, down, up);
 }
 get fun twap_at(t: int, window: int): (bool, int, int, int) {
     val root = PoolStorage.fromCell(contract.getData());
@@ -1035,6 +1046,7 @@ get fun twap_at(t: int, window: int): (bool, int, int, int) {
 }
 get fun observation_bounds(): (int, int, int, int, bool) { return oracle_observation_bounds(PoolStorage.fromCell(contract.getData()).oracle); }
 get fun get_oracle_min_forward(): coins { return oracle_min_forward(); }
+get fun get_oracle_depth_forward(): coins { return oracle_depth_forward(); }
 get fun get_seed_query_value(): coins { return pool_seed_query_value(); }
 get fun oracle_marks(): (int, map<uint256, bool>, map<uint256, ObsMark>) { return oracle_marks_of(PoolStorage.fromCell(contract.getData()).oracle); }
 get fun get_oracle_mark_value(): coins { return oracle_mark_value(); }

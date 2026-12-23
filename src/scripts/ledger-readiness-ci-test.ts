@@ -13,8 +13,17 @@ async function main() {
     assert(index > 0, `Missing CI job ${id}`);
     return jobs[index + 1];
   };
-  assert.doesNotMatch(job('verify'), /secrets\.|tonswap-org\/tonswap_tolk/);
-  assert.match(job('verify'), /INDEXER_READINESS_SUITE: indexer\s+run: npm test/);
+  const verify = job('verify');
+  assert.doesNotMatch(verify, /secrets\.|tonswap-org\/tonswap_tolk/);
+  assert.match(verify, /INDEXER_READINESS_SUITE: indexer\s+run: npm test/);
+  // Native PostgreSQL sections run only with INDEXER_TEST_DATABASE_URL: verify gives them a PostgreSQL 16 service and
+  // refuses to run the suite without it, so they gate a release instead of being skipped.
+  assert.match(verify, /^    services:\n      postgres:\n        image: postgres:16-alpine\n/m);
+  const database = /^ {10}POSTGRES_DB: (\w+)\n {10}POSTGRES_USER: (\w+)\n {10}POSTGRES_PASSWORD: (\w+)\n/m.exec(verify);
+  assert(database, 'verify names its PostgreSQL database, user and password');
+  assert.match(verify, new RegExp(`^ {4}env:\\n {6}INDEXER_TEST_DATABASE_URL: postgresql://${database[2]}:${database[3]}@127\\.0\\.0\\.1:5432/${database[1]}\\n`, 'm'));
+  assert.match(verify, /name: Require the native PostgreSQL 16 test database\n[\s\S]*?server_version_num[\s\S]*?!== 16\)[\s\S]*?- name: Run the indexer suite/);
+  assert.doesNotMatch(verify, /INDEXER_TEST_DATABASE_URL: ''|continue-on-error/);
   const trusted = job('contracts-validator');
   assert.match(trusted, /^    if: github\.event_name == 'push' \|\| github\.event\.pull_request\.head\.repo\.full_name == github\.repository$/m);
   assert.match(trusted, /environment: contracts-readiness/);
@@ -32,7 +41,11 @@ async function main() {
     assert.equal(check.status, present === 'true' ? 0 : 1, check.stderr);
     if (present === 'false') assert.match(check.stdout, /^Contracts validation did not run because the read-only deploy key is missing\.[^\n]+。\n$/);
   }
-  assert.match(trusted, /INDEXER_READINESS_SUITE: contracts\s+run: npm run test:ledger:readiness/);
+  // The trusted job builds every contracts target and runs the tests that need them, the readiness validator first.
+  assert.match(trusted, /working-directory: tonswap_tolk\n {8}run: \|\n {10}npm ci\n {10}npm run generate:opcodes\n {10}npm run build -- --all\n/);
+  assert.match(trusted, /INDEXER_READINESS_SUITE: contracts\s+run: npm run test:contracts\n/);
+  const scripts: Record<string, string> = JSON.parse(readFileSync(join(__dirname, '../../package.json'), 'utf8')).scripts;
+  assert.match(scripts['test:contracts'], /^npm run test:ledger:readiness && /);
   const required = job('contracts-readiness');
   assert.match(required, /needs: contracts-validator\s+if: always\(\)/);
   assert.match(required, /RESULT: \$\{\{ needs\.contracts-validator\.result \}\}/);

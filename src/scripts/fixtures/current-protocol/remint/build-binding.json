@@ -4,8 +4,8 @@
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tolkVersion": "1.5.0",
   "sandboxVersion": "0.45.0",
-  "manifestSha256": "cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939",
-  "buildHash": "0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb",
+  "manifestSha256": "d99230fd36a9c3b1b2aabd7eb1c83327d28e64a54b2b56e61806144b2a926cc3",
+  "buildHash": "d497ce234367db2c2eb2de9d85bdf0cdb3feceb4baf56ff8f0dfa4e6f2370ec2",
   "targets": {
     "JettonV21Minter": {
       "source": "contracts/vendor/jetton-v2.1/JettonMinter.tolk",
@@ -47,7 +47,7 @@
       "artifactSha256": "2661319fedcecc612f6f3ae3927b6b2e6053f4636b647a2cc09d8d249309402d",
       "inputs": {
         "contracts/generated/JettonMinter.code.tolk": "679464ba3fbf363f76737f32aaec15c403b18f2a499d213f8783a23bfd4816de",
-        "contracts/generated/op/governance.tolk": "d5daca68e07d72a328aa4b214a477ebff252d1c1c0e90167a74ef99de4640fff",
+        "contracts/generated/op/governance.tolk": "69ef7c51ef915a4428b23cde0b98d0df884384fd533aed0b4f9b566730c0404c",
         "contracts/generated/op/jetton.tolk": "56ee62889e9265b30494423ea2d7e68857214620a3ee9ee75ec9f7bfca18564d",
         "contracts/generated/op/restricted_jetton_claim_admin.tolk": "be86372dd21c79a5018a32cd7809dcdd84f9b9336405981736d04f8a5fe6dafd",
         "contracts/generated/op/restricted_jetton_mint.tolk": "fb9e40fe371e3eb4852d45858313a01878411cf09dd6b6f2f1a523f395eba592",
@@ -68,7 +68,7 @@
         "contracts/shared/utils/error_codes.tolk": "41e97c1b13af73d7d21259d21700617a528a3811c5ecb3b4b82558a456006aec",
         "contracts/shared/utils/rich_bounce.tolk": "9a335a6e60b06384a7b39d716472438d5846e06affcdf5f07bb74159ae07cfd8"
       },
-      "inputsSha256": "aa67ada96a7fb05bf44fdbfdb2aaeade095aca6a51b39b2ea78414ec08adda0d"
+      "inputsSha256": "7de4cec47880443806f3d5015944faf10b5f85042cd8fcdef3c2b59718bb57a6"
     },
     "T3Wallet": {
       "source": "contracts/t3/wallet.tolk",
@@ -91,6 +91,22 @@
         "contracts/t3/wallet.tolk": "06ed7032df0d1e261b82150facec705c3d2745e18f99f3c78a4613688bc65574"
       },
       "inputsSha256": "848a160a0a4e12c4240ea62d6634b638be396bc11249d3f6fb36480d9c6ccad0"
+    },
+    "WrappedGram": {
+      "source": "contracts/dex/wrapped_gram.tolk",
+      "codeHash": "5e3311c21a0ea007f89bcf8ef9bcd03b27d0e7381ba8f4fa0c1ef8e41500aef4",
+      "artifact": "build/WrappedGram.boc",
+      "artifactSha256": "aaa92d449df3788f02d6b108e8a3556686e7d986f302334af4557289ee54d4e9",
+      "inputs": {
+        "contracts/dex/wrapped_gram.tolk": "28fce9a68c604134873ab1424307a1acbc468a045044123c818b0523bf16f02c",
+        "contracts/generated/JettonWallet.code.tolk": "3ed2954e59a955cd3ae4c0fbf21d8c1541de54bb2e5ba7d9e12ee6a589f68298",
+        "contracts/generated/op/restricted_jetton_top_up.tolk": "e29dee29c77be31004aad72ac853550385d52a5ff870a5a0eccb79dafc095104",
+        "contracts/generated/op/tep.tolk": "711f959aa6dd9f308b6e72ce02fc1712080c715d07c826163b6c5aa7fbeeeeea",
+        "contracts/generated/op/wgram.tolk": "fe1868831a4ed36dc08c9915fdebd84c093b6c5add85b03009c14876f728b17a",
+        "contracts/shared/jetton/tep74_codec.tolk": "aa5bb6af5d7374fbf269d564d41408b79ebe350a998188ff12f1b54854be2148",
+        "contracts/shared/utils/rich_bounce.tolk": "9a335a6e60b06384a7b39d716472438d5846e06affcdf5f07bb74159ae07cfd8"
+      },
+      "inputsSha256": "c90da6b8212d8b1c48a0d29ebe1ca69f469a0ac6abd701fdad43c0a42c95c5c0"
     }
   },
   "captures": {
@@ -99,13 +115,15 @@
         "JettonV21Minter",
         "JettonV21Wallet",
         "Remint",
-        "T3Wallet"
+        "T3Wallet",
+        "WrappedGram"
       ],
       "embedded": [
         "JettonV21Minter",
         "JettonV21Wallet",
         "Remint",
-        "T3Wallet"
+        "T3Wallet",
+        "WrappedGram"
       ],
       "unbuiltCode": [
         "d992502b94ea96e7b34e5d62ffb0c6fc73d78b3e61f11f0848fb3a1eb1afc912"
@@ -116,13 +134,15 @@
         "JettonV21Minter",
         "JettonV21Wallet",
         "Remint",
-        "T3Wallet"
+        "T3Wallet",
+        "WrappedGram"
       ],
       "embedded": [
         "JettonV21Minter",
         "JettonV21Wallet",
         "Remint",
-        "T3Wallet"
+        "T3Wallet",
+        "WrappedGram"
       ],
       "unbuiltCode": [
         "d992502b94ea96e7b34e5d62ffb0c6fc73d78b3e61f11f0848fb3a1eb1afc912"

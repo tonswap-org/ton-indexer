@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildRuntimeManifestBundle, hashRegistry, hashReleaseManifest, parseCanonicalReleaseManifest, readCanonicalReleaseManifest } from '../config/releaseManifest';
 import { bindOrderRelease } from '../orders/discovery';
-import { validateReleaseManifest } from '../config/runtimeManifest';
+import { jettonFamily, validateReleaseManifest } from '../config/runtimeManifest';
 import { deriveRuntimeManifestBindings } from '../config/runtimeManifestBindings';
 import { nativeLocalnetManifestText, runtimeAddress, runtimeManifestFixture } from './fixtures/runtimeManifest';
 
@@ -17,13 +17,31 @@ const writeManifest = (name: string, overrides: Record<string, unknown> = {}) =>
 const fixture = runtimeManifestFixture();
 const contracts = Object.fromEntries(Object.entries(fixture.contracts).map(([role, c]) => [role, c!.address]));
 try {
+  // The off-mainnet release carries wrapped GRAM: its token is bound to the WrappedGram role and the TEP-74 wallet.
+  const wgram = () => { const m = runtimeManifestFixture() as any, c = { address: runtimeAddress(0x9999), codeHash: 'ab'.repeat(32) };
+    // The recorded release may already carry it.
+    if (!m.contracts.WrappedGram) { m.contracts.WrappedGram = c; m.tokens.push({ symbol: 'WGRAM', root: c.address, decimals: 9, masterCodeHash: c.codeHash, walletCodeHash: m.templates.JettonV21Wallet }); }
+    return m; };
+  const wgramToken = (m: any) => m.tokens.find((t: any) => t.symbol === 'WGRAM');
+  const wgramErrors = (change: (m: any) => void) => { const m = wgram(); change(m); m.manifestHash = hashReleaseManifest(m);
+    const r = validateReleaseManifest(m); return r.ok ? [] : r.errors; };
+  assert.deepEqual(wgramErrors(() => {}), []);
+  assert(wgramErrors(m => { delete m.contracts.WrappedGram; }).some(e => e.includes('tokens.WGRAM master')));
+  assert(wgramErrors(m => { wgramToken(m).walletCodeHash = 'cd'.repeat(32); }).some(e => e.includes('tokens.WGRAM wallet')));
+  assert(wgramErrors(m => { m.network = 'ton:mainnet'; }).some(e => e.includes('contracts.WrappedGram is not a mainnet role')));
+  // Its wallets are the vendored v2.1 ones, so every reader takes it as that family; without the role it is unknown.
+  { const m = wgram(), token = wgramToken(m); assert.equal(jettonFamily(m, token), 'jetton-v21');
+    assert.equal(jettonFamily(m, { masterCodeHash: m.templates.JettonV21Minter, walletCodeHash: m.templates.JettonV21Wallet }), 'jetton-v21');
+    assert.equal(jettonFamily(m, { masterCodeHash: m.vendor.stablecoin.minter.codeHash, walletCodeHash: m.vendor.stablecoin.wallet.codeHash }), 'stablecoin');
+    assert.equal(jettonFamily(m, { ...token, walletCodeHash: m.vendor.stablecoin.wallet.codeHash }), null);
+    delete m.contracts.WrappedGram; assert.equal(jettonFamily(m, token), null); }
   const path = writeManifest('good.json');
   const parsed = readCanonicalReleaseManifest(path, 'testnet');
   assert.deepEqual(parsed.contracts, contracts);
   assert.equal(parsed.registryHash, hashRegistry(contracts));
   assert.equal(parsed.manifestHash, fixture.manifestHash);
-  assert.equal(parsed.markets.length, 1);
-  assert.equal(parsed.spotMarkets.length, 3);
+  assert.deepEqual(parsed.markets.map(m => [m.perpsMarketId, m.assetSymbol]), [[1, 'USDT'], [2, 'TS'], [3, 'WGRAM']]);
+  assert.deepEqual(parsed.spotMarkets.map(m => m.assetSymbol), ['TS', 'USDC', 'USDT', 'WGRAM']);
   assert.equal(parsed.markets[0].perpsCandleMarketKey, 'perps-oracle:1');
   assert.equal(parsed.markets[0].perpsPoolCodeHash, fixture.templates.DlmmPool);
   assert.equal(parsed.markets[0].optionAddress, undefined, 'an independent option catalog never invents a perps-series pair');
@@ -46,9 +64,11 @@ try {
   const nativeBindings = deriveRuntimeManifestBindings(native.runtime);
   assert.equal(native.runtime.schema, 'tonswap-release-v2');
   assert.equal(nativeBindings.network, 'localnet');
+  assert.deepEqual(nativeBindings.currentPerpsBinding.perps.launchPools.map(pool => pool.toRawString()),
+    native.runtime.spotMarkets.filter(m => ['USDT', 'USDC'].includes(m.symbol)).map(m => m.pool));
   assert.equal(nativeBindings.currentSpotMarkets.length, native.runtime.spotMarkets.length);
   assert.equal(nativeBindings.t3Hub, native.runtime.contracts.T3Hub!.address);
-  assert.equal(native.manifestHash, '3395bd0b4f8b057ac402436c04d7965fd3b4d606174e1b303a92ecdcebee8796');
+  assert.equal(native.manifestHash, 'e0a9a12d8186267038365019e2600779acc803283df95a897a15a7063481445e');
   // A release without code templates is refused.
   const { templates: _templates, manifestHash: _nativeHash, ...untemplated } = JSON.parse(nativeLocalnetManifestText);
   assert.throws(() => parseCanonicalReleaseManifest({ ...untemplated, manifestHash: hashReleaseManifest(untemplated) }, 'localnet'), /templates/);
@@ -68,20 +88,19 @@ try {
     assert.equal(deriveRuntimeManifestBindings(current.runtime).t3Hub, current.runtime.contracts.T3Hub!.address);
   }
   const spotOnly = readCanonicalReleaseManifest(writeManifest('spot-only.json', { perpsMarkets: [], options: [] }), 'testnet');
-  assert.equal(spotOnly.markets.length, 0); assert.equal(spotOnly.spotMarkets.length, 3);
+  assert.equal(spotOnly.markets.length, 0); assert.equal(spotOnly.spotMarkets.length, fixture.spotMarkets.length);
   const withSeries = readCanonicalReleaseManifest(writeManifest('two-series.json', { options: [fixture.options[0],
     { ...fixture.options[0], seriesId: '2', option: runtimeAddress(301) }, fixture.options[1]] }), 'testnet');
   assert.equal(withSeries.runtime.options.length, 3);
   // A mainnet release names public https services (`.example` names here; reserved names are refused) and no testnet faucet.
-  const { TestnetFaucet: _faucet, ...mainnetContracts } = fixture.contracts;
-  const mainnetShape = { services: { indexer: 'https://indexer.mainnet.example/api/indexer', tonRpc: 'https://rpc.mainnet.example/jsonRPC',
-    platform: 'https://indexer.mainnet.example/api/platform' }, contracts: mainnetContracts };
+  const mainnetServices = { indexer: 'https://indexer.mainnet.example/api/indexer', tonRpc: 'https://rpc.mainnet.example/jsonRPC',
+    platform: 'https://indexer.mainnet.example/api/platform' };
   for (const network of ['mainnet', 'localnet'] as const) {
     const current = writeManifest(network + '.json', { network: `ton:${network}`, globalId: network === 'mainnet' ? -239 : -3,
-      releaseId: `${network}-unit-${fixture.source.build.slice(0, 12)}`, ...(network === 'mainnet' ? mainnetShape : {}) });
+      releaseId: `${network}-unit-${fixture.source.build.slice(0, 12)}`, ...(network === 'mainnet' ? { services: mainnetServices } : {}) });
     assert.equal(readCanonicalReleaseManifest(current, network).runtime.globalId, network === 'mainnet' ? -239 : -3);
   }
-  const testnetShapedMainnet = writeManifest('mainnet-testnet-shape.json', { network: 'ton:mainnet', globalId: -239,
+  const testnetShapedMainnet = writeManifest('mainnet-testnet-shape.json', { services: fixture.services, network: 'ton:mainnet', globalId: -239,
     releaseId: `mainnet-unit-${fixture.source.build.slice(0, 12)}` });
   assert.throws(() => readCanonicalReleaseManifest(testnetShapedMainnet, 'mainnet'), /services\.indexer must be an https URL on a public host for ton:mainnet/);
   assert.throws(() => readCanonicalReleaseManifest(path, 'mainnet'), /network mismatch/);
@@ -124,6 +143,9 @@ try {
 
   fail('foreign-perps-pool', { perpsMarkets: [{ ...fixture.perpsMarkets[0], pool: runtimeAddress(999) }] });
   fail('oversized-perps-id', { perpsMarkets: [{ ...fixture.perpsMarkets[0], marketId: 0x100000000 }] });
+  // A release names governance markets only: ids from 1000 are markets anyone listed, read from the engine.
+  fail('listed-perps-id', { perpsMarkets: [{ ...fixture.perpsMarkets[0], marketId: 1000 }] });
+  assert.equal(parseCanonicalReleaseManifest(runtimeManifestFixture({ perpsMarkets: [{ ...fixture.perpsMarkets[0], marketId: 999 }] }), 'testnet').markets[0].perpsMarketId, 999);
   assert.equal(parseCanonicalReleaseManifest(runtimeManifestFixture({ perpsMarkets: [{ ...fixture.perpsMarkets[0], marketId: 5 }] }), 'testnet').markets[0].perpsMarketId, 5);
   fail('duplicate-perps-id', { perpsMarkets: [...fixture.perpsMarkets, fixture.perpsMarkets[0]] });
   fail('duplicate-spot', { spotMarkets: [...fixture.spotMarkets, fixture.spotMarkets[0]] });
@@ -144,7 +166,7 @@ try {
   assert.deepEqual(bound.jettonRoots, fixture.tokens.map(token => ({ master: token.root, symbol: token.symbol,
     decimals: token.decimals, masterCodeHash: token.masterCodeHash, walletCodeHash: token.walletCodeHash })));
   assert.equal(new Set(bound.jettonRoots.map(token => token.walletCodeHash)).size, 3, 'tokens retain three distinct wallet implementations');
-  assert.equal(bound.currentSpotMarkets.length, 3);
+  assert.equal(bound.currentSpotMarkets.length, fixture.spotMarkets.length);
   assert.deepEqual(bound.currentSpotMarkets[0].walletBudgetX, fixture.spotMarkets[0].walletBudgetX);
   assert.equal(bound.currentSpotMarkets[0].tokenX.masterCodeHash, fixture.tokens.find(t => t.symbol === 'USDT')!.masterCodeHash);
   assert.equal(bound.currentSpotMarkets[0].tokenT.walletCodeHash, fixture.templates.T3Wallet);

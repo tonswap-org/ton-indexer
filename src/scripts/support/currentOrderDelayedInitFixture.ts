@@ -5,16 +5,18 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { assertCurrentCaptureTargets, readCurrentCaptureManifest } from '../current-capture-build';
+import { assertLockedFiles } from './producerLock';
 
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const root = join(__dirname, '../fixtures/current-order-delayed-init');
-const sourceHash = '0c298247f7d38bbf32a33f255d1fada8de1153001aeb738ec32d44059015e15c';
-const originalsHash = 'e5d61376b503ba0713ac245885e9608d14175f354698162167bdb1d129c791ba';
+const sourceHash = 'efb42fb0378f8e68a47d6e3ee2af793dc50e154e72a39a5945f989cbd7ec8311';
+const originalsHash = 'ce9eaa67e93c77e72ac215e1af9ac57e328f65f26e8884c21e941d92e0854ee2';
 
-/** The full immutable producer source, original worker, compiler inputs,
+/** The full immutable producer source, the original worker's build manifest and
+ * transport source (its executable by identity: support/producerLock.ts), compiler inputs,
  * artifacts, receipt, log and all eight captures remain in the two archives.
  * A temporary physical extraction is solely a verification cache; it never
- * executes the retained worker or establishes public consensus/deployment. */
+ * executes a worker or establishes public consensus/deployment. */
 export function currentOrderDelayedInitFixture() {
   const sourceBytes = readFileSync(join(root, 'source-closure.json.gz'));
   assert.equal(sha(sourceBytes), sourceHash, 'Reviewed order producer source archive changed');
@@ -32,11 +34,7 @@ export function currentOrderDelayedInitFixture() {
   assert.equal(sha(bytes('native.log')), receipt.logSha256);
   assert(bytes('native.log').toString().includes('Tests  2 passed (2)'));
   assert.equal(lock.schema, 'current-order-delayed-init-source-lock-v1');
-  const seen = new Set<string>();
-  for (const row of lock.files) {
-    assert(!seen.has(row.snapshot)); seen.add(row.snapshot);
-    assert.equal(bytes(row.snapshot).length, row.bytes); assert.equal(sha(bytes(row.snapshot)), row.sha256);
-  }
+  assertLockedFiles(lock, bytes);
   for (const row of lock.virtualFiles) assert.equal(sha(bytes(row.snapshot)), row.sha256);
   for (const [input, value] of Object.entries(lock.compilerInputs) as Array<[string, any]>) {
     const path = value.virtual ? lock.virtualFiles.find((row: any) => row.input === input)?.snapshot : `source/contracts/${input}`;
@@ -52,7 +50,7 @@ export function currentOrderDelayedInitFixture() {
     const nativeRoot = join(cache, 'source/contracts');
     const snapshot = readCurrentCaptureManifest({ nativeRoot, artifactRoot: join(nativeRoot, 'build'),
       manifestPath: join(nativeRoot, 'build/manifest.json'),
-      expectedManifestSha256: 'cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939' });
+      expectedManifestSha256: 'd99230fd36a9c3b1b2aabd7eb1c83327d28e64a54b2b56e61806144b2a926cc3' });
     targets = assertCurrentCaptureTargets(snapshot, Object.keys(snapshot.manifest.targets)); buildHash = snapshot.manifest.buildHash;
   } finally { rmSync(cache, { recursive: true, force: true }); }
   const originalBytes = readFileSync(join(root, 'originals.json.gz'));

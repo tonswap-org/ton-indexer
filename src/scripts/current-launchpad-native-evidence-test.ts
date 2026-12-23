@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { recordedPath } from './support/recordedPath';
 import { Cell, serializeTuple, type TupleItem } from '@ton/core';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
 import { fakeChainSource } from './support/fakeChainSource';
@@ -147,7 +148,7 @@ async function main() {
     if (output) { assert(isAbsolute(output)); writeFileSync(output, JSON.stringify({ schema: 'tonswap-native-launchpad-collector-test-v1',
       qualification: 'Unchanged original native execution cells and actual same-head account/getter observations under synthetic sandbox release/head adapter. No deployment/consensus qualification.',
       scope: mode === '--sales-only' ? 'sales-discovery-only' : 'operations-and-sales-discovery',
-      completeDir, requestDir, cases: exports, pages }, null, 2) + '\n', { flag: 'wx' }); }
+      completeDir: recordedPath(completeDir), requestDir: recordedPath(requestDir), cases: exports, pages }, null, 2) + '\n', { flag: 'wx' }); }
   } finally { Date.now = now; }
 }
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

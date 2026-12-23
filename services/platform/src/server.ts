@@ -23,6 +23,7 @@ import { DexPrices } from './dexPrices.js';
 import { AlertObservations } from './alertObservations.js';
 import { alertCatalogue } from './alertCatalogue.js';
 import { assessPriceObservation } from './priceMonitoring.js';
+import { PRICE_ALERT_COOLDOWN_HOURS } from './alertTerms.js';
 import { NOTIFICATION_DESTINATIONS } from './notificationLinks.js';
 
 const walletSchema = z.object({ address: z.string().min(1).max(128), network: z.string().max(16) });
@@ -105,6 +106,8 @@ export async function createServer(config: Config, db: Database, dependencies: S
     return reply.code(status).send({ error: { code: status === 503 ? 'service_unavailable' : 'invalid_request',
       message: status === 503 ? 'Auxiliary service temporarily unavailable. Trading remains available.' : 'Request could not be processed.' } });
   });
+  // The framework's own answer and log line repeat the whole URL, with the query that the request log leaves out.
+  app.setNotFoundHandler(() => { throw new ApiError(404, 'not_found', 'No such route.'); });
   app.get('/v1/health', async (_request, reply) => {
     try {
       await db.query('SELECT 1');
@@ -122,7 +125,7 @@ export async function createServer(config: Config, db: Database, dependencies: S
   app.get('/v1/capabilities', async () => ({ networks: config.networks, appOrigins: config.appOrigins,
     notifications: { inbox: true, push: push.available, categories: ['priceAlerts', 'activity', 'governance', 'walletProtocol'],
       governanceNetworks: config.networks.filter(network => governanceBinding(config, network)), indexedNetworks: Object.keys(config.indexerUrls),
-      priceRule: { kinds: ['target'], thresholdPercent: '5', windowHours: 24, cooldownHours: 24, currency: 'T3', source: 'tonswap-dex', quoteAssetId: config.dexRelease?.quoteAssetId ?? null, releaseManifestHash: config.dexRelease?.manifestHash ?? null },
+      priceRule: { cooldownHours: PRICE_ALERT_COOLDOWN_HOURS, currency: 'T3', source: 'tonswap-dex', quoteAssetId: config.dexRelease?.quoteAssetId ?? null, releaseManifestHash: config.dexRelease?.manifestHash ?? null },
       activityEvidence: 'confirmed_settlement_only' }, taxDataAccepted: false }));
   app.get('/v1/currencies', async () => providers.currencies());
   app.get('/v1/asset-valuations', async request => {
@@ -266,23 +269,18 @@ export async function createServer(config: Config, db: Database, dependencies: S
       .transform(value => new Decimal(value).toString()).refine(value => new Decimal(value).gt(0));
     const parsed = z.object({ currency: z.literal('T3'), quoteAssetId: z.string().regex(/^(-1|0):[a-f0-9]{64}$/),
       releaseManifestHash: z.string().regex(/^[a-f0-9]{64}$/), asset: alertAssetSchema, enabled: z.boolean().default(true),
-      kind: z.enum(['percent', 'target']).default('percent'), thresholdPercent: positiveDecimal.nullable().optional(),
-      targetPrice: positiveDecimal.nullable().optional(), direction: z.enum(['above', 'below', 'both']).default('both') }).strict().parse(request.body);
-    const input: PriceRuleInput = { currency: parsed.currency, quoteAssetId: parsed.quoteAssetId, releaseManifestHash: parsed.releaseManifestHash, asset: parsed.asset, enabled: parsed.enabled, kind: parsed.kind, direction: parsed.direction,
-      thresholdPercent: parsed.kind === 'percent' ? parsed.thresholdPercent ?? '5' : null,
-      targetPrice: parsed.kind === 'target' ? parsed.targetPrice ?? null : null };
+      targetPrice: positiveDecimal, direction: z.enum(['above', 'below']) }).strict().parse(request.body);
+    const input: PriceRuleInput = { currency: parsed.currency, quoteAssetId: parsed.quoteAssetId, releaseManifestHash: parsed.releaseManifestHash, asset: parsed.asset, enabled: parsed.enabled,
+      targetPrice: parsed.targetPrice, direction: parsed.direction };
     if (input.asset.kind !== 'ton' || !dex.configured(session.network) || input.quoteAssetId !== config.dexRelease?.quoteAssetId ||
         input.releaseManifestHash !== config.dexRelease?.manifestHash)
       throw new ApiError(400, 'dex_pair_required', 'Choose the quote asset and release from the TONSwap DEX catalogue.');
     if (input.asset.kind === 'ton' && input.asset.network !== session.network)
       throw new ApiError(409, 'asset_network_mismatch', 'Choose an asset on the verified wallet network.');
     if (!config.networks.includes(session.network)) throw new ApiError(400, 'unsupported_network', 'This network is not enabled.');
-    if (input.kind === 'target' && (!input.targetPrice || input.direction === 'both')) throw new ApiError(400, 'invalid_target_rule', 'Target rules need a price and an above/below direction.');
-    if (input.thresholdPercent && new Decimal(input.thresholdPercent).gt(10000)) throw new ApiError(400, 'invalid_threshold', 'Percentage threshold must not exceed 10000.');
     if (input.enabled) {
       const response = await alertObservations.prices([input.asset]);
-      const assessment = assessPriceObservation(input.asset, input.kind, response.quotes[0] ?? null, response.currency, Date.now(), input.quoteAssetId);
-      if (assessment.issue === 'change_unavailable') throw new ApiError(422, 'price_change_unavailable', 'This asset has no observed 24-hour percentage change. Use a target price alert.');
+      const assessment = assessPriceObservation(input.asset, response.quotes[0] ?? null, response.currency, Date.now(), input.quoteAssetId);
       if (assessment.outcome !== 'observed') throw new ApiError(422, 'price_feed_unavailable', 'This asset does not have a current supported price feed.');
     }
     return { rule: await store.saveRule(session, input) };
@@ -313,9 +311,8 @@ export async function createServer(config: Config, db: Database, dependencies: S
   app.post('/v1/push/test', { config: { rateLimit: { max: 5, timeWindow: '5 minutes' } } }, async request => {
     const session = await authenticated(request, true);
     const { subscriptionId } = z.object({ subscriptionId: z.string().uuid() }).strict().parse(request.body);
-    const subscription = await store.subscription(subscriptionId);
-    if (!subscription?.active || subscription.walletAddress !== session.walletAddress || subscription.network !== session.network)
-      throw new ApiError(404, 'subscription_not_found', 'This device is not registered for the current wallet.');
+    const subscription = await store.subscription(subscriptionId, session.walletAddress, session.network);
+    if (!subscription?.active) throw new ApiError(404, 'subscription_not_found', 'This device is not registered for the current wallet.');
     if (!push.available) throw new ApiError(503, 'push_unavailable', 'Push notifications are not configured.');
     requireApplicationServerKey(subscription.applicationServerKey, config.vapidPublicKey);
     const id = await store.emit(session.walletAddress, session.network, { category: 'walletProtocol', sourceEventId: `test:${randomUUID()}`,

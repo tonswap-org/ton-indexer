@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
+import { recordedPath } from './support/recordedPath';
 import { Cell, serializeTuple, type TupleItem } from '@ton/core';
 import { currentOptionsBindingFromManifest, inspectNativeOptionEvidence } from '../ledger/currentOptionsProof';
 import { projectOwnerLedger } from '../ledger/project';
@@ -99,7 +100,7 @@ async function main(){
     const abort=new AbortController();abort.abort();await assert.rejects(collectOptionsOperationEvidence(a.manifest,a.source,a.store,parsed,abort.signal));
     exported.push({file,sourceSha256:sha(bytes),request:c.request,binding:c.binding,manifest:a.manifest,refusedAccounts:a.refusedAccounts,response});console.log(file,response.coverage.complete?'complete':JSON.stringify(response.coverage.gaps),response.transactions.length,a.refusedAccounts.length?'unrelated invalid current observations excluded: '+a.refusedAccounts.length:'');
   }
-  if(output){assert(isAbsolute(output));writeFileSync(output,JSON.stringify({schema:'tonswap-native-options-collector-test-v1',qualification:'Original full native transaction/account histories and actual observed getters under synthetic sandbox head/release identity. Current account envelopes are unchanged original final boundaries cross-checked against same-head native observations. No deployment/consensus qualification.',sourceDirectory:dir,cases:exported},null,2)+'\n',{flag:'wx'});}
+  if(output){assert(isAbsolute(output));writeFileSync(output,JSON.stringify({schema:'tonswap-native-options-collector-test-v1',qualification:'Original full native transaction/account histories and actual observed getters under synthetic sandbox head/release identity. Current account envelopes are unchanged original final boundaries cross-checked against same-head native observations. No deployment/consensus qualification.',sourceDirectory:recordedPath(dir),cases:exported},null,2)+'\n',{flag:'wx'});}
   console.log(diagnostic?'Native Options diagnostic collection finished; explicit gaps retained.':'Native current Options full histories, exact original owner dispatch and missing/wrong/abort refusals passed.');
   }finally{Date.now=originalNow;}
 }

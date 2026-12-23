@@ -5,16 +5,18 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { assertCurrentCaptureTargets, readCurrentCaptureManifest } from '../current-capture-build';
+import { assertLockedFiles } from './producerLock';
 
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const root = join(__dirname, '../fixtures/current-t3-basket');
-const sourceHash = '1b2d7b2a0c84d3225c5f57ccd481ee2caed220016e1142118957862db9f20988';
-const originalsHash = 'b4a10da19ee58cf10630a0b2968fbac7dc321ce2f0c50855359147998fc9a6d2';
+const sourceHash = '1bdb74a63c70d830456813c393f7484a29cc55d2acc938baa7b7ce4097d5a49f';
+const originalsHash = 'dcdfec35569aa4a9340a3e56929defeed802de06cb98cd111b6bd5fa1640327c';
 
-/** The full immutable producer source, original worker, compiler inputs,
+/** The full immutable producer source, the original worker's build manifest and
+ * transport source (its executable by identity: support/producerLock.ts), compiler inputs,
  * artifacts, receipt, log and all eight captures remain in the two archives.
  * A temporary physical extraction is solely a verification cache; it never
- * executes the retained worker or establishes public consensus/deployment. */
+ * executes a worker or establishes public consensus/deployment. */
 export function currentT3BasketFixture() {
   const sourceBytes = readFileSync(join(root, 'source-closure.json.gz'));
   assert.equal(sha(sourceBytes), sourceHash, 'Reviewed T3 basket producer source archive changed');
@@ -32,11 +34,7 @@ export function currentT3BasketFixture() {
   assert.equal(sha(bytes('native.log')), receipt.logSha256);
   assert(bytes('native.log').toString().includes('Tests  4 passed (4)'));
   assert.equal(lock.schema, 'current-t3-basket-source-lock-v1');
-  const seen = new Set<string>();
-  for (const row of lock.files) {
-    assert(!seen.has(row.snapshot)); seen.add(row.snapshot);
-    assert.equal(bytes(row.snapshot).length, row.bytes); assert.equal(sha(bytes(row.snapshot)), row.sha256);
-  }
+  assertLockedFiles(lock, bytes);
   for (const row of lock.virtualFiles) assert.equal(sha(bytes(row.snapshot)), row.sha256);
   for (const [input, value] of Object.entries(lock.compilerInputs) as Array<[string, any]>) {
     const path = value.virtual ? lock.virtualFiles.find((row: any) => row.input === input)?.snapshot : `source/contracts/${input}`;
@@ -52,7 +50,7 @@ export function currentT3BasketFixture() {
     const nativeRoot = join(cache, 'source/contracts');
     const snapshot = readCurrentCaptureManifest({ nativeRoot, artifactRoot: join(nativeRoot, 'build'),
       manifestPath: join(nativeRoot, 'build/manifest.json'),
-      expectedManifestSha256: 'cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939' });
+      expectedManifestSha256: 'd99230fd36a9c3b1b2aabd7eb1c83327d28e64a54b2b56e61806144b2a926cc3' });
     targets = assertCurrentCaptureTargets(snapshot, Object.keys(snapshot.manifest.targets)); buildHash = snapshot.manifest.buildHash;
   } finally { rmSync(cache, { recursive: true, force: true }); }
   const originalBytes = readFileSync(join(root, 'originals.json.gz'));

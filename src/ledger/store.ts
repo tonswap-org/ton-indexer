@@ -298,6 +298,13 @@ export class LedgerCursorError extends Error {}
 /** A watch asks for background refresh of one owner. It stays live this long
  * after the latest request for that owner; capacity, sweeps and retries all
  * follow this one window. */
+/** The release namespace holds tables this build did not create. Terminal: the operator sets the schema aside or
+ * drops it (docs/ops/ROLLOUT.md); a reconnect cannot repair it. */
+export const LEDGER_SCHEMA_MISMATCH = 'Durable ledger catalog differs from the canonical SQL schema';
+export const LEDGER_SCHEMA_ACTION = 'This release has no schema migration. Stop the indexer, set this schema aside (ALTER SCHEMA ... RENAME TO ...) '
+  + 'or drop it, and start again: the ledger is read again from the chain. See docs/ops/ROLLOUT.md.';
+/** undefined_column, undefined_table, datatype_mismatch, check_violation. */
+const EARLIER_SCHEMA_CODES = new Set(['42703', '42P01', '42804', '23514']);
 export const LEDGER_WATCH_TTL_SECONDS = 15 * 60;
 /** A superseded run stays this long, so a reader paging through it keeps its pinned pages. */
 export const LEDGER_RUN_RETENTION_SECONDS = 60 * 60;
@@ -383,17 +390,29 @@ export class PostgresLedgerStore {
 
   async initialize() {
     await withLedgerSchemaLock(this.pool, async client => {
-      await client.query(
-        readFileSync(resolve(__dirname, "../../sql/ledger.sql"), "utf8"),
-      );
-      // This first-release schema must already be canonical; never infer old scope.
-      await client.query("SELECT projection_scope,boundary_seqno,boundary_utime,oldest_utime,newest_utime,event_issues FROM ledger_projection_coverage LIMIT 0");
-      await client.query("SELECT requested_at FROM ledger_watch_accounts LIMIT 0");
-      await client.query("SELECT client,requested_at FROM ledger_watch_clients LIMIT 0");
-      await client.query("SELECT network,account,checked_at,boundary_seqno,boundary_utime,head_vector,pending_accounts,bindings,unresolved,error_code FROM ledger_owner_checks LIMIT 0");
-      await client.query("SELECT network,wallet,owner,master,code_hash,verified_seqno FROM ledger_wallet_identities LIMIT 0");
-      await client.query("SELECT discovery_revision,superseded_at FROM ledger_runs LIMIT 0");
-      await client.query("SELECT generation_order,backoff_seconds,retry_after FROM ledger_perps_ranges LIMIT 0");
+      try {
+        // One multi-statement query is one transaction: a refusal leaves an earlier build's tables as they were.
+        await client.query(
+          readFileSync(resolve(__dirname, "../../sql/ledger.sql"), "utf8"),
+        );
+        // This first-release schema must already be canonical; never infer old scope.
+        await client.query("SELECT projection_scope,boundary_seqno,boundary_utime,oldest_utime,newest_utime,event_issues FROM ledger_projection_coverage LIMIT 0");
+        await client.query("SELECT requested_at FROM ledger_watch_accounts LIMIT 0");
+        await client.query("SELECT client,requested_at FROM ledger_watch_clients LIMIT 0");
+        await client.query("SELECT network,account,checked_at,boundary_seqno,boundary_utime,head_vector,pending_accounts,bindings,unresolved,error_code FROM ledger_owner_checks LIMIT 0");
+        await client.query("SELECT network,wallet,owner,master,code_hash,verified_seqno FROM ledger_wallet_identities LIMIT 0");
+        await client.query("SELECT discovery_revision,superseded_at FROM ledger_runs LIMIT 0");
+        await client.query("SELECT generation_order,backoff_seconds,retry_after FROM ledger_perps_ranges LIMIT 0");
+        await client.query("SELECT engine,from_utime,last_lt,last_hash,read_utime,read_seqno,tip_lt,tip_hash,frontier_lt,frontier_hash FROM current_perps_cursor LIMIT 0");
+        await client.query("SELECT nonce,owner,ended_at,detail FROM current_perps_orders LIMIT 0");
+        await client.query("SELECT lt,position,unix_time,type,owner,detail FROM current_perps_events LIMIT 0");
+      } catch (error) {
+        // A column, table or type the canonical SQL expects is missing or different, or a constraint it adds
+        // does not hold for stored rows: an earlier build made these tables, and there is no migration.
+        if (EARLIER_SCHEMA_CODES.has(String((error as { code?: unknown })?.code)))
+          throw new Error(LEDGER_SCHEMA_MISMATCH, { cause: error });
+        throw error;
+      }
     });
   }
 

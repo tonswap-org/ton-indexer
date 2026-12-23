@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { recordedPath } from './support/recordedPath';
 import { Address, Cell, beginCell, loadShardAccount, serializeTuple, storeShardAccount, type TupleItem } from '@ton/core';
 import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
 import { validateReleaseManifest } from '../config/runtimeManifest';
@@ -194,7 +195,7 @@ async function main() {
     if (output) {
       assert(isAbsolute(output)); writeFileSync(output, JSON.stringify({ schema: 'tonswap-current-route-collector-test-v1',
         qualification: 'Unchanged production-Hub native originals and native getters; synthetic head/source adapter. No public consensus, deployment or event-only payout claim.',
-        sourceDirectory: directory ?? 'reviewed portable current-route fixtures', cases }, null, 2) + '\n', { flag: 'wx' });
+        sourceDirectory: directory ? recordedPath(directory) : 'reviewed portable current-route fixtures', cases }, null, 2) + '\n', { flag: 'wx' });
     }
   } finally { Date.now = originalNow; }
 }

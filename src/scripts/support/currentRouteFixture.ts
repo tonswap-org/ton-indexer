@@ -5,16 +5,18 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { assertCurrentCaptureTargets, readCurrentCaptureManifest } from '../current-capture-build';
+import { assertLockedFiles } from './producerLock';
 
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const root = join(__dirname, '../fixtures/current-route');
-const sourceHash = 'fc20bd504704b2377c21a5b421841f6d30055751ce8cb02f1111d8248ba56b4b';
-const originalsHash = 'c649f00c32f7ad1c481e2bcd3481787d3de90fe6af8e669527099cba9f5a6e8b';
+const sourceHash = '0d6453955e597bf4dccd3f391b58c7d74a93cd6d79d2cb2f1f94586e53f43b69';
+const originalsHash = '0cb57c851b277192bd227ac34f14ed1cb34673dcb6cc6685c0f63037918d2415';
 
-/** The full immutable producer source, original worker, compiler inputs,
+/** The full immutable producer source, the original worker's build manifest and
+ * transport source (its executable by identity: support/producerLock.ts), compiler inputs,
  * artifacts, receipt, log and all nine captures remain in the two archives.
  * A temporary physical extraction is solely a verification cache; it never
- * executes the retained worker or establishes public consensus/deployment. */
+ * executes a worker or establishes public consensus/deployment. */
 export function currentRouteFixture() {
   const sourceBytes = readFileSync(join(root, 'source-closure.json.gz'));
   assert.equal(sha(sourceBytes), sourceHash, 'Reviewed route producer source archive changed');
@@ -32,11 +34,7 @@ export function currentRouteFixture() {
   assert.equal(sha(bytes('native.log')), receipt.logSha256);
   assert(bytes('native.log').toString().includes('Tests  3 passed (3)'));
   assert.equal(lock.schema, 'current-route-source-lock-v1');
-  const seen = new Set<string>();
-  for (const row of lock.files) {
-    assert(!seen.has(row.snapshot)); seen.add(row.snapshot);
-    assert.equal(bytes(row.snapshot).length, row.bytes); assert.equal(sha(bytes(row.snapshot)), row.sha256);
-  }
+  assertLockedFiles(lock, bytes);
   for (const row of lock.virtualFiles) assert.equal(sha(bytes(row.snapshot)), row.sha256);
   for (const [input, value] of Object.entries(lock.compilerInputs) as Array<[string, any]>) {
     const path = value.virtual ? lock.virtualFiles.find((row: any) => row.input === input)?.snapshot : `source/contracts/${input}`;
@@ -52,7 +50,7 @@ export function currentRouteFixture() {
     const nativeRoot = join(cache, 'source/contracts');
     const snapshot = readCurrentCaptureManifest({ nativeRoot, artifactRoot: join(nativeRoot, 'build'),
       manifestPath: join(nativeRoot, 'build/manifest.json'),
-      expectedManifestSha256: 'cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939' });
+      expectedManifestSha256: 'd99230fd36a9c3b1b2aabd7eb1c83327d28e64a54b2b56e61806144b2a926cc3' });
     targets = assertCurrentCaptureTargets(snapshot, Object.keys(snapshot.manifest.targets)); buildHash = snapshot.manifest.buildHash;
   } finally { rmSync(cache, { recursive: true, force: true }); }
   const originalBytes = readFileSync(join(root, 'originals.json.gz'));

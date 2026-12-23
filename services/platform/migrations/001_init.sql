@@ -33,10 +33,7 @@ CREATE TABLE IF NOT EXISTS platform_price_rules (
  currency text NOT NULL CHECK(currency='T3'),
  quote_asset_id text NOT NULL CHECK(quote_asset_id ~ '^(-1|0):[a-f0-9]{64}$'),
  release_manifest_hash text NOT NULL CHECK(release_manifest_hash ~ '^[a-f0-9]{64}$'),
- kind text NOT NULL DEFAULT 'percent' CHECK(kind IN ('percent','target')),
- threshold_percent numeric, target_price numeric, direction text NOT NULL DEFAULT 'both' CHECK(direction IN ('above','below','both')),
- CHECK((kind='percent' AND threshold_percent IS NOT NULL AND threshold_percent>0 AND target_price IS NULL) OR
-       (kind='target' AND target_price IS NOT NULL AND target_price>0 AND threshold_percent IS NULL AND direction IN ('above','below'))),
+ target_price numeric NOT NULL CHECK(target_price>0), direction text NOT NULL CHECK(direction IN ('above','below')),
  enabled boolean NOT NULL DEFAULT true, last_direction text CHECK (last_direction IN ('up','down','inside')),
  last_notified_at timestamptz, last_observed_at timestamptz,
  updated_at timestamptz NOT NULL DEFAULT now(), UNIQUE(network,wallet_address,asset_kind,asset_id)
@@ -79,14 +76,14 @@ CREATE TABLE IF NOT EXISTS platform_historical_anchor_revisions (
    AND (evidence->>'fetchedAt')::timestamptz=fetched_at) IS TRUE)
 );
 CREATE INDEX IF NOT EXISTS platform_historical_anchor_request ON platform_historical_anchor_revisions(request_key,fetched_at);
-CREATE FUNCTION platform_preserve_historical_anchor_revision() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION platform_preserve_historical_anchor_revision() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  RAISE EXCEPTION 'Historical anchor revisions are immutable';
 END;
 $$;
-CREATE TRIGGER platform_historical_anchor_immutable BEFORE UPDATE OR DELETE ON platform_historical_anchor_revisions
+CREATE OR REPLACE TRIGGER platform_historical_anchor_immutable BEFORE UPDATE OR DELETE ON platform_historical_anchor_revisions
  FOR EACH ROW EXECUTE FUNCTION platform_preserve_historical_anchor_revision();
-CREATE TRIGGER platform_historical_anchor_no_truncate BEFORE TRUNCATE ON platform_historical_anchor_revisions
+CREATE OR REPLACE TRIGGER platform_historical_anchor_no_truncate BEFORE TRUNCATE ON platform_historical_anchor_revisions
  FOR EACH STATEMENT EXECUTE FUNCTION platform_preserve_historical_anchor_revision();
 CREATE TABLE IF NOT EXISTS platform_historical_fx_revisions (
  id text PRIMARY KEY CHECK (id ~ '^[a-f0-9]{64}$'), request_key text NOT NULL,
@@ -96,14 +93,14 @@ CREATE TABLE IF NOT EXISTS platform_historical_fx_revisions (
    AND (evidence->>'fetchedAt')::timestamptz=fetched_at) IS TRUE)
 );
 CREATE INDEX IF NOT EXISTS platform_historical_fx_request ON platform_historical_fx_revisions(request_key,fetched_at);
-CREATE FUNCTION platform_preserve_historical_fx_revision() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION platform_preserve_historical_fx_revision() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  RAISE EXCEPTION 'Historical FX revisions are immutable';
 END;
 $$;
-CREATE TRIGGER platform_historical_fx_immutable BEFORE UPDATE OR DELETE ON platform_historical_fx_revisions
+CREATE OR REPLACE TRIGGER platform_historical_fx_immutable BEFORE UPDATE OR DELETE ON platform_historical_fx_revisions
  FOR EACH ROW EXECUTE FUNCTION platform_preserve_historical_fx_revision();
-CREATE TRIGGER platform_historical_fx_no_truncate BEFORE TRUNCATE ON platform_historical_fx_revisions
+CREATE OR REPLACE TRIGGER platform_historical_fx_no_truncate BEFORE TRUNCATE ON platform_historical_fx_revisions
  FOR EACH STATEMENT EXECUTE FUNCTION platform_preserve_historical_fx_revision();
 CREATE TABLE IF NOT EXISTS platform_historical_daily_revisions (
  id text PRIMARY KEY CHECK (id ~ '^[a-f0-9]{64}$'), request_key text NOT NULL,
@@ -113,14 +110,14 @@ CREATE TABLE IF NOT EXISTS platform_historical_daily_revisions (
    AND (evidence->>'fetchedAt')::timestamptz=fetched_at) IS TRUE)
 );
 CREATE INDEX IF NOT EXISTS platform_historical_daily_request ON platform_historical_daily_revisions(request_key,fetched_at);
-CREATE FUNCTION platform_preserve_historical_daily_revision() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION platform_preserve_historical_daily_revision() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  RAISE EXCEPTION 'Historical daily price revisions are immutable';
 END;
 $$;
-CREATE TRIGGER platform_historical_daily_immutable BEFORE UPDATE OR DELETE ON platform_historical_daily_revisions
+CREATE OR REPLACE TRIGGER platform_historical_daily_immutable BEFORE UPDATE OR DELETE ON platform_historical_daily_revisions
  FOR EACH ROW EXECUTE FUNCTION platform_preserve_historical_daily_revision();
-CREATE TRIGGER platform_historical_daily_no_truncate BEFORE TRUNCATE ON platform_historical_daily_revisions
+CREATE OR REPLACE TRIGGER platform_historical_daily_no_truncate BEFORE TRUNCATE ON platform_historical_daily_revisions
  FOR EACH STATEMENT EXECUTE FUNCTION platform_preserve_historical_daily_revision();
 CREATE TABLE IF NOT EXISTS platform_source_events (
  id text NOT NULL, network text NOT NULL, wallet_address text NOT NULL,

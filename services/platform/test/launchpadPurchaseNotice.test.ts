@@ -8,7 +8,7 @@ import { projectOwnerLedger } from '../../../src/ledger/project';
 import { currentLaunchpadProjectionFixture } from '../../../src/scripts/support/currentLaunchpadFixture';
 import { currentLaunchpadBindingFromManifest, verifyLaunchpadTransaction } from '../../../src/ledger/currentLaunchpadProof';
 import type { OrderTransactionEvidence } from '../../../src/orders/evidence';
-import { scaledHookTimeout } from '../vitest.config.js';
+import { workTimeout } from '../vitest.config.js';
 
 const fixtures = resolve(__dirname, '../../../src/scripts/fixtures');
 const read = (file: string) => JSON.parse(gunzipSync(readFileSync(resolve(fixtures, file))).toString());
@@ -37,4 +37,5 @@ it.each(['default', 'x6'])('names the claim and confirms only physical refunds (
     event.settlement!.currentLaunchpad!.outcome = 'refunded';
     expect(currentLedgerNotification(event, common)).toBeNull();
   }
-}, scaledHookTimeout(120_000));
+  // Each profile projects and proves two recorded worlds: about 5.3 s of CPU.
+}, workTimeout(6_000));

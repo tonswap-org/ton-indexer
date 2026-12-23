@@ -1,15 +1,16 @@
+The `runner` config loader is deprecated and will be removed in Vite 9. Use `bundle` or `native` instead.
 
- RUN  v5.0.5 /Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_web
+ RUN  v5.0.5 <web>
 
- ✓ tests/wire/launchpadHolderCapture.wire.test.ts (4 tests) 28422ms
+ ✓ tests/wire/launchpadHolderCapture.wire.test.ts (4 tests) 48934ms
    ✓ current Launchpad holder loss evidence (4)
-     ✓ notification retains exact original and current holder recovery state (default) 6283ms
-     ✓ notification retains exact original and current holder recovery state (x6) 5825ms
-     ✓ lost-bounce retains exact original and current holder recovery state (default) 8308ms
-     ✓ lost-bounce retains exact original and current holder recovery state (x6) 8006ms
+     ✓ notification retains exact original and current holder recovery state (default) 13961ms
+     ✓ notification retains exact original and current holder recovery state (x6) 10790ms
+     ✓ lost-bounce retains exact original and current holder recovery state (default) 11872ms
+     ✓ lost-bounce retains exact original and current holder recovery state (x6) 12311ms
 
  Test Files  1 passed (1)
       Tests  4 passed (4)
-   Start at  10:14:48
-   Duration  29.11s (tests 98%, transform 1%)
+   Start at  23:52:29
+   Duration  52.90s (tests 93%, transform 7%)
 

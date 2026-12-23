@@ -4,8 +4,8 @@
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tolkVersion": "1.5.0",
   "sandboxVersion": "0.45.0",
-  "manifestSha256": "cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939",
-  "buildHash": "0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb",
+  "manifestSha256": "d99230fd36a9c3b1b2aabd7eb1c83327d28e64a54b2b56e61806144b2a926cc3",
+  "buildHash": "d497ce234367db2c2eb2de9d85bdf0cdb3feceb4baf56ff8f0dfa4e6f2370ec2",
   "targets": {
     "FeeRouter": {
       "source": "contracts/treasury/fee_router.tolk",
@@ -49,12 +49,12 @@
       "inputs": {
         "contracts/automation/gas_vault.tolk": "66c01a6bea0c08631968e906837f3ada2b75575ebadb0fb3bb0629f3bddf769e",
         "contracts/generated/op/automation.tolk": "950ba922363905158558f6a8759800e55e5beab0becd7bc0366b64f54dacdc4d",
-        "contracts/generated/op/governance.tolk": "d5daca68e07d72a328aa4b214a477ebff252d1c1c0e90167a74ef99de4640fff",
+        "contracts/generated/op/governance.tolk": "69ef7c51ef915a4428b23cde0b98d0df884384fd533aed0b4f9b566730c0404c",
         "contracts/shared/governance/module_gate.tolk": "afb1612ff159d5a083680a7a8e7dd2a3cf3cdf62963c1a41cfb0ffeedacdf2de",
         "contracts/shared/platform_activity.tolk": "1f5b9de30453142b3a0c9f7f886d43be40184fc50e757a4f3c356251c6b43d9e",
         "contracts/shared/utils/error_codes.tolk": "41e97c1b13af73d7d21259d21700617a528a3811c5ecb3b4b82558a456006aec"
       },
-      "inputsSha256": "8446fe63b7dc6b9915b467295a13863f83880f631c5bc2f07e46881e34593e65"
+      "inputsSha256": "11b3e4487503f3579b77880a1cadedbb4ac469013c004adcf3bd08b6706c14ad"
     }
   },
   "captures": {

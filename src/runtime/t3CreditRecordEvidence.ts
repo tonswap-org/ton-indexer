@@ -3,8 +3,8 @@ import type { LedgerT3RedemptionBinding } from '../ledger/bindings';
 import { verifyOrderTransaction } from '../orders/evidence';
 import type { createPhysicalEvidenceReader, PhysicalBoundary, PhysicalGap } from './physicalEvidence';
 import type { t3DepositRequests } from './t3OperationRequest';
+import { t3RecordOpening } from '../ledger/currentT3Wire';
 
-const OPEN_CREDIT = 0x5433594f;
 const PAIR_CREDITS = 0x54335950;
 const REFUND_CREDIT = 0x54335944;
 const CREDIT_LEG = 4;
@@ -18,13 +18,15 @@ export function matchCreditRecordOpening(boundary: PhysicalBoundary, parent: Phy
   const row = verifyOrderTransaction(boundary.evidence);
   const message = row.tx.inMessage;
   if (!row.succeeded || message?.info.type !== 'internal' || message.info.bounced
-    || message.info.src.toRawString() !== binding.hub || message.body.isExotic
-    || message.body.bits.length !== 98 || message.body.refs.length !== 1) return;
-  const payload = message.body.beginParse();
-  if (payload.loadUint(32) !== OPEN_CREDIT) return;
-  const slot = payload.loadUint(2), key = payload.loadUintBig(64), credit = payload.loadRef();
+    || message.info.src.toRawString() !== binding.hub) return;
+  // The opening its notification makes is the one that counted the deposit; a reopening comes from a certificate.
+  const opening = t3RecordOpening(message.body);
+  if (!opening?.counted) return;
+  const { slot, key, credit } = opening;
   const hub = verifyOrderTransaction(parent.evidence), notification = hub.tx.inMessage;
   const route = binding.reserveRoutes.find(reserve => reserve.slot === slot);
+  // The hub dates the opening with its own transaction's time, which the message carries as its creation time.
+  if (opening.sentAt !== hub.tx.now || message.info.createdAt !== hub.tx.now) return;
   if (!hub.succeeded || notification?.info.type !== 'internal' || notification.info.bounced
     || notification.info.src.toRawString() !== route?.vault || notification.info.createdLt - 1n !== key
     || notification.body.isExotic || notification.body.bits.length < 32

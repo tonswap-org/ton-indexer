@@ -181,14 +181,16 @@ fun on_oracle_buyback(sender:address,value:coins,body:slice){
     val minOut=reference>0?amount*1000000000*9900/(reference*10000):0;
     if(!oracle_request_live(echo.sentAt,nowTs) || !pass || nowTs<st.lastSwapAt+BB_INTERVAL || st.t3Balance<1000000000
         || walletValue<refused || fwd<bb_swap_forward_floor(ledger) || minOut==0 || !ledger.coreReady() || !ledger.canPay(bound.pool)) {bb_reply_return(payer);return;}
-    st.attempt={queryId:msg.queryId,amount,before:st.lastSwapAt};
+    // The dispatch's own id, which no caller chooses: a refund matches only the dispatch that carried it.
+    val dispatchId=blockchain.logicalTime() as uint64;
+    st.attempt={queryId:dispatchId,amount,before:st.lastSwapAt};
     st.t3Balance-=amount;st.lastSwapAt=nowTs;st.dispatch(0,amount);st.save();
     val order=Swap{minOut,deadline:nowTs+120,recipient:bound.remint,refundTo:contract.getAddress(),notifyOrigin:false,
         fwdGram:bb_remint_forward(),refundFwdGram:calculateGasFee(BASECHAIN,BB_CREDIT_GAS),fwdPayload:null};
     val payload=BuybackSwap{order}.toCell();
-    createExternalLogMessage({dest:createAddressNone(),body:BuybackEvent{queryId:msg.queryId,amount,minOut,refPriceE9:reference as uint128}}).send(SEND_MODE_IGNORE_ERRORS);
+    createExternalLogMessage({dest:createAddressNone(),body:BuybackEvent{queryId:dispatchId,amount,minOut,refPriceE9:reference as uint128}}).send(SEND_MODE_IGNORE_ERRORS);
     bb_reserve(value,st.peers.load().gasVault,true);
-    ledger.sendTransfer(0,{queryId:msg.queryId,amount,destination:bound.pool,excessTo:payer,forwardGram:fwd,forwardPayload:payload},
+    ledger.sendTransfer(0,{queryId:dispatchId,amount,destination:bound.pool,excessTo:payer,forwardGram:fwd,forwardPayload:payload},
         walletValue,SEND_MODE_PAY_FEES_SEPARATELY);
     bb_return(payer);
 }

@@ -79,8 +79,7 @@ export async function replaceOriginal(pool: LedgerSqlPool, manifestHash: string,
 
 /** ACCOUNT_REPLAY_STORE=native|embedded selects a PostgreSQL replay store for a
  * test written against the in-process store; absent or `memory` keeps that one. */
-export async function replayBackendFromEnv() {
-  const mode = process.env.ACCOUNT_REPLAY_STORE ?? 'memory';
+export async function replayBackendFromEnv(mode = process.env.ACCOUNT_REPLAY_STORE ?? 'memory') {
   if (mode === 'memory') return undefined;
   if (mode !== 'native' && mode !== 'embedded') throw Error('Unknown replay store mode');
   const database = mode === 'native' ? await nativeReplayDatabase() : await embeddedReplayDatabase();

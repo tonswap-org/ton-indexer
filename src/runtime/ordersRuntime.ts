@@ -22,10 +22,14 @@ import { collectOptionsOperationEvidence, type CurrentOptionsOperationEvidence, 
 import { collectFaucetOperationEvidence, type CurrentFaucetOperationEvidence, type readFaucetOperationRequest } from './faucetOperationEvidence';
 import { collectFaucetRecoveryEvidence, type CurrentFaucetRecoveryEvidence, type readFaucetRecoveryRequest } from './faucetRecoveryEvidence';
 import { collectFaucetProofSession, type FaucetProofSessionEvidence, type readFaucetProofSessionRequest } from './t3ProofSession';
+import { collectT3ProofMaterial, type T3ProofMaterialEvidence, type T3ProofMaterialRequest } from './t3ProofMaterial';
 import { collectLaunchpadOperationEvidence, type CurrentLaunchpadOperationEvidence, type readLaunchpadOperationRequest } from './launchpadOperationEvidence';
 import { collectLaunchpadSalesEvidence, type CurrentLaunchpadSalesEvidence, type CurrentLaunchpadSalesRequest } from './launchpadSalesEvidence';
 import { collectPoolExecutionEvidence, type CurrentPoolExecutionEvidence, collectPoolOperationEvidence, type CurrentPoolOperationEvidence, type readPoolOperationRequest } from './poolOperationEvidence';
 import { collectLaunchpadTokenEvidence, type CurrentLaunchpadTokenEvidence, type readLaunchpadTokenRequest } from './launchpadTokenEvidence';
+import { collectPerpsEvents, collectPerpsMarkets, collectPerpsPending, type CurrentPerpsEvents, type CurrentPerpsMarkets, type CurrentPerpsPending, type PerpsFeedFilter, type PerpsPageRequest } from './perpsPendingEvidence';
+import { PostgresPerpsStore } from './perpsStore';
+import { stepPerpsTracker } from './perpsTracker';
 import { collectPerpsExecutionEvidence, collectPerpsOperationEvidence, type CurrentPerpsExecutionEvidence, type CurrentPerpsOperationEvidence, type readPerpsOperationRequest } from './perpsOperationEvidence';
 import { collectWalletTransferEvidence, type CurrentWalletTransferEvidence, type readWalletTransferEvidenceRequest } from './walletTransferEvidence';
 import { collectLaunchpadHolderRecoveryEvidence, type CurrentLaunchpadHolderRecoveryEvidence, type readLaunchpadHolderRecoveryRequest } from './launchpadHolderRecoveryEvidence';
@@ -47,6 +51,9 @@ export type CurrentOrdersRuntime = { start(): void; stop(): Promise<void>; statu
   launchpadTokenEvidence(request: ReturnType<typeof readLaunchpadTokenRequest>, signal?: AbortSignal, client?: string): Promise<CurrentLaunchpadTokenEvidence>;
   perpsExecutionEvidence(request: ReturnType<typeof readPerpsOperationRequest>, signal?: AbortSignal, client?: string): Promise<CurrentPerpsExecutionEvidence>;
   perpsOperationEvidence(request: ReturnType<typeof readPerpsOperationRequest>, signal?: AbortSignal, client?: string): Promise<CurrentPerpsOperationEvidence>;
+  perpsPending(owner: string, page?: PerpsPageRequest, signal?: AbortSignal, client?: string): Promise<CurrentPerpsPending>;
+  perpsMarkets(signal?: AbortSignal, client?: string): Promise<CurrentPerpsMarkets>;
+  perpsEvents(page?: PerpsPageRequest & PerpsFeedFilter, signal?: AbortSignal, client?: string): Promise<CurrentPerpsEvents>;
   walletTransferEvidence(request: ReturnType<typeof readWalletTransferEvidenceRequest>, signal?: AbortSignal, client?: string): Promise<CurrentWalletTransferEvidence>;
   owedEvidence(request: OwedRequest, signal?: AbortSignal, client?: string): Promise<Awaited<ReturnType<typeof collectReleaseOwedEvidence>>>;
   owedOperationEvidence(request: ReturnType<typeof readOwedOperationRequest>, signal?: AbortSignal, client?: string): Promise<Awaited<ReturnType<typeof collectOwedOperationEvidence>>>;
@@ -58,6 +65,7 @@ export type CurrentOrdersRuntime = { start(): void; stop(): Promise<void>; statu
   optionsOperationEvidence(request: ReturnType<typeof readOptionsOperationRequest>, signal?: AbortSignal, client?: string): Promise<CurrentOptionsOperationEvidence>;
   faucetOperationEvidence(request: ReturnType<typeof readFaucetOperationRequest>, signal?: AbortSignal, client?: string): Promise<CurrentFaucetOperationEvidence>;
   faucetProofSession(request: ReturnType<typeof readFaucetProofSessionRequest>, signal?: AbortSignal, client?: string): Promise<FaucetProofSessionEvidence>;
+  t3ProofMaterial(request: T3ProofMaterialRequest, signal?: AbortSignal, client?: string): Promise<T3ProofMaterialEvidence>;
   faucetRecoveryEvidence(request: ReturnType<typeof readFaucetRecoveryRequest>, signal?: AbortSignal, client?: string): Promise<CurrentFaucetRecoveryEvidence>;
   spotOperationEvidence(request: ParsedSpotOperationRequest, signal?: AbortSignal, client?: string): Promise<CurrentSpotOperationEvidence> };
 function cursorSnapshot(cursor: string): string {
@@ -88,9 +96,10 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
   if (!native) throw Error('Current orders require the validated current release');
   const release = bindOrderRelease(native);
   const pools: LedgerSqlPool[] = [];
-  let store: PostgresOrderStore | undefined, pageStore: Pick<OrderStore, 'current' | 'snapshot'> | undefined;
+  let store: PostgresOrderStore | undefined, pageStore: Pick<OrderStore, 'current' | 'snapshot'> | undefined, perps: PostgresPerpsStore | undefined;
+  let perpsPruned = 0, perpsFailures = 0;
   const closePools = async () => {
-    store = undefined; pageStore = undefined;
+    store = undefined; pageStore = undefined; perps = undefined;
     const closed = await Promise.allSettled(pools.splice(0).map(pool => pool.end()));
     const failure = closed.find(result => result.status === 'rejected');
     if (failure) throw failure.reason;
@@ -124,6 +133,7 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
         if (stopped) return;
         pageStore = new PostgresOrderStore(pages, release);
         store = new PostgresOrderStore(workers, release);
+        perps = new PostgresPerpsStore(workers, native.manifestHash);
       }
       // Every cycle, also one that later fails or times out (a long seeding),
       // removes a bounded batch of replay state no request can select again.
@@ -137,13 +147,30 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
         runningLedgerBuild?.assertCurrent();
         await store.publish(snapshot); state = 'ready'; failures = 0;
       } finally { clearTimeout(timeout); controller = undefined; }
-      schedule(2_000);
+      schedule(await followPerps() ? 200 : 2_000);
     } catch (error) {
       if (stopped) return;
       state = 'unavailable'; logger.warn('current order evidence unavailable', { error: errorDiagnostic(error) });
       if (!store) await closePools().catch(() => {});
       schedule(Math.min(30_000, 2_000 * 2 ** Math.min(failures++, 4)));
     }
+  };
+  /** One step of the Perps tracker, on this cycle's own database connection and after the orders are published. Its
+   * failure never makes the order book unavailable: the cursor stays where it is and the answers say how far it read.
+   * Returns true while there is more to catch up on. */
+  const followPerps = async () => {
+    if (!native.contracts.PerpsEngine || !store || !perps || stopped) return false;
+    controller = new AbortController();
+    const timeout = setTimeout(() => controller?.abort(new DOMException('Perps tracker deadline', 'TimeoutError')), 10_000); timeout.unref();
+    try {
+      const step = await stepPerpsTracker(native, source, store, perps, { signal: controller.signal }); perpsFailures = 0;
+      deps.metrics.count('perps_tracker_step', 1, { step });
+      if (step === 'current' && Date.now() - perpsPruned > 3_600_000) { perpsPruned = Date.now(); await perps.prune(Math.floor(Date.now() / 1000)); }
+      return step === 'catching-up';
+    } catch (error) {
+      if (!stopped && (perpsFailures++ % 30 === 0)) logger.warn('perps tracker step failed', { error: errorDiagnostic(error) });
+      return false;
+    } finally { clearTimeout(timeout); controller = undefined; }
   };
   const run = () => { timer = undefined; if (!stopped && !work) work = cycle().finally(() => { work = undefined; }); };
   // All operation collectors share the worker pool and the same live-work cap; a request
@@ -207,6 +234,17 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
       return evidence((store, active) => collectPerpsOperationEvidence(native, source, store, request, active),
         () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
     },
+    perpsPending(owner, page, signal, client) {
+      return evidence((store, active) => { if (!perps) throw new ProductEvidenceError(503, 'upstream_unavailable'); return collectPerpsPending(native, source, store, perps, owner, page, active); },
+        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
+    },
+    perpsMarkets(signal, client) {
+      return evidence((store, active) => collectPerpsMarkets(native, source, store, perps, active), () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
+    },
+    perpsEvents(page, signal, client) {
+      return evidence((store, active) => { if (!perps) throw new ProductEvidenceError(503, 'upstream_unavailable'); return collectPerpsEvents(native, source, store, perps, page, active); },
+        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
+    },
     walletTransferEvidence(request, signal, client) {
       return evidence((store, active) => collectWalletTransferEvidence(native, source, store, request, active),
         () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
@@ -236,6 +274,10 @@ export function createOrdersRuntime(deps: RuntimeDeps, options: {
     },
     faucetProofSession(request, signal, client) {
       return evidence((store, active) => collectFaucetProofSession(native, source, store, request, active),
+        () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
+    },
+    t3ProofMaterial(request, signal, client) {
+      return evidence((_store, active) => collectT3ProofMaterial(native, source, request, active),
         () => new ProductEvidenceError(503, 'upstream_unavailable'), signal, client);
     },
     faucetRecoveryEvidence(request, signal, client) {

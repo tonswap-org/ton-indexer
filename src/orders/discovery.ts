@@ -56,7 +56,7 @@ export function factoryOrderCreation(release: OrderRelease, factoryEvidence: Ord
   const emitted = matches[0], message = loadMessage(emitted.beginParse());
   requireOrder(message.info.type === 'internal' && message.info.src.toRawString() === release.factory && !message.info.bounced && message.init, 'factory initialization malformed');
   requireOrder(beginCell().store(storeStateInit(message.init)).endCell().equals(beginCell().store(storeStateInit(init)).endCell()), 'child StateInit mismatch');
-  const terms = parseOrderTerms(canonicalTerms), automated = terms.executor?.toRawString() === release.factory;
+  const terms = parseOrderTerms(canonicalTerms), automated = terms.executor.toRawString() === release.factory;
   const key = orderCreationKey(before.data, after.data, automated, terms.startAt, Address.parse(address));
   readOrderInit(message.body.beginParse(), queryId, key, canonicalTerms);
   return { address, owner: owner.toRawString(), nonce: nonce.toString(), termsBoc: canonicalTerms.toBoc().toString('base64'), termsHash: digest(canonicalTerms),

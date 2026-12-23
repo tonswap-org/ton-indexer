@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
-import { Cell } from '@ton/core';
+import { Address, Cell } from '@ton/core';
 import { ChainReadError } from '../data/dataSource';
 import { FreshReadUnavailableError } from '../data/freshRead';
 import { HeadTracker } from '../data/headTracker';
 import { assertFreshHeadTime } from '../data/freshHead';
 import { createLiteChainSource } from '../data/liteClientSource';
-import { FakeLiteEngine, headProof, isHeadProofRequest, masterAnswer, proofBlock, proofMasterchain, provenBlock } from './support/fakeLiteEngine';
+import { FakeLiteEngine, headProof, isHeadProofRequest, masterAnswer, proofBlock, provenBlock } from './support/fakeLiteEngine';
+import { constantGetterCode, getterWorld, type GetterWorld } from './support/getterWorld';
 import { encodeBlockProof, signedChain, testValidator, TEST_CHAIN, TEST_GENESIS, TEST_TRUST } from './support/signedChain';
 
 const logger = { info() {}, debug() {}, error() {}, warn() {} };
@@ -16,7 +17,24 @@ const now = Math.floor(Date.now() / 1_000);
 const sourceFor = (...peers: FakeLiteEngine[]) => createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger,
   peers: peers.map((_, port) => ({ host: '127.0.0.1', port: 1000 + port, publicKey: Buffer.alloc(32) })),
   engineFactory: peer => peers[peer.port - 1000] });
-const getter = (request: any) => ({ id: request.id, shardblk: request.id, exitCode: 17, result: null });
+/** The contract at `address`: each of its get-methods refuses with exit code 17. */
+const refusing = constantGetterCode([], 17);
+const worlds = new Map<string, GetterWorld>();
+/** Masterchain block `seqno` made at `utime`, whose state holds that contract (with a zero balance). */
+function chainBlock(seqno: number, utime: number) {
+  const key = `${seqno}:${utime}`;
+  let world = worlds.get(key);
+  if (!world) worlds.set(key, world = getterWorld({ seqno, utime, accounts: [{ address: Address.parse(address), code: refusing, balance: 0n }] }));
+  return world.master;
+}
+/** An honest peer's answer to a read at one of those blocks. */
+function getter(request: any): unknown {
+  for (const world of worlds.values()) {
+    const answer = world.answer(request);
+    if (answer !== undefined) return answer;
+  }
+  throw new Error(`unexpected ${request.kind} at ${request.id?.seqno}`);
+}
 
 function timeAndIdentity() {
   const wall = now * 1_000;
@@ -61,11 +79,11 @@ function timeAndIdentity() {
 async function boundedPeerSelection() {
   let initial = true;
   const stale = new FakeLiteEngine(async request => request.kind === 'liteServer.getMasterchainInfoExt'
-    ? masterAnswer(proofBlock(initial ? 100 : 200, initial ? now : now - 90, -1)) : getter(request));
+    ? masterAnswer(chainBlock(initial ? 100 : 200, initial ? now : now - 90)) : getter(request));
   const behind = new FakeLiteEngine(async request => request.kind === 'liteServer.getMasterchainInfoExt'
-    ? masterAnswer(proofBlock(99, now, -1)) : getter(request));
+    ? masterAnswer(chainBlock(99, now)) : getter(request));
   const current = new FakeLiteEngine(async request => request.kind === 'liteServer.getMasterchainInfoExt'
-    ? masterAnswer(proofBlock(101, now, -1)) : getter(request));
+    ? masterAnswer(chainBlock(101, now)) : getter(request));
   const source = sourceFor(stale, behind, current);
   // Pin observation time before the first head; CPU load must not shorten the
   // intended two-second advance into the tracker's one-second reuse window.
@@ -77,7 +95,7 @@ async function boundedPeerSelection() {
     const result = await source.read(calls);
     assert.equal(result.head.seqno, 101);
     assert.equal(result.results[0].kind === 'getter' && result.results[0].exitCode, 17);
-    assert.equal([stale, behind, current].flatMap(peer => peer.requests).filter(row => row.request.kind === 'liteServer.runSmcMethod').length, 1,
+    assert.equal([stale, behind, current].map(stateReads).reduce((sum, reads) => sum + reads), 1,
       'Stale or lagging metadata never dispatches financial reads');
     for (const peer of [stale, behind, current]) {
       const latest = peer.requests.filter(row => row.request.kind === 'liteServer.getMasterchainInfoExt').at(-1)!;
@@ -90,7 +108,7 @@ async function currentAtCompletion() {
   let wall = now * 1_000;
   const clock = mock.method(Date, 'now', () => wall);
   const peer = new FakeLiteEngine(async request => {
-    if (request.kind === 'liteServer.getMasterchainInfoExt') return masterAnswer(proofBlock(100, now - 29, -1));
+    if (request.kind === 'liteServer.getMasterchainInfoExt') return masterAnswer(chainBlock(100, now - 29));
     wall += 2_000;
     return getter(request);
   });
@@ -105,7 +123,7 @@ async function concurrentBoundary() {
   const started = new Promise<void>(resolve => { entered = resolve; });
   const clock = mock.method(Date, 'now', () => wall);
   const peer = new FakeLiteEngine(async request => {
-    if (request.kind === 'liteServer.getMasterchainInfoExt') return masterAnswer(proofBlock(seqno, now, -1));
+    if (request.kind === 'liteServer.getMasterchainInfoExt') return masterAnswer(chainBlock(seqno, now));
     if (request.id.seqno === 100) { entered(); await gate; }
     return getter(request);
   });
@@ -120,7 +138,8 @@ async function concurrentBoundary() {
 }
 
 const unavailable = (error: unknown) => error instanceof ChainReadError && error.code === 'upstream_unavailable';
-const dispatchedGetters = (peer: FakeLiteEngine) => peer.requests.filter(row => row.request.kind === 'liteServer.runSmcMethod').length;
+/** Reads of account state at a block: what every account read and get-method needs first. */
+const stateReads = (peer: FakeLiteEngine) => peer.requests.filter(row => row.request.kind === 'liteServer.getAccountState').length;
 const headQueries = (peer: FakeLiteEngine) => peer.requests.filter(row => row.request.kind === 'liteServer.getMasterchainInfoExt').length;
 
 /** Wall-clock freshness belongs to unpinned current reads. A testnet stall or a
@@ -131,13 +150,11 @@ async function staleOrSkewedHeadServesExplicitBlocks() {
     ['host clock 45 s ahead of chain and peer', now, 45],
     ['both: newest block 60 s old and host clock 45 s ahead', now - 60, 45],
   ] as const) {
-    const shard = proofBlock(80, blockTime - 1), master = proofMasterchain(100, blockTime, shard);
+    const master = chainBlock(100, blockTime);
     let wall = (now + hostAhead) * 1_000;
     const clock = mock.method(Date, 'now', () => wall);
     const peer = new FakeLiteEngine(async request => {
       if (request.kind === 'liteServer.getMasterchainInfoExt') return { ...masterAnswer(master), now };
-      if (request.kind === 'liteServer.getAccountState')
-        return { id: request.id, shardblk: shard.id, state: Buffer.alloc(0), proof: shard.proof, shardProof: master.proof };
       return getter(request);
     });
     const source = sourceFor(peer);
@@ -154,9 +171,9 @@ async function staleOrSkewedHeadServesExplicitBlocks() {
       const pinned = await source.read(calls, { at: head });
       assert.equal(pinned.head, head);
       assert.equal(pinned.results[0].kind === 'getter' && pinned.results[0].exitCode, 17, `${label}: an explicit-block batch is served`);
-      const before = dispatchedGetters(peer), heads = headQueries(peer);
+      const before = stateReads(peer), heads = headQueries(peer);
       await assert.rejects(source.read(calls), unavailable, `${label}: an unpinned current read is still refused`);
-      assert.equal(dispatchedGetters(peer), before, `${label}: a stale current read dispatches no financial read`);
+      assert.equal(stateReads(peer), before, `${label}: a stale current read dispatches no financial read`);
       assert.equal(headQueries(peer), heads + 1, `${label}: one bounded query does not repeat a valid stale answer`);
       healthy();
       assert.equal((await source.getAccountState(address, { at: head })).balance, '0', `${label}: a refused current read leaves pinned reads working`);
@@ -169,15 +186,15 @@ async function staleOrSkewedHeadServesExplicitBlocks() {
 /** A current read still reaches a fresh peer when the preferred peer lags in wall time. */
 async function stalePeerSkippedWithoutFault() {
   const lagging = new FakeLiteEngine(async request => request.kind === 'liteServer.getMasterchainInfoExt'
-    ? { ...masterAnswer(proofBlock(100, now - 60, -1)), now } : getter(request));
+    ? { ...masterAnswer(chainBlock(100, now - 60)), now } : getter(request));
   const current = new FakeLiteEngine(async request => request.kind === 'liteServer.getMasterchainInfoExt'
-    ? masterAnswer(proofBlock(101, now, -1)) : getter(request));
+    ? masterAnswer(chainBlock(101, now)) : getter(request));
   const source = sourceFor(lagging, current);
   try {
     const result = await source.read(calls);
     assert.equal(result.head.seqno, 101, 'A wall-clock-stale answer asks another peer within the same bounded query');
     assert.equal(headQueries(lagging), 1, 'The stale peer is asked once');
-    assert.equal(dispatchedGetters(lagging) + dispatchedGetters(current), 1);
+    assert.equal(stateReads(lagging) + stateReads(current), 1);
     assert.deepEqual(source.health().peers.map(row => [row.failures, row.open]), [[0, false], [0, false]],
       'A stale but valid answer is not a peer failure');
   } finally { await source.close(); }
@@ -212,7 +229,7 @@ async function unprovenFarFutureHead() {
   };
   for (const [label, prove] of Object.entries(answers)) {
     let honestSeqno = 100, lying = false;
-    const honest = () => proofBlock(honestSeqno, now, -1);
+    const honest = () => chainBlock(honestSeqno, now);
     // The forged block: a well-formed header at a far-future height with the current time, which no validator signed.
     const forged = claims[label] ?? proofBlock(farFuture, now, -1);
     const liar = new FakeLiteEngine(async request => {
@@ -243,7 +260,7 @@ async function unprovenFarFutureHead() {
       honestSeqno = 104;
       const result = await source.read(calls);
       assert.equal(result.head.seqno, 104, `${label}: a current read is served at the proven head`);
-      assert.equal(peers.flatMap(peer => peer.requests).filter(row => row.request.kind === 'liteServer.runSmcMethod' && row.request.id.seqno === farFuture).length, 0,
+      assert.equal(peers.flatMap(peer => peer.requests).filter(row => row.request.kind === 'liteServer.getAccountState' && row.request.id.seqno === farFuture).length, 0,
         `${label}: nothing is read at the forged block`);
       assert.equal(headQueries(liar), 2, `${label}: the benched liar is not asked again`);
     } finally { clock.mock.restore(); await source.close(); }
@@ -262,7 +279,7 @@ async function unprovenFarFutureHead() {
     await assert.rejects(source.head(), unavailable);
     assert.equal(source.health().head, null, 'no head was accepted');
     await assert.rejects(source.read(calls), unavailable);
-    assert.equal(dispatchedGetters(alone), 0, 'no financial read is dispatched on an unproven head');
+    assert.equal(stateReads(alone), 0, 'no financial read is dispatched on an unproven head');
   } finally { await source.close(); }
 }
 

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import fastify from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { workTimeout } from '../vitest.config.js';
 import { PostgresLedgerStore, type LedgerSqlPool } from '../../../src/ledger/store';
 import { registerLedgerRoutes } from '../../../src/ledger/routes';
 import type { LedgerService } from '../../../src/ledger/service';
@@ -50,7 +51,8 @@ beforeAll(async () => {
   registerLedgerRoutes(app, { discoveries: (account: string, query: any) => ledger.discoveries('testnet', account, query) } as LedgerService);
   await store.setPreferences(scope, { activity: true });
   await db.query('UPDATE platform_preferences SET activity_enabled_at=to_timestamp($1) WHERE wallet_address=$2 AND network=$3', [base, address, 'testnet']);
-});
+  // A second, unmigrated cluster for the indexer's ledger store: about 2.7 s of CPU in all.
+}, workTimeout(3_000));
 afterAll(async () => { await app.close(); await db.close(); await indexerDb.close(); });
 
 describe('actual durable indexer to notification discovery', () => {

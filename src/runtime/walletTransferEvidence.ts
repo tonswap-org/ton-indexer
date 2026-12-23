@@ -1,5 +1,5 @@
 import { CellType } from '@ton/core';
-import type { RuntimeReleaseManifest } from '../config/runtimeManifest';
+import { jettonFamily, type RuntimeReleaseManifest } from '../config/runtimeManifest';
 import type { ChainSource } from '../data/dataSource';
 import { assertFreshHeadTime } from '../data/freshHead';
 import { createJettonWalletReader } from '../data/jettonWallet';
@@ -18,7 +18,7 @@ export function readWalletTransferEvidenceRequest(value:unknown,manifest:Runtime
   if(v.network!==manifest.network.slice(4)||v.releaseId!==manifest.releaseId||v.manifestHash!==manifest.manifestHash)throw new ProductEvidenceError(409,'release_mismatch');
   for(const k of ['owner','recipient','root','senderWallet','recipientWallet'])productAddress(v[k]);requireProduct(v.owner!==v.recipient&&v.senderWallet!==v.recipientWallet);
   const token=manifest.tokens.find(t=>t.root===v.root);requireProduct(token);
-  const family=token.root===manifest.contracts.T3Hub?.address&&token.walletCodeHash===manifest.templates.T3Wallet?'t3':token.masterCodeHash===manifest.templates.JettonV21Minter&&token.walletCodeHash===manifest.templates.JettonV21Wallet?'v21':token.masterCodeHash===manifest.vendor.stablecoin.minter.codeHash&&token.walletCodeHash===manifest.vendor.stablecoin.wallet.codeHash?'stablecoin':null;requireProduct(family);
+  const family=token.root===manifest.contracts.T3Hub?.address&&token.walletCodeHash===manifest.templates.T3Wallet?'t3':jettonFamily(manifest,token);requireProduct(family);
   const amount=productUint(v.amountRaw,120,true),query=productUint(v.queryId,64,true),dispatch=productDispatch(v.dispatch),budget=productUint(v.valueNano,120,true);
   requireProduct(BigInt(dispatch.valueNano)<=budget&&Number.isSafeInteger(v.createdAt)&&Number(v.createdAt)>0);
   const body=productCell(v.bodyBoc,v.bodyHash),s=body.beginParse();requireProduct(s.loadUint(32)===0x0f8a7ea5&&s.loadUintBig(64)===query&&s.loadCoins()===amount&&s.loadAddress().toRawString()===v.recipient&&s.loadAddress().toRawString()===v.owner&&!s.loadBit());
@@ -36,7 +36,7 @@ export async function collectWalletTransferEvidence(manifest:RuntimeReleaseManif
  requireProduct(sender.wallet===p.senderWallet&&recipient.wallet===p.recipientWallet);
  const graph=await collectProductPhysicalGraph(source,store,head,{answerBytes:EVIDENCE_ANSWER_BYTES,owner:p.owner,target:p.senderWallet,body:parsed.body,dispatch:p.dispatch,pins:new Map()},signal);
  try{for(const e of graph.transactions){const owner=e.account===p.senderWallet?p.owner:e.account===p.recipientWallet?p.recipient:null;if(!owner)continue;const tx=verifyOrderTransaction(e);
-  for(const shard of [tx.before,tx.after])if(shard.account?.storage.state.type==='active'){const state=shard.account.storage.state.state,data=state.data;if(!state.code||!data||![CellType.Ordinary,CellType.Library].includes(state.code.type)||state.code.hash().toString('hex')!==token.walletCodeHash||data.isExotic||(state.splitDepth??null)!==(family==='v21'?8:null)||state.special!=null||(state.libraries&&state.libraries.size))throw Error('Wallet executable identity mismatch');
+  for(const shard of [tx.before,tx.after])if(shard.account?.storage.state.type==='active'){const state=shard.account.storage.state.state,data=state.data;if(!state.code||!data||![CellType.Ordinary,CellType.Library].includes(state.code.type)||state.code.hash().toString('hex')!==token.walletCodeHash||data.isExotic||(state.splitDepth??null)!==(family==='jetton-v21'?8:null)||state.special!=null||(state.libraries&&state.libraries.size))throw Error('Wallet executable identity mismatch');
    if(family==='t3'){const s=readCurrentT3Wallet(data);if(s.owner!==owner||s.master!==p.root||s.proofCodeHash!==manifest.templates.T3RecoveryProof)throw Error('T3 wallet identity mismatch');}
    else{const s=data.beginParse();if(family==='stablecoin')s.loadUint(4);s.loadCoins();if(s.loadAddress().toRawString()!==owner||s.loadAddress().toRawString()!==p.root)throw Error('Vendor wallet identity mismatch');s.endParse();}
   }

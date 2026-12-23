@@ -1,0 +1,24 @@
+{
+  "schema": "tonswap-vendored-cells-v1",
+  "source": {
+    "repository": "https://github.com/hyperledger-iroha/iroha",
+    "path": "contracts/ton/sccp/contracts/SccpTairaXorWallet.tolk",
+    "commit": "ba47c243ee",
+    "compiler": "acton 1.2.0, tolk 1.4.2",
+    "license": "Apache-2.0; LICENSE copied byte-for-byte from the repository at that commit.",
+    "licenseSha256": "7c0558c365d644b7588d481e22f26421cd3ba23492d2c0ce0fd382466aad2c13"
+  },
+  "identity": [
+    "The wallet of every token that the SORA Cross-Chain Protocol (SCCP) mints on TON: Taira XOR and KUSD use the same wallet code under their own minters.",
+    "fixtures/sccp/ton_stateinit_v1.json in that repository records the same wallet code hash.",
+    "Its data is balance:Coins owner:MsgAddressInt master:MsgAddressInt and one reference, the receipts of the mints the wallet was credited with. It has no status bits and no fixed prefix length (contracts/t3/recovery_proof.tolk, reserveInitBalance).",
+    "TONSwap does not deploy it. The hub pins its hash where KUSD is the token of the bridge."
+  ],
+  "files": {
+    "JettonWallet.code.boc": {
+      "sha256": "715ba0c16095c5e800685a5d4b34b5deab2c9ac76496be3180cfb9a85e68b091",
+      "cellHash": "ff6c1231d7a5597a09332e3313a4323430a0548fde4b71814ce0b9ae5fcb4dd8",
+      "what": "The wallet code: 36 cells."
+    }
+  }
+}

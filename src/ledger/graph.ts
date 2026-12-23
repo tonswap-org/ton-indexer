@@ -397,7 +397,7 @@ export class LedgerGraphBuilder {
             else if(!chain.transactions.length)throw Error('Authenticated current order wallet absence unavailable');
             pool.wallets.push({address:selected.wallet,owner:order.order,root:token.root,codeHash:token.walletCodeHash});
             wallets.set(selected.wallet,{kind:'jetton',id:`${this.network}:jetton:${token.root}`,master:token.root,owner:order.order,wallet:selected.wallet,decimals:token.decimals,symbol:token.symbol});bindings[key]=true;
-            if(order.terms.executor)await load(order.terms.executor.toRawString(),'counterparty');
+            await load(order.terms.executor.toRawString(),'counterparty');
           }
           bindings[orderKey!]=true;
         }catch{issues.add('dlmm_current_order_discovery_unavailable');}

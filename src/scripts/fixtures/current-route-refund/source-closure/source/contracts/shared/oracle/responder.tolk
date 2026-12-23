@@ -81,7 +81,8 @@ fun oracle_window_price(v1: int, h1: int, start: (bool, int, int), window: int, 
 
 // The evidence of a pool at nowTs: current when `at` is 0, else for the windows ending at `at`. A
 // pool that is not eligible, an empty ring and an `at` in the future give evidence without a price.
-fun oracle_evidence_cell(ring: cell, eligible: bool, binSpacing: int, nowTs: int, at: int): cell {
+// The pool's current depths travel with the spot price only.
+fun oracle_evidence_cell(ring: cell, eligible: bool, binSpacing: int, nowTs: int, at: int, depthDown: int, depthUp: int): cell {
     val historical = at != 0;
     val t = historical ? at : nowTs;
     var flags = historical ? ORACLE_FLAG_HISTORICAL : 0;
@@ -89,11 +90,17 @@ fun oracle_evidence_cell(ring: cell, eligible: bool, binSpacing: int, nowTs: int
     var short = 0;
     var medium = 0;
     var long = 0;
+    var down = 0;
+    var up = 0;
     if (eligible && t <= nowTs) {
         val r = ObsRing.fromCell(ring);
         // Spot exists only while the pool is healthy: an unhealthy pool cannot follow the market.
         if (!historical && r.curHealthy) {
             spot = oracle_price_e9(r.curValue, binSpacing);
+            if (spot != 0) {
+                down = depthDown;
+                up = depthUp;
+            }
         }
         // A captured mark holds exactly the cumulatives the ring held at those seconds.
         val mark = historical ? r.markAt(t) : null;
@@ -122,35 +129,45 @@ fun oracle_evidence_cell(ring: cell, eligible: bool, binSpacing: int, nowTs: int
         short: short as uint128,
         medium: medium as uint128,
         long: long as uint128,
+        depthDown: down as uint128,
+        depthUp: up as uint128,
     }.toCell();
 }
 
-// Answers a query to its sender and writes nothing. The pool calls it before any state-changing code
-// and while paused, passing the three message fields. Every check precedes the load of the ring, so a
-// refused query costs the same on any ring; a refusal throws, which bounces the query. The value
-// check makes the reply affordable, so it leaves with the whole remaining value as the only action.
-fun oracle_serve(sender: address, value: coins, body: slice, ring: cell, eligible: bool, binSpacing: int): void {
+// The checks of a query (OQRY) or a depth query (OQDP, `depth`), which share one layout, before the pool
+// reads anything: so a refused query costs the same on any ring and book. A refusal throws, which bounces
+// the query. The value check makes the reply, and for a depth query the two depth walks, affordable.
+fun oracle_query_admit(value: coins, body: slice, depth: bool): OracleQuery {
     assert (body.remainingBitsCount() == ORACLE_QUERY_BITS && body.remainingRefsCount() == 1) throw ERR_ORACLE_QUERY_LAYOUT;
-    val query = OracleQuery.fromSlice(body);
+    var s = body;
+    s.skipBits(32);
+    val query = OracleQuery { queryId: s.loadUint(64), at: s.loadUint(64), echo: s.loadRef() };
     // The echo comes back in the reply, which is priced for one cell.
     assert (query.echo.depth() == 0) throw ERR_ORACLE_QUERY_ECHO;
-    assert (value >= oracle_min_forward()) throw ERR_ORACLE_QUERY_VALUE;
+    assert (value >= (depth ? oracle_depth_forward() : oracle_min_forward())) throw ERR_ORACLE_QUERY_VALUE;
+    return query;
+}
+
+// Answers an admitted query to its sender and writes nothing. The pool calls it before any state-changing
+// code and while paused, with its current depths when a depth query asks for current evidence, else zeros.
+// The reply leaves with the whole remaining value as the only action.
+fun oracle_serve(sender: address, query: OracleQuery, ring: cell, eligible: bool, binSpacing: int, depthDown: int, depthUp: int): void {
     val reply = createMessage({
         bounce: BounceMode.NoBounce,
         value: 0,
         dest: sender,
         body: OracleResult {
             queryId: query.queryId,
-            evidence: oracle_evidence_cell(ring, eligible, binSpacing, blockchain.now(), query.at) as Cell<Evidence>,
+            evidence: oracle_evidence_cell(ring, eligible, binSpacing, blockchain.now(), query.at, depthDown, depthUp) as Cell<Evidence>,
             echo: query.echo,
         },
     });
     reply.send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
 }
 
-// Registers the sender's mark for `at` and answers current evidence like a query. A full table throws, so
-// the request bounces and the consumer cannot rely on a checkpoint it does not have. Registration keeps
-// the mark's rent in the pool; the reply carries the rest.
+// Registers the sender's mark for `at` and answers current evidence like a query, without depths. A full
+// table throws, so the request bounces and the consumer cannot rely on a checkpoint it does not have.
+// Registration keeps the mark's rent in the pool; the reply carries the rest.
 fun oracle_mark(sender: address, value: coins, body: slice, ring: cell, eligible: bool, binSpacing: int): cell {
     assert (body.remainingBitsCount() == (ORACLE_QUERY_BITS + 80) && body.remainingRefsCount() == 1) throw ERR_ORACLE_QUERY_LAYOUT;
     val m = OracleMark.fromSlice(body);
@@ -174,7 +191,7 @@ fun oracle_mark(sender: address, value: coins, body: slice, ring: cell, eligible
         dest: sender,
         body: OracleResult {
             queryId: m.queryId,
-            evidence: oracle_evidence_cell(ring, eligible, binSpacing, nowTs, 0) as Cell<Evidence>,
+            evidence: oracle_evidence_cell(ring, eligible, binSpacing, nowTs, 0, 0, 0) as Cell<Evidence>,
             echo: m.echo,
         },
     }).send(SEND_MODE_CARRY_ALL_BALANCE);

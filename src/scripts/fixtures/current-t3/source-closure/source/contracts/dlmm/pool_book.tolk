@@ -17,6 +17,7 @@ const BOOK_Q64 = 1 << 64;
 const BOOK_MAX_COINS = (1 << 120) - 1;
 const BOOK_MAX_SHARES = ((1 << 255) - 1) + (1 << 255);
 const BOOK_PPM = 1000000;
+const BOOK_BPS = 10000;
 
 struct BookState {
     activeBin: int32;
@@ -33,7 +34,6 @@ struct SwapPlan {
     protocolFeeT3: coins;
     lastBin: int32;
     loaded: int;
-    lastHealthy: bool = false;
     amm: PoolAmm;
 }
 struct LiquidityChange { binId: int32; shares: uint256; amountT3: coins; amountX: coins }
@@ -65,8 +65,59 @@ fun pool_pointer_price(state: BookState, spacing: int, decimals: int): int {
     val entry = state.amm.bins.get(state.activeBin);
     return entry.isFound ? entry.loadValue().pq : dlmm_price_raw_q64(state.activeBin, spacing, decimals);
 }
-fun pool_bin_healthy(b: PoolBin): bool {
-    return b.pq > 0 && b.t >= ORACLE_MIN_SIDE_T3 && mulDivFloor(b.x, BOOK_Q64, b.pq) >= ORACLE_MIN_SIDE_T3;
+// (down, up): the T3 value a trade must take out of the pool to move its price ORACLE_DEPTH_BAND_BPS down
+// or up, in raw T3 units, fees left out. The price is the active bin's, or its formula price while it is
+// empty. Bins above the active one hold only T3 and those below only X, so a seller of X empties the active
+// bin's T3 and every bin above priced less than the band below; down is that T3. Up is the X of the active
+// bin and of every bin below priced less than the band above, each at its own bin's price: what a buyer pays.
+// At most POOL_DEPTH_BINS bins beyond the active one count on each side: on a fine spacing the band can
+// hold more, and the result is then the value of the nearest ones, never more than the move takes. A side
+// stops counting once it reaches `enough`, which health uses to read no further than it needs.
+fun pool_depth(bins: map<int32, PoolBin>, active: int, spacing: int, decimals: int, enough: int): (int, int) {
+    var down = 0;
+    var up = 0;
+    var reference = 0;
+    val here = bins.get(active);
+    if (here.isFound) {
+        val b = here.loadValue();
+        reference = b.pq; down = b.t; up = mulDivFloor(b.x, BOOK_Q64, b.pq);
+    } else {
+        reference = dlmm_price_raw_q64(active, spacing, decimals);
+        if (reference == 0) { return (0, 0); }
+    }
+    // pq is X per T3. The price is the band lower once the active bin has pq >= reference / (1 - band), so
+    // the move empties every bin with (1 - band) * pq < reference; up, every bin with (1 + band) * pq > reference.
+    // pq is an integer, so these are the two integer bounds below.
+    val highest = (reference * BOOK_BPS - 1) / (BOOK_BPS - ORACLE_DEPTH_BAND_BPS);
+    val lowest = reference * BOOK_BPS / (BOOK_BPS + ORACLE_DEPTH_BAND_BPS) + 1;
+    val tree = bins.toLowLevelDict();
+    var k = active;
+    repeat (POOL_DEPTH_BINS) {
+        if (down >= enough) { break; }
+        val (key, value, found) = tree.iDictGetNext(32, k);
+        if (!found) { break; }
+        val b = lazy PoolBin.fromSlice(value!);
+        if (b.pq > highest) { break; }
+        down += b.t; k = key!;
+    }
+    k = active;
+    repeat (POOL_DEPTH_BINS) {
+        if (up >= enough) { break; }
+        val (key, value, found) = tree.iDictGetPrev(32, k);
+        if (!found) { break; }
+        val b = lazy PoolBin.fromSlice(value!);
+        if (b.pq < lowest) { break; }
+        up += mulDivFloor(b.x, BOOK_Q64, b.pq); k = key!;
+    }
+    return (min(down, ORACLE_DEPTH_LIMIT), min(up, ORACLE_DEPTH_LIMIT));
+}
+// A pool is healthy while both depths reach ORACLE_MIN_DEPTH_T3; the walk stops on a side once it does.
+@inline
+fun pool_depth_healthy(bins: map<int32, PoolBin>, active: int, spacing: int, decimals: int): bool {
+    // A pool without liquidity, such as one becoming ready, skips the walk and its code.
+    if (bins.isEmpty()) { return false; }
+    val (down, up) = pool_depth(bins, active, spacing, decimals, ORACLE_MIN_DEPTH_T3);
+    return down >= ORACLE_MIN_DEPTH_T3 && up >= ORACLE_MIN_DEPTH_T3;
 }
 fun pool_protocol_fee(fee: int): int { return (fee * 17 + 99) / 100; }
 
@@ -233,7 +284,6 @@ fun swap_compute(state: BookState, side: int, amountIn: coins, feePips: int,
         plan.amm.reserveX += amountIn; plan.amm.reserveT -= plan.amountOut + plan.protocolFeeT3;
     }
     if (plan.amountOut < minOut) { plan.status = SWAP_REASON_SLIPPAGE; return plan; }
-    plan.lastHealthy = pool_bin_healthy(bin);
     if (batch) {
         var tree = state.amm.bins.toLowLevelDict();
         if (plan.loaded < SWAP_BATCH_MIN_BINS) {

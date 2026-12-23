@@ -85,5 +85,5 @@ export function historicalDailyResult(request: HistoricalDailyRequest, now: Date
   const evidence = revision?.evidence, value = evidence?.observation, stale = !evidence || expired || Date.parse(evidence.expiresAt) <= now.getTime();
   return { historicalPrice: { request, revisionId: revision?.revisionId ?? null, fetchedAt: evidence?.fetchedAt ?? null, expiresAt: evidence?.expiresAt ?? null, stale },
     quote: { assetId: request.coinGeckoId, price: value?.price ?? null, observedAt: value?.observedAt ?? null, observationDate: value?.observationDate ?? null,
-      requestedDate: request.requestedDate, source: 'coingecko', stale: stale || !value, status: value ? 'available' : evidence ? 'missing' : 'unavailable', precision: 'daily', change24h: null } };
+      requestedDate: request.requestedDate, source: 'coingecko', stale: stale || !value, status: value ? 'available' : evidence ? 'missing' : 'unavailable', precision: 'daily' } };
 }

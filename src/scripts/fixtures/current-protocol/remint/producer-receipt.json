@@ -3,19 +3,18 @@
   "producer": "remint",
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/run-1/contracts/remint",
   "exitCode": 0,
   "runtime": {
-    "node": "v22.23.5",
+    "node": "v22.24.0",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "ca1f75c4c28e1cc2d101033d73f9e612f8263031870652bb24b33a27a0d8ad88",
+  "logSha256": "418e225a4665d1053eab965b73491ea9893b53a87a2ebf18ed35a55e8e37d739",
   "build": {
     "file": "build-binding.json",
-    "sha256": "9f46575d1c75e18f280e77b58f3c7c658842ebb7babe75fcc7cead52fae96c8e",
-    "manifestSha256": "cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939",
-    "buildHash": "0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb"
+    "sha256": "4e017b8a1b3e696347fab5568d3977f62db22bda8faa8adad9a7ce85cc035ee9",
+    "manifestSha256": "d99230fd36a9c3b1b2aabd7eb1c83327d28e64a54b2b56e61806144b2a926cc3",
+    "buildHash": "d497ce234367db2c2eb2de9d85bdf0cdb3feceb4baf56ff8f0dfa4e6f2370ec2"
   },
   "compiled": {
     "JettonV21Minter": {
@@ -45,19 +44,28 @@
       "codeHash": "0a802744ee6ce5b65470f5072e03015675ac6071b1132403d7ca3cf73f7113c6",
       "boc": "compiler/T3Wallet.boc",
       "bocSha256": "319bc74cad854cb6637b3d52c33a41eb1e1b68a0088e0179b749d6fd37104e00"
+    },
+    "WrappedGram": {
+      "file": "current-compiled/WrappedGram.json",
+      "sha256": "2f94b8aeafbcd1e83e8e0f62cd803a947b7c555cde74f3f5b0389d3dc9f694de",
+      "codeHash": "5e3311c21a0ea007f89bcf8ef9bcd03b27d0e7381ba8f4fa0c1ef8e41500aef4",
+      "boc": "compiler/WrappedGram.boc",
+      "bocSha256": "aaa92d449df3788f02d6b108e8a3556686e7d986f302334af4557289ee54d4e9"
     }
   },
   "artifacts": {
-    "build-binding.json": "9f46575d1c75e18f280e77b58f3c7c658842ebb7babe75fcc7cead52fae96c8e",
-    "case-01.json": "06f612a0acb9a40568b5b6a5d8eb2ddfbfe1d406637ec345918243b9662f97e3",
-    "case-02.json": "c0e7bd5bd3140a2339a3d5a19f544049da0527db4b51bd6a6effe303fc8ad6cd",
+    "build-binding.json": "4e017b8a1b3e696347fab5568d3977f62db22bda8faa8adad9a7ce85cc035ee9",
+    "case-01.json": "32481ca09ba53458431d70eca79a87495fb3d192551964e28b11581aa3a11f14",
+    "case-02.json": "dcda1885ad2a079f168088ac875c5083b1165c3854ab6f88e53d717191d666aa",
     "compiler/JettonV21Minter.boc": "e6e9ca2348b06b4414b966592fd895f4fcd7bbfc0ca3290bf9ad3c0722292234",
     "compiler/JettonV21Wallet.boc": "332b673ea75b5d30f7b467299ea8c6b8814dc6f439f573184843ee3ed640152c",
     "compiler/Remint.boc": "2661319fedcecc612f6f3ae3927b6b2e6053f4636b647a2cc09d8d249309402d",
     "compiler/T3Wallet.boc": "319bc74cad854cb6637b3d52c33a41eb1e1b68a0088e0179b749d6fd37104e00",
+    "compiler/WrappedGram.boc": "aaa92d449df3788f02d6b108e8a3556686e7d986f302334af4557289ee54d4e9",
     "current-compiled/JettonV21Minter.json": "acb693b478b51cb05cdd5d2ad76ca0854f8fad84cf2ecbad8aa1e8ba41b0170c",
     "current-compiled/JettonV21Wallet.json": "42b2ce99d08059efd8f7d0940ea03499571d6aac9e71bd563fbfc9c8a5f02917",
     "current-compiled/Remint.json": "d6041c051419ce93d3e5cf31be5b9be5b3ff804ff61b3f20f8cd7ed2fd003573",
-    "current-compiled/T3Wallet.json": "fad9c6eb7d6be9c56a192c22b5ecab78c4d53409affc2d1113787b0b1b09b2df"
+    "current-compiled/T3Wallet.json": "fad9c6eb7d6be9c56a192c22b5ecab78c4d53409affc2d1113787b0b1b09b2df",
+    "current-compiled/WrappedGram.json": "2f94b8aeafbcd1e83e8e0f62cd803a947b7c555cde74f3f5b0389d3dc9f694de"
   }
 }

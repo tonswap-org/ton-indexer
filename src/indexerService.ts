@@ -9,7 +9,7 @@ import { MemoryStore, type AddressEntry } from './store/memoryStore';
 import { SHARED_CLIENT } from './store/watchInterest';
 import {
   RawTransaction,
-  ChainSource, ChainHead, ChainReadError,
+  ChainSource, ChainHead, ChainReadError, type TonBlockIdExt,
   transactionPageIsLinkedInclusiveSegment,
   transactionPageReachesHistoryStart
 } from './data/dataSource';
@@ -368,8 +368,10 @@ export class IndexerService {
       shard_block: anchor.shardBlock, shard_utime: anchor.genUtime };
   }
 
-  async readFresh(calls: FreshReadCall[], options: ServiceReadOptions = {}) {
-    const startedAt = Date.now();
+  /** `at`: the masterchain block of the client's own earlier current read, for the rest of a read that one request
+   * cannot hold. It is served only at that exact block, while the source proves it current; otherwise refused. */
+  async readFresh(calls: FreshReadCall[], options: ServiceReadOptions & { at?: TonBlockIdExt } = {}) {
+    const startedAt = Date.now(), pin = options.at;
     if (this.source.network !== this.network
       || calls.some(call => call.kind === 'getter' && isRetiredPerpsGetter(call.method))) throw new FreshReadUnavailableError();
     // Capture the complete tuple before handing it to a source. This path never
@@ -377,8 +379,9 @@ export class IndexerService {
     const captured = calls.map(call => call.kind === 'account' ? { ...call } :
       { ...call, args: parseTuple(serializeTuple(call.args)) });
     // A user's current read runs on its own lite lane: indexing load or failures cannot leave it without a peer.
-    const read = await withReadDeadline(options, 18_000, signal => this.source.read(captured, { signal, lane: 'fresh' }));
-    const batch = { network: this.source.network, readContext: { source: 'lite' as const, head: read.head, queriedAt: startedAt }, results: read.results };
+    const read = await withReadDeadline(options, 18_000, signal => this.source.read(captured, { signal, lane: 'fresh', ...(pin ? { pin } : {}) }));
+    if (pin && (['workchain', 'shard', 'seqno', 'rootHashHex', 'fileHashHex'] as const).some(key => read.head[key] !== pin[key])) throw new FreshReadUnavailableError();
+    const batch = { network: this.source.network, readContext: { source: 'proven' as const, head: read.head, queriedAt: startedAt }, results: read.results };
     assertFreshReadBatch(batch, captured, this.network, startedAt);
     return { network: batch.network, readContext: batch.readContext, results: batch.results.map((result, index) => {
       if (result.kind === 'getter') return { kind: result.kind, address: result.address,

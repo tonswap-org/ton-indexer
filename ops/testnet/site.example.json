@@ -1,0 +1,166 @@
+{
+  "schema": "tonswap-ops-site-v2",
+  "network": "testnet",
+  "host": {
+    "ssh": "release-host.example",
+    "nodename": "release-host"
+  },
+  "deployment": "example-20260101",
+  "revisions": {
+    "template": 3,
+    "rollback": 4,
+    "candidate": 5
+  },
+  "ports": {
+    "primary": 28789,
+    "reader": 28790
+  },
+  "readinessSeconds": 600,
+  "users": {
+    "service": "tonswap-indexer-current",
+    "serviceUid": 999,
+    "web": "www-data",
+    "webUid": 33
+  },
+  "paths": {
+    "releases": "/opt/tonswap-indexer-current/releases",
+    "diskGuard": "/var/lib/tonswap-indexer-current",
+    "origin": "/etc/nginx/sites-available/example-origin.conf",
+    "admission": "/usr/local/libexec/tonswap-verify-production-admission.py",
+    "node": "/opt/node-v22/bin/node",
+    "lock": "/run/lock/tonswap-example-20260101-transition.lock",
+    "accessLog": "/var/log/nginx/example-origin.access.log",
+    "timingLog": "/var/log/nginx/tonswap-perps-history.log"
+  },
+  "units": {
+    "current": "tonswap-indexer-current.service",
+    "ledger": "tonswap-ledger-example-20260101.service",
+    "platformApi": "tonswap-platform-api-example-20260101-r3.service",
+    "loopback": "tonswap-example-20260101-loopback.service",
+    "egress": "tonswap-indexer-egress.service",
+    "watched": [
+      "tonswap-platform-worker-example-20260101-r3.service",
+      "tonswap-platform-worker.service"
+    ]
+  },
+  "firewall": {
+    "webTable": "example_web_egress",
+    "indexerTable": "tonswap_indexer_egress"
+  },
+  "public": {
+    "serviceId": "testnet.example/api/indexer",
+    "baseUrl": "https://testnet.example/api/indexer",
+    "originPrefix": "/api/indexer-current"
+  },
+  "perpsEngine": "0:0000000000000000000000000000000000000000000000000000000000000001",
+  "markets": {
+    "through": 1767225600,
+    "pools": {
+      "USDT": [
+        "0:0000000000000000000000000000000000000000000000000000000000000002",
+        6,
+        "2222222222222222222222222222222222222222222222222222222222222222"
+      ],
+      "USDC": [
+        "0:0000000000000000000000000000000000000000000000000000000000000003",
+        6,
+        "3333333333333333333333333333333333333333333333333333333333333333"
+      ],
+      "TS": [
+        "0:0000000000000000000000000000000000000000000000000000000000000004",
+        9,
+        "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      ]
+    }
+  },
+  "previous": {
+    "manifestHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "releaseId": "testnet-example-20260101-000000000000",
+    "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "build": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "sql": "dededededededededededededededededededededededededededededededede"
+  },
+  "release": {
+    "manifestHash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "releaseId": "testnet-example-20260102-cccccccccccc",
+    "manifestSha256": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
+    "stageSchema": "tonswap-example-private-stage-v1",
+    "commit": "cccccccccccccccccccccccccccccccccccccccc",
+    "build": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "sql": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "tree": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "roster": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "buildFile": "1111111111111111111111111111111111111111111111111111111111111111",
+    "perpsEngine": "0:0000000000000000000000000000000000000000000000000000000000000011",
+    "markets": {
+      "through": 1767312000,
+      "pools": {
+        "USDT": [
+          "0:0000000000000000000000000000000000000000000000000000000000000012",
+          6,
+          "1212121212121212121212121212121212121212121212121212121212121212"
+        ],
+        "USDC": [
+          "0:0000000000000000000000000000000000000000000000000000000000000013",
+          6,
+          "1313131313131313131313131313131313131313131313131313131313131313"
+        ],
+        "TS": [
+          "0:0000000000000000000000000000000000000000000000000000000000000014",
+          9,
+          "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        ]
+      }
+    },
+    "candidate": "pending",
+    "receipt": "pending",
+    "binding": "pending",
+    "publisher": "pending"
+  },
+  "template": {
+    "commit": "9999999999999999999999999999999999999999",
+    "build": "9898989898989898989898989898989898989898989898989898989898989898",
+    "tree": "8888888888888888888888888888888888888888888888888888888888888888",
+    "buildFile": "7777777777777777777777777777777777777777777777777777777777777777",
+    "receipt": "6666666666666666666666666666666666666666666666666666666666666666",
+    "candidate": "5555555555555555555555555555555555555555555555555555555555555555"
+  },
+  "pins": {
+    "origin": {
+      "original": "0101010101010101010101010101010101010101010101010101010101010101",
+      "shared": "0202020202020202020202020202020202020202020202020202020202020202",
+      "isolated": "0303030303030303030303030303030303030303030303030303030303030303",
+      "binarySwitch": "0404040404040404040404040404040404040404040404040404040404040404"
+    },
+    "files": {
+      "rollbackStage": "1010101010101010101010101010101010101010101010101010101010101010",
+      "admission": "1111111111111111111111111111111111111111111111111111111111111111",
+      "providerProfile": "1212121212121212121212121212121212121212121212121212121212121212",
+      "verifier": "1313131313131313131313131313131313131313131313131313131313131313",
+      "loader": "1414141414141414141414141414141414141414141414141414141414141414",
+      "verifyRuntime": "1515151515151515151515151515151515151515151515151515151515151515",
+      "historySeal": "1616161616161616161616161616161616161616161616161616161616161616",
+      "historyVerify": "1717171717171717171717171717171717171717171717171717171717171717",
+      "historyMarkets": "1818181818181818181818181818181818181818181818181818181818181818",
+      "templateStage": "1919191919191919191919191919191919191919191919191919191919191919",
+      "templateBinding": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+    },
+    "units": {
+      "3": {
+        "indexer": "3131313131313131313131313131313131313131313131313131313131313131",
+        "history": "3232323232323232323232323232323232323232323232323232323232323232",
+        "market": "3333333333333333333333333333333333333333333333333333333333333333"
+      },
+      "4": {
+        "indexer": "4141414141414141414141414141414141414141414141414141414141414141",
+        "history": "4242424242424242424242424242424242424242424242424242424242424242",
+        "market": "4343434343434343434343434343434343434343434343434343434343434343"
+      },
+      "5": {
+        "indexer": "5151515151515151515151515151515151515151515151515151515151515151",
+        "history": "5252525252525252525252525252525252525252525252525252525252525252",
+        "market": "5353535353535353535353535353535353535353535353535353535353535353"
+      }
+    }
+  }
+}

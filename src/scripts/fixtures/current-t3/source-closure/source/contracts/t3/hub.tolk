@@ -51,7 +51,7 @@ fun t3_hub_register(mutate st:T3HubState,slot:int,key:uint64,c:T3ReserveCredit,v
             }
         }
     }
-    val(cost,open)=st.open_plan(slot,key,c.toCell());
+    val(cost,open)=st.open_plan(slot,key,true,c.toCell());
     assert(value>=base+cost) throw 1002;
     st.save();open.send(SEND_MODE_PAY_FEES_SEPARATELY|SEND_MODE_BOUNCE_ON_ACTION_FAIL);t3_hub_return(c.queryId,c.owner);
 }
@@ -96,10 +96,28 @@ fun t3_hub_dispatch(st:T3HubState,slot:int,key:uint64,leg:int,attempt:uint64,sen
 }
 // A certificate that the hub's message for attempt (slot, key, leg) failed, rebuilt from the terms it names, goes to
 // the leg's record (deployed on first use), which accepts it at most once. The hub keeps nothing of it.
+// Kind 2 certifies instead that the hub's opening of a deposit's pending credit (its ref is that credit) failed in
+// the record, for example out of gas after a price rise: the hub opens it again, without counting it again. The
+// record's EMPTY phase is the replay protection; a record that already holds the credit refuses with HELD.
 fun t3_hub_failed(st:T3HubState,sender:address,config:Cell<ProofConfig>,proofCode:cell,routed:bool,kind:int,slot:int,output:int,
         key:uint64,attempt:uint64,sentAt:uint32,terms:Cell<T3HubLegTerms>,value:coins,topup:coins) {
     val cfg=st.config.load();assert(sender==t3_checked_proof_address(config,proofCode,cfg.proofCodeHash)) throw 1040;
-    val t=terms.load();val c=config.load().credit.load();var ids=c.identities.beginParse();val targets=config.load().targets.load();
+    val c=config.load().credit.load();var ids=c.identities.beginParse();val targets=config.load().targets.load();
+    if(kind==2){
+        assert(!routed && output==0 && attempt==0 && slot<3) throw 1004;
+        val credit=terms as cell as Cell<T3ReserveCredit>;val r=credit.load();val record=st.record_address(slot,key,T3_HUB_LEG_CREDIT);
+        assert(ids.loadAddress()==contract.getAddress() && ids.loadAddress()==r.owner && ids.loadAddress()==contract.getAddress()) throw 1041;ids.assertEnd();
+        var wallets=c.wallets.beginParse();assert(wallets.loadAddress()==record && wallets.loadAddress()==record
+            && wallets.loadUint(64)==r.queryId && wallets.loadCoins()==r.amount) throw 1042;wallets.assertEnd();
+        assert(c.codeHash==cfg.recordCode.hash() && (c.requestHash==t3_hub_record_open_body(slot,key,true,sentAt,credit).hash()
+            || c.requestHash==t3_hub_record_open_body(slot,key,false,sentAt,credit).hash())) throw 1043;
+        assert(targets.source.hash()==targets.target.hash()) throw 1044;
+        assert(blockchain.now()<=sentAt+T3_EVIDENCE_SECONDS) throw 1045;
+        val(cost,open)=st.open_plan(slot,key,false,credit);
+        assert(value>=topup+calculateGasFee(0,T3_HUB_GAS)+cost+t3_wallet_excess_fee(r.queryId,r.owner)) throw 1002;
+        open.send(SEND_MODE_PAY_FEES_SEPARATELY|SEND_MODE_BOUNCE_ON_ACTION_FAIL);t3_hub_return(r.queryId,r.owner);return;
+    }
+    val t=terms.load();
     var leg=output;
     if(kind==0){
         assert(!routed && output==0 && slot<3) throw 1004;leg=T3_HUB_LEG_MINT;
@@ -135,11 +153,12 @@ fun onBouncedMessage(in:InMessageBounced) {
     // the hub goes on counting it; either way the bounce's value returns to the owner.
     if(rich_bounce_is_canonical(in.bouncedBody)){
         val rich=RichBounceBody.fromSlice(in.bouncedBody);var(s,exotic)=rich.originalBody.beginParseSpecial();
-        if(!exotic && s.remainingBitsCount()==98 && s.remainingRefsCount()==1 && s.preloadUint(32)==OP_T3_HUB_RECORD_OPEN){
-            s.skipBits(32);val slot=s.loadUint(2);val key=s.loadUint(64);val credit=s.loadRef();
+        if(!exotic && s.remainingBitsCount()==T3_HUB_RECORD_OPEN_BITS && s.remainingRefsCount()==1 && s.preloadUint(32)==OP_T3_HUB_RECORD_OPEN){
+            s.skipBits(32);val slot=s.loadUint(2);val key=s.loadUint(64);val counted=s.loadBool();s.skipBits(32);val credit=s.loadRef();
             if(slot<3 && in.senderAddress==st.record_address(slot,key,T3_HUB_LEG_CREDIT)){
                 val c=T3ReserveCredit.fromCell(credit);st.reserve(in.valueCoins);
-                if(rich.bouncedByPhase==1 && rich.exitCode==T3_HUB_RECORD_HELD){st.add_pending(slot,-c.amount);st.save();}
+                // A reopening never counted the deposit, so its refusal undoes nothing.
+                if(counted && rich.bouncedByPhase==1 && rich.exitCode==T3_HUB_RECORD_HELD){st.add_pending(slot,-c.amount);st.save();}
                 t3_hub_return(c.queryId,c.owner);
             }
             return;
@@ -207,7 +226,7 @@ fun onInternalMessage(in:InMessage) {
         val s=ledger.slots.mustGet(slot as uint8);assert(s.wallet!=null) throw 1006;val cfg=st.config.load();
         assert(in.valueCoins>=calculateGasFee(0,T3_HUB_GAS)) throw 1002;val topup=st.reserve(in.valueCoins);
         val(key,c)=t3_credit_certificate(in.senderAddress,config,proofCode,cfg.proofCodeHash,contract.getAddress(),s.master,s.wallet!,cfg.policies.mustGet(slot as uint8).codeHash);
-        val(cost,open)=st.open_plan(slot,key,c.toCell());
+        val(cost,open)=st.open_plan(slot,key,true,c.toCell());
         assert(in.valueCoins>=topup+calculateGasFee(0,T3_HUB_GAS)+cost+t3_wallet_excess_fee(c.queryId,c.owner)) throw 1002;
         st.add_pending(slot,c.amount);st.save();open.send(SEND_MODE_PAY_FEES_SEPARATELY|SEND_MODE_BOUNCE_ON_ACTION_FAIL);
         t3_hub_return(c.queryId,c.owner);return;
@@ -295,13 +314,25 @@ get fun get_quote(intent:cell,slot:int,amount:coins,staged:coins,burn:bool): (in
 }
 // A notification's value, or a credit certificate's (op T3_CREDIT_CERTIFICATE), beyond its excess: with a
 // pending credit's record. Other ops: the hub's compute and rent.
+// The widest credit a deposit can leave pending: the largest amount and the longest intent the hub keeps.
+fun t3_hub_widest_credit(): Cell<T3ReserveCredit> {
+    val hub=contract.getAddress();
+    val intent=beginCell().storeUint(OP_T3_SWAP,32).storeUint(2,2).storeCoins(JETTON_MAX_COINS).storeAddress(hub).endCell();
+    return T3ReserveCredit{owner:hub,queryId:0,amount:JETTON_MAX_COINS as coins,intent}.toCell();
+}
+// A deposit or certificate quote is the sum its handler checks, for the widest credit or leg terms it can carry.
 get fun get_min_value(op:int): coins {
-    val st=T3HubState.load();var cost=calculateGasFee(0,op==OP_DISCOVER_WALLETS || op==OP_T3_GOV?T3_HUB_ADMIN_GAS:T3_HUB_GAS)+st.topup()+calculateForwardFee(0,1000,2);
-    if(op==OP_DISCOVER_WALLETS){cost+=st.ledger.load().minDiscover();}
-    if(op==OP_TEP74_TRANSFER_NOTIFICATION || op==OP_T3_CREDIT_CERTIFICATE){
-        val(open,_)=st.open_plan(0,0,T3ReserveCredit{owner:contract.getAddress(),queryId:0,amount:0,intent:createEmptyCell()}.toCell());cost+=open;
+    val st=T3HubState.load();val hub=contract.getAddress();
+    if(op==OP_TEP74_TRANSFER_NOTIFICATION || op==OP_T3_CREDIT_CERTIFICATE || op==OP_T3_FAILURE_CERTIFICATE || op==OP_T3_ROUTED_FAILURE_CERTIFICATE){
+        val base=st.topup()+calculateGasFee(0,T3_HUB_GAS)+t3_wallet_excess_fee(0,hub);val(open,_)=st.open_plan(0,0,true,t3_hub_widest_credit());
+        if(op==OP_TEP74_TRANSFER_NOTIFICATION || op==OP_T3_CREDIT_CERTIFICATE){return base+open;}
+        // A failed leg's hand-off to its record (kinds 0 and 1), or a credit record's reopening (kind 2).
+        val fail=createMessage({bounce:BounceMode.NoBounce,dest:t3_hub_record_init(hub,0,0,T3_HUB_LEG_MINT,st.config.load().recordCode),value:0,
+            body:t3_hub_record_fail_body(0,0,t3_hub_leg_terms(JETTON_MAX_COINS,hub,hub,0).toCell())});
+        return base+max(open,st.fail_value()+fail.estimateFeeWithoutSending(SEND_MODE_REGULAR));
     }
-    if(op==OP_T3_FAILURE_CERTIFICATE || op==OP_T3_ROUTED_FAILURE_CERTIFICATE){cost+=st.fail_value()+calculateForwardFee(0,2048,4);}
+    var cost=calculateGasFee(0,op==OP_DISCOVER_WALLETS || op==OP_T3_GOV?T3_HUB_ADMIN_GAS:T3_HUB_GAS)+st.topup()+calculateForwardFee(0,1000,2);
+    if(op==OP_DISCOVER_WALLETS){cost+=st.ledger.load().minDiscover();}
     return cost;
 }
 get fun get_min_execute(intent:cell,slot:int,amount:coins,staged:coins,burn:bool,owner:address): coins {

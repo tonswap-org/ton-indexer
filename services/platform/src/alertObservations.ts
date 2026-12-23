@@ -8,7 +8,7 @@ import type { AlertAsset, AlertQuote, AlertQuotesResponse } from './types.js';
 const unavailable = (asset: AlertAsset, issue: string, quoteAssetId: string | null = null,
   status: AlertQuote['status'] = 'unavailable'): AlertQuote => ({
   asset, currency: 'T3', quoteAssetId, price: null, observedAt: null, source: null, status, stale: true,
-  change24h: null, evidence: {}, issue,
+  evidence: {}, issue,
 });
 
 /** Resolve current alert prices only through the active release's DEX markets. */
@@ -72,7 +72,7 @@ export class AlertObservations {
           }
           const quote: AlertQuote = { asset, currency: 'T3', quoteAssetId, price: value.price, observedAt: value.observedAt,
             source: value.source === 'tonswap-dex' ? value.source : null, status: value.status, stale: value.stale,
-            change24h: null, issue: value.issues[0] ?? null, evidence: { ...value.evidence, change24hIssue: 'change_unavailable' } };
+            issue: value.issues[0] ?? null, evidence: value.evidence };
           resolved.set(alertAssetKey(asset), this.assessed(quote, quoteAssetId));
         }
       } catch {
@@ -86,9 +86,9 @@ export class AlertObservations {
   }
 
   private assessed(quote: AlertQuote, expectedQuoteAssetId: string | null): AlertQuote {
-    const assessment = assessPriceObservation(quote.asset, 'target', quote, 'T3', this.clock().getTime(), expectedQuoteAssetId);
+    const assessment = assessPriceObservation(quote.asset, quote, 'T3', this.clock().getTime(), expectedQuoteAssetId);
     if (assessment.outcome === 'unavailable') return { ...quote, status: quote.status === 'missing' ? 'missing' : 'unavailable',
-      price: null, change24h: null, issue: assessment.issue };
+      price: null, issue: assessment.issue };
     return { ...quote, stale: assessment.outcome === 'stale', issue: assessment.issue ?? quote.issue };
   }
 }

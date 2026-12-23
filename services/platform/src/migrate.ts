@@ -1,13 +1,16 @@
-import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { postgres, type Database } from './db.js';
+import { platformSchemaSql, verifyPlatformSchema } from './schemaShape.js';
 import { readDatabaseConnection } from './secrets.js';
+/** Creates what is missing and refuses, changing nothing, a database whose existing tables have another shape. Every
+ * statement of the schema can run again, so a deployment may run this on each start. */
 export async function migrate(db: Database): Promise<void> {
-  const schema = await readFile(new URL('../migrations/001_init.sql', import.meta.url), 'utf8');
+  const schema = await platformSchemaSql();
   await db.transaction(async sql => {
     // PostgreSQL serializes concurrent schema changes; deployment should normally run this once before rollout.
     await sql.query(schema);
+    await verifyPlatformSchema(sql);
     await sql.query("INSERT INTO platform_migrations(id) VALUES('001_init') ON CONFLICT DO NOTHING");
   });
 }

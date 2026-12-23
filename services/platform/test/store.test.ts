@@ -13,7 +13,7 @@ describe('PostgreSQL durable storage', () => {
     const owner = await session(store, `0:${'2'.repeat(64)}`);
     await store.setPreferences(owner, { priceAlerts: true });
     const base = { currency: 'T3', quoteAssetId: secondAddress, releaseManifestHash: 'a'.repeat(64), enabled: true,
-      kind: 'target', thresholdPercent: null, targetPrice: '1.000000000000000001', direction: 'above' } as const;
+      targetPrice: '1.000000000000000001', direction: 'above' } as const;
     const token = await store.saveRule(owner, { ...base, asset: { kind: 'ton', network: 'testnet', assetId: Address.parse(address).toString() } });
     expect(token).toMatchObject({ currency: 'T3', quoteAssetId: secondAddress, releaseManifestHash: base.releaseManifestHash,
       asset: { kind: 'ton', network: 'testnet', assetId: address }, targetPrice: base.targetPrice });
@@ -25,7 +25,7 @@ describe('PostgreSQL durable storage', () => {
   });
   it('rejects missing pair identities and constrains persisted denomination', async () => {
     const owner = await session(store, `0:${'3'.repeat(64)}`);
-    const base = { enabled: true, kind: 'target', thresholdPercent: null, targetPrice: '1', direction: 'above' } as const;
+    const base = { enabled: true, targetPrice: '1', direction: 'above' } as const;
     await expect(store.saveRule(owner, { ...base, asset: { kind: 'ton', network: 'testnet', assetId: address } } as PriceRuleInput)).rejects.toThrow();
     const rule = await store.saveRule(owner, { ...base, currency: 'T3', quoteAssetId: secondAddress, releaseManifestHash: 'a'.repeat(64),
       asset: { kind: 'ton', network: 'testnet', assetId: address } });
@@ -60,7 +60,7 @@ describe('PostgreSQL durable storage', () => {
     expect(row.encrypted_subscription).not.toContain('private-endpoint-token');
     expect(row.endpoint_hash).not.toContain('private-endpoint-token');
     await store.logout(current);
-    expect((await store.subscription(saved.id))?.active).toBe(false);
+    expect((await store.subscription(saved.id, address, 'testnet'))?.active).toBe(false);
     expect(await store.session(current.token)).toBeNull();
   });
   it('atomically replaces only this wallet and network device while keeping other devices enabled', async () => {
@@ -70,13 +70,13 @@ describe('PostgreSQL durable storage', () => {
     const old = await store.saveSubscription(first, input);
     const remote = await store.saveSubscription(first, { ...input, endpoint: input.endpoint + '-remote' });
     const replacement = await store.saveSubscription(first, { ...input, endpoint: input.endpoint + '-renewed' }, old.id);
-    expect((await store.subscription(old.id))?.active).toBe(false);
-    expect((await store.subscription(remote.id))?.active).toBe(true);
-    expect((await store.subscription(replacement.id))?.active).toBe(true);
+    expect((await store.subscription(old.id, address, 'testnet'))?.active).toBe(false);
+    expect((await store.subscription(remote.id, address, 'testnet'))?.active).toBe(true);
+    expect((await store.subscription(replacement.id, address, 'testnet'))?.active).toBe(true);
     await store.saveSubscription(other, { ...input, endpoint: input.endpoint + '-other' }, remote.id);
-    expect((await store.subscription(remote.id))?.active).toBe(true);
+    expect((await store.subscription(remote.id, address, 'testnet'))?.active).toBe(true);
     await store.retireSubscription(remote.id, 'user_disabled', other);
-    expect((await store.subscription(remote.id))?.active).toBe(true);
+    expect((await store.subscription(remote.id, address, 'testnet'))?.active).toBe(true);
     const devices = await store.listSubscriptions(first);
     expect(devices).toContainEqual(expect.objectContaining({ id: replacement.id, endpointHash: expect.stringMatching(/^[a-f0-9]{64}$/) }));
     expect(JSON.stringify(devices)).not.toContain('https://');

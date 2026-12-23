@@ -75,7 +75,7 @@ async function actualFreshLayers() {
     async read(requested) {
       const startedAt = Date.now();
       const batch: FreshReadBatch = { network: wrongNetwork ? 'mainnet' : 'testnet',
-        readContext: { source: 'lite', queriedAt: startedAt - (stale ? 60_000 : 0),
+        readContext: { source: 'proven', queriedAt: startedAt - (stale ? 60_000 : 0),
           head: { workchain: -1, shard: '-9223372036854775808', seqno: invalidHead ? -1 : 123,
             rootHashHex: 'a'.repeat(64), fileHashHex: 'b'.repeat(64), utime: Math.floor(Date.now() / 1_000) } },
         results: invalidCount ? [] : invalidKind ? [{ kind: 'getter', address, exitCode: 0, stack: [] }] :

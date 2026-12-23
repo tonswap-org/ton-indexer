@@ -391,7 +391,13 @@ async function main() {
   assert(mode === undefined || mode === '--verify' || mode === '--refresh', `Unknown mode ${mode}`);
   if (mode === '--refresh') writeFileSync(fixturePath, gzipSync(JSON.stringify(await produce())));
   const fixture: Fixture = JSON.parse(gunzipSync(readFileSync(fixturePath)).toString());
-  if (mode === '--verify') assert.deepEqual(await produce(), fixture, 'retained transactions differ from the captures and contracts checkout');
+  // The checkout may be a later commit than the one the fixture names (CI checks out the pinned TONSWAP_TOLK_REV):
+  // what must agree is every transaction it produces, not the commit's name.
+  if (mode === '--verify') {
+    const produced = await produce();
+    assert.deepEqual({ ...produced, contractsCommit: fixture.contractsCommit }, fixture,
+      `retained transactions differ from the captures and contracts checkout ${produced.contractsCommit}`);
+  }
   assert.equal(fixture.schema, 'tonswap-classifier-candidate-v1');
 
   assert.deepEqual([...opcodes.jettonTransfer], [TRANSFER]);

@@ -1,15 +1,16 @@
+The `runner` config loader is deprecated and will be removed in Vite 9. Use `bundle` or `native` instead.
 
- RUN  v5.0.5 /Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_web
+ RUN  v5.0.5 <web>
 
- ✓ tests/wire/launchpadHolderProof.native.test.ts (4 tests) 6613ms
+ ✓ tests/wire/launchpadHolderProof.native.test.ts (4 tests) 19203ms
    ✓ native Launchpad holder proof sessions on unchanged originals (4)
-     ✓ verifies both source and target, funds certificate and consumes receipt (0) 1978ms
-     ✓ verifies both source and target, funds certificate and consumes receipt (1) 1574ms
-     ✓ verifies both source and target, funds certificate and consumes receipt (2) 1528ms
-     ✓ verifies both source and target, funds certificate and consumes receipt (3) 1531ms
+     ✓ verifies both source and target, funds certificate and consumes receipt (0) 4976ms
+     ✓ verifies both source and target, funds certificate and consumes receipt (1) 4249ms
+     ✓ verifies both source and target, funds certificate and consumes receipt (2) 5168ms
+     ✓ verifies both source and target, funds certificate and consumes receipt (3) 4808ms
 
  Test Files  1 passed (1)
       Tests  4 passed (4)
-   Start at  10:21:55
-   Duration  7.65s (tests 88%, transform 8%, import 4%)
+   Start at  00:08:58
+   Duration  22.26s (tests 87%, transform 10%, import 2%, setup 1%)
 

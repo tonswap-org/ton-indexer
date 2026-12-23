@@ -8,7 +8,8 @@ import { loadConfig } from '../src/config.js';
 import { mainnetHostCases } from '../../../src/scripts/mainnet-host-cases.js';
 import { PushSender } from '../src/push.js';
 import { encrypt, decrypt } from '../src/crypto.js';
-import { currentNativeDexManifest, signDexManifest } from './dexFixtures.js';
+import { currentNativeDexManifest, mainnetDexManifest, signDexManifest } from './dexFixtures.js';
+import { workTimeout } from '../vitest.config.js';
 const environment = { DATABASE_URL: 'postgres://localhost/tonswap', DATA_ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'),
   APP_ORIGIN: 'https://app.example.test', PLATFORM_URL: 'https://app.example.test/platform' };
 describe('secure service configuration', () => {
@@ -145,8 +146,7 @@ describe('mainnet has no development or testnet default', () => {
     fs.mkdirSync(base, { recursive: true, mode: 0o700 });
     const directory = fs.mkdtempSync(join(base, 'mainnet-'));
     const native = currentNativeDexManifest();
-    const mainnet = signDexManifest({ ...native, network: 'ton:mainnet', globalId: -239,
-      releaseId: `mainnet-schema-${native.source.build.slice(0, 12)}`, services });
+    const mainnet = mainnetDexManifest(services);
     manifestPath = join(directory, 'mainnet-release.json'); fs.writeFileSync(manifestPath, JSON.stringify(mainnet));
     testnetManifestPath = join(directory, 'testnet-release.json'); fs.writeFileSync(testnetManifestPath, JSON.stringify(native));
   });
@@ -176,6 +176,17 @@ describe('mainnet has no development or testnet default', () => {
     fs.writeFileSync(path, JSON.stringify(signDexManifest({ ...source, services: { ...services, indexer } })));
     expect(() => loadConfig(mainnet({ INDEXER_RELEASE_MANIFEST: path, INDEXER_URL_MAINNET: indexer + '/v1' })))
       .toThrow('DEX manifest services.indexer must name a public mainnet host (indexer.invalid)');
+  });
+  it('connects to a database on another host only over verified TLS', () => {
+    const remote = 'postgres://platform@db.mainnet.example/tonswap', refusal = 'DATABASE_TLS=off, or a database URL whose sslmode is not verify-full, is refused when NETWORKS includes mainnet and the database is on another host: use DATABASE_TLS=verify (the default there).';
+    expect(new URL(loadConfig(mainnet({ DATABASE_URL: remote })).databaseUrl).searchParams.get('sslmode')).toBe('verify-full');
+    expect(() => loadConfig(mainnet({ DATABASE_URL: remote, DATABASE_TLS: 'off' }))).toThrow(refusal);
+    for (const sslmode of ['disable', 'prefer', 'require', 'verify-ca']) expect(() => loadConfig(mainnet({ DATABASE_URL: `${remote}?sslmode=${sslmode}` }))).toThrow(refusal);
+    expect(() => loadConfig(mainnet({ DATABASE_URL: `${remote}?ssl=true` }))).toThrow(refusal);
+    expect(loadConfig(mainnet({ DATABASE_URL: `${remote}?sslmode=verify-full` })).databaseUrl).toBe(`${remote}?sslmode=verify-full`);
+    // A database on this host never crosses a network; testnet keeps the operator's switch.
+    expect(loadConfig(mainnet({ DATABASE_URL: 'postgres://localhost/tonswap', DATABASE_TLS: 'off' })).databaseUrl).toBe('postgres://localhost/tonswap');
+    expect(loadConfig({ ...environment, DATABASE_URL: remote, DATABASE_TLS: 'off' }).databaseUrl).toBe(remote);
   });
   it('listens on loopback unless the operator supplies a host', () => {
     for (const env of [environment, mainnet()]) {
@@ -227,11 +238,12 @@ describe('mainnet has no development or testnet default', () => {
   });
   it('prints a start-up refusal as one sentence and exits 1, without a stack trace', () => {
     const main = fileURLToPath(new URL('../src/main.ts', import.meta.url));
-    const started = spawnSync(process.execPath, ['--import', 'tsx', main], { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8', timeout: 120_000,
+    // Starting the service under tsx until it refuses its configuration takes 0.93-1.03 s of CPU (measured 2026-12-20).
+    const started = spawnSync(process.execPath, ['--import', 'tsx', main], { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8', timeout: workTimeout(1_200),
       env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', ...mainnet({ APP_ORIGIN: undefined }) } as NodeJS.ProcessEnv });
     expect(started.stderr).toBe('platform configuration refused: APP_ORIGIN must list the exact https origins of the mainnet web app when NETWORKS includes mainnet.\n');
     expect(started.status).toBe(1);
-  }, 180_000);
+  }, workTimeout(1_300)); // the start-up above and this test's own checks; spawnSync holds the test's clock until it returns
   it('refuses a testnet release manifest for mainnet and keeps testnet defaults unchanged', () => {
     expect(() => loadConfig(mainnet({ INDEXER_RELEASE_MANIFEST: testnetManifestPath, INDEXER_URL_MAINNET: undefined })))
       .toThrow('INDEXER_RELEASE_MANIFEST must name the mainnet release manifest when NETWORKS includes mainnet.');

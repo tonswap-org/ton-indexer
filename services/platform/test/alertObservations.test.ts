@@ -21,17 +21,16 @@ function setup(change: Record<string, unknown> = {}, overrides: Partial<AlertQuo
   return { cfg, dex, prices, forbidden, observations: new AlertObservations(cfg, dex, () => new Date(now)) };
 }
 describe('canonical current DEX alert observations', () => {
-  it('captures two token T3 prices without listed provider calls or percentage fabrication', async () => {
+  it('captures two token T3 prices without listed provider calls', async () => {
     const { observations, prices, forbidden } = setup();
     const result = await observations.prices([otherToken, token, { kind: 'listed', coinGeckoId: 'bitcoin' }]);
     expect(prices).toHaveBeenCalledExactlyOnceWith('testnet', [otherToken.assetId, token.assetId]);
     expect(forbidden).not.toHaveBeenCalled();
     expect(result).toMatchObject({ currency: 'T3', quoteAssetId: quoteRoot });
     for (const value of result.quotes.slice(0, 2)) expect(value).toMatchObject({ currency: 'T3', quoteAssetId: quoteRoot,
-      source: 'tonswap-dex', status: 'available', change24h: null, price: '100.000000001' });
+      source: 'tonswap-dex', status: 'available', price: '100.000000001' });
     expect(result.quotes[2]).toMatchObject({ status: 'unavailable', issue: 'dex_asset_required', price: null });
-    expect(assessPriceObservation(token, 'target', result.quotes[1]!, 'T3', now, quoteRoot).outcome).toBe('observed');
-    expect(assessPriceObservation(token, 'percent', result.quotes[1]!, 'T3', now, quoteRoot).issue).toBe('change_unavailable');
+    expect(assessPriceObservation(token, result.quotes[1]!, 'T3', now, quoteRoot).outcome).toBe('observed');
   });
   it('normalizes and deduplicates friendly addresses without merging networks', async () => {
     const { observations, prices } = setup();

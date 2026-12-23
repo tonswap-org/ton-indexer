@@ -9,7 +9,8 @@ import {
   parseTuple,
   serializeTuple,
 } from '@ton/core';
-import { provenShardAccount, provenConfig, proofRoots, sameProofBlock, type ProofBlockId } from './liteProof';
+import { provenAccount, provenShardAccount, provenConfig, proofRoots, sameProofBlock, type AccountStateAnswer, type ProofBlockId, type ProvenAccount } from './liteProof';
+import { isActiveAccount, LocalGetterUnavailableError, runProvenGetter, type GetterAnswer } from './localGetter';
 import { LiteClient, type LiteEngine } from 'ton-lite-client';
 import { AbortableLitePeer, afterIo, BoundedLiteEngine, BoundedLiteQueryError, LiteServerAnswerError, UnusableLiteAnswer } from './boundedLiteEngine';
 import type { LiteserverPeer } from './liteserverPool';
@@ -30,12 +31,12 @@ import { Network } from '../models';
 import {
   AccountStateResponse,
   RawTransaction,
-  ChainReadError, type ChainSource, type ChainHead, type ReadOptions,
+  ChainReadError, type ChainSource, type ChainHead, type ReadOptions, type TonBlockIdExt,
   TransactionCursor, TransactionNotHeldError,
   type RecoveryProofAnchor, type RecoveryProofHistory,
 } from './dataSource';
 import { validateRecoveryProofHistory } from './t3ProofBundle';
-import type { IExecutor } from '@ton/sandbox';
+import { Executor, type IExecutor } from '@ton/sandbox';
 import {
   MAX_HISTORICAL_REPLAY_TRANSACTIONS, replayHistoricalAccount, replayBlockContext,
   verifiedReplayBlock, replayShardInterval, type HistoricalReplayStep,
@@ -74,8 +75,8 @@ export type ChainSourceObserver = { query?(peer: number, ok: boolean, ms: number
 /** `trust` is where belief in the chain starts (`loadChainTrust`); every head is proven from it. */
 type SourceOptions = { network: Network; peers: LiteserverPeer[]; trust: ChainTrustOptions; logger: Logger; observer?: ChainSourceObserver;
   engineFactory?: (peer: LiteserverPeer) => LiteEngine;
-  /** Where historical replay runs its transactions; without one they run on the calling thread. */
-  replayExecutor?: IExecutor };
+  /** Where the TVM emulator runs historical-replay transactions and get-methods; without one, on the calling thread. */
+  executor?: IExecutor };
 /** `liteServer.getBlockProof` with its answer left as bytes: `decodeBlockProof` reads them strictly, including
  * the signature sets the SDK's schema does not know. */
 const BLOCK_PROOF: TLFunction<liteServer_getBlockProof, Buffer> = {
@@ -109,6 +110,11 @@ const ANCESTOR_ATTEMPTS = 3;
 const SETTLED_TIP_SECONDS = 10, STALE_TIP_SECONDS = 60;
 /** Proven masterchain blocks kept by sequence number. */
 const PROVEN_BLOCKS = 4_096;
+/** A client's pinned block further than this many blocks from the head is not current (blocks come every few
+ * seconds and a current read allows 30 s), so it is refused without a lite query. */
+const PINNED_BLOCK_WINDOW = 64;
+/** Get-method configurations kept, one per key-block epoch: the current one and the one before it. */
+const GETTER_CONFIGS = 2;
 const MASTER_SHARD = '-9223372036854775808';
 type Flight = { controller: AbortController; promise: Promise<unknown>; users: number };
 /** `shared` serves everything by default; `fresh` serves only reads that ask for it (`read` with
@@ -172,6 +178,9 @@ export class LiteClientDataSource implements ChainSource {
   private readonly unproven = new Map<string, { strikes: number; at: number }>();
   private readonly flights = new Map<string, Flight>();
   private exactReads = 0;
+  /** The configuration get-methods run with, by key-block epoch (`getterConfig`). */
+  private readonly getterConfigs = new Map<number, Cell>();
+  private inlineExecutor?: Promise<IExecutor>;
   private readonly logger: Logger;
   constructor(private readonly options: SourceOptions) {
     if (!options.peers.length) throw new Error('No liteserver endpoints configured');
@@ -466,6 +475,10 @@ export class LiteClientDataSource implements ChainSource {
         if (this.closed) throw new ChainReadError('upstream_unavailable', { cause });
         // Asking the same peers again at once decides nothing more: the next head read walks again.
         if (cause === undecided) throw cause;
+        // With no configured peer connected there is nobody to give a moment to (the engine already waited for
+        // one to connect). The backoff below spent about four seconds of every waiting read's five-second
+        // budget, so on a loaded host a read with no peer at all ended as a timeout instead of being refused.
+        if (!engine.health().some(row => row.ready)) throw new ChainReadError('upstream_unavailable', { cause });
         // Keep what is proven; give the peers a moment and go on from there.
         if (++failures >= 5) throw new ChainReadError('upstream_unavailable', { cause });
         await new Promise<void>(resolve => { afterIo(250 * failures, resolve); });
@@ -637,7 +650,7 @@ export class LiteClientDataSource implements ChainSource {
       const head = options.at ?? await this.head({ signal });
       const normalized = Address.parse(address).toRawString();
       return this.shared(`account:${head.seqno}:${head.rootHashHex}:${head.fileHashHex}:${head.utime}:${normalized}`, signal, signal =>
-        this.ensure().withOptions({ signal, awaitSeqno: head.seqno }, () => this.readAccountStateAtBlock(normalized, liteBlock(head), head)));
+        this.ensure().withOptions({ signal, awaitSeqno: head.seqno }, () => this.readAccountStateAtBlock(normalized, head, signal)));
     });
   }
 
@@ -678,7 +691,7 @@ export class LiteClientDataSource implements ChainSource {
   }
   async read(calls: FreshReadCall[], options: ReadOptions = {}) {
     const run = () => this.scope(options, async signal => {
-      const head = options.at ?? await this.head({ signal, current: true });
+      const head = options.at ?? (options.pin ? await this.pinnedHead(options.pin, signal) : await this.head({ signal, current: true }));
       const results = await executeFreshCalls(calls, async (call, ownedSignal) => {
         if (ownedSignal.aborted) throw new ChainReadError('upstream_timeout');
         const address = Address.parse(call.address).toRawString();
@@ -686,12 +699,29 @@ export class LiteClientDataSource implements ChainSource {
         return { kind: 'getter', address, ...await this.runGetMethod(address, call.method, call.args, { at: head, signal: ownedSignal }) };
       }, signal);
       // Unpinned reads are current preflight batches. Explicit historical/cycle
-      // boundaries retain their original block identity without wall-time reuse.
-      if (!options.at) this.heads.assertCurrent(head);
+      // boundaries retain their original block identity without wall-time reuse;
+      // a client's pinned block was checked current before anything was read.
+      if (!options.at && !options.pin) this.heads.assertCurrent(head);
       return { head, results };
     }, 18_000);
     // Everything this read does, including its head, runs on the fresh lane's connections and health.
     return options.lane === 'fresh' ? this.lane.run('fresh', run) : run();
+  }
+  /** The block a client named for the rest of a read that one request cannot hold (`ReadOptions.pin`). It must be
+   * a masterchain block this source has proven, or proves one link back from its head, with the very hashes named,
+   * and still current (`assertFreshHeadTime`). A block more than `PINNED_BLOCK_WINDOW` from the head cannot be
+   * current and is refused before any lite query, so a pin never makes this source read history. */
+  private async pinnedHead(pin: TonBlockIdExt, signal: AbortSignal): Promise<ChainHead> {
+    const tip = this.tip;
+    if (pin.workchain !== -1 || pin.shard !== MASTER_SHARD || !Number.isSafeInteger(pin.seqno) || pin.seqno < 1
+      || (!this.provenBlocks.has(pin.seqno) && tip && Math.abs(tip.id.seqno - pin.seqno) > PINNED_BLOCK_WINDOW))
+      throw new FreshReadUnavailableError(new Error('The named block is not a current block of this chain.'));
+    const block = await this.masterchainBlock(pin.seqno, signal);
+    const head: ChainHead = { ...freshMasterchainBlock(block.id), utime: block.utime };
+    if (head.rootHashHex !== pin.rootHashHex || head.fileHashHex !== pin.fileHashHex)
+      throw new FreshReadUnavailableError(new Error('The named block is not the chain\'s block at that sequence number.'));
+    assertFreshHeadTime(head.utime);
+    return head;
   }
   async getMasterchainSeqnoAtTime(utime: number, options: { signal?: AbortSignal } = {}): Promise<number> {
     return this.scope({ ...options, archive: true }, async () => {
@@ -711,7 +741,7 @@ export class LiteClientDataSource implements ChainSource {
   async getAccountStateAtSeqno(address: string, seqno: number, options: { signal?: AbortSignal } = {}): Promise<AccountStateResponse> {
     return this.scope({ ...options, archive: true }, signal => this.ensure().withOptions({ signal, awaitSeqno: seqno }, async () => {
       const head = await this.historicalHead(seqno);
-      return this.readAccountStateAtBlock(address, liteBlock(head), head);
+      return this.readAccountStateAtBlock(address, head, signal);
     }));
   }
   async getAccountStateAtTransaction(address: string, cursor: TransactionCursor, containingSeqno: number, options: { signal?: AbortSignal } = {}): Promise<AccountStateResponse> {
@@ -787,23 +817,17 @@ export class LiteClientDataSource implements ChainSource {
       }
       steps.push({ transaction: item.transaction, ...context });
     }
-    const state = await replayHistoricalAccount({ address: parsed, cursor, predecessor, steps }, this.options.replayExecutor);
+    const state = await replayHistoricalAccount({ address: parsed, cursor, predecessor, steps }, this.options.executor);
     const final = selected.at(-1)!;
     const genUtime = blockHeaderTime(steps.at(-1)!.block, final.blockId);
     return Object.freeze({ ...state, sourceMasterchain: Object.freeze({ ...containingHead }), anchor: { shardBlock: { workchain: final.blockId.workchain, shard: final.blockId.shard,
       seqno: final.blockId.seqno, rootHashHex: final.blockId.rootHash.toString('hex'), fileHashHex: final.blockId.fileHash.toString('hex') }, genUtime } });
   }
 
-  private async readAccountStateAtBlock(address: string, block: LiteBlockId, head: ChainHead): Promise<AccountStateResponse> {
+  private async readAccountStateAtBlock(address: string, head: ChainHead, signal: AbortSignal): Promise<AccountStateResponse> {
     const parsed = Address.parse(address);
-    const state = await this.accountStateAnswer(parsed, block);
-    assertBlockId(state.block, block, 'Account masterchain block');
-    // The block/state proof is parsed once: it proves both the account's time and its state.
-    let proofCells: Cell[] | undefined;
-    try { proofCells = state.proof.length ? Cell.fromBoc(state.proof) : undefined; }
-    catch (cause) { throw new ChainReadError('upstream_unavailable', { cause }); }
+    const { state, proofCells, proven: { shardAccount: exact } } = await this.provenAnswer(parsed, head, signal);
     const anchor = await readAccountAnchor(state, head, shard => this.client.getBlockHeader(shard), address, proofCells);
-    const exact = provenShardAccount(state, head, parsed, proofCells);
     const proven = exact ? loadShardAccount(exact.beginParse()) : null;
     const lastTx = proven ? { lt: proven.lastTransactionLt, hash: proven.lastTransactionHash } : null;
     if (lastTx && (lastTx.lt === 0n) !== (lastTx.hash === 0n)) throw new Error('Invalid proven account transaction pointer.');
@@ -942,40 +966,78 @@ export class LiteClientDataSource implements ChainSource {
     } finally { cancelTimer(); }
   }
 
-  async runGetMethod(address: string, method: string, args: TupleItem[] = [], options: ReadOptions = {}): Promise<{ exitCode: number; stack: TupleItem[] }> {
+  /** Get-method `method` of `address` at the masterchain block `options.at` (else the proven head), computed here
+   * as a lite server computes it, from the account and configuration proven at that block (`runProvenGetter`). No
+   * lite server's answer to `runSmcMethod` is ever taken: a server can only refuse, not choose, the result. */
+  async runGetMethod(address: string, method: string, args: TupleItem[] = [], options: ReadOptions = {}): Promise<GetterAnswer> {
     try {
       return await this.scope(options, async signal => {
         const head = options.at ?? await this.head({ signal }), target = Address.parse(address);
         const encoded = serializeTuple(args).toBoc({ idx: false }).toString('base64');
         return this.shared(`getter:${head.seqno}:${head.rootHashHex}:${head.fileHashHex}:${target.toRawString()}:${method}:${encoded}`, signal, signal =>
-          this.ensure().withOptions({ signal, awaitSeqno: head.seqno }, () => this.runGetMethodAtBlock(target, method, args, liteBlock(head))));
+          this.ensure().withOptions({ signal, awaitSeqno: head.seqno }, () => this.runGetMethodAtBlock(target, method, args, head, signal)));
       });
     } catch (error) {
-      this.logger.warn('liteserver getter unavailable', { address, method, error: errorDiagnostic(error) });
+      this.logger.warn('getter unavailable', { address, method, error: errorDiagnostic(error) });
       throw error;
     }
   }
-  private async runGetMethodAtBlock(
-    target: Address,
-    method: string,
-    args: TupleItem[],
-    block: LiteBlockId
-  ): Promise<{ exitCode: number; stack: TupleItem[] }> {
-    const params = args.length > 0 ? serializeTuple(args).toBoc({ idx: false, crc32: false }) : Buffer.alloc(0);
-    const res = await this.call((client) => client.runMethod(target, method, params, block));
-    assertBlockId(res.block, block, `Getter ${method} masterchain block`);
-    if (!Number.isSafeInteger(res.exitCode) || (res.result !== null && typeof res.result !== 'string'))
-      throw new FreshReadUnavailableError();
-    const exitCode = typeof res?.exitCode === 'number' ? res.exitCode : Number.NaN;
-    if (!Number.isSafeInteger(exitCode)) throw new ChainReadError('upstream_unavailable');
-    const stack =
-      res?.result && typeof res.result === 'string'
-        ? parseTuple(Cell.fromBoc(Buffer.from(res.result, 'base64'))[0])
-        : [];
-    return {
-      exitCode,
-      stack
-    };
+  private async runGetMethodAtBlock(target: Address, method: string, args: TupleItem[], head: ChainHead, signal: AbortSignal): Promise<GetterAnswer> {
+    // Only a block this source proved: a caller-supplied label alone never selects the state a getter runs on.
+    const selected = await this.masterchainBlock(head.seqno, signal);
+    assertBlockId(selected.id, liteBlock(head), `Getter ${method} masterchain block`);
+    const { proven } = await this.provenAnswer(target, head, signal);
+    // An absent or inactive account answers without running anything (and without the configuration).
+    const config = isActiveAccount(proven) ? await this.getterConfig(head, selected, signal) : Cell.EMPTY;
+    try {
+      return await runProvenGetter(await this.getterExecutor(), { address: target, account: proven, config, method, args },
+        hashes => this.libraries(hashes));
+    } catch (cause) {
+      if (cause instanceof LocalGetterUnavailableError) throw new ChainReadError('upstream_unavailable', { cause });
+      throw cause;
+    }
+  }
+  private getterExecutor(): Promise<IExecutor> {
+    return this.options.executor ? Promise.resolve(this.options.executor) : (this.inlineExecutor ??= Executor.create());
+  }
+  /** One `liteServer.getAccountState` answer at `head`, proven (`provenAccount`), shared by the account reads and
+   * get-methods of one batch. */
+  private provenAnswer(address: Address, head: ChainHead, signal: AbortSignal): Promise<{ state: AccountStateAnswer; proofCells?: Cell[]; proven: ProvenAccount }> {
+    return this.shared(`account-answer:${head.seqno}:${head.rootHashHex}:${head.fileHashHex}:${address.toRawString()}`, signal, async () => {
+      const block = liteBlock(head);
+      const state = await this.accountStateAnswer(address, block);
+      assertBlockId(state.block, block, 'Account masterchain block');
+      // The block/state proof is parsed once: it proves both the account's time and its state.
+      let proofCells: Cell[] | undefined;
+      try { proofCells = state.proof.length ? Cell.fromBoc(state.proof) : undefined; }
+      catch (cause) { throw new ChainReadError('upstream_unavailable', { cause }); }
+      return { state, proofCells, proven: provenAccount(state, head, address, proofCells) };
+    });
+  }
+  /** The configuration a get-method at `head` runs with: the one `head`'s state holds (a lite server's
+   * `extract_config` of that state). A masterchain state takes a new configuration only in a key block
+   * (`Collator::create_mc_state_extra` marks the block a key block whenever it installs one), so every block of
+   * one key-block epoch holds the same: proven once per epoch, at the first head read in it. */
+  private async getterConfig(head: ChainHead, block: ProvenBlock, signal: AbortSignal): Promise<Cell> {
+    const epoch = block.keyBlock ? block.id.seqno : block.prevKeyBlockSeqno;
+    const known = this.getterConfigs.get(epoch);
+    if (known) return known;
+    return this.shared(`getter-config:${epoch}`, signal, async signal => {
+      const config = await this.readConfigAtBlock(liteBlock(head), signal, head.utime);
+      this.getterConfigs.set(epoch, config);
+      while (this.getterConfigs.size > GETTER_CONFIGS) this.getterConfigs.delete(Math.min(...this.getterConfigs.keys()));
+      return config;
+    });
+  }
+  /** Library cells by hash. Any server's bytes do: `runProvenGetter` keeps only a cell whose hash is the one the
+   * proven code names. */
+  private async libraries(hashes: readonly Buffer[]): Promise<Cell[]> {
+    const answer = await this.queryLite(() => this.ensure().query(Functions.liteServer_getLibraries,
+      { kind: 'liteServer.getLibraries', libraryList: hashes.map(hash => Buffer.from(hash)) }));
+    return answer.result.flatMap(entry => {
+      try { const roots = Cell.fromBoc(entry.data); return roots.length === 1 ? [roots[0]] : []; }
+      catch { return []; }
+    });
   }
 
   async sendMessage(boc: Buffer, options: { signal?: AbortSignal } = {}): Promise<void> {

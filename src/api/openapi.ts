@@ -122,7 +122,12 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
         },
         FreshReadRequest: {
           type: 'object', additionalProperties: false, required: ['calls'],
-          properties: { includeFundingPrices: { const: true }, calls: { type: 'array', minItems: 1, maxItems: 32, items: { oneOf: [
+          properties: { includeFundingPrices: { const: true },
+            at: { type: 'object', additionalProperties: false, required: ['seqno', 'rootHashHex', 'fileHashHex'],
+              description: 'The masterchain block of an earlier current read by this client, so that a read too large for one request continues at that block. Served only while the service proves the block current; otherwise 503.',
+              properties: { seqno: { type: 'integer', minimum: 1, maximum: 4294967295 },
+                rootHashHex: { type: 'string', pattern: '^[0-9a-f]{64}$' }, fileHashHex: { type: 'string', pattern: '^[0-9a-f]{64}$' } } },
+            calls: { type: 'array', minItems: 1, maxItems: 32, items: { oneOf: [
             { type: 'object', additionalProperties: false, required: ['kind', 'address'],
               properties: { kind: { const: 'account' }, address: { type: 'string' },
                 code: { const: 'hash', description: 'Return code_hash (lowercase hex representation hash of the code root of the same proven state) instead of code_boc.' } } },
@@ -139,7 +144,7 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
             release: { type: 'object', required: ['releaseId', 'manifestHash'], properties: {
               releaseId: { type: 'string' }, manifestHash: { type: 'string', pattern: '^[a-f0-9]{64}$' } } },
             readContext: { type: 'object', required: ['source', 'head', 'queriedAt'], properties: {
-              source: { type: 'string', enum: ['lite'] },
+              source: { type: 'string', enum: ['proven'], description: 'Every account state is proven against head; every get-method result was computed by the indexer from that state and the configuration proven at head, not taken from a lite server.' },
               queriedAt: { type: 'integer', description: 'Uncached masterchain query start in epoch milliseconds; not block creation time.' },
               head: { type: 'object', required: ['workchain', 'shard', 'seqno', 'rootHashHex', 'fileHashHex', 'utime'], properties: {
                 utime: {type:'integer',minimum:1}, workchain: { const: -1 }, shard: { const: '-9223372036854775808' }, seqno: { type: 'integer', minimum: 0 },
@@ -377,6 +382,7 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
             phase: { type: 'integer', enum: [0, 1, 2], description: '0 setup (the bootstrap key relays and writes policy), 1 governed (holders propose), 2 sealed (the bootstrap key keeps only the gated handoff).' },
             asOf: { allOf: [{ $ref: '#/components/schemas/TonBlockId' }, { type: 'object', properties: { utime: { type: 'integer' } }, required: ['utime'] }] },
             owner: { type: ['string', 'null'] }, supplyBaseRaw: { type: ['string', 'null'] }, genesisTotalRaw: { type: ['string', 'null'] },
+            guardian: { type: ['string', 'null'], description: 'The pause guardian in the current storage (raw basechain address), or null when governance removed it. It may send exactly what a passed EMERGENCY proposal may send (GHLT); holders replace or remove it by a NORMAL GGRD self-action.' },
             lock: { oneOf: [{ $ref: '#/components/schemas/GovernanceLockResponse' }, { type: 'null' }] },
             proposals: { type: 'array', items: { $ref: '#/components/schemas/GovernanceProposalResponse' } },
             prunedProposalIds: { type: 'array', items: { type: 'string' }, description: 'Allocated IDs absent from the authenticated current dictionary. Removal reason and target execution are unknown.' },
@@ -386,7 +392,7 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
             }, required: ['startId', 'scanned', 'nextStartId', 'complete', 'historyComplete'] },
           },
           required: ['schema', 'releaseId', 'manifestHash', 'network', 'governance', 'asOf', 'codeHash', 'dataHash', 'bucketSeconds', 'owner', 'lock', 'phase',
-            'bootstrapDeadline', 'handoffBucket', 'totalLockedRaw', 'supplyBaseRaw', 'genesisTotalRaw', 'escrowRaw', 'nextProposalId', 'liveProposalCount', 'proposals', 'prunedProposalIds', 'page'],
+            'bootstrapDeadline', 'handoffBucket', 'guardian', 'totalLockedRaw', 'supplyBaseRaw', 'genesisTotalRaw', 'escrowRaw', 'nextProposalId', 'liveProposalCount', 'proposals', 'prunedProposalIds', 'page'],
         },
         SnapshotResponse: {
           type: 'object',
@@ -795,7 +801,7 @@ export const buildOpenApi = (config: ServiceMetadataConfig, metadata?: RegistryM
     if (!responses[409]) responses[409] = { description: 'Release mismatch', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } };
     for (const [status, description] of [[429, 'Rate limit exceeded'], [503, 'Read unavailable'], [504, 'Read deadline exceeded']] as const) {
       if (status === 503 && path === spec.paths['/api/indexer/v1/health']) {
-        responses[status] = {description:'Runtime dependency unavailable',headers:{'Retry-After':{schema:{type:'integer',minimum:1}}},content:{'application/json':{schema:{$ref:'#/components/schemas/HealthStatus'}}}};
+        responses[status] = {description:'No ready peer, no proven chain head yet (a first start proves the key-block chain first), or critical disk',headers:{'Retry-After':{schema:{type:'integer',minimum:1}}},content:{'application/json':{schema:{$ref:'#/components/schemas/HealthStatus'}}}};
       } else responses[status] = {description,headers:{'Retry-After':{schema:{type:'integer',minimum:1}}},content:{'application/json':{schema:{$ref:'#/components/schemas/ErrorResponse'}}}};
     }
   }

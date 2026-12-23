@@ -2,9 +2,11 @@
  * test consensus. This does not attest a deployment or public lite-server. */
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
+import {dirname,join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {Address,beginCell,Cell,Dictionary,loadMessage,loadShardAccount,storeShardAccount} from '@ton/core';
 import {currentFaucetFixtureManifest} from './support/currentFaucetFixture';
+import {recordedPath} from './support/recordedPath';
 import {spotEvidenceFixtureAdapter} from './current-spot-operation-evidence-test';
 import {verifyOrderTransaction} from '../orders/evidence';
 import {canonicalPhysicalMessage} from '../runtime/physicalEvidence';
@@ -14,7 +16,7 @@ import {decodeOriginalTransaction} from '../data/transactionEvidence';
 import type {RecoveryProofAnchor} from '../data/dataSource';
 async function main(){
  const path=process.argv[2],output=process.argv[3];assert(path&&output);const bytes=readFileSync(path),capture=JSON.parse(bytes.toString()),out:any[]=[],savedNow=Date.now;
- const proofCode=Cell.fromBoc(readFileSync(capture.artifacts.T3RecoveryProof.file))[0];assert.equal(proofCode.hash().toString('hex'),capture.artifacts.T3RecoveryProof.codeHash);
+ const proofCode=Cell.fromBoc(readFileSync(join(dirname(path),capture.artifacts.T3RecoveryProof.file)))[0];assert.equal(proofCode.hash().toString('hex'),capture.artifacts.T3RecoveryProof.codeHash);
  try{for(const c of capture.cases.filter((c:any)=>c.scenario==='source-failure-unrecorded')){
   Date.now=()=>c.now*1000;
   const {manifest}=currentFaucetFixtureManifest(c,proofCode.hash().toString('hex')),a=spotEvidenceFixtureAdapter(manifest,c.currentAccounts,c.transactions,c.now,c.getters);
@@ -48,6 +50,6 @@ async function main(){
   await assert.rejects(collectFaucetProofSession(manifest,a.source,a.store,readFaucetProofSessionRequest({...wire,anchor:{...a.head,rootHashHex:'f'.repeat(64)}},manifest)));
   out.push({config:c.config,request:wire,manifest,response});console.log('PASS',c.config,'original failure → bounded proof session; resume/base64 cursor suffix and malformed code/anchor/source refusals');
  }}finally{Date.now=savedNow;}
- writeFileSync(output,JSON.stringify({schema:'tonswap-native-faucet-proof-session-test-v1',qualification:'Original native failure/account bytes with synthetic master/shard proof wrappers and head adapter. Not a deployed-chain attestation.',source:path,sourceSha256:createHash('sha256').update(bytes).digest('hex'),cases:out})+'\n',{flag:'wx'});
+ writeFileSync(output,JSON.stringify({schema:'tonswap-native-faucet-proof-session-test-v1',qualification:'Original native failure/account bytes with synthetic master/shard proof wrappers and head adapter. Not a deployed-chain attestation.',source:recordedPath(path),sourceSha256:createHash('sha256').update(bytes).digest('hex'),cases:out})+'\n',{flag:'wx'});
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

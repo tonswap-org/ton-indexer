@@ -160,8 +160,9 @@ account envelopes and original factory/child transactions.
 Whole-order evidence binds a supplied funding dispatch to its exact source-wallet
 LT, transaction hash, value and body. It retains the complete original order and
 input-wallet histories, five canonical wallet identities and their related
-physical message graph. Historical permissionless keepers enter that bounded
-graph only through successful pinned order transitions. `absentAccounts` derives
+physical message graph. The order's named executor (the factory, a keeper or the
+owner; terms that name none are refused) and the keepers that ran its slices enter
+that bounded graph only through successful pinned order transitions. `absentAccounts` derives
 only from authenticated dictionary absence, never missing or uninitialized state.
 A never-funded closed order with zero executed slices may account for its failed
 withdrawal through that proven wallet absence and the original order bounce; no
@@ -327,6 +328,18 @@ Node 22 を使用し、`nginx` を `PATH` 上で実行できるようにして�
 次にクリーンなインデクサーのディレクトリで `npm ci`、`npm test`、`npm run build`
 を実行します。既定のテストでは指定リビジョンの検証コードを使い、生成したプロキシ設定で
 nginx を起動します。
+
+A new test file must be run by `npm test`: name it in the script `npm test` runs that covers
+its code, or run it from a test that script runs. `npm test` starts with
+`src/scripts/named-tests-test.ts`, which fails on any `src/scripts/*-test.*` or `src/**/*.test.*`
+file it does not run. Exempt are the files CI runs directly (listed with their workflow in its
+`CI_DIRECT`) and the `:capture` scripts' tests, which take a re-capture run's own captures.
+
+新しいテストファイルは `npm test` から実行されるようにしてください。`npm test` が実行する
+スクリプトのうち、そのコードを扱うものに追加するか、そのスクリプトのテストから実行します。
+`npm test` は最初に `src/scripts/named-tests-test.ts` を実行し、`npm test` から実行されない
+テストファイルがあれば失敗します。例外は、CI が直接実行するファイル(ワークフロー名とともに
+`CI_DIRECT` に記載)と、再キャプチャ実行のキャプチャを引数に取る `:capture` スクリプトのテストです。
 
 The regression suite covers transaction-chain continuity, reorg replacement,
 snapshot integrity, bounded liteserver retries, classifier decoding, and public API
@@ -770,19 +783,20 @@ HTTP 503 and never substitutes the bounded cache.
 
 Run `npm run build` to typecheck and compile. For focused projection checks, run
 `npm run test:ledger:scope` for exact owner/custody fee representation and
-`npx tsx src/scripts/ledger-test.ts` for PGlite persistence, scope-only refresh,
-immutable cursor scope, invalid metadata suppression, and transaction rollback.
-The native PostgreSQL test uses the actual `pg` driver and a separately provisioned,
-disposable empty database; set `INDEXER_TEST_DATABASE_URL` in that test
-process, then run `npx tsx src/scripts/ledger-projection-scope-postgres-test.ts`.
+scope persistence, and `npx tsx src/scripts/ledger-test.ts` for PGlite persistence,
+scope-only refresh, immutable cursor scope, invalid metadata suppression, and
+transaction rollback. `ledger-projection-scope-postgres-test.ts` (in
+`test:ledger:scope`) runs its persistence checks on PGlite and, when
+`INDEXER_TEST_DATABASE_URL` names a separately provisioned loopback instance, again
+with the actual `pg` driver in a random schema it creates and drops.
 Never point this test at an application database. The test does not establish
 production archive availability or change the ledger's explicit decoding limits.
 
 ## Startup and release operations
 
-Configuration and manifest validation happen before listen. The listener opens before chain and database initialization; a live listener alone is not readiness. `/health` reports actual peer readiness, ledger state and disk capacity. It returns 503 when no peer is ready or disk is critical. Release admission separately requires `/ledger/readiness` to report ready. Database connection failures retry with bounded 2–60 second backoff; namespace, release or catalog conflicts remain unavailable without resetting data. Source-mode workers cannot claim authenticated compiled-ledger readiness.
+Configuration and manifest validation happen before listen. The listener opens before chain and database initialization; a live listener alone is not readiness. `/health` reports actual peer readiness, ledger state and disk capacity. It returns 503 when no peer is ready, no chain head is proven yet (a first start proves the key-block chain first, about five minutes on testnet without saved trust state) or disk is critical. Release admission separately requires `/ledger/readiness` to report ready. Database connection failures retry with bounded 2–60 second backoff; namespace, release or catalog conflicts remain unavailable without resetting data. Source-mode workers cannot claim authenticated compiled-ledger readiness.
 
-Use a fresh canonical database for the first release. Start the qualified indexer with the retained manifest and verify its readiness, release header and database identity before switching the web origin. The platform and web must bind to that same release. Record acceptance after web readback and release smoke checks. For withdrawal of a failed first deployment or restoration of a previously accepted release, see [the rollback checklist](docs/rollback-checklist.md).
+Use a fresh canonical database for the first release. Start the qualified indexer with the retained manifest and verify its readiness, release header and database identity before switching the web origin. The platform and web must bind to that same release. Record acceptance after web readback and release smoke checks. For withdrawal of a failed first deployment or restoration of a previously accepted release, see [the rollback checklist](docs/rollback-checklist.md). The operator's order of steps, log lines, timings, readiness checks, rollback without a schema migration and database TLS are in [the rollout procedure](docs/ops/ROLLOUT.md).
 
 The public proxy template is `config/nginx-indexer.conf`. Render it with `npm run render:proxy -- --network <mainnet|testnet> --public-mount /api/indexer --listen <host:port> --backend 127.0.0.1:<port> --error-root <absolute dir> --allow-origin https://<web app host>`, place `config/proxy-error.json` at the rendered error root, and run `nginx -t` before installation. The template names no origin: `ALLOW_ORIGIN` is the one exact https browser origin of the release's web app, and the renderer refuses a missing, wildcard, plain-http or path-carrying origin, and for mainnet a local, `test` or `testnet` host. The template serves unbuffered SSE and lets the allowed browser send and read `x-tonswap-release`. The connect timeout is three seconds and the JSON timeout is twenty-five seconds. Backend 429/503/504 responses pass unchanged; an unavailable backend produces the exact static 503 JSON, CORS, `Retry-After: 5` and `no-store`. Public metrics, debug and snapshots are blocked.
 
@@ -850,7 +864,7 @@ have defaults or are required only for their documented feature:
 - `LITESERVER_POOL_MAINNET` / `LITESERVER_POOL_TESTNET` / `LITESERVER_POOL_LOCALNET` (lite client pool; see below)
 - `INDEXER_RELEASE_MANIFEST` (reviewed `tonswap-release-v2` file path or HTTPS URL; HTTP is allowed only on loopback; polled every five seconds)
 - `INDEXER_DATABASE_URL` or `INDEXER_DATABASE_URL_FILE` (exactly one PostgreSQL secret source; each manifest hash receives a separate release schema)
-- `INDEXER_DATABASE_TLS` is `verify` or `off`. `verify` encrypts the PostgreSQL connection and verifies the server certificate and its host name, against `INDEXER_DATABASE_CA_FILE` (a PEM file) when set and the system authorities otherwise. Unset, it is `verify` for a database on another host and `off` for one on this host (loopback or a Unix socket), so a remote database is never used in clear by omission. A database URL that carries its own TLS parameters (`sslmode`, `sslrootcert`, ...) keeps them and cannot be combined with these settings.
+- `INDEXER_DATABASE_TLS` is `verify` or `off`. `verify` encrypts the PostgreSQL connection and verifies the server certificate and its host name, against `INDEXER_DATABASE_CA_FILE` (a PEM file) when set and the system authorities otherwise. Unset, it is `verify` for a database on another host and `off` for one on this host (loopback or a Unix socket), so a remote database is never used in clear by omission. On mainnet a database on another host must use verified TLS: `INDEXER_DATABASE_TLS=off` or a URL `sslmode` other than `verify-full` is refused at startup. A database URL that carries its own TLS parameters (`sslmode`, `sslrootcert`, ...) keeps them and cannot be combined with these settings.
 - `INDEXER_DATABASE_STATEMENT_TIMEOUT_MS` (default: `120000`, range `1000..3600000`) is the PostgreSQL `statement_timeout` of the ledger worker pools: a background statement, or its wait for a lock, that takes longer is cancelled and retried by its cycle.
 - `INDEXER_DATABASE_READ_STATEMENT_TIMEOUT_MS` (default: `15000`, range `1000..300000`, at most `INDEXER_REQUEST_DEADLINE_MS`) is the `statement_timeout` of the pool that serves HTTP ledger reads. The order runtime keeps its own 5 s.
 - `INDEXER_REQUEST_DEADLINE_MS` (default: `30000`, range `20000..300000`) is the longest any HTTP request may take. A request still unanswered receives `504 upstream_timeout` with `Retry-After`; a response that has started (a balance stream) is not cut. Routes keep their own shorter deadlines (5 to 18 s).
@@ -960,7 +974,7 @@ Current routes include:
 
 - `GET /api/indexer/v1/governance/{governance}/snapshot?owner={addr}&start_id=1&max_scan=20`
   - Requires the exact manifest `Governance` singleton/code and a complete active original ShardAccount at one fresh head. Current storage supplies locks and the uint32 proposal allocation range; `get_params(0..2)` supplies and verifies current class timing at that same head. Missing or malformed state/getters fail the entire page with 503; the shared deadline returns 504. There is no retired Voting decoder or completed snapshot cache.
-  - The `tonswap-governance-snapshot-v1` response includes release/hash identity, full `asOf` head, code/data hashes, current lock fields, proposal tally/action BOCs and derived `closeAt`, `eta`, `expiresAt`, and `voting`/`closed`/`queued`/`expired` status. Financial amounts remain atomic strings. IDs below `nextProposalId` absent from this bounded page’s complete dictionary are `prunedProposalIds`; IDs at or above the counter were not allocated. Absence never identifies execution, defeat or expiry. Dispatch/queue state does not prove target execution. `page.complete` covers current dictionary presence only, `historyComplete` is always false, and `nextStartId` continues the bounded range (max 64 IDs). Each page independently refreshes its head. Cumulative serialized actions are capped at 1 MiB and the full response at 2 MiB; overflow is unavailable, never a truncated complete page.
+  - The `tonswap-governance-snapshot-v1` response includes release/hash identity, full `asOf` head, code/data hashes, the pause `guardian` as storage holds it (the only sender whose GHLT emergency pauses Governance relays without a vote; holders replace it by a NORMAL GGRD self-action; null when none), current lock fields, proposal tally/action BOCs and derived `closeAt`, `eta`, `expiresAt`, and `voting`/`closed`/`queued`/`expired` status. Financial amounts remain atomic strings. IDs below `nextProposalId` absent from this bounded page’s complete dictionary are `prunedProposalIds`; IDs at or above the counter were not allocated. Absence never identifies execution, defeat or expiry. Dispatch/queue state does not prove target execution. `page.complete` covers current dictionary presence only, `historyComplete` is always false, and `nextStartId` continues the bounded range (max 64 IDs). Each page independently refreshes its head. Cumulative serialized actions are capped at 1 MiB and the full response at 2 MiB; overflow is unavailable, never a truncated complete page.
   - Run `npm run test:governance` (also the ordinary suite’s pretest) for original source-bound native default/x6 states, real native getter timing cutoffs, pagination/absence, exact-head identity and fail-closed negatives. Retained producer evidence lives in `src/scripts/fixtures/current-governance`; its sandbox heads and separate native getter probe do not qualify public consensus or a deployed release.
 
 - `GET /api/indexer/v1/contracts`
@@ -1210,7 +1224,7 @@ This is one canonical first-release schema: `ledger_runs.discovery_revision`, `l
 
 Run `npm run test:ledger:discovery`, `npm run test:ledger` and `npm run build`. The discovery suite exercises actual PostgreSQL SQL in PGlite, including delayed settlement, fixed cursor pages, exact large revisions, wallet/network isolation and rollback. PGlite does not establish multi-process row-lock behavior or real browser push delivery.
 
-For actual connection and row-lock verification, provision an isolated **loopback-only** PostgreSQL test instance, set `INDEXER_TEST_DATABASE_URL` only in the test process, and run `npm run test:ledger:discovery:native`. It creates and removes its own random schema. The fixture observes two simultaneously blocked generation publications, allows an independent owner to publish, verifies exact commit ordering, and forces a partial insertion rollback before proving the next publication can acquire the lock and reuse the uncommitted revision. Never target an application database.
+For actual connection and row-lock verification, provision an isolated **loopback-only** PostgreSQL test instance, set `INDEXER_TEST_DATABASE_URL` only in the test process, and run `npm run test:ledger:discovery:native` (`npm test` also runs it when the variable is set). It creates and removes its own random schema. The fixture observes two simultaneously blocked generation publications, allows an independent owner to publish, verifies exact commit ordering, and forces a partial insertion rollback before proving the next publication can acquire the lock and reuse the uncommitted revision. Never target an application database.
 
 
 ### DLMM liquidity source evidence
@@ -1511,11 +1525,17 @@ to publish only on the host's loopback interface for a reverse proxy.
 ```
 
 The native platform test runs PostgreSQL child processes with the C locale.
-Under load, set `TONSWAP_CAPTURE_TIMEOUT_SCALE` to an integer from 1 to 100
-to multiply Vitest's default 10-second hook timeout. The scale defaults to 1.
+Each platform test and hook is bounded by 20 times the CPU time of its work
+(`workTimeout` in `services/platform/vitest.config.ts`; 40 seconds unless a test
+states more), which holds on a shared host at load ~950. On a slower host, set
+`TONSWAP_CAPTURE_TIMEOUT_SCALE` to an integer from 1 to 100 to multiply every
+bound. The scale defaults to 1.
 プラットフォームのネイティブテストでは PostgreSQL の子プロセスを C ロケールで
-実行します。高負荷時は `TONSWAP_CAPTURE_TIMEOUT_SCALE` に1～100の整数を指定すると、
-Vitest のフックの既定の制限時間（10秒）がその倍数になります。倍率の既定値は1です。
+実行します。プラットフォームの各テストとフックの制限時間は、その処理の CPU 時間の
+20倍です（`services/platform/vitest.config.ts` の `workTimeout`。テストが別に
+指定しない限り40秒）。負荷平均 ~950 の共有ホストでも収まります。さらに遅いホストでは
+`TONSWAP_CAPTURE_TIMEOUT_SCALE` に1～100の整数を指定すると、すべての制限時間が
+その倍数になります。倍率の既定値は1です。
 
 Platform Governance notifications use the same manifest's Governance address/code
 pins and matching configured indexer endpoint. The sole consumer format is
@@ -1651,7 +1671,7 @@ independently checks actual initial credit or an exact bounced supply reversal.
 The endpoint shares product work/byte limits, release header and no-cache policy.
 Run `npm run test:current-launchpad-token` and original native capture checks.
 
-`POST /api/indexer/v1/perps/execution-evidence` confirms an ordinary open or close from
+`POST /api/indexer/v1/perps/execution-evidence` confirms an ordinary close from
 the signed dispatch and its original, successful causal transactions. The server authenticates
 current-to-dispatch account intervals and the browser independently verifies the engine
 and RiskVault accounting, collateral delivery and any payouts. An incomplete result
@@ -1662,6 +1682,10 @@ margin, close and funding requests with the exact owner TON dispatch. The curren
 engine/RiskVault layouts, installed peers/market pools and canonical T3 wallets
 bind complete product histories and original message links. Explicit recipient
 intervals retain later retry credits from the same current head.
+An open or increase must use this route. Acceptance leaves the order pending.
+Once a separate transaction consumes the order, `completion` links the original
+message chain to its removal. Check the resulting engine state and settlement
+before treating a removal as a fill.
 This evidence does not qualify public deployment or missing history. Run
 `npm run test:current-perps-evidence` and original native execution/recovery checks.
 
@@ -1852,7 +1876,12 @@ native default/x6 producers. Owner ledger events may carry `protocolObservations
 release-pinned Governance/supply/holder/platform facts and pool/coordinator events,
 with their original transaction, body/code hashes and authenticated causal chain.
 Successful calls and logged amounts never create cash movements, establish target
-execution or clear incomplete settlement. These are partial observations, not an
+execution or clear incomplete settlement. A guardian's pause (`guardian-pause`, a
+successful GHLT call: the guardian and each pausing action) and a guardian change
+(`governance-guardian`, source `proposal-action`: a GGRD self-action of the proposal
+that executed in that transaction, checked against the guardian storage holds after
+it) are Governance facts of this kind. A buyback dispatch names its `dispatchLt`, the
+executor's own transaction's logical time. These are partial observations, not an
 exhaustive event feed or burned/minted supply audit.
 
 Discovery follows only owner-connected messages into supported release identities.

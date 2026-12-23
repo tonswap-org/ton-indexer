@@ -1,7 +1,7 @@
 {
   "schema": "launchpad-ledger-native-run-v1",
   "command": [
-    "/opt/homebrew/Cellar/node@22/22.23.5_2/bin/node",
+    "~/.tonswap/toolchains/node-v22.24.0-darwin-arm64/bin/node",
     "./node_modules/vitest/vitest.mjs",
     "--configLoader",
     "runner",
@@ -12,35 +12,35 @@
     "--testTimeout=3600000",
     "--hookTimeout=3600000"
   ],
-  "cwd": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/tonswap_web",
-  "startedAt": "2026-12-19T01:21:55.167033+00:00",
-  "completedAt": "2026-12-19T01:22:03.457122+00:00",
+  "cwd": "<web>",
+  "startedAt": "2026-12-23T15:08:57.580473+00:00",
+  "completedAt": "2026-12-23T15:09:20.609606+00:00",
   "exitCode": 0,
-  "sourceLockSha256": "03410b2b23b8928512103c5f65855777e853ddf5874aff8456d10f6b8af7676d",
+  "sourceLockSha256": "06826f018767bad55738e371ef691e35c480601077d281000c02c4d66ee67d80",
   "changedSources": [],
   "outputs": [
     {
       "path": "captures/lost-bounce-default.json",
-      "bytes": 585051,
-      "sha256": "c0eb6d6eea2e5c86d7ba0b6c9b97a5ae76b7102f74ec4b736a13c0d0534fa225"
+      "bytes": 580423,
+      "sha256": "f386a6de2891e427c4cc660a93a29b62ecd9bb713fa13af9835c141d05683b96"
     },
     {
       "path": "captures/lost-bounce-x6.json",
-      "bytes": 585110,
-      "sha256": "28c7a8a389c0483563e17f8bad4e12586566862aea81a045c50367c79ff79f2c"
+      "bytes": 580482,
+      "sha256": "871eb2289216c729be4a8674850684ffe281ac773d3f3c2d90f1e7872507e9a0"
     },
     {
       "path": "captures/notification-default.json",
-      "bytes": 585964,
-      "sha256": "069f9ffe6e115ac5881544cd0e6ec86b2ea66b1bc6ccfec0de12fa3537ab03da"
+      "bytes": 581340,
+      "sha256": "251123996c97ba3133f0ff713e96dd1cacb1abec90c2f05b2a3b6c86280bae28"
     },
     {
       "path": "captures/notification-x6.json",
-      "bytes": 585987,
-      "sha256": "8a28bd04afce8762c0739d761f0aeb45f7405a445623ca5f20562e71754aae4d"
+      "bytes": 581355,
+      "sha256": "988e4af99942c08eab54aa25c573800a799af130e69d72aa3bf7e2beb6e1c6a2"
     }
   ],
-  "logSha256": "2eff864249dfef7752633e21efb00d77c202035bea63b3cec927663780ba9297",
+  "logSha256": "ece2daae77d8037b8d9e202dfb8d6bd844705d8d2baee2e4c47222df57920725",
   "patches": [],
-  "timeoutScale": 3
+  "timeoutScale": 10
 }

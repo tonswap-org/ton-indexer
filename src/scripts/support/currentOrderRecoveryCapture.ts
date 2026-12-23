@@ -5,15 +5,16 @@ import { dirname, join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { readCurrentCaptureManifest, assertCurrentCaptureTargets, currentCaptureSha256 as sha } from '../current-capture-build';
 import { assertNoFailedOrSkippedTests } from './vitestLog';
+import { assertLockedFiles } from './producerLock';
 
-/** The retained source archive is data only. Its original worker is never executed.
+/** The retained source archive is data only; it keeps the worker's build manifest, never its executable (support/producerLock.ts).
  * Materialization is limited to a fresh disposable directory for the maintained
  * source/import/artifact verifier; producer originals stay in the tracked corpus. */
 export function currentOrderRecoveryCaptures(): any[] {
   const root = join(__dirname, '../fixtures/current-order-recovery-native');
   const read = (file: string) => readFileSync(join(root, file));
   const indexBytes = read('index.json');
-  assert.equal(sha(indexBytes), '21b9fb5d48e42b0d3344bd569cbae96e41cd73065f8e93bf4024e45ae4a1b13d');
+  assert.equal(sha(indexBytes), '31de39ab8b5f78bdd27bc1fd8b68a65027227322b0e7c808773b52f4bbe808c8');
   const index = JSON.parse(indexBytes.toString());
   assert.equal(index.schema, 'tonswap-current-order-recovery-fixture-v1');
   const inventoryBytes = read('inventory.json'); assert.equal(sha(inventoryBytes), index.inventorySha256);
@@ -40,11 +41,8 @@ export function currentOrderRecoveryCaptures(): any[] {
   assert.equal(sha(receiptBytes), inventory.completionSha256);
   const lock = JSON.parse(lockBytes.toString()), receipt = JSON.parse(receiptBytes.toString());
   assert.equal(lock.schema, 'order-ledger-source-lock-v1'); assert.equal(receipt.schema, 'order-ledger-native-run-v1');
-  assert.equal(lock.files.length, 403); assert.equal(Object.keys(lock.compilerInputs).length, 174);
-  for (const entry of lock.files) {
-    const original = bytes.get(entry.snapshot); assert(original);
-    assert.equal(original.length, entry.bytes); assert.equal(sha(original), entry.sha256);
-  }
+  assert.equal(lock.files.length, 418); assert.equal(Object.keys(lock.compilerInputs).length, 181);
+  assertLockedFiles(lock, snapshot => { const original = bytes.get(snapshot); assert(original, `Missing retained ${snapshot}`); return original; });
   for (const entry of lock.virtualFiles) {
     assert.equal(sha(bytes.get(entry.snapshot)!), entry.sha256);
     assert.equal(lock.compilerInputs[entry.input].sha256, entry.sha256); assert.equal(lock.compilerInputs[entry.input].virtual, true);
@@ -76,7 +74,7 @@ export function currentOrderRecoveryCaptures(): any[] {
 
   const pool = JSON.parse(gunzipSync(read('originals.json.gz')).toString());
   assert.equal(pool.schema, 'tonswap-current-order-recovery-originals-pooled-v1');
-  assert.equal(pool.strings.length, 2933); assert.equal(pool.cases.length, 12);
+  assert.equal(pool.strings.length, 2937); assert.equal(pool.cases.length, 12);
   const expand = (value: any): any => {
     if (!value || typeof value !== 'object') return value;
     if (Array.isArray(value)) return value.map(expand);

@@ -33,7 +33,7 @@ export interface DexCatalogueEntry {
 }
 export interface DexPriceQuote {
   assetId: string; price: string | null; observedAt: string | null; source: 'tonswap-dex';
-  status: 'available' | 'unavailable'; stale: boolean; change24h: null;
+  status: 'available' | 'unavailable'; stale: boolean;
   evidence: Record<string, unknown>; issues: string[];
 }
 export interface DexPriceResponse {
@@ -48,7 +48,7 @@ const symbol = z.string().regex(/^[A-Z0-9_.$-]{1,32}$/);
 const roles = ['Governance', 'USDT', 'USDC', 'KUSD', 'T3Hub', 'Treasury', 'GasVault', 'BuybackExecutor', 'FeeRouter',
   'DlmmPoolFactory', 'SwapCoordinator', 'SpotOrderFactory', 'EmissionsSplitter', 'ReferralRegistry', 'SaleFactory',
   'RiskVault', 'PerpsEngine', 'OptionVault', 'OptionFactory', 'OptionSeriesManager', 'CoverVault', 'ParisianPolicyManager',
-  'CoverAutomationUpkeep', 'GenesisDistributor', 'TSMinter', 'MerkleClaim', 'Remint', 'TestnetFaucet'] as const;
+  'CoverAutomationUpkeep', 'GenesisDistributor', 'TSMinter', 'MerkleClaim', 'Remint', 'TestnetFaucet', 'WrappedGram'] as const;
 const templates = ['T3Wallet', 'T3WalletRecord', 'T3HubRecord', 'T3RecoveryProof', 'JettonOwedAccount', 'JettonV21Wallet', 'DlmmPool', 'SpotOrder', 'ShoutOption',
   'OutperformanceOption', 'SaleFixed', 'SaleBonding', 'SaleAuction', 'VestingVault', 'LpVault', 'JettonV21Minter'] as const;
 const uint = (bits: number, minimum = 0) => z.number().int().min(minimum).max(2 ** bits - 1);
@@ -111,7 +111,8 @@ const manifestSchema = z.object({
   spotMarkets: z.array(z.object({ symbol, pool: address, binSpacing: z.number().int().min(1).max(0x7fffffff),
     feePips: uint(32), xDecimals: uint(5).max(18), walletGasX: uint(32, 10000).max(500000),
     walletGramX: atomic.refine(value => BigInt(value) <= 500000000n), walletBudgetX: walletBudget }).strict()).min(1).max(100),
-  perpsMarkets: z.array(z.object({ marketId: uint(32, 1), symbol, pool: address }).strict()),
+  // Governance markets only (ids 1 to 999): a listed market is the engine's own state, never a release's.
+  perpsMarkets: z.array(z.object({ marketId: uint(32, 1).max(999), symbol, pool: address }).strict()),
   options: z.array(z.object({ templateId: uint(32, 1), kind: z.enum(['shout', 'outperformance']), symbol,
     comparisonSymbol: symbol.optional(), seriesId: atomic.optional(), option: address.optional(), expiry: atomic.optional() }).strict()),
   sccp: sccpBinding.optional(),
@@ -173,6 +174,8 @@ export function parseDexReleaseManifest(value: unknown): DexReleaseBinding {
     throw new Error('DEX manifest indexer must use the canonical HTTPS /api/indexer mount.');
   }
   if (BigInt(manifest.supplyBase) > BigInt(manifest.campaign.total)) throw new Error('DEX release supplyBase exceeds its campaign.');
+  // Wrapped GRAM exists only where the deploy seeds its own GRAM pool.
+  if (network === 'mainnet' && manifest.contracts.WrappedGram) throw new Error('DEX release names WrappedGram on mainnet.');
   const contracts = Object.values(manifest.contracts);
   const unique = (values: string[]) => new Set(values).size === values.length;
   const identities = [...contracts.map(contract => contract.address),
@@ -181,10 +184,11 @@ export function parseDexReleaseManifest(value: unknown): DexReleaseBinding {
   if (!unique(manifest.tokens.map(token => token.symbol)) || !unique(manifest.tokens.map(token => token.root)) ||
     !unique(manifest.spotMarkets.map(market => market.symbol)) || !unique(identities)) throw new Error('DEX release contains duplicate identities.');
   const tokens = manifest.tokens.map(token => {
-    const role = token.symbol === 'T3' ? 'T3Hub' : token.symbol === 'TS' ? 'TSMinter' : token.symbol;
+    const role = token.symbol === 'T3' ? 'T3Hub' : token.symbol === 'TS' ? 'TSMinter' : token.symbol === 'WGRAM' ? 'WrappedGram' : token.symbol;
     const contract = manifest.contracts[role as typeof roles[number]];
     if (!contract || contract.address !== token.root || contract.codeHash !== token.masterCodeHash ||
       (token.symbol === 'T3' && token.walletCodeHash !== manifest.templates.T3Wallet) ||
+      (token.symbol === 'WGRAM' && token.walletCodeHash !== manifest.templates.JettonV21Wallet) ||
       (token.symbol === 'TS' && (token.walletCodeHash !== manifest.templates.JettonV21Wallet || token.masterCodeHash !== manifest.templates.JettonV21Minter))) {
       throw new Error('DEX token root or code pins do not match its current release role.');
     }
@@ -327,15 +331,22 @@ const tupleCell = (stack: unknown[], index: number): { boc: string; cell: Cell }
   const boc = record(tuple[1]).bytes;
   return { boc: boc as string, cell: cell(boc) };
 };
+/** OracleEvidence (tonswap_tolk contracts/shared/oracle/evidence.tolk), 904 bits and no reference: servedAt u64, at
+ * u64, flags u8 (1 healthy now, 2 short, 4 medium, 8 long window covered, 16 historical), then six uint128: the spot
+ * price, the three window prices, and the book depth below and above the price. The pool's getter answers the
+ * current second with both depths. A price is quoted only from current evidence of a healthy pool with all three
+ * windows covered. */
+export const DEX_ORACLE_BITS = 904;
 export function decodeDexOracle(boc: unknown) {
   const original = cell(boc);
-  requireValue(original.bits.length === 648 && original.refs.length === 0, 'dex_invalid_oracle');
+  requireValue(original.bits.length === DEX_ORACLE_BITS && original.refs.length === 0, 'dex_invalid_oracle');
   const s = original.beginParse();
   const servedAt = s.loadUintBig(64), at = s.loadUintBig(64), flags = s.loadUint(8);
-  const prices = [s.loadUintBig(128), s.loadUintBig(128), s.loadUintBig(128), s.loadUintBig(128)]; s.endParse();
+  const prices = [s.loadUintBig(128), s.loadUintBig(128), s.loadUintBig(128), s.loadUintBig(128)];
+  const depthDown = s.loadUintBig(128), depthUp = s.loadUintBig(128); s.endParse();
   requireValue(flags === 15 && servedAt === at && prices.every(price => price >= 1_000_000n && price < 1n << 120n), 'dex_twap_unavailable');
   const median = prices.slice(1).sort((a, b) => a < b ? -1 : a > b ? 1 : 0)[1]!;
-  return { servedAt, at, flags, median, ratio: dexTwapRatio(median) };
+  return { servedAt, at, flags, median, depthDown, depthUp, ratio: dexTwapRatio(median) };
 }
 /** Pool flags of a quotable release pool: initialized (1), not paused (2 clear), and the Treasury seed lock (4)
  * that the USDT and USDC reserve pools carry from StateInit (tonswap_tolk deploy/contracts.ts releasePools). */
@@ -370,7 +381,7 @@ const poolEvidence = (state: unknown[], release: DexReleaseBinding, market: DexM
 type Call = { kind: 'account'; address: string; code: 'hash' } | { kind: 'getter'; address: string; method: string; stack: Array<['num', string]> };
 const identity = (binding: DexReleaseBinding) => ({ releaseId: binding.releaseId, manifestHash: binding.manifestHash });
 const unavailable = (assetId: string, issue: string, stale = false): DexPriceQuote => ({
-  assetId, price: null, observedAt: null, source: 'tonswap-dex', status: 'unavailable', stale, change24h: null,
+  assetId, price: null, observedAt: null, source: 'tonswap-dex', status: 'unavailable', stale,
   evidence: {}, issues: [issue],
 });
 
@@ -443,7 +454,7 @@ export class DexPrices {
           requireValue(oracle.servedAt === BigInt(poolShard.utime), 'dex_oracle_head_mismatch');
           const observedAt = new Date(headMs).toISOString(), ratio = oracle.ratio;
           return { assetId: token.assetId, price: ratio.price, observedAt, source: 'tonswap-dex', status: 'available', stale: false,
-            change24h: null, issues: [], evidence: { method: 'pool_twap_median_v1', precision: 'indicative_display', network: release.network,
+            issues: [], evidence: { method: 'pool_twap_median_v1', precision: 'indicative_display', network: release.network,
               assetId: token.assetId, currency: 'T3', quoteAssetId: release.quoteAssetId, release: identity(release),
               marketKey: market.marketKey, marketAddress: market.address, codeHash: market.codeHash,
               observedAt, queriedAt: new Date(queriedAt).toISOString(), source: 'ton-indexer/lite',

@@ -317,12 +317,15 @@ fun reservePrefix(init: slice): int {
     return 8;
 }
 fun reserveInitBalance(init: slice, codeHash: int, owner: address, master: address): coins {
-    // Governed reserves and the sharded v2.1 reserve have distinct pinned StateInit profiles.
+    // The pinned code fixes the layout. An unsharded governed wallet starts with four status bits;
+    // the bridge wallet has none and ends with its one cell of mint receipts.
     val prefix = reservePrefix(init);
     var d = ordinary(pinnedData(init,codeHash,prefix));
-    if (prefix == 0) { d.skipBits(4); }
+    val bridge = prefix == 0 && d.remainingRefsCount() == 1;
+    if (prefix == 0 && !bridge) { d.skipBits(4); }
     val balance = d.loadCoins();
     assert (d.loadAddress() == owner && d.loadAddress() == master) throw 905;
+    if (bridge) { d.loadRef(); }
     d.assertEnd(); return balance;
 }
 fun reserveBalance(account: cell, hash: int, wallet: address, codeHash: int, owner: address, master: address): (coins,int) {

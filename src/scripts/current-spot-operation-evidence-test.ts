@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { recordedPath } from './support/recordedPath';
 import { Address, Cell, Dictionary, TupleReader, beginCell, contractAddress, loadMessage, parseTuple, serializeTuple, type TupleItem } from '@ton/core';
 import type { AccountStateResponse, ChainHead } from '../data/dataSource';
 import { hashReleaseManifest, type RuntimeReleaseManifest } from '../config/runtimeManifest';
@@ -183,7 +184,7 @@ async function main() {
   const fixtureRoot = process.env.TONSWAP_SPOT_ARTIFACT_FIXTURE_DIR ?? join(__dirname, 'fixtures');
   assert(isAbsolute(fixtureRoot), 'Supply an absolute artifact fixture directory');
   for (const artifact of Object.values(capture.artifacts) as any[]) {
-    const bytes = readFileSync(isAbsolute(artifact.file) ? artifact.file : join(fixtureRoot, artifact.file));
+    const bytes = readFileSync(join(fixtureRoot, artifact.file));
     assert.equal(hash(bytes), artifact.sha256); assert.equal(digest(Cell.fromBoc(bytes)[0]), artifact.codeHash);
   }
   const exported: unknown[] = [], originalNow = Date.now; let canonicalLinks = 0, differentOriginalEncodings = 0;
@@ -311,12 +312,12 @@ async function main() {
       const initialized = child.tx.inMessage!.body.beginParse(); assert.equal(initialized.loadUint(32), 0x4f494e49); initialized.loadUintBig(64);
       const queueKey = initialized.loadUintBig(64); assert(queueKey === 0n || queueKey >> 32n === BigInt(parseOrderTerms(transformed).startAt), `OrderInit key ${queueKey}`);
       assert(initialized.loadRef().equals(transformed)); initialized.endParse();
-      exported.push({ capturePath: process.argv[5], captureSha256: hash(clampBytes),
+      exported.push({ capturePath: recordedPath(process.argv[5]), captureSha256: hash(clampBytes),
         scope: 'Shared canonicalOrderTerms matches original native factory/child delayed processing with a one-second clamp. This fixture uses placeholder pool/input addresses and does not qualify the full collector or a current pool.' });
     }
     if (outputPath) { assert(isAbsolute(outputPath)); writeFileSync(outputPath, JSON.stringify({ schema: 'tonswap-spot-collector-test-v1',
       scope: 'Original native transaction/account cells; synthetic head and getter adapter; synthetic issuing authority is pinned to its actual captured code. No live release qualification.',
-      capturePath, captureSha256: hash(captureBytes), ordersPath, ordersReceiptSha256: hash(receiptBytes), canonicalLinks, differentOriginalEncodings, cases: exported }, null, 2) + '\n', { flag: 'wx' }); }
+      capturePath: recordedPath(capturePath), captureSha256: hash(captureBytes), ordersPath: recordedPath(ordersPath), ordersReceiptSha256: hash(receiptBytes), canonicalLinks, differentOriginalEncodings, cases: exported }, null, 2) + '\n', { flag: 'wx' }); }
     console.log('Original direct Spot/refund and order initialization collection checks passed.');
   } finally { Date.now = originalNow; }
 }

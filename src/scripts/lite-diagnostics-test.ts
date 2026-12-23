@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { Address } from '@ton/core';
 import { createLiteChainSource } from '../data/liteClientSource';
 import { ChainReadError } from '../data/dataSource';
-import { FakeLiteEngine, masterAnswer, proofBlock } from './support/fakeLiteEngine';
+import { FakeLiteEngine } from './support/fakeLiteEngine';
+import { constantGetterCode, getterWorld } from './support/getterWorld';
 import { TEST_TRUST } from './support/signedChain';
 import { errorDiagnostic, type Logger } from '../utils/logger';
 import { BoundedLiteQueryError } from '../data/boundedLiteEngine';
@@ -36,21 +38,21 @@ async function main() {
   // Failure is a typed public boundary; operational evidence remains bounded.
   const warnings: { message: string; detail?: Record<string, unknown> }[] = [];
   const logger: Logger = { info() {}, debug() {}, error() {}, warn(message, detail) { warnings.push({ message, detail }); } };
-  const block = proofBlock(100, 1_700_000_100, -1);
+  const address = `0:${'a'.repeat(64)}`;
+  const world = getterWorld({ seqno: 100, utime: 1_700_000_100, accounts: [{ address: Address.parse(address), code: constantGetterCode([]) }] });
   let fails = true;
   const peers = [0, 1].map(() => new FakeLiteEngine(async request => {
-    if (request.kind === 'liteServer.getMasterchainInfoExt') return masterAnswer(block);
+    if (request.kind === 'liteServer.getMasterchainInfoExt') return world.answer(request);
     if (fails) throw error;
-    return { id: request.id, shardblk: block.id, exitCode: 0, result: null };
+    return world.answer(request) ?? Promise.reject(new Error(`unexpected ${request.kind}`));
   }));
   const source = createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger,
     peers: peers.map((_, port) => ({ host: '127.0.0.1', port: port + 1, publicKey: Buffer.alloc(32) })),
     engineFactory: peer => peers[peer.port - 1] });
-  const address = `0:${'a'.repeat(64)}`;
   try {
     await assert.rejects(source.runGetMethod(address, 'perps_oracle_snapshot', []), ChainReadError);
     assert.equal(warnings.length, 1);
-    assert.equal(warnings[0].message, 'liteserver getter unavailable');
+    assert.equal(warnings[0].message, 'getter unavailable');
     assert.equal(warnings[0].detail?.address, address);
     assert.equal(warnings[0].detail?.method, 'perps_oracle_snapshot');
     const evidence = JSON.stringify(warnings[0].detail?.error);

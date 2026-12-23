@@ -26,7 +26,7 @@ describe('authenticated push device API contract', () => {
       payload: { ...input, endpoint: input.endpoint + '-other-device' } });
     const failed = await injectRelease(app, { method: 'POST', url: '/v1/push/subscriptions',
       headers: { ...headers, 'x-wallet-address': secondAddress }, payload: { ...input, replacesSubscriptionId: oldId } });
-    expect(failed.statusCode).toBe(409); expect((await store.subscription(oldId))?.active).toBe(true);
+    expect(failed.statusCode).toBe(409); expect((await store.subscription(oldId, address, 'testnet'))?.active).toBe(true);
     const renewed = await injectRelease(app, { method: 'POST', url: '/v1/push/subscriptions', headers,
       payload: { ...input, endpoint: input.endpoint + '-renewed', replacesSubscriptionId: oldId } });
     expect(renewed.statusCode).toBe(200);
@@ -38,7 +38,16 @@ describe('authenticated push device API contract', () => {
     ]));
     expect(listed.body).not.toContain(input.endpoint); expect(listed.body).not.toContain(input.keys.auth);
     await injectRelease(app, { method: 'DELETE', url: `/v1/push/subscriptions/${renewed.json().id}`, headers });
-    expect((await store.subscription(renewed.json().id))?.active).toBe(false);
-    expect((await store.subscription(other.json().id))?.active).toBe(true);
+    expect((await store.subscription(renewed.json().id, address, 'testnet'))?.active).toBe(false);
+    expect((await store.subscription(other.json().id, address, 'testnet'))?.active).toBe(true);
+  });
+  it('answers a test request for another wallet\'s device as for a device that does not exist', async () => {
+    const other = await session(store, secondAddress), foreign = await store.saveSubscription(other, { applicationServerKey,
+      endpoint: 'https://fcm.googleapis.com/fcm/send/foreign-browser', keys: { p256dh: Buffer.alloc(65, 4).toString('base64url'), auth: Buffer.alloc(16, 2).toString('base64url') } });
+    // Encrypted under a key this service no longer has: reading the row at all would answer 503 and reveal that it exists.
+    await db.query("UPDATE platform_subscriptions SET encrypted_subscription='AAAA' WHERE id=$1", [foreign.id]);
+    const ask = (subscriptionId: string) => injectRelease(app, { method: 'POST', url: '/v1/push/test', headers, payload: { subscriptionId } });
+    const answers = await Promise.all([foreign.id, '00000000-0000-4000-8000-000000000000'].map(ask));
+    expect(answers.map(answer => answer.statusCode)).toEqual([404, 404]); expect(answers[0]!.body).toBe(answers[1]!.body);
   });
 });

@@ -7,6 +7,7 @@ import "../shared/jetton/jetton_slots"
 import "../shared/jetton/tep74_codec"
 import "../shared/jetton/jetton_sweep"
 import "@gen/op/jetton"
+import "@gen/op/governance"
 
 fun GovernanceStorage.tokenWallet(self): address? {
     val slot = self.ledger().slots.get(0);
@@ -46,35 +47,42 @@ fun governance_shrink(mutate policy: PolicyMap, mutate count: uint16, body: cell
     return true;
 }
 
-// Status 0 means valid; 1 encoding/class, 2 target, 3 policy, 4 shrink.
-fun GovernanceStorage.checkActions(self, class: int, actions: array<GovAction>?): (int, coins, PolicyMap, uint16, JettonSweeps) {
-    var policy = self.policy; var count = self.policyCount; var sweeps = self.assets.load().sweeps.load();
-    if (class < 0 || class > 2 || actions == null) { return (1, 0, policy, count, sweeps); }
+// Status 0 means valid; 1 encoding/class, 2 target, 3 policy, 4 self-action.
+// The returned policy and assets are private copies with the self-actions applied in order.
+fun GovernanceStorage.checkActions(self, class: int, actions: array<GovAction>?): (int, coins, PolicyMap, uint16, GovernanceAssets) {
+    var policy = self.policy; var count = self.policyCount; var assets = self.assets.load(); var sweeps = assets.sweeps.load();
+    if (class < 0 || class > 2 || actions == null) { return (1, 0, policy, count, assets); }
     val wallet = self.tokenWallet();
     var value: coins = 0; var i = 0;
     while (i < actions.size()) {
         val action = actions.get(i);
-        if (!action_body_fits(action.body)) { return (1, 0, policy, count, sweeps); }
+        if (!action_body_fits(action.body)) { return (1, 0, policy, count, assets); }
         if (action.target == contract.getAddress()) {
-            if (action.value != 0) { return (4, 0, policy, count, sweeps); }
-            if (action_op(action.body)! == OP_SWEEP_ALLOW) {
+            if (action.value != 0) { return (4, 0, policy, count, assets); }
+            val op = action_op(action.body)!;
+            if (op == OP_SWEEP_ALLOW) {
                 val allow = governance_sweep_allow(action.body);
-                if (class != GOV_CLASS_NORMAL || allow == null || self.assets.load().treasury == null
-                        || !self.ledger().slots.exists(allow.slot)) { return (4, 0, policy, count, sweeps); }
+                if (class != GOV_CLASS_NORMAL || allow == null || assets.treasury == null
+                        || !self.ledger().slots.exists(allow.slot)) { return (4, 0, policy, count, assets); }
                 sweeps.allow(self.ledger(), allow.slot, allow.amount);
+            } else if (op == OP_GOV_GUARDIAN) {
+                val (ok, guardian) = governance_guardian_decode(action.body);
+                if (class != GOV_CLASS_NORMAL || !ok) { return (4, 0, policy, count, assets); }
+                assets.guardian = guardian;
             } else if (class != GOV_CLASS_CONSTITUTIONAL
-                    || !governance_shrink(mutate policy, mutate count, action.body)) { return (4, 0, policy, count, sweeps); }
+                    || !governance_shrink(mutate policy, mutate count, action.body)) { return (4, 0, policy, count, assets); }
         } else {
-            if (!governance_external_command_allowed(wallet, action)) { return (2, 0, policy, count, sweeps); }
+            if (!governance_external_command_allowed(wallet, action)) { return (2, 0, policy, count, assets); }
             val entry = policy_entry_for(policy, action.target, action.body);
             if (entry == null || action.value < entry.minValue || action.value > entry.maxValue
                     || (class == GOV_CLASS_EMERGENCY ? !entry.emergency || !emergency_shape_ok(action.body) : entry.class > class)) {
-                return (3, 0, policy, count, sweeps);
+                return (3, 0, policy, count, assets);
             }
         }
         value += action.value; i += 1;
     }
-    return (0, value, policy, count, sweeps);
+    assets.sweeps = sweeps.toCell();
+    return (0, value, policy, count, assets);
 }
 
 fun governance_sweep_allow(body: cell): SweepAllow? {
@@ -86,4 +94,17 @@ fun governance_sweep_allow(body: cell): SweepAllow? {
     val amount = policy_take_coins(mutate s);
     if (amount == null || s.remainingBitsCount() != 0) { return null; }
     return { queryId, slot, amount };
+}
+
+// GGRD: op, then addr_none or a basechain addr_std, and nothing more. (true, null) removes the guardian.
+struct (0x47475244) GovGuardian { guardian: address? }
+fun governance_guardian_decode(body: cell): (bool, address?) {
+    val opened = policy_open(body);
+    if (opened == null || opened.remainingRefsCount() != 0 || opened.remainingBitsCount() < 34
+            || opened.preloadUint(32) != OP_GOV_GUARDIAN) { return (false, null); }
+    var s = opened;
+    s.skipBits(32);
+    if (s.remainingBitsCount() == 2) { return (s.preloadUint(2) == 0, null); }
+    val guardian = policy_take_target(mutate s);
+    return (guardian != null && s.remainingBitsCount() == 0, guardian);
 }

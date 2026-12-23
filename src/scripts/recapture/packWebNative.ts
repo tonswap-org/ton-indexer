@@ -6,7 +6,8 @@ import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { Cell, loadShardAccount, loadTransaction } from '@ton/core';
 import { decodeSwap } from '../../ledger/currentDlmmState';
 import { decodeJettonTransfer } from '../../utils/txClassifier';
-import { poolStrings, sha256, writeGzipJson } from './pool';
+import { sha256 } from './pool';
+import { recordedPath } from '../support/recordedPath';
 import { validateCurrentDlmmMarketProjection } from '../../ledger/currentDlmmMarketProjection';
 import { marketProjectionFingerprint, validateMarketProjection } from '../../ledger/marketStore';
 import { projectOwnerLedger } from '../../ledger/project';
@@ -49,42 +50,20 @@ export function packWebT3BurnRecord(o: WebNativePack) {
   return digests;
 }
 
-/** Preserve the case order used by the web's native Perps evidence tests. */
-export function packWebPerps(o: WebNativePack, producerCommit: string) {
-  const run = o.runs('perps');
-  const receipt = completed(run);
-  const modes = ['open', 'increase', 'addMargin', 'removeMargin', 'close', 'refund', 'refusal', 'funding',
-    'retry-failed', 'retry-paid', 'owed-before-claim', 'owed-paid', 'profit-paid',
-    'profit-riskOwed-close', 'profit-riskOwed-paid', 'profit-settleRetry-close', 'profit-settleRetry-paid',
-    'incoming-failed', 'incoming-refunded', 'profit-riskRetry-close',
-    'profit-riskRetry-failed-records', 'profit-riskRetry-paid'];
-  const rows = modes.flatMap(kind => ['default', 'x6'].map(config => {
-    const source = kind === 'profit-paid' ? 'profit-plain-paid' : kind;
-    const { capture } = output(receipt, run, `${source}-${config}.json`);
-    const { request, binding, scope, transactions } = capture;
-    assert(request && binding.activityRelay && Array.isArray(transactions) && transactions.length, `${kind}-${config}: release-bound originals`);
-    return { request, binding, scope, transactions, kind, config };
-  }));
-  const { strings, pooled } = poolStrings(rows);
-  const file = join(o.web, 'tests/fixtures/fresh-perps/native-operation-evidence.json.gz');
-  return writeGzipJson(file, { schema: 'tonswap-native-perps-originals-v1',
-    scope: 'Original execution cells with synthetic sandbox block identities. Full account and getter snapshots are in the producer package.',
-    producer: producerCommit, strings, entries: pooled });
-}
-
-/** e2e/fixtures/perps-native-transport (e2e/fixtures/perps-transport.ts): the Perps producer's default-configuration open
- * and close captures, unchanged and brotli-compressed, and index.json with the digest of each file and of its original. */
-export function packWebPerpsTransport(o: WebNativePack) {
-  const run = o.runs('perps'), completion = completed(run), dir = join(o.web, 'e2e/fixtures/perps-native-transport');
-  rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
-  const files = ['open-default', 'close-default'].map(name => {
-    const { bytes, digest } = output(completion, run, `${name}.json`);
-    const compressed = brotliCompressSync(bytes, { params: { [zlib.BROTLI_PARAM_QUALITY]: 11, [zlib.BROTLI_PARAM_SIZE_HINT]: bytes.length } });
-    writeFileSync(join(dir, `${name}.json.br`), compressed);
-    return { name: `${name}.json.br`, sha256: sha256(compressed), originalSha256: digest };
-  });
-  writeFileSync(join(dir, 'index.json'), JSON.stringify({ scope: 'Unchanged native original captures. Browser HTTP tests use a declared synthetic head/time and release adapter, not public deployment proof.', files }, null, 2) + '\n');
-  return { files };
+/** Use the stage-1 web packer for both entry points so native operations and browser transports keep the same provenance. */
+export function packWebPerps(o: WebNativePack) {
+  const run = o.runs('perps'), receipt = completed(run), directory = join(run, 'captures');
+  const names = readdirSync(directory).sort();
+  const outputs = receipt.outputs as { path: string; sha256: string }[];
+  assert.deepEqual(names.map(name => `captures/${name}`), outputs.map(entry => entry.path).sort(),
+    'Perps pack inputs must match the completion receipt');
+  const digests = new Map(outputs.map(entry => [entry.path, entry.sha256]));
+  for (const name of names) assert.equal(sha256(readFileSync(join(directory, name))), digests.get(`captures/${name}`), name);
+  execFileSync(process.execPath, ['scripts/pack-perps-orders.mjs', directory], { cwd: o.web, stdio: 'inherit' });
+  return {
+    native: sha256(readFileSync(join(o.web, 'tests/fixtures/fresh-perps/native-operation-evidence.json.gz'))),
+    transport: json(join(o.web, 'e2e/fixtures/perps-native-transport/index.json')).files,
+  };
 }
 
 /** The pool operations tests/helpers/currentLiquidity.ts reads, as liquidity producer capture names (tests/wire/parity.liquidity.test.ts). */
@@ -234,12 +213,14 @@ export function packWebOptions(o: WebNativePack) {
   return { native: native.length, backend: backend.length, names: native.map(n => n.name) };
 }
 
-/** fresh-prices/current-twap.json.gz: the platform DexPrices answers over the platform's native DEX fixtures (webPrices.mts),
- * read from the indexer corpora this run packed. */
+/** Price this run's native Perps pool previews with the same producer as the standalone web recapture. */
 export function packWebPrices(o: WebNativePack) {
-  const platform = join(__dirname, '../../../services/platform'), file = join(o.web, 'tests/fixtures/fresh-prices/current-twap.json.gz');
-  mkdirSync(join(file, '..'), { recursive: true }); rmSync(file, { force: true });
-  execFileSync(join(platform, 'node_modules/.bin/tsx'), [join(__dirname, 'webPrices.mts'), file], { cwd: platform, stdio: 'inherit' });
+  const indexer = join(__dirname, '../../..'), run = o.runs('perps'), receipt = completed(run);
+  for (const file of ['open-default.json', 'open-x6.json']) output(receipt, run, file);
+  const file = join(o.web, 'tests/fixtures/fresh-prices/current-twap.json.gz');
+  execFileSync(process.execPath, ['--require', join(indexer, 'node_modules/tsx/dist/cjs/index.cjs'),
+    'scripts/capture-perps-prices.cjs', join(run, 'captures')], { cwd: o.web, stdio: 'inherit',
+    env: { ...process.env, TONSWAP_INDEXER_DIR: indexer, TONSWAP_CONTRACT_BUILD_DIR: join(o.root, 'capture-build') } });
   return { sha256: sha256(readFileSync(file)) };
 }
 
@@ -300,7 +281,7 @@ const SPOT_WIRES_PER_OP = 3;
  * included, while each internal message it sends is an out message of the same transaction, whose body is visited. No
  * sampled cell may occur in the code of any capture-build artifact (asserted), so contract code is never taken for a wire. Families: direct spot swaps
  * (the web spot producer), routes (the contracts route capture), immutable orders (the web order producer's lifecycles,
- * then the order-physical producer, whose permissionless TWAP is the one keeper execution) and owed claims (the
+ * then the order-physical producer, whose 'permissionless' corpus is the named-executor TWAP: a keeper, the owner, a keeper) and owed claims (the
  * contracts owed capture). The rule is reconstructed from the October file, whose (family, op) counts it reproduces in
  * shape; a family's record names its file relative to the run directory.
  */
@@ -442,7 +423,7 @@ export function spotPhysical(spotRun: string, fixtures: string) {
 export function packWebSpot(o: WebNativePack) {
   const physical = join(o.root, 'web', 'fresh-spot-physical.json'), collector = join(o.root, 'collectors', 'spot-collector.json');
   const exported = json(collector);
-  assert.equal(exported.capturePath, physical, 'the spot collector read this run\'s physical capture');
+  assert.equal(exported.capturePath, recordedPath(physical), 'the spot collector read this run\'s physical capture');
   assert.equal(exported.captureSha256, sha256(readFileSync(physical)), 'the spot collector read the physical capture as written');
   copyFileSync(physical, join(o.web, 'tests/fixtures/fresh-spot/physical.json'));
   copyFileSync(collector, join(o.web, 'tests/fixtures/fresh-spot/collector.json'));

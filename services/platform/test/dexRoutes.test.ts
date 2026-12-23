@@ -22,8 +22,10 @@ describe('public DEX pricing routes', () => {
         expect(result.statusCode).toBe(200);
         expect(result.headers['server-timing']).toMatch(/^app;dur=\d+\.\d$/);
         expect(result.json()).toMatchObject({ network: 'testnet', currency: 'T3', quoteAssetId: T3,
-          quotes: [{ assetId: ASSET, price: '1', source: 'tonswap-dex', stale: false, change24h: null },
+          quotes: [{ assetId: ASSET, price: '1', source: 'tonswap-dex', stale: false },
             { assetId: 'native', price: null, status: 'unavailable' }] });
+        // Nothing measures a 24-hour change of a pool price; no quote carries a field for one.
+        expect(result.json().quotes.filter((quote: object) => 'change24h' in quote)).toEqual([]);
       }
       const usd = (await injectRelease(app, { url: `/v1/asset-valuations?network=testnet&assets=${encodeURIComponent(ASSET)}` })).json();
       expect(usd.quotes[0]).toMatchObject({ priceUsd: null, status: 'unavailable' });

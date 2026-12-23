@@ -1,21 +1,21 @@
-Capture timeout scale: 3 (every Jest test and hook time limit x3)
-61 targets, 0 compiled, buildHash 0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb
+Capture timeout scale: 10 (every Jest test and hook time limit x10)
+62 targets, 0 compiled, buildHash d497ce234367db2c2eb2de9d85bdf0cdb3feceb4baf56ff8f0dfa4e6f2370ec2
   console.info
     fresh T3 route {
-      callerSpend: '36586000',
+      callerSpend: '37061333',
       fee: 'default',
-      forward: '216067240',
-      attached: '219451345',
+      forward: '217133907',
+      attached: '220518012',
       transactions: 22,
-      hop2: '79604120',
-      coordinator: '139585903',
-      gas: '344150',
-      gasFees: '22943356',
-      allFees: '27152561',
+      hop2: '78270787',
+      coordinator: '138252570',
+      gas: '351280',
+      gasFees: '23418689',
+      allFees: '27627894',
       steps: [
         { op: 'f8a7ea5', gas: '6327' },
         { op: '178d4519', gas: '7440' },
-        { op: '7362d09c', gas: '70054' },
+        { op: '7362d09c', gas: '73723' },
         { op: 'd53276db', gas: '309' },
         { op: '47564143', gas: '4612' },
         { op: 'f8a7ea5', gas: '27473' },
@@ -26,7 +26,7 @@ Capture timeout scale: 3 (every Jest test and hook time limit x3)
         { op: 'd53276db', gas: '309' },
         { op: 'f8a7ea5', gas: '27123' },
         { op: '5433444c', gas: '17158' },
-        { op: '7362d09c', gas: '65656' },
+        { op: '7362d09c', gas: '69117' },
         { op: 'd53276db', gas: '309' },
         { op: '47564143', gas: '4612' },
         { op: 'f8a7ea5', gas: '6327' },
@@ -41,20 +41,20 @@ Capture timeout scale: 3 (every Jest test and hook time limit x3)
 
   console.info
     fresh T3 route {
-      callerSpend: '151302644',
+      callerSpend: '154154644',
       fee: 'stress',
-      forward: '651741210',
-      attached: '659825314',
+      forward: '658141210',
+      attached: '666225314',
       transactions: 22,
-      hop2: '277011434',
-      coordinator: '420326547',
-      gas: '344150',
-      gasFees: '137660000',
-      allFees: '141869205',
+      hop2: '269011434',
+      coordinator: '412326547',
+      gas: '351280',
+      gasFees: '140512000',
+      allFees: '144721205',
       steps: [
         { op: 'f8a7ea5', gas: '6327' },
         { op: '178d4519', gas: '7440' },
-        { op: '7362d09c', gas: '70054' },
+        { op: '7362d09c', gas: '73723' },
         { op: 'd53276db', gas: '309' },
         { op: '47564143', gas: '4612' },
         { op: 'f8a7ea5', gas: '27473' },
@@ -65,7 +65,7 @@ Capture timeout scale: 3 (every Jest test and hook time limit x3)
         { op: 'd53276db', gas: '309' },
         { op: 'f8a7ea5', gas: '27123' },
         { op: '5433444c', gas: '17158' },
-        { op: '7362d09c', gas: '65656' },
+        { op: '7362d09c', gas: '69117' },
         { op: 'd53276db', gas: '309' },
         { op: '47564143', gas: '4612' },
         { op: 'f8a7ea5', gas: '6327' },
@@ -80,20 +80,20 @@ Capture timeout scale: 3 (every Jest test and hook time limit x3)
 
   console.info
     fresh T3 route {
-      callerSpend: '219515908',
+      callerSpend: '222367908',
       fee: 'x6',
-      forward: '1296403322',
-      attached: '1316707933',
+      forward: '1302803322',
+      attached: '1323107933',
       transactions: 22,
-      hop2: '477624681',
-      coordinator: '837515349',
-      gas: '344150',
-      gasFees: '137660071',
-      allFees: '162915360',
+      hop2: '469624680',
+      coordinator: '829515348',
+      gas: '351280',
+      gasFees: '140512071',
+      allFees: '165767360',
       steps: [
         { op: 'f8a7ea5', gas: '6327' },
         { op: '178d4519', gas: '7440' },
-        { op: '7362d09c', gas: '70054' },
+        { op: '7362d09c', gas: '73723' },
         { op: 'd53276db', gas: '309' },
         { op: '47564143', gas: '4612' },
         { op: 'f8a7ea5', gas: '27473' },
@@ -104,7 +104,7 @@ Capture timeout scale: 3 (every Jest test and hook time limit x3)
         { op: 'd53276db', gas: '309' },
         { op: 'f8a7ea5', gas: '27123' },
         { op: '5433444c', gas: '17158' },
-        { op: '7362d09c', gas: '65656' },
+        { op: '7362d09c', gas: '69117' },
         { op: 'd53276db', gas: '309' },
         { op: '47564143', gas: '4612' },
         { op: 'f8a7ea5', gas: '6327' },
@@ -119,12 +119,12 @@ Capture timeout scale: 3 (every Jest test and hook time limit x3)
 
   console.info
     amount-aware route {
-      callerSpend: '151302644',
-      allFees: '141869205',
-      secondForward: '224211434',
-      coordinatorForward: '367526547',
-      firstForward: '584330210',
-      attached: '592414314'
+      callerSpend: '154154644',
+      allFees: '144721205',
+      secondForward: '232893984',
+      coordinatorForward: '376209097',
+      firstForward: '607412760',
+      attached: '615496864'
     }
 
       at Object.<anonymous> (tests/dex/FreshT3Route.spec.ts:87:13)
@@ -139,18 +139,18 @@ Capture timeout scale: 3 (every Jest test and hook time limit x3)
 
       at tests/dex/FreshT3Route.spec.ts:137:277
 
-PASS default tests/dex/FreshT3Route.spec.ts (56.257 s)
-  ✓ uses the fresh T3 wallet and exact caller funding through two real pools: default (8006 ms)
-  ✓ uses the fresh T3 wallet and exact caller funding through two real pools: stress (7426 ms)
-  ✓ uses the fresh T3 wallet and exact caller funding through two real pools: x6 (7373 ms)
-  ✓ measures the amount-aware route floor with current pool funding guards (8415 ms)
-  ✓ refunds fresh T3 after a real second-hop notification is delayed beyond its deadline: default (5486 ms)
-  ✓ refunds fresh T3 after a real second-hop notification is delayed beyond its deadline: x6 (5471 ms)
-  ✓ bounds coordinator execution with its complete seven-cell inner request and pending probe false (6120 ms)
-  ✓ bounds coordinator execution with its complete seven-cell inner request and pending probe true (6521 ms)
+PASS default tests/dex/FreshT3Route.spec.ts (91.438 s)
+  ✓ uses the fresh T3 wallet and exact caller funding through two real pools: default (13266 ms)
+  ✓ uses the fresh T3 wallet and exact caller funding through two real pools: stress (10876 ms)
+  ✓ uses the fresh T3 wallet and exact caller funding through two real pools: x6 (9683 ms)
+  ✓ measures the amount-aware route floor with current pool funding guards (12750 ms)
+  ✓ refunds fresh T3 after a real second-hop notification is delayed beyond its deadline: default (8482 ms)
+  ✓ refunds fresh T3 after a real second-hop notification is delayed beyond its deadline: x6 (9964 ms)
+  ✓ bounds coordinator execution with its complete seven-cell inner request and pending probe false (11239 ms)
+  ✓ bounds coordinator execution with its complete seven-cell inner request and pending probe true (11006 ms)
 
 Test Suites: 1 passed, 1 total
 Tests:       8 passed, 8 total
 Snapshots:   0 total
-Time:        56.295 s
+Time:        91.57 s
 Ran all test suites within paths "tests/dex/FreshT3Route.spec.ts".

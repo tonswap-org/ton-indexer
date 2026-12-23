@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
-import { currentPerpsCaptures } from './support/currentPerpsCaptures';
-import { perpsCaptureBinding } from './ledger-current-perps-test';
+import { perpsStage1Adapter, perpsStage1Fixture } from './support/perpsStage1Fixture';
 import { currentPerpsProjectionFixture } from './support/currentPerpsFixture';
-import { perpsOriginalAdapter } from './current-perps-native-evidence-test';
 import { collectCurrentPerpsRange } from '../ledger/currentPerpsRange';
 import { capturePerpsRangeChain, PerpsRangeService } from '../ledger/perpsRange';
 import { PGlite } from '@electric-sql/pglite';
@@ -12,9 +10,11 @@ import { canonicalLedgerHash } from '../ledger/normalize';
 import type { ChainSource } from '../data/dataSource';
 async function main(){
  let checks=0;
- for(const {file,capture:c}of currentPerpsCaptures(process.argv[2])){
-  if(!['open-default.json','profit-settleRetry-close-default.json','profit-riskRetry-paid-x6.json',...(process.argv[2]?['profit-riskOwed-paid-default.json']:[])].includes(file))continue;
-  const binding=perpsCaptureBinding(c),input=currentPerpsProjectionFixture({...c,binding}),adapter=perpsOriginalAdapter(c);
+ // Stage-1 sandbox captures (support/perpsStage1Fixture.ts): an open completed by a third party, an order voided with
+ // its charge, and a pending increase a liquidation sweep left owed. Recapture at the contract freeze.
+ for(const[name,label,status]of[['lifecycle','open','confirmed'],['void','open','confirmed'],['sweep','increase','incomplete']] as const){
+  const s=perpsStage1Fixture().cases.find(c=>c.name===name)!,file=`${name}/${label}`,c={request:s.request(label),transactions:s.rows};
+  const binding=s.binding,input=currentPerpsProjectionFixture({...c,binding}),adapter=perpsStage1Adapter(s);
   const source:ChainSource={...adapter.source,
    getAccountState:async(account,options)=>{if(account===adapter.control.missingAccount)throw Error('fixture account unavailable');return adapter.source.getAccountState(account,options);},
    getTransactions:async(account,limit,lt,hash)=>{const rows=[...(input.chains.get(account)?.transactions??[])].reverse(),index=rows.findIndex(row=>row.lt===lt&&canonicalLedgerHash(row.hash)===canonicalLedgerHash(hash!));assert(index>=0,'native inclusive transaction cursor');return rows.slice(index,index+limit);},
@@ -24,8 +24,8 @@ async function main(){
   adapter.head.utime++;const bounds={fromUtime:Math.floor(c.request.createdAt/1000)-1,toUtime:adapter.head.utime};
   const collect=()=>{const budget={pages:128,deadline:Date.now()+120000};return collectCurrentPerpsRange({network:'localnet',owner:c.request.owner,generation:'native-test',source,head:adapter.head,binding,bounds,opcodes:input.opcodes,stateAt:input.stateAt,capture:(a,s,b)=>capturePerpsRangeChain(source,a,s,b,budget)});};
   const result=await collect(),event=result.projection.events.find(e=>e.settlement?.currentPerps?.dispatch.hash===c.request.dispatch.hash);
-  assert(event,`${file}: bounded current Perps request`);assert.equal(event.settlement!.status,file.includes('settleRetry-close')?'incomplete':'confirmed');assert(result.chains.every(c=>!c.historyComplete&&c.verifiedRange?.fromUtime===bounds.fromUtime));assert.deepEqual(result.oraclePools,[...binding.perps.markets.values()].map(a=>a.toRawString()));assert(result.protocolPeers.includes(c.request.riskVault));checks++;
-  if(file==='open-default.json'){
+  assert(event,`${file}: bounded current Perps request`);assert.equal(event.settlement!.status,status,`${file}: ${event.issues}`);assert(result.chains.every(c=>!c.historyComplete&&c.verifiedRange?.fromUtime===bounds.fromUtime));assert.deepEqual(result.oraclePools,[...binding.perps.markets.values()].map(a=>a.toRawString()));assert(result.protocolPeers.includes(c.request.riskVault));checks++;
+  if(file==='lifecycle/open'){
    const db = new PGlite();
    const pool: LedgerSqlPool = { query: async (sql, params) => !params && sql.includes(';')
      ? { rows: (await db.exec(sql)).at(-1)?.rows ?? [] } : db.query(sql, params), connect: async () => pool, end: () => db.close() };
@@ -60,6 +60,6 @@ async function main(){
   adapter.control.missingAccount=c.request.riskVault;await assert.rejects(collect());checks++;
   console.log('Current Perps range',file,event.settlement!.status);
  }
- assert.equal(checks,process.argv[2]?8:6);console.log('Current Perps bounded range: native default/x6 original identity, physical payout, frozen history and unavailable-account checks passed.');
+ assert.equal(checks,6);console.log('Current Perps bounded range (stage 1 sandbox captures): original identity, two-step fill, physical payout, cached boundaries and unavailable-account checks passed.');
 }
 void main().catch(e=>{console.error(e);process.exitCode=1;});

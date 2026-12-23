@@ -3,27 +3,26 @@
   "producer": "route",
   "suite": "tests/dex/FreshT3Route.spec.ts",
   "tests": 8,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/run-1/contracts/route",
   "exitCode": 0,
   "runtime": {
-    "node": "v22.23.5",
+    "node": "v22.24.0",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "ecf3b0dc7dea76f6857a1be798d5fdd695c9c86b8cfc73f41ca3788d4a4864fd",
+  "logSha256": "db3d7cbdd6b09fd2bef3b4c93f8cd6e0622d102a92d2f2eeee27eba91bdd757e",
   "build": {
     "file": "build-binding.json",
-    "sha256": "2bdf50bf4ae15078266b5d729a165b192d5f10c59ccca48deb7d081cc195a014",
-    "manifestSha256": "cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939",
-    "buildHash": "0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb"
+    "sha256": "f21309bf2221fa25ae65dbdbd33520091a70ca771f0cc51f954baa19f979e820",
+    "manifestSha256": "d99230fd36a9c3b1b2aabd7eb1c83327d28e64a54b2b56e61806144b2a926cc3",
+    "buildHash": "d497ce234367db2c2eb2de9d85bdf0cdb3feceb4baf56ff8f0dfa4e6f2370ec2"
   },
   "compiled": {
     "DlmmPool": {
       "file": "current-compiled/DlmmPool.json",
-      "sha256": "3aafdece26edb68dd9bde77ac83f4801419ab6c14a99f2040190865e27acd300",
-      "codeHash": "f964489f6532f78286273d0c9b61eae98430f494718fa8ca71c56a15bae52965",
+      "sha256": "35f4404c3805827c27e7020380ee5da3e8ae6417ed42257328dcac4dbe790a41",
+      "codeHash": "14a6ffed9728cfc7ff0900b3fdc2b065b83c2978815f9adf80412eede6ff3db9",
       "boc": "compiler/DlmmPool.boc",
-      "bocSha256": "d86d20276cf9aef7c38f7b66504592b46e4b01663d97d918609087ec3fcb3950"
+      "bocSha256": "fcffbc59f7ad2eb6985341cfc608d7a34bc79b97adff508d45a6b2784cc82a7c"
     },
     "SwapCoordinator": {
       "file": "current-compiled/SwapCoordinator.json",
@@ -34,18 +33,18 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "2bdf50bf4ae15078266b5d729a165b192d5f10c59ccca48deb7d081cc195a014",
-    "case-01.json": "540dd0d5beba6355033aff2d4499dcb08a038589f77bcc6dac07d76a41981943",
-    "case-02.json": "4995dd6100ab0037480eb9fdfbbb6f6d25e3b1e920a7067aee67c14b11772c19",
-    "case-03.json": "9eb22f70a05e7442f163c4f73077b3266bed9aca0a07435991fe0aac27ebd48f",
-    "case-04.json": "1a568fce1840a1dee484db7b6df79fa83cab02be389903acaa75837d4ddb120e",
-    "case-05.json": "030fcccdb32ed83c8cc06176f5970763fe5a3bcb204f4dc53a9835d5a983a045",
-    "case-06.json": "f677621c0fed5de63627ad59d3998e22ac4a9d2b5f46dd94b6913c237c1071c8",
-    "case-07.json": "6e7977f71f15bc9623243ee374d96401437e6c01ab950e24a8d2f2e7e6e928d7",
-    "case-08.json": "f05002a000dbd0c48bb576e65b567792c8ee83ad7f5f0727f949b49f99fd8ea2",
-    "compiler/DlmmPool.boc": "d86d20276cf9aef7c38f7b66504592b46e4b01663d97d918609087ec3fcb3950",
+    "build-binding.json": "f21309bf2221fa25ae65dbdbd33520091a70ca771f0cc51f954baa19f979e820",
+    "case-01.json": "275eb868e55e2fa0847fc339fb5c46fcb72a655dfb6411bb9cffae3fe18e4729",
+    "case-02.json": "cd2495758f6adcb3e9b4ceebf07b94a7325f8bb6e9caa4bb20e097a7730ab6e9",
+    "case-03.json": "5700d39dee36e1481ae5f72eab1899320da3fd0c9f0ceb00198e970d4d28fcb9",
+    "case-04.json": "afdd2431d1052bf853dfacb1504af54346ca3066dc726bae503280921055c3b6",
+    "case-05.json": "9989ffaa60e9ba5a87a95ff4999a0cc9904a6af03ba871602bcbab12a4b2aa4b",
+    "case-06.json": "6efd04bccf9ed9d6712239ba890246880489d27ef3429a6de9bc63344f384925",
+    "case-07.json": "ee12868e3b726080807f6ab1046364e000d08db48145aef64e33fa0d4508a254",
+    "case-08.json": "bbbb372ee08a7cc5d2c7b4e521e914787a9df48111c50ed0ade96d47eb8e9324",
+    "compiler/DlmmPool.boc": "fcffbc59f7ad2eb6985341cfc608d7a34bc79b97adff508d45a6b2784cc82a7c",
     "compiler/SwapCoordinator.boc": "b1e4c93c306068aba63805e763ec5a5796bfd432a6287186d797af25c9be020a",
-    "current-compiled/DlmmPool.json": "3aafdece26edb68dd9bde77ac83f4801419ab6c14a99f2040190865e27acd300",
+    "current-compiled/DlmmPool.json": "35f4404c3805827c27e7020380ee5da3e8ae6417ed42257328dcac4dbe790a41",
     "current-compiled/SwapCoordinator.json": "7ffc6142c293e80b130d1ddb81d0c9673669aa6289be26bd4ed2fb57dee6ae41"
   }
 }

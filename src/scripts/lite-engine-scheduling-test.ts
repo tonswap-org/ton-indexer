@@ -3,7 +3,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { TLFunction } from 'ton-tl';
 import { BoundedLiteEngine, BoundedLiteQueryError, LiteServerAnswerError, answeredUnavailable } from '../data/boundedLiteEngine';
 import { createLiteChainSource } from '../data/liteClientSource';
-import { FakeLiteEngine, proofBlock, proofMasterchain } from './support/fakeLiteEngine';
+import { FakeLiteEngine, masterAnswer, proofBlock, proofMasterchain } from './support/fakeLiteEngine';
+import { startOnHeldClock } from './support/testClock';
 import { TEST_TRUST } from './support/signedChain';
 
 const method: TLFunction<{ kind?: string }, number> = { encodeRequest() {}, decodeResponse: r => r.readInt32() };
@@ -13,25 +14,36 @@ async function refusalAfterTransportFailure() {
   const peer = new FakeLiteEngine(async () => { throw Error('socket reset'); });
   const engine = new BoundedLiteEngine([peer], { timeoutMs: 500, attemptTimeoutMs: 100, maxAttempts: 1 });
   try {
-    await assert.rejects(engine.query(method, history), BoundedLiteQueryError);
+    // Each query must reach the peer, so each starts on a held clock: a host stall longer than the 500 ms budget
+    // before the first request rightly ends a query without asking.
+    await assert.rejects(startOnHeldClock(() => engine.query(method, history)), BoundedLiteQueryError);
     peer.handler = async () => { throw new LiteServerAnswerError(-400, 'lt not in db'); };
-    await assert.rejects(engine.query(method, history), answeredUnavailable);
+    await assert.rejects(startOnHeldClock(() => engine.query(method, history)), answeredUnavailable);
     assert.equal(engine.health()[0].failures, 1, 'an error answer preserves existing transport debt');
     peer.handler = async () => 1;
-    assert.equal(await engine.query(method, history), 1);
+    assert.equal(await startOnHeldClock(() => engine.query(method, history)), 1);
     assert.equal(engine.health()[0].failures, 0, 'a served request restores health');
   } finally { engine.close(); }
 }
 
 async function censusBudget() {
-  const peer = new FakeLiteEngine(async (_r, options) => {
-    await delay(120, undefined, { signal: options.signal });
+  // A census asks its peer once, so that request gets the whole query budget and not one attempt's. The check reads
+  // the budget handed to the peer: an answer timed between the attempt and query budgets raced the host, since a
+  // stall between the engine's reading of the deadline and of the time left before it left less than the answer's
+  // time. The query starts on a held clock (the cases running beside this one keep the host's time). The peer
+  // refuses its first probe at once and never answers the later ones, so their short deadlines expire whatever the
+  // host's speed.
+  let answers = true;
+  const peer = new FakeLiteEngine(async () => {
+    if (!answers) return new Promise(() => {});
     throw new LiteServerAnswerError(-400, 'transaction hash mismatch');
   });
   const engine = new BoundedLiteEngine([peer], { timeoutMs: 400, attemptTimeoutMs: 50, maxAttempts: 3 });
   try {
-    await assert.rejects(engine.query(method, history, { peer: 0 }), answeredUnavailable,
-      'the selected peer has the census budget to return its own answer');
+    await assert.rejects(startOnHeldClock(() => engine.query(method, history, { peer: 0 })), answeredUnavailable,
+      'the selected peer returns its own answer');
+    assert.equal(peer.requests[0].options.timeout, 400, 'the selected peer has the whole census budget to answer');
+    answers = false;
     for (let i = 0; i < 2; i++) {
       await assert.rejects(engine.query(method, history, { peer: 0, timeout: 25 }),
         err => err instanceof BoundedLiteQueryError && err.timedOut);
@@ -145,13 +157,15 @@ async function freshLaneWhileSharedIsFull() {
     peers: [{ host: 'unused', port: 1000, publicKey: Buffer.alloc(32, 1) }], engineFactory() {
       const shared = lanes.length === 0;
       const lane = new FakeLiteEngine(async req => {
+        if (req.kind === 'liteServer.getMasterchainInfoExt') return masterAnswer(mc);
         if (shared) await gate;
-        return { id: req.id, shardblk: shard.id, exitCode: 0, result: null };
+        return { id: req.id, shardblk: shard.id, state: Buffer.alloc(0), proof: shard.proof, shardProof: mc.proof };
       });
       lanes.push(lane);
       return lane;
     } });
-  const calls = Array.from({ length: 16 }, (_, i) => ({ kind: 'getter' as const, address: '0:' + 'a'.repeat(64), method: 'sample' + i, args: [] }));
+  // Get-methods of sixteen (absent) accounts: each one proven account read.
+  const calls = Array.from({ length: 16 }, (_, i) => ({ kind: 'getter' as const, address: '0:' + (i + 1).toString(16).padStart(64, '0'), method: 'sample' + i, args: [] }));
   const background = source.read(calls, { at });
   try {
     await new Promise<void>(resolve => setImmediate(resolve));

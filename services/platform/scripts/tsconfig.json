@@ -1,0 +1,6 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "rootDir": ".", "noEmit": true, "declaration": false, "sourceMap": false, "types": ["node"],
+    "paths": { "typescript": ["../../../node_modules/typescript/lib/typescript.d.ts"] } },
+  "include": ["formal/*.ts"]
+}

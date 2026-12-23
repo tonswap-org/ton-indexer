@@ -28,7 +28,7 @@ function encoded(cell: Cell) { return { bodyBoc: cell.toBoc().toString('base64')
 function encodedTerms(cell: Cell) { return { termsBoc: cell.toBoc().toString('base64'), termsHash: cell.hash().toString('hex') }; }
 function plainTerms(terms: OrderTerms) {
   return { ...terms, inputMaster: terms.inputMaster.toRawString(), pool: terms.pool.toRawString(),
-    recipient: terms.recipient.toRawString(), executor: terms.executor?.toRawString() ?? null };
+    recipient: terms.recipient.toRawString(), executor: terms.executor.toRawString() };
 }
 
 /** Synthetic request identity only; this test does not qualify current chain code. */
@@ -67,7 +67,7 @@ export function orderCreateSpotOperationRequestFixture(reverse = false) {
   const terms: OrderTerms = { inputMaster: Address.parse(d.payRoot), pool: Address.parse(d.pool), sellIndex: reverse ? 1 : 0,
     recipient: Address.parse(d.owner), amountIn: 100n, minOutTotal: 5n, slices: 1, interval: 0,
     startAt: 1_900_000_000, expiresAt: 1_900_000_600, tipPerSlice: 20_000_000n, forwardGas: 400_000,
-    walletGas: market.walletGasX, walletGram: BigInt(market.walletGramX), executor: null, budget: { ...market.walletBudgetX } };
+    walletGas: market.walletGasX, walletGram: BigInt(market.walletGramX), executor: Address.parse(d.owner), budget: { ...market.walletBudgetX } };
   const termsCell = orderTermsToCell(terms);
   const request: CurrentOrderCreateSpotRequest = { kind: 'order-create', network: d.network, releaseId: d.releaseId,
     manifestHash: d.manifestHash, owner: d.owner, factory: manifest.contracts.SpotOrderFactory!.address,
@@ -219,7 +219,14 @@ function main() {
     bad({ ...f.request, ...encodedTerms(malformed) }, f.manifest);
     const n = nums.beginParse();
     n.loadCoins(); n.loadCoins(); n.loadUint(8); n.loadUint(32); n.loadUint(32); n.loadUint(32);
-    n.loadCoins(); n.loadUint(32); n.loadUint(32); n.loadCoins(); n.loadMaybeAddress();
+    n.loadCoins(); n.loadUint(32); n.loadUint(32); n.loadCoins();
+    const numbersHead = beginCell().storeBits(nums.bits.substring(0, nums.bits.length - n.remainingBits)).endCell();
+    n.loadAddress();
+    // The executor is mandatory (factory, a named keeper or the owner): terms naming none, or a masterchain one, are refused.
+    for (const executor of [beginCell().storeUint(0, 2), beginCell().storeAddress(new Address(-1, Buffer.alloc(32, 5)))]) {
+      const numbers = beginCell().storeSlice(numbersHead.beginParse()).storeBuilder(executor).storeRef(nums.refs[0]).endCell();
+      bad({ ...f.request, ...encodedTerms(beginCell().storeBits(f.termsCell.bits).storeRef(numbers).endCell()) }, f.manifest);
+    }
     const budget = n.loadRef(), malformedBudget = beginCell().storeSlice(budget.beginParse()).storeRef(Cell.EMPTY).endCell();
     const rebuiltNums = beginCell().storeBits(nums.bits).storeRef(malformedBudget).endCell();
     const malformedChild = beginCell().storeBits(f.termsCell.bits).storeRef(rebuiltNums).endCell();

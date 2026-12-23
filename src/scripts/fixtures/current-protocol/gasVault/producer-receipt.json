@@ -3,19 +3,18 @@
   "producer": "gasVault",
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tests": 2,
-  "captureDirectory": "/Users/takemiyamakoto/.tonswap/ws/fix-20261218/recap2/run-1/contracts/gasVault",
   "exitCode": 0,
   "runtime": {
-    "node": "v22.23.5",
+    "node": "v22.24.0",
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "733f96e697229a039fb3f9b1970369a785abc593b7b0e6fe6432b93e265ecabb",
+  "logSha256": "d141f0e103a145c5682969234c0a93f94102b4adccfbdee782db5517eedc45e8",
   "build": {
     "file": "build-binding.json",
-    "sha256": "a0b530c7bd144f2d9dd7181c3ee0212178c5f642998c56a8532d3937bc407f77",
-    "manifestSha256": "cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939",
-    "buildHash": "0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb"
+    "sha256": "8667c1f63841fd3a5d71460901bb7a7c4fa4e0b9cad710a2f79aa70bb45c59bc",
+    "manifestSha256": "d99230fd36a9c3b1b2aabd7eb1c83327d28e64a54b2b56e61806144b2a926cc3",
+    "buildHash": "d497ce234367db2c2eb2de9d85bdf0cdb3feceb4baf56ff8f0dfa4e6f2370ec2"
   },
   "compiled": {
     "FeeRouter": {
@@ -34,9 +33,9 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "a0b530c7bd144f2d9dd7181c3ee0212178c5f642998c56a8532d3937bc407f77",
-    "case-01.json": "411cb25ed6cb5ccdfc8b6eec4da80bae80b342ef123073523784cc5d0fc4b7f0",
-    "case-02.json": "10b747c426e3af7833c67ac9324ffb46c846a16d72ddb8397ab8ea18ff74982e",
+    "build-binding.json": "8667c1f63841fd3a5d71460901bb7a7c4fa4e0b9cad710a2f79aa70bb45c59bc",
+    "case-01.json": "61af1285323c31949598d2bc1cfa752f36168f1798863f88076f3fa4e3961c8e",
+    "case-02.json": "62adbbb95e2755677a3d8b7dee9f646fcca4e2d6684dc200a7e20b394d80e07e",
     "compiler/FeeRouter.boc": "7e98c79cb11a266d1b159d1948aee98ec45cf9d54eaf626c08b25d7a32e4c065",
     "compiler/GasVault.boc": "ef28eb9d7ce2236af73380a5dc1910fc9e9bd910a7f7da2577ad8c571a661a07",
     "current-compiled/FeeRouter.json": "61eda9ddf4a560ba5e52c31b03ba9c67852140e41098ec9feb4c561002251c90",

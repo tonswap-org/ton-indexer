@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sha256, writeGzipJson } from './pool';
+import { recordedPath } from '../support/recordedPath';
 import type { WebNativePack } from './packWebNative';
 
 /** The faucet producer's raw captures (runs/faucet/captures), in the order the web reads them. */
@@ -71,7 +72,7 @@ export function packWebFaucet(o: WebNativePack) {
   // The proof stage ran on exactly this direct capture and its recovery collector export (its source lock names both).
   const proofRun = o.runs('faucet-proof'), lock = JSON.parse(readFileSync(join(proofRun, 'source-lock.json'), 'utf8'));
   for (const [input, source] of [['TONSWAP_FAUCET_DIRECT_CAPTURE', capture('direct-recovery')], ['TONSWAP_FAUCET_DIRECT_COLLECTOR', collectors['direct-recovery']]] as const)
-    assert(lock.files.some((f: { snapshot: string; sha256: string }) => f.snapshot.startsWith(`source/inputs/${input}/`) && f.sha256 === source.sha256),
+    assert(lock.files.some((f: { snapshot?: string; sha256: string }) => f.snapshot?.startsWith(`source/inputs/${input}/`) && f.sha256 === source.sha256),
       `faucet-proof read ${input} ${source.path}`);
   const certificates = run(proofRun, PROOF_CONFIGS.map(config => `proof-certificate-${config}.json`));
   mkdirSync(out, { recursive: true });
@@ -88,7 +89,7 @@ export function packWebFaucet(o: WebNativePack) {
   writeFileSync(join(out, 'recovery-quotes.json'), quotes.bytes); files['recovery-quotes.json'] = quotes.sha256;
   const direct = capture('direct-recovery'), originals = direct.value.cases.filter((c: { scenario: string }) => c.scenario === 'source-failure-unrecorded').map(proofOriginal);
   assert.deepEqual(originals.map((c: { config: string }) => c.config), PROOF_CONFIGS, 'an unrecorded direct failure per configuration');
-  files['proof-originals.json.gz'] = writeGzipJson(join(out, 'proof-originals.json.gz'), { source: direct.path, sha256: direct.sha256,
+  files['proof-originals.json.gz'] = writeGzipJson(join(out, 'proof-originals.json.gz'), { source: recordedPath(direct.path), sha256: direct.sha256,
     qualification: 'The unrecorded direct source failures of the native direct-recovery capture, unchanged: the native proof session input.', cases: originals });
   const proofs = PROOF_CONFIGS.map((config, i) => {
     const value = certificates[`proof-certificate-${config}.json`].value;

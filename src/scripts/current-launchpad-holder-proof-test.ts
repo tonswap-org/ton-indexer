@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync,readdirSync,writeFileSync} from 'node:fs';
 import {join,isAbsolute} from 'node:path';
+import {recordedPath} from './support/recordedPath';
 import {createHash} from 'node:crypto';
 import {Address,beginCell,Cell,Dictionary,loadShardAccount,storeShardAccount} from '@ton/core';
 import {launchpadCaptureAdapter} from './current-launchpad-native-evidence-test';
@@ -43,7 +44,7 @@ async function main(){
   for(const bad of[{nonce:'1'},{nonce:'F'.repeat(64)},{key:'other'},{anchor:{...a.head,workchain:0}},{anchor:{...a.head,extra:true}},{proofCodeBoc:Cell.EMPTY.toBoc().toString('base64')},{extra:true}])assert.throws(()=>readLaunchpadHolderProofSessionRequest({...wire,...bad},a.manifest));
   await assert.rejects(collectLaunchpadHolderProofSession(a.manifest,a.source,a.store,readLaunchpadHolderProofSessionRequest({...wire,key:candidate.key.replace(candidate.sourceHash,'f'.repeat(64))},a.manifest)));
   for(const change of[(r:RecoveryProofAnchor)=>({...r,accountBoc:Cell.EMPTY.toBoc().toString('base64')}),(r:RecoveryProofAnchor)=>({...r,head:{...r.head,seqno:r.head.seqno+1}}),()=>anchor(candidate.target)]){a.source.getRecoveryProofAnchor=async()=>change(anchor(candidate.wallet));await assert.rejects(collectLaunchpadHolderProofSession(a.manifest,a.source,a.store,parsed));}
-  out.push({name,completePath,sourceSha256:createHash('sha256').update(bytes).digest('hex'),request:wire,manifest:a.manifest,response});console.log('PASS',name,'original holder source+target, resumed address, bounded base64-cursor suffix, wrong-stage/code/key/anchor/anchor-time refusals');
+  out.push({name,completePath:recordedPath(completePath),sourceSha256:createHash('sha256').update(bytes).digest('hex'),request:wire,manifest:a.manifest,response});console.log('PASS',name,'original holder source+target, resumed address, bounded base64-cursor suffix, wrong-stage/code/key/anchor/anchor-time refusals');
  }}finally{Date.now=savedNow;}
  writeFileSync(output,JSON.stringify({schema:'tonswap-native-launchpad-holder-proof-collector-v1',qualification:'Original native source/target histories; synthetic proof-block wrappers and current session states. Not deployment/consensus authority.',cases:out})+'\n',{flag:'wx'});
 }

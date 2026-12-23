@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { alertCapabilities } from '../src/alertCapabilities.js';
 import { dexConfig, otherToken, token, quoteRoot, release } from './dexAlertFixtures.js';
 
-const none = { target: false, percent: false };
+const none = { target: false };
 describe('release-bound DEX alert capabilities', () => {
   it('supports target rules only for explicit active-release markets', () => {
-    expect(alertCapabilities(dexConfig(), otherToken)).toEqual({ target: true, percent: false });
-    expect(alertCapabilities(dexConfig(), token)).toEqual({ target: true, percent: false });
+    expect(alertCapabilities(dexConfig(), otherToken)).toEqual({ target: true });
+    expect(alertCapabilities(dexConfig(), token)).toEqual({ target: true });
     expect(alertCapabilities(dexConfig(), { kind: 'ton', network: 'testnet', assetId: 'native' })).toEqual(none);
     expect(alertCapabilities(dexConfig(), { kind: 'ton', network: 'testnet', assetId: quoteRoot })).toEqual(none);
   });

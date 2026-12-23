@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { Address, beginCell } from '@ton/core';
 import { loadConfig } from '../src/config.js';
 import { governanceBinding } from '../src/governanceObservations.js';
-import { DexPrices, dexPoolFlags, dexTwapRatio, loadDexReleaseManifest, parseDexReleaseManifest } from '../src/dexPrices.js';
+import { DexPrices, decodeDexOracle, dexPoolFlags, dexTwapRatio, loadDexReleaseManifest, parseDexReleaseManifest } from '../src/dexPrices.js';
 import { ASSET, NOW, POOL, POOL_CODE, ROOT_CODE, T3, currentNativeDexManifest, dexConfig, dexFetcher, dexManifest, freshDexBody, oracleFixture, poolIdFixture, signDexManifest, type FixtureCall } from './dexFixtures.js';
 
 const clock = () => new Date(NOW);
@@ -25,7 +25,7 @@ describe('release-bound DEX configuration', () => {
   });
   it('loads the complete native schema through startup configuration with synthetic testnet services', () => {
     // Exact producer bytes remain localnet sandbox evidence, not a deployed r4 claim.
-    expect(createHash('sha256').update(nativeLocalnetManifestText).digest('hex')).toBe('94c98eef46cfd22ce85dab9e0faa642c9e4848da924ea4d08b66311f3b4cc1a9');
+    expect(createHash('sha256').update(nativeLocalnetManifestText).digest('hex')).toBe('48ae9e3926729d2d4b07d208b8214f7579d7d0b34fa79ec26416c11095b570b2');
     const original = JSON.parse(nativeLocalnetManifestText);
     expect(signDexManifest(original).manifestHash).toBe(original.manifestHash);
     const manifest = currentNativeDexManifest();
@@ -110,6 +110,17 @@ describe('release-bound DEX configuration', () => {
   ])('rejects %s even with a recomputed hash', (_label, change) => {
     const manifest = dexManifest(); change(manifest);
     expect(() => parseDexReleaseManifest(signDexManifest(manifest))).toThrow();
+  });
+  it('binds wrapped GRAM to its role and wallet', () => {
+    const wgram = (change: (m: any) => void = () => {}) => {
+      const m = dexManifest() as any, c = { address: `0:${'9a'.repeat(32)}`, codeHash: 'ab'.repeat(32) };
+      m.contracts.WrappedGram = c;
+      m.tokens.push({ symbol: 'WGRAM', root: c.address, decimals: 9, masterCodeHash: c.codeHash, walletCodeHash: m.templates.JettonV21Wallet });
+      change(m); return () => parseDexReleaseManifest(signDexManifest(m));
+    };
+    expect(wgram()).not.toThrow();
+    expect(wgram(m => { delete m.contracts.WrappedGram; })).toThrow('current release role');
+    expect(wgram(m => { m.tokens.at(-1).walletCodeHash = 'cd'.repeat(32); })).toThrow('current release role');
   });
   it('loads an explicit manifest and refuses a different configured release endpoint or network', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'tonswap-dex-test-')); directories.push(directory);
@@ -283,6 +294,15 @@ describe('current covered DEX TWAP quote', () => {
     ['invalid price',{short:999999n}],['price overflow',{long:1n<<120n}],['wrong current at',{at:1n}],
   ])('rejects %s oracle evidence',async(_label,values)=>{
     const response=await mutate((b,c)=>replaceOracle(b,c,values)); expect(response.quotes[0]!.issues).toEqual(['dex_twap_unavailable']);
+  });
+  it('accepts only the 904-bit evidence cell',()=>{
+    const t=BigInt(Math.floor(NOW.getTime()/1000)-1),head=()=>beginCell().storeUint(t,64).storeUint(t,64).storeUint(15,8).storeUint(1_000_000_000n,128).storeUint(1_000_000_000n,128).storeUint(2_000_000_000n,128).storeUint(3_000_000_000n,128);
+    const boc=(c:ReturnType<typeof beginCell>)=>c.endCell().toBoc().toString('base64');
+    // The cell before depths were added: four prices and nothing after them.
+    expect(()=>decodeDexOracle(boc(head()))).toThrow('dex_invalid_oracle');
+    expect(()=>decodeDexOracle(boc(head().storeUint(7n,128)))).toThrow('dex_invalid_oracle');
+    expect(()=>decodeDexOracle(boc(head().storeUint(7n,128).storeUint(9n,128).storeRef(beginCell().endCell())))).toThrow('dex_invalid_oracle');
+    expect(decodeDexOracle(boc(head().storeUint(7n,128).storeUint(9n,128)))).toMatchObject({servedAt:t,at:t,flags:15,median:2_000_000_000n,depthDown:7n,depthUp:9n});
   });
   it('binds oracle served time to the exact head',async()=>{
     const response=await mutate((b,c)=>replaceOracle(b,c,{servedAt:1n,at:1n}));expect(response.quotes[0]!.issues).toEqual(['dex_oracle_head_mismatch']);

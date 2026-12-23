@@ -18,6 +18,24 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    # The ledger, replay-store and market tests run their native PostgreSQL sections only when
+    # INDEXER_TEST_DATABASE_URL names a database; this job gives them one, so those sections gate a release.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: indexer_test_ci
+          POSTGRES_USER: indexer_test
+          POSTGRES_PASSWORD: indexer_test_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U indexer_test -d indexer_test_ci"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      INDEXER_TEST_DATABASE_URL: postgresql://indexer_test:indexer_test_ci@127.0.0.1:5432/indexer_test_ci
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -48,6 +66,20 @@ jobs:
         run: node --import tsx src/scripts/proxy-config-test.ts
       - name: Check CI readiness requirements
         run: node --import tsx src/scripts/ledger-readiness-ci-test.ts
+      - name: Require the native PostgreSQL 16 test database
+        run: |
+          node --input-type=module <<'NODE'
+          import pg from 'pg';
+          if (!process.env.INDEXER_TEST_DATABASE_URL) throw Error('INDEXER_TEST_DATABASE_URL is required.');
+          const client = new pg.Client({ connectionString: process.env.INDEXER_TEST_DATABASE_URL });
+          await client.connect();
+          try {
+            const { rows } = await client.query('SHOW server_version_num');
+            if (Math.floor(Number(rows[0].server_version_num) / 10000) !== 16)
+              throw Error('Indexer native verification requires PostgreSQL 16.');
+          } finally { await client.end(); }
+          NODE
+      # Tests that need a built contracts checkout run in contracts-validator (npm run test:contracts).
       - name: Run the indexer suite
         env:
           INDEXER_READINESS_SUITE: indexer
@@ -59,7 +91,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: contracts-readiness
     env:
-      TONSWAP_TOLK_REV: 0fb1b598fb44123f6de822771df03fd365b50059
+      TONSWAP_TOLK_REV: 205157b12415add79b94245f45c37542cc1d6ae5
     defaults:
       run:
         working-directory: ton-indexer
@@ -93,15 +125,19 @@ jobs:
             ton-indexer/package-lock.json
             tonswap_tolk/package-lock.json
       - run: npm ci
-      - name: Prepare the pinned contracts validator
+      # Every target, test harnesses included, as the indexer's retained capture build was compiled.
+      - name: Build the pinned contracts
         working-directory: tonswap_tolk
         run: |
           npm ci
           npm run generate:opcodes
-      - name: Validate the candidate indexer's readiness against the pinned contracts
+          npm run build -- --all
+      # The contracts' readiness validator, the pin and the pinned native worker against the recorded corpora, and the
+      # tests that read the compiled contracts or their wrappers.
+      - name: Validate the candidate indexer against the pinned contracts
         env:
           INDEXER_READINESS_SUITE: contracts
-        run: npm run test:ledger:readiness
+        run: npm run test:contracts
 
   contracts-readiness:
     needs: contracts-validator
@@ -165,3 +201,55 @@ jobs:
           NODE
       - name: Verify the complete platform service with native database coverage
         run: env -u PERPS_CASE npm run verify
+
+  # The proofs of services/platform/formal over the source of this commit, and the tests that compare their model with
+  # PostgreSQL 16, node:crypto and the service, and that change the source to see the proofs fail.
+  platform-lean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: services/platform
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: tonswap_platform_test_lean
+          POSTGRES_USER: platform_test
+          POSTGRES_PASSWORD: platform_test_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U platform_test -d tonswap_platform_test_lean"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      PLATFORM_TEST_DATABASE_URL: postgresql://platform_test:platform_test_ci@127.0.0.1:5432/tonswap_platform_test_lean
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            services/platform/package-lock.json
+      - run: npm ci
+        working-directory: .
+      - run: npm ci
+      - name: Install the pinned Lean toolchain
+        env:
+          LEAN_VERSION: 4.36.0
+          LEAN_SHA256: 2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb
+        run: |
+          test "$(cat formal/lean-toolchain)" = "leanprover/lean4:v$LEAN_VERSION"
+          archive="$RUNNER_TEMP/lean.tar.zst"
+          curl -fsSL --retry 3 -o "$archive" "https://github.com/leanprover/lean4/releases/download/v$LEAN_VERSION/lean-$LEAN_VERSION-linux.tar.zst"
+          echo "$LEAN_SHA256  $archive" | sha256sum -c -
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/lean-$LEAN_VERSION-linux/bin" >> "$GITHUB_PATH"
+      - name: Check the proofs over the source
+        run: npm run verify:lean
+      - name: Compare the model with the database and the service, and check that changed sources are refused
+        run: npm run test:lean

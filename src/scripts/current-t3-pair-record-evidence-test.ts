@@ -1,15 +1,13 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { basename } from 'node:path';
 import { verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
 import { canonicalPhysicalMessage } from '../runtime/physicalEvidence';
 import { collectT3OperationEvidence } from '../runtime/t3OperationEvidence';
 import { readT3OperationRequest } from '../runtime/t3OperationRequest';
 import { t3BasketCaptureAdapter } from './current-t3-basket-evidence-test';
+import { currentT3BasketFixture } from './support/currentT3BasketFixture';
 
-/** Run with the native fee-default and fee-x6 captures from currentT3BasketBatch. */
-async function verifyCapture(path: string) {
-  const capture = JSON.parse(readFileSync(path, 'utf8'));
+/** The retained paired-mint captures at default and sixfold fees (currentT3BasketBatch). */
+async function verifyCapture(file: string, capture: any) {
   const { request, manifest } = capture;
   assert(manifest.templates.T3HubRecord);
   const parsed = readT3OperationRequest(request, manifest);
@@ -74,15 +72,15 @@ async function verifyCapture(path: string) {
     assert.equal(unproven.coverage.complete, false);
     assert(unproven.coverage.gaps.some(gap => gap.code === 'original_owner_dispatch_unavailable' && gap.account === request.owner));
     assert(!unproven.transactions.some(row => verifyOrderTransaction(row).hash === paired[0].checked.hash));
-    console.log(basename(path), returned.size, 'original pair transactions, two record openings and the owner pair action verified');
+    console.log(file, returned.size, 'original pair transactions, two record openings and the owner pair action verified');
   } finally {
     Date.now = clock;
   }
 }
 
 async function main() {
-  const paths = process.argv.slice(2);
-  assert.equal(paths.length, 2, 'expected both native fee schedules');
-  for (const path of paths) await verifyCapture(path);
+  const cases = [...currentT3BasketFixture().cases()].filter(c => /^record-pair-(default|x6)\.json$/.test(c.file));
+  assert.equal(cases.length, 2, 'expected both native fee schedules');
+  for (const { file, capture } of cases) await verifyCapture(file, capture);
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

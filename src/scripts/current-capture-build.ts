@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, posix, resolve } from 'node:path';
+import { brotliDecompressSync } from 'node:zlib';
 import { Cell } from '@ton/core';
 import ts from 'typescript';
 
@@ -63,6 +64,13 @@ function physical(root: string, file: string): Buffer {
   assert(lstatSync(path).isFile() && realpathSync(path) === path, `Current capture file must be physical: ${file}`);
   return readFileSync(path);
 }
+/** The original bytes of one recorded file. A capture too large for GitHub is kept as `<file>.br`; the producer receipt
+ * pins the digest of the original, so the packing cannot change what a loader reads. */
+export function currentCaptureFile(directory: string, file: string): Buffer {
+  const kept = readdirSync(join(directory, posix.dirname(file))), name = posix.basename(file), packed = kept.includes(`${name}.br`);
+  assert(!(packed && kept.includes(name)), `Current capture file is kept twice: ${file}`);
+  return packed ? brotliDecompressSync(physical(directory, `${file}.br`)) : physical(directory, file);
+}
 function inputs(value: unknown, at: string): asserts value is Record<string, string> {
   assert(object(value) && Object.keys(value).length > 0, `${at}: missing compiler inputs`);
   assert.deepEqual(Object.keys(value), Object.keys(value).sort((a,b) => a.localeCompare(b)), `${at}: inputs must be sorted`);
@@ -78,9 +86,10 @@ export type CurrentCaptureSnapshot = {
 };
 /** The toolchain of the current capture build's producers: contracts tests/helpers/captureRun.ts records it in each
  * receipt (`runtime`) and binding (`tolkVersion`, `sandboxVersion`). Every corpus is on the current capture build, so
- * the check is exact against this one toolchain. */
+ * the check is exact against this one toolchain. A re-capture records on it or stops before recording anything
+ * (recapture/toolchain.ts); moving it is a decision, made here before the run. */
 export type CaptureRuntime = { node: string; tolk: string; sandbox: string };
-export const CURRENT_CAPTURE_RUNTIME: CaptureRuntime = { node: 'v22.23.5', tolk: '1.5.0', sandbox: '0.45.0' };
+export const CURRENT_CAPTURE_RUNTIME: CaptureRuntime = { node: 'v22.24.0', tolk: '1.5.0', sandbox: '0.45.0' };
 export type CurrentCaptureBinding = {
   schema: 'tonswap-capture-build-v1'; producer: string; suite: string; tolkVersion: string; sandboxVersion: string;
   manifestSha256: string; buildHash: string; targets: Record<string, CaptureBoundTarget>;
@@ -271,9 +280,8 @@ export function assertCurrentCaptureProducer(snapshot: CurrentCaptureSnapshot, o
   assert.equal(currentCaptureSha256(receiptBytes),options.receiptSha256,'Current producer receipt differs from reviewed bytes');
   assert.equal(currentCaptureSha256(bindingBytes),options.bindingSha256,'Current producer binding differs from reviewed bytes');
   const receipt=json(receiptBytes,'producer-receipt.json');
-  exact(receipt,['schema','producer','suite','tests','captureDirectory','exitCode','runtime','logSha256','build','compiled','artifacts'],'Current producer receipt');
+  exact(receipt,['schema','producer','suite','tests','exitCode','runtime','logSha256','build','compiled','artifacts'],'Current producer receipt');
   assert(receipt.schema==='tonswap-capture-producer-v1'&&receipt.producer===options.producer&&receipt.suite===options.suite&&receipt.tests===options.tests&&receipt.exitCode===0,'Current producer identity/completion differs');
-  assert(typeof receipt.captureDirectory==='string'&&receipt.captureDirectory.startsWith('/'),'Current producer original directory is absent');
   const runtime=CURRENT_CAPTURE_RUNTIME;
   assert.deepEqual(receipt.runtime,{node:runtime.node,tolk:runtime.tolk,sandbox:runtime.sandbox},'Current producer runtime differs');
   assert.equal(receipt.logSha256,currentCaptureSha256(options.log),'Current producer log differs');
@@ -286,7 +294,7 @@ export function assertCurrentCaptureProducer(snapshot: CurrentCaptureSnapshot, o
   const binding=assertCurrentCaptureBinding(json(bindingBytes,'build-binding.json'),snapshot,options);
   assert.deepEqual(receipt.build,{file:'build-binding.json',sha256:options.bindingSha256,manifestSha256:snapshot.sha256,buildHash:snapshot.manifest.buildHash},'Current producer build binding differs');
   assert(object(receipt.artifacts)&&object(receipt.compiled),'Current producer inventory is absent');
-  for(const [file,hash] of Object.entries(receipt.artifacts))assert(relative(file)&&digest(hash)&&currentCaptureSha256(physical(directory,file))===hash,`Current producer artifact differs: ${file}`);
+  for(const [file,hash] of Object.entries(receipt.artifacts))assert(relative(file)&&digest(hash)&&currentCaptureSha256(currentCaptureFile(directory,file))===hash,`Current producer artifact differs: ${file}`);
   for(const file of Object.keys(binding.captures))assert(Object.hasOwn(receipt.artifacts,file),`Current producer capture is absent: ${file}`);
   assert.deepEqual(Object.keys(receipt.compiled).sort(),Object.keys(binding.targets).sort(),'Current producer compiled target coverage differs');
   for(const [role,target] of Object.entries(binding.targets)) {

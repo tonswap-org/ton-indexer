@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { workTimeout } from '../vitest.config.js';
 import type { Database } from '../src/db.js';
 import type { Job } from '../src/types.js';
 import { Store } from '../src/store.js';
@@ -9,14 +10,17 @@ import { address, database, session } from './helpers.js';
 import { nativeGovernanceFixture } from './nativeGovernanceFixtures.js';
 import type { Config } from '../src/config.js';
 let db: Database, store: Store, job: Job, cfg: Config, base: any;
-let checkpoint: string;
+let checkpoint: string, replacement: string;
 beforeAll(async () => {
   const fixture = nativeGovernanceFixture();
+  // The native producer's holders replace the guardian by a GGRD self-action; the replacement is its later storage's.
+  replacement = fixture.selectedWorld.rows.map((row: any) => fixture.guardian(row)).find(g => g !== null && g !== fixture.guardian(fixture.sample))!;
   vi.spyOn(Date, 'now').mockReturnValue(fixture.sample.utime * 1000);
   base = await fixture.page(); cfg = fixture.cfg;
   checkpoint = `governance:testnet:${cfg.dexRelease!.manifestHash}:${base.governance}`;
   db = await database(); store = new Store(db, cfg);
-}, 90_000);
+  // Building the recorded Governance page proves its world: about 5.4 s of CPU.
+}, workTimeout(6_000));
 afterAll(async () => { await db.close(); vi.restoreAllMocks(); });
 afterEach(() => { vi.mocked(Date.now).mockReturnValue(base.asOf.utime * 1000); });
 beforeEach(async () => {
@@ -163,6 +167,27 @@ describe('current Governance consumer', () => {
     expect(notices).toHaveLength(2);
     expect(notices.map(n => n.href).sort()).toEqual(['/earn/vote?proposal=1', '/earn/vote?proposal=65']);
     vi.mocked(Date.now).mockReturnValue(base.asOf.utime * 1000);
+  });
+
+  it('tells governance subscribers once when holders replace or remove the pause guardian', async () => {
+    const owner = await session(store); await store.setPreferences(owner, { governance: true });
+    expect(base.guardian).toMatch(/^0:[0-9a-f]{64}$/); expect(replacement).toBeDefined(); expect(replacement).not.toBe(base.guardian);
+    await worker(vi.fn(async () => response(page()))).pollGovernance(job);
+    expect((await store.checkpoint<any>(checkpoint)).guardian).toBe(base.guardian);
+    const replaced = page(); replaced.asOf.seqno++; replaced.dataHash = 'e'.repeat(64); replaced.guardian = replacement;
+    const polling = worker(vi.fn(async () => response(replaced)));
+    await polling.pollGovernance(job); await polling.pollGovernance(job);
+    let notices = (await store.inbox(owner, 100)).notifications;
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({ title: 'Governance guardian changed', href: '/earn/vote',
+      evidence: { previousGuardian: base.guardian, guardian: replacement, dataHash: 'e'.repeat(64), targetExecution: 'unverified' } });
+    expect((await store.checkpoint<any>(checkpoint)).guardian).toBe(replacement);
+    const removed = structuredClone(replaced); removed.asOf.seqno++; removed.dataHash = 'f'.repeat(64); removed.guardian = null;
+    await worker(vi.fn(async () => response(removed))).pollGovernance(job);
+    notices = (await store.inbox(owner, 100)).notifications;
+    expect(notices).toHaveLength(2);
+    expect(notices.find(n => n.evidence.guardian === null)!.body).toContain('removed the pause guardian');
+    expect((await store.checkpoint<any>(checkpoint)).guardian).toBeNull();
   });
 
   it('keeps pruned outcomes unknown and deduplicates them after a restart', async () => {

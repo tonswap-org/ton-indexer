@@ -7,7 +7,7 @@ export const RUNTIME_CONTRACT_ROLES = [
   'DlmmPoolFactory', 'SwapCoordinator', 'SpotOrderFactory', 'EmissionsSplitter', 'ReferralRegistry', 'SaleFactory',
   'RiskVault', 'PerpsEngine', 'OptionVault', 'OptionFactory', 'OptionSeriesManager',
   'CoverVault', 'ParisianPolicyManager', 'CoverAutomationUpkeep',
-  'GenesisDistributor', 'TSMinter', 'MerkleClaim', 'Remint', 'TestnetFaucet',
+  'GenesisDistributor', 'TSMinter', 'MerkleClaim', 'Remint', 'TestnetFaucet', 'WrappedGram',
 ] as const;
 export const RUNTIME_TEMPLATES = ['T3Wallet', 'T3WalletRecord', 'T3HubRecord', 'T3RecoveryProof', 'JettonOwedAccount', 'JettonV21Wallet', 'DlmmPool', 'SpotOrder', 'ShoutOption', 'OutperformanceOption', 'SaleFixed', 'SaleBonding', 'SaleAuction', 'VestingVault', 'LpVault', 'JettonV21Minter'] as const;
 
@@ -53,6 +53,12 @@ export const SCCP_TON_PROFILES: Readonly<Record<number, Readonly<Pick<RuntimeScc
   [-3]: Object.freeze({ network: 'ton_testnet', networkTag: 0x45, domain: 6, routeId: 'taira_ton_testnet_xor' }),
 });
 
+/** The reviewed implementation family of a jetton with these two code hashes, or null. WrappedGram is a minter of its
+ * own whose wallets run the vendored v2.1 code unchanged, so its wallets are read and derived as that family's. */
+export function jettonFamily(m: Pick<RuntimeReleaseManifest, 'contracts' | 'templates' | 'vendor'>, token: { masterCodeHash: string; walletCodeHash: string }): 'jetton-v21' | 'stablecoin' | null {
+  if (token.walletCodeHash === m.templates.JettonV21Wallet && (token.masterCodeHash === m.templates.JettonV21Minter || token.masterCodeHash === m.contracts.WrappedGram?.codeHash)) return 'jetton-v21';
+  return token.masterCodeHash === m.vendor.stablecoin.minter.codeHash && token.walletCodeHash === m.vendor.stablecoin.wallet.codeHash ? 'stablecoin' : null;
+}
 export const stableJson = (value: unknown): string => {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
   if (value && typeof value === 'object') return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stableJson((value as Record<string, unknown>)[key])}`).join(',')}}`;
@@ -154,6 +160,8 @@ export function validateReleaseManifest(x: unknown): { ok: true; m: RuntimeRelea
         need(sameKeys(c, ['address', 'codeHash']) && isObject(c) && isAddress(c.address) && isDigest(c.codeHash), `contracts.${role}`);
         if (isObject(c) && isAddress(c.address)) unique(c.address, `contracts.${role}`);
     }
+    // Wrapped GRAM exists only where the deploy seeds its own GRAM pool.
+    need(x.network !== 'ton:mainnet' || !isObject(x.contracts) || !('WrappedGram' in x.contracts), 'contracts.WrappedGram is not a mainnet role');
     need(isObject(x.templates) && stableJson(Object.keys(x.templates).sort()) === stableJson([...RUNTIME_TEMPLATES].sort())
         && Object.values(x.templates).every(isDigest), 'templates');
 
@@ -185,9 +193,9 @@ export function validateReleaseManifest(x: unknown): { ok: true; m: RuntimeRelea
     });
     if (isObject(x.contracts)) for (const token of tokens) {
         if (!isObject(token) || !isSymbol(token.symbol)) continue;
-        const role = token.symbol === 'T3' ? 'T3Hub' : token.symbol === 'TS' ? 'TSMinter' : token.symbol;
+        const role = token.symbol === 'T3' ? 'T3Hub' : token.symbol === 'TS' ? 'TSMinter' : token.symbol === 'WGRAM' ? 'WrappedGram' : token.symbol;
         need(token.root === x.contracts[role]?.address && token.masterCodeHash === x.contracts[role]?.codeHash, `tokens.${token.symbol} master`);
-        if (token.symbol === 'T3' || token.symbol === 'TS') need(token.walletCodeHash === x.templates?.[token.symbol === 'T3' ? 'T3Wallet' : 'JettonV21Wallet'], `tokens.${token.symbol} wallet`);
+        if (['T3', 'TS', 'WGRAM'].includes(token.symbol)) need(token.walletCodeHash === x.templates?.[token.symbol === 'T3' ? 'T3Wallet' : 'JettonV21Wallet'], `tokens.${token.symbol} wallet`);
         if (token.symbol === 'TS') need(token.masterCodeHash === x.templates?.JettonV21Minter, 'tokens.TS master template');
     }
 
@@ -205,8 +213,10 @@ export function validateReleaseManifest(x: unknown): { ok: true; m: RuntimeRelea
     const perps: any[] = Array.isArray(x.perpsMarkets) ? x.perpsMarkets : [];
     need(Array.isArray(x.perpsMarkets), 'perpsMarkets');
     const marketIds = new Set<number>();
+    // A release names only the markets governance configured, ids 1 to 999. A market anyone listed (ids from 1000) is
+    // read from the engine's own state and never belongs in a release, so listing one cannot break a release's reads.
     perps.forEach((m, i) => {
-        need(sameKeys(m, ['marketId', 'symbol', 'pool']) && isObject(m) && isInt(m.marketId, 1, 0xffffffff) && !marketIds.has(m.marketId) && isSymbol(m.symbol)
+        need(sameKeys(m, ['marketId', 'symbol', 'pool']) && isObject(m) && isInt(m.marketId, 1, 999) && !marketIds.has(m.marketId) && isSymbol(m.symbol)
             && spotSymbols.has(m.symbol) && isAddress(m.pool) && pool(m.symbol) === m.pool, `perpsMarkets[${i}]`);
         marketIds.add(m?.marketId);
     });

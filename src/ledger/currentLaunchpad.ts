@@ -1,3 +1,4 @@
+import { jettonFamily } from '../config/runtimeManifest';
 import { Address, Cell } from '@ton/core';
 import type { OrderTransactionEvidence } from '../orders/evidence';
 import { activeOrderAccount } from '../orders/evidence';
@@ -41,8 +42,7 @@ function token(root: string, at: Tx, b: CurrentLaunchpadBinding, txs: Tx[], evid
   const proves = (t: Tx, pin: typeof pins[number]) => [t.after, t.before].some(state => maybe(() => { activeOrderAccount(state, pin.master); return true; }) === true);
   const matched = pins.filter(pin => observed.some(t => proves(t, pin)));
   need(matched.length === 1);
-  const pin = matched[0], family = pin.master === m.templates.JettonV21Minter && pin.wallet === m.templates.JettonV21Wallet ? 'jetton-v21'
-    : pin.master === m.vendor.stablecoin.minter.codeHash && pin.wallet === m.vendor.stablecoin.wallet.codeHash ? 'stablecoin' : null;
+  const pin = matched[0], family = jettonFamily(m, { masterCodeHash: pin.master, walletCodeHash: pin.wallet });
   need(family); const master = observed.filter(t => proves(t, pin)).at(-1); need(master);
   if (!evidenceHashes.includes(master.hash)) evidenceHashes.push(master.hash);
   return { root, family, walletCodeHash: pin.wallet };

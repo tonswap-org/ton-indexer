@@ -83,7 +83,7 @@ describe('verified notification workers', () => {
     const push = new PushSender(pushConfig()); const send = vi.spyOn(push, 'send').mockRejectedValue({ statusCode: 410 });
     const delivery = new Worker(pushConfig(), store, new Providers(db, pushConfig()), push);
     const job = (await store.lease('push-expiration-test', 100)).find(item => item.kind === 'deliver_push' && item.payload.notificationId === noticeId)!;
-    await delivery.deliver(job); expect((await store.subscription(saved.id))?.active).toBe(false);
+    await delivery.deliver(job); expect((await store.subscription(saved.id, address, 'testnet'))?.active).toBe(false);
     await delivery.deliver(job); expect(send).toHaveBeenCalledTimes(1);
   });
 

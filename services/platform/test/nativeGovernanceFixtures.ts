@@ -45,6 +45,7 @@ export function nativeGovernanceFixture(worldIndex = 0) {
   const read = createGovernanceSnapshotReader(manifest, source);
   return { original, worlds, sample, cfg, manifest, release, selectedWorld: worlds[worldIndex]!,
     proposal(row: any, id: string) { return readGovernanceStorage(Cell.fromBase64(row.after.dataBoc)).props.proposals.get(Number(id)); },
+    guardian(row: any): string | null { return readGovernanceStorage(Cell.fromBase64(row.after.dataBoc)).guardian?.toRawString() ?? null; },
     async page(row = sample, now = row.utime, startId = '1', seqno = head.seqno + 1) {
       selected = row; head = fixtureHead(seqno, now);
       return read(row.account, { startId, maxScan: 64 });

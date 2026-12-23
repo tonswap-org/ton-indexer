@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { deriveT3RedemptionBinding } from '../ledger/runtimeT3Binding';
 import { createReleaseLedgerPool, type ReleasePoolOptions } from '../ledger/releasePool';
-import { PostgresLedgerStore, type LedgerSqlPool } from '../ledger/store';
+import { LEDGER_SCHEMA_ACTION, LEDGER_SCHEMA_MISMATCH, PostgresLedgerStore, type LedgerSqlPool } from '../ledger/store';
 import { LedgerService } from '../ledger/service';
 import { DlmmMarketService } from '../ledger/marketService';
 import { RefreshClient } from './refreshClient';
@@ -13,6 +13,7 @@ import { registerLedgerReadinessRoute } from '../ledger/readiness';
 import { runningLedgerBuild } from '../ledger/buildIdentity';
 import { assertLedgerDatabaseReady, type LedgerCatalog } from '../ledger/schemaReadiness';
 import { errorDiagnostic } from '../utils/logger';
+import { releaseDatabaseSchema } from '../releaseState';
 import type { RuntimeDeps } from './worker';
 
 export type LedgerRuntime = { ledger(): LedgerService | undefined; market(): DlmmMarketService | undefined; readPool(): LedgerSqlPool | undefined;
@@ -31,6 +32,13 @@ export function createLedgerRuntime(deps: RuntimeDeps, options: {
   let stopped = false, started = false, failures = 0;
   let sizeTimer: NodeJS.Timeout | undefined, sizeWork: Promise<void> | undefined;
   let timer: NodeJS.Timeout | undefined, work: Promise<void> | undefined, lastError: string | undefined;
+  let unsubscribe: (() => void) | undefined;
+  /** The next attempt, once: on its backoff timer, or on the chain's first proven head when it failed before one. */
+  const retry = () => {
+    if (!timer) return;
+    clearTimeout(timer); timer = undefined; unsubscribe?.(); unsubscribe = undefined;
+    if (!stopped) work = attempt();
+  };
   const attempt = async () => {
     let candidate: LedgerSqlPool | undefined, readCandidate: LedgerSqlPool | undefined;
     try {
@@ -68,17 +76,25 @@ export function createLedgerRuntime(deps: RuntimeDeps, options: {
       if (refresh) { await refresh.stop(true); refresh = undefined; }
       status = 'unavailable';
       const message = error instanceof Error ? error.message : String(error);
-      if (message !== lastError) logger.warn('durable ledger unavailable', { error: errorDiagnostic(error) });
+      if (message !== lastError) {
+        logger.warn('durable ledger unavailable', { error: errorDiagnostic(error) });
+        if (message === LEDGER_SCHEMA_MISMATCH) logger.error('ledger schema was not created by this build', {
+          schema: releaseDatabaseSchema(manifest.runtime.manifestHash), action: LEDGER_SCHEMA_ACTION });
+      }
       lastError = message;
       // An incompatible first-release catalog cannot be repaired by a reconnect.
-      const terminal = ['Current contract ledger decoders are not qualified', 'Durable ledger catalog differs from the canonical SQL schema',
+      const terminal = ['Current contract ledger decoders are not qualified', LEDGER_SCHEMA_MISMATCH,
         'Durable ledger namespace differs from the release', 'Durable ledger full release identity differs',
         'Canonical compiled ledger catalog is unavailable', 'Release database search path does not match the manifest namespace',
         'Release database namespace belongs to a different manifest', 'Running compiled build changed after authentication'].includes(message)
         || ['42703', '42804', '23514'].includes(String((error as { code?: unknown })?.code));
       if (!stopped && !terminal) {
-        timer = setTimeout(() => { timer = undefined; work = attempt(); }, Math.min(60_000, 2_000 * 2 ** Math.min(failures++, 5)));
+        timer = setTimeout(retry, Math.min(60_000, 2_000 * 2 ** Math.min(failures++, 5)));
         timer.unref();
+        // On a first start the source proves the chain of key blocks before it has any head, and every attempt until
+        // then fails while the backoff grows to a minute. The walk's end is the chain's first proven head: the next
+        // attempt runs then, not up to a minute later.
+        if (!deps.heads.current()) unsubscribe = deps.heads.subscribe(() => queueMicrotask(retry));
       }
     } finally { for (const value of new Set([candidate, readCandidate])) if (value) await value.end().catch(() => {}); }
   };
@@ -87,7 +103,7 @@ export function createLedgerRuntime(deps: RuntimeDeps, options: {
     ledger: () => ledger, market: () => market, readPool: () => readPool, status: () => status === 'ready' && !available() ? 'unavailable' : status,
     start() { if (started || stopped || !config.databaseUrl) return; started = true; work = attempt(); },
     async stop() {
-      stopped = true; clearTimeout(timer); clearInterval(sizeTimer); await work; await sizeWork;
+      stopped = true; clearTimeout(timer); timer = undefined; unsubscribe?.(); unsubscribe = undefined; clearInterval(sizeTimer); await work; await sizeWork;
       const limit = setTimeout(() => { void refresh?.stop(true); }, 15_000);
       try { await Promise.all([market?.stop(), ledger?.stop()]); }
       finally { clearTimeout(limit); await refresh?.stop(); }

@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, rmSync, renameSync, symlinkSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { brotliCompressSync } from 'node:zlib';
 import { beginCell } from '@ton/core';
-import { assertCurrentCaptureBinding, assertCurrentCaptureCode, assertCurrentCaptureTargets, assertCurrentCaptureProducer, currentCaptureSha256 as sha,
-  CURRENT_CAPTURE_COMPILER, readCurrentCaptureManifest, type CurrentCaptureManifest, type CurrentCaptureBinding } from './current-capture-build';
+import { assertCurrentCaptureBinding, assertCurrentCaptureCode, assertCurrentCaptureTargets, assertCurrentCaptureProducer, currentCaptureFile, currentCaptureSha256 as sha,
+  CURRENT_CAPTURE_COMPILER, CURRENT_CAPTURE_RUNTIME, readCurrentCaptureManifest, type CurrentCaptureManifest, type CurrentCaptureBinding } from './current-capture-build';
 
 // Synthetic adversarial metadata exercises the verifier. It never qualifies a
 // native execution, business decoder or deployment. Real capture runs are separate.
@@ -87,22 +88,30 @@ try {
   const log=Buffer.from('PASS default tests/Fixture.spec.ts\nTest Suites: 1 passed, 1 total\nTests: 1 passed, 1 total\nTime: 1.25 s\n');
   const artifacts={'build-binding.json':bindingBytes,'current-compiled/Engine.json':compiledBytes,'compiler/Engine.boc':bocs.Engine,'case-01.json':'{"original":"fixture"}\n'};
   for(const [name,bytes]of Object.entries(artifacts))write(join(capture,name),bytes);
-  const receipt={schema:'tonswap-capture-producer-v1',producer:'fixture',suite:'tests/Fixture.spec.ts',tests:1,captureDirectory:'/retained/original/producer',exitCode:0,
-    runtime:{node:'v22.23.5',tolk:'1.5.0',sandbox:'0.45.0'},logSha256:sha(log),
+  const receipt={schema:'tonswap-capture-producer-v1',producer:'fixture',suite:'tests/Fixture.spec.ts',tests:1,exitCode:0,
+    runtime:{...CURRENT_CAPTURE_RUNTIME},logSha256:sha(log),
     build:{file:'build-binding.json',sha256:sha(bindingBytes),manifestSha256:valid.sha256,buildHash:manifest.buildHash},
     compiled:{Engine:{file:'current-compiled/Engine.json',sha256:sha(compiledBytes),codeHash:manifest.targets.Engine.codeHash,boc:'compiler/Engine.boc',bocSha256:sha(bocs.Engine)}},
     artifacts:Object.fromEntries(Object.entries(artifacts).map(([file,bytes])=>[file,sha(bytes)]))};
   const producer=(r:any=clone(receipt),output=log)=>{const bytes=JSON.stringify(r,null,2)+'\n';write(join(capture,'producer-receipt.json'),bytes);return assertCurrentCaptureProducer(valid,{directory:capture,log:output,producer:'fixture',suite:'tests/Fixture.spec.ts',tests:1,receiptSha256:sha(bytes),bindingSha256:sha(bindingBytes)});};
-  assert.equal(producer().receipt.captureDirectory,receipt.captureDirectory);checks++;
+  assert.equal(producer().receipt.producer,receipt.producer);checks++;
   const badReceipt=(change:(r:any)=>void,pattern:RegExp)=>{const r=clone(receipt);change(r);reject(()=>producer(r),pattern);};
+  // The receipt names no directory of the recording machine.
+  badReceipt(r=>r.captureDirectory='/retained/original/producer',/Current producer receipt/);
   badReceipt(r=>r.exitCode=1,/completion/);badReceipt(r=>r.tests=2,/completion/);
-  badReceipt(r=>r.runtime.tolk='1.4.2',/runtime/);badReceipt(r=>r.runtime.sandbox='0.40.0',/runtime/);badReceipt(r=>r.build.manifestSha256='0'.repeat(64),/build binding/);
+  badReceipt(r=>r.runtime.node='v0.0.0',/runtime/);badReceipt(r=>r.runtime.tolk='1.4.2',/runtime/);badReceipt(r=>r.runtime.sandbox='0.40.0',/runtime/);badReceipt(r=>r.build.manifestSha256='0'.repeat(64),/build binding/);
   badReceipt(r=>delete r.artifacts['case-01.json'],/capture is absent/);badReceipt(r=>delete r.compiled.Engine,/compiled target coverage/);
   badReceipt(r=>r.compiled.Engine.bocSha256='0'.repeat(64),/compiled receipt identity/);
   for(const malformed of [log.toString().replace('1 passed, 1 total','1 failed, 1 total'),log.toString().replace('Tests: 1 passed, 1 total\n',''),log.toString()+'Tests: 1 passed, 1 total\n',log.toString().replace('Time: 1.25 s','Time: incomplete')]) {
     const output=Buffer.from(malformed),r=clone(receipt);r.logSha256=sha(output);reject(()=>producer(r,output),/fully pass|terminal result/);
   }
   write(join(capture,'case-01.json'),'changed original bytes');reject(()=>producer(),/artifact differs/);write(join(capture,'case-01.json'),artifacts['case-01.json']);
+  // A capture kept packed is authenticated by the digest of its original bytes, and never beside a plain copy.
+  const plain=join(capture,'case-01.json'),pack=(bytes:string)=>write(`${plain}.br`,brotliCompressSync(Buffer.from(bytes)));
+  pack(artifacts['case-01.json'] as string);reject(()=>producer(),/kept twice/);unlinkSync(plain);
+  assert.equal(producer().receipt.producer,receipt.producer);assert.equal(currentCaptureFile(capture,'case-01.json').toString(),artifacts['case-01.json']);checks++;
+  pack('changed original bytes');reject(()=>producer(),/artifact differs/);
+  unlinkSync(`${plain}.br`);reject(()=>producer(),/ENOENT/);write(plain,artifacts['case-01.json']);
   reject(()=>producer(receipt,Buffer.from('other log')),/log differs/);
   assert.equal(producer().binding.producer,'fixture');checks++;
   // The T3 wallet imports its own code geometry, which the verifier regenerates from the authenticated wallet artifact.

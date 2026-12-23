@@ -14,10 +14,10 @@ const { originalProductCaptureAdapter } = require('./current-launchpad-native-ev
 const dir = join(__dirname, 'fixtures/current-launchpad-native');
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const bytes = readFileSync(join(dir, '../current-launchpad-review/launchpad-review-originals.json.gz'));
-assert.equal(sha(bytes), '07b86c53bbe223e36edc720e07db70ae36800c7adedd61d39126a81b59d53292');
+assert.equal(sha(bytes), 'c2eca2b625e1a4cc98dba42c477eceea1ff6463a441d5bb8da144345d93fb830');
 const corpus = JSON.parse(gunzipSync(bytes));
-assert.equal(corpus.contractsCommit, '55f6adf08e7459246f29194340cd571783cabbc9');
-assert.equal(corpus.workerSha256, '971e65ce610d21fe5fa662f2c7e7e6f5bba4d1eae93927bef31400794897e91f');
+assert.equal(corpus.contractsCommit, '205157b12415add79b94245f45c37542cc1d6ae5');
+assert.equal(corpus.workerSha256, '53b92d2a6736c2ca3df03e6bc1eb57540c6b202d6aa45e21f000eafa6367938d');
 assert.equal(corpus.buildHash, JSON.parse(readFileSync(join(dir, '../current-capture-build/manifest.json'))).buildHash);
 assert.equal(corpus.producerSha256, sha(readFileSync(join(__dirname, 'support/recordLaunchpadReviewCases.cjs'))));
 const indexBytes = readFileSync(join(dir, 'index.json'));
@@ -53,8 +53,8 @@ async function checkInterval(sample, base, rows, replacement) {
 }
 
 async function main() {
-  const configs = { default: 'ab6c53fa2e474d382332a98237fdfca30fcbfd2bf908f64e49b12ccb7cd3d707',
-    x6: 'b1909527f41f13835bc636a1c4814bf65e12b51348400cdad83722a235f16fc1' };
+  const configs = { default: 'af161d07602e9074f8eb26eefe23e10174c2425d5ee935ea597e2346141b91c5',
+    x6: '42aa3679517944fe61f8fbd5cdebc83eb5e5781b17fd842add5ea700350641a6' };
   const seen = new Set();
   for (const sample of corpus.cases) {
     assert.equal(sample.configHash, configs[sample.profile]);

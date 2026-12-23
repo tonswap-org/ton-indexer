@@ -6,7 +6,8 @@
  * 1. Capture build: current-capture-build-producer.ts builds every target in the contracts checkout and retains the
  *    build; it replaces fixtures/current-capture-build, and the manifest digest is re-pinned in every loader. With
  *    RECAPTURE_BUILD_HASH set, the run stops before anything is recorded unless the build's buildHash equals it (a
- *    different hash is a contract change nobody named).
+ *    different hash is a contract change nobody named). It also stops unless the captures would record the toolchain the
+ *    capture verifier pins (Node, Tolk, @ton/sandbox: recapture/toolchain.ts), which packing requires.
  * 2. Producers: every web and contracts capture suite runs once against that build through producer-runner.py (or the
  *    contracts' own `npm run capture`, in two chains: the protocol producers and `orders`; governance, `hub`, `t3Recovery`,
  *    `t3SelfSend` and `routeRefund`), with the indexer collectors the holder, pool, Launchpad wallet-claim, Launchpad archive, TWAP,
@@ -64,6 +65,8 @@ import { FAUCET_COLLECTORS, FAUCET_WORLDS } from './packWebFaucet';
 import { spotPhysical } from './packWebNative';
 import { SCRIPTS, repin, repinArchiveLoader, repinCount, repinDigest, repinLiteral, repinTests } from './pins';
 import { sha256 } from './pool';
+import { assertCaptureToolchain, captureToolchain } from './toolchain';
+import { RECAPTURE_RUN_ENV } from '../support/recordedPath';
 
 const INDEXER = resolve(SCRIPTS, '../..'), FIXTURES = join(SCRIPTS, 'fixtures'), RUNNER = join(__dirname, 'producer-runner.py');
 const [contractsArg, webArg, runArg] = process.argv.slice(2);
@@ -73,6 +76,8 @@ assert.equal(realpathSync(join(web, '..', 'ton-indexer')), realpathSync(INDEXER)
 assert.equal(realpathSync(join(web, '..', 'tonswap_tolk')), contracts, 'the contracts checkout must sit next to the web checkout');
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const root = resolve(runArg ?? join(INDEXER, '.local/recapture', stamp));
+// Every record a step writes names its files under <run> (this directory) and the checkouts (support/recordedPath.ts).
+process.env[RECAPTURE_RUN_ENV] = root;
 const jobs = Number(process.env.RECAPTURE_JOBS ?? 3), wrap = (process.env.RECAPTURE_WRAP ?? '').split(' ').filter(Boolean);
 const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH}` };
 // Vitest changes its output when it detects a coding agent (its minimal reporter drops the summary the web producers'
@@ -105,7 +110,13 @@ const tsx = (script: string, ...args: string[]) => [join(INDEXER, 'node_modules/
 
 type Spec = { tests: string[]; env?: Record<string, string>; outputs?: string[]; inputs?: Record<string, string>; repo?: 'web' | 'contracts';
   command?: string[]; seeds?: string[]; patches?: unknown[]; lockSchema: string; receiptSchema: string; log: string };
-const vitest = (tests: string[], ...filter: string[]) => ['node', '--no-turbo-fast-api-calls', 'node_modules/vitest/vitest.mjs', '--configLoader', 'runner', 'run', ...tests,
+/**
+ * Every web vitest start. Vitest's default config loader writes and removes node_modules/.vite-temp/*.mjs on each start,
+ * and a capture snapshots the web's node_modules, so parallel consumers would change a producer's inputs under it; the
+ * runner loader writes nothing.
+ */
+const WEB_VITEST = ['node_modules/vitest/vitest.mjs', '--configLoader', 'runner'];
+const vitest = (tests: string[], ...filter: string[]) => ['node', '--no-turbo-fast-api-calls', ...WEB_VITEST, 'run', ...tests,
   ...filter, '--maxWorkers=1', '--no-file-parallelism', '--testTimeout=3600000', '--hookTimeout=3600000'];
 const runs = (name: string) => join(root, 'runs', name);
 
@@ -233,7 +244,7 @@ async function producer(name: string) {
   if (!RERECORD.has(name) && finished(join(runs(name), 'completion.json'), `producer ${name}`)) return say(`kept producer ${name}`);
   rmSync(runs(name), { recursive: true, force: true });
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify({ web, contracts, indexer: INDEXER, out: runs(name), ...scaled(spec) }, null, 2) + '\n');
+  writeFileSync(file, JSON.stringify({ web, contracts, indexer: INDEXER, run: root, out: runs(name), ...scaled(spec) }, null, 2) + '\n');
   await attempts(`${name}.runner`, runs(name), [join(runs(name), spec.log)], log => must(`producer ${name}`, ['python3', RUNNER, file], INDEXER, log));
 }
 /**
@@ -348,8 +359,10 @@ async function captureBuild() {
   rmSync(out, { recursive: true, force: true });
   await must('capture build', tsx('current-capture-build-producer.ts', contracts, out), INDEXER, join(root, 'logs', 'capture-build.log'));
   const before = sha256(readFileSync(join(fixture, 'manifest.json'))), after = sha256(readFileSync(join(out, 'manifest.json')));
-  const buildHash = JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8')).buildHash, expected = process.env.RECAPTURE_BUILD_HASH;
+  const { buildHash, tolkVersion } = JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8')), expected = process.env.RECAPTURE_BUILD_HASH;
   if (expected !== undefined) assert.equal(buildHash, expected, `the capture build's buildHash ${buildHash} is not RECAPTURE_BUILD_HASH; nothing was recorded`);
+  // Every capture records this toolchain, and packing refuses another than the verifier's pin: stop now, not after them.
+  assertCaptureToolchain(captureToolchain(contracts, tolkVersion));
   say(`capture build buildHash ${buildHash}${expected === undefined ? ' (RECAPTURE_BUILD_HASH unset: not asserted)' : ' = RECAPTURE_BUILD_HASH'}`);
   rmSync(fixture, { recursive: true }); cpSync(out, fixture, { recursive: true });
   const changed = before === after ? [] : repinLiteral(MANIFEST_LOADERS(), before, after);
@@ -389,6 +402,15 @@ async function launchpadReview() {
   repin(loader, /assert\.equal\(sha\(bytes\), '[0-9a-f]{64}'\);/, `assert.equal(sha(bytes), '${sha256(readFileSync(file))}');`);
   repin(loader, /assert\.equal\(corpus\.contractsCommit, '[0-9a-f]{40}'\);/, `assert.equal(corpus.contractsCommit, '${corpus.contractsCommit}');`);
   repin(loader, /assert\.equal\(corpus\.workerSha256, '[0-9a-f]{64}'\);/, `assert.equal(corpus.workerSha256, '${corpus.workerSha256}');`);
+  // Each fee profile's blockchain configuration (the contracts' releaseTestConfig) moves with the network version it models.
+  const configs: Record<string, string> = {};
+  for (const c of corpus.cases as { profile: string; configHash: string }[]) {
+    assert(!configs[c.profile] || configs[c.profile] === c.configHash, `launchpad review cases of ${c.profile} disagree on the configuration`);
+    configs[c.profile] = c.configHash;
+  }
+  assert(configs.default && configs.x6, 'launchpad review cases name both fee profiles');
+  repin(loader, /const configs = \{ default: '[0-9a-f]{64}',\n    x6: '[0-9a-f]{64}' \};/,
+    `const configs = { default: '${configs.default}',\n    x6: '${configs.x6}' };`);
   say(`launchpad review continuations: ${corpus.cases.length} cases on contracts ${corpus.contractsCommit.slice(0, 8)}`);
 }
 
@@ -513,10 +535,11 @@ function readRunOutputs(run: string) { return JSON.parse(readFileSync(join(run, 
 const CONSUMERS = [
   'release-manifest-test.ts', 'current-release-contract-test.ts', 'current-capture-build-test.ts', 'runtime-manifest-test.ts', 'runtime-t3-binding-test.ts',
   'ledger-current-dlmm-swap-test.ts', 'ledger-current-dlmm-market-test.ts', 'current-market-store-test.ts', 'current-market-service-test.ts',
-  'ledger-current-dlmm-test.ts', 'ledger-current-dlmm-projection-test.ts', 'ledger-current-dlmm-history-test.ts', 'ledger-current-dlmm-order-test.ts', 'ledger-current-dlmm-order-projection-test.ts',
+  'ledger-current-dlmm-test.ts', 'ledger-current-dlmm-projection-test.ts', 'ledger-current-dlmm-history-test.ts', 'ledger-current-dlmm-buckets-test.ts', 'ledger-current-dlmm-order-test.ts', 'ledger-current-dlmm-order-projection-test.ts',
   'ledger-current-dlmm-order-discovery-test.ts', 'ledger-current-dlmm-order-absence-test.ts', 'ledger-current-dlmm-order-recovery-test.ts',
   'ledger-current-dlmm-order-recovery-discovery-test.ts', 'ledger-current-dlmm-order-delayed-init-test.ts', 'current-order-expired-evidence-test.ts', 'current-order-list-test.ts',
-  'current-spot-route-evidence-test.ts', 'current-t3-basket-evidence-test.ts', 'current-t3-operation-request-test.ts',
+  'current-spot-route-evidence-test.ts', 'current-t3-basket-evidence-test.ts', 'current-t3-pair-record-evidence-test.ts', 'current-t3-record-refund-evidence-test.ts',
+  'current-t3-operation-request-test.ts',
   'ledger-current-launchpad-test.ts', 'ledger-current-launchpad-discovery-test.ts', 'ledger-current-launchpad-holder-test.ts',
   'ledger-current-launchpad-recovery-test.ts', 'ledger-current-launchpad-liquidity-test.ts',
   'ledger-current-launchpad-automatic-test.ts', 'current-launchpad-token-evidence-test.ts',
@@ -528,7 +551,9 @@ const CONSUMERS = [
   'current-options-operation-evidence-test.ts', 'ledger-current-options-test.ts', 'ledger-current-perps-test.ts', 'ledger-current-perps-range-test.ts',
   'current-perps-native-evidence-test.ts', 'current-wallet-transfer-evidence-test.ts', 'current-pool-tracker-test.ts', 'history-integrity-test.ts',
   'current-protocol-events-test.ts', 'current-protocol-native-test.ts', 'governance-pagination-test.ts', 'contract-layouts-native-test.ts',
-  'current-route-refund-capture-test.ts',
+  'current-route-refund-capture-test.ts', 'ledger-launchpad-review-originals-test.cjs', 'launchpad-recapture-review-test.cjs',
+  // The guards over every rewritten file: no machine directory in a record, and only the contracts' pinned worker named.
+  'committed-paths-test.ts', 'corpus-worker-test.ts',
 ];
 /** Consumers that replay the run's own raw captures (the packed corpus keeps them compressed) take their directory. */
 const CONSUMER_ARGS: Record<string, () => string[]> = {
@@ -544,7 +569,7 @@ const WEB = ['currentOrderExpiredRecovery', 'currentOrderHistory', 'currentT3Bas
   'uiT3RedemptionOutcome', 'launchpadCreationState', 'launchpadContractLayouts', 'launchpadHolderRecovery',
   'launchpadHolderProofSession', 'launchpadHolderProofStore', 'faucetEvidence', 'faucetStore', 'testnetFaucet', 'testnetFaucetEvidence', 'uiTestnetFaucet',
   'evidenceTooLargeFaucet', 'evidenceReview2.expansion', 'faucetRecovery', 'faucetRecoveryStore', 'faucetProofOutcome', 'faucetProofStore', 't3ProofSession',
-  'launchpadHolderProofOutcome', 'fullStackCurrentReleaseChainState'].map(name => `tests/${name}.test.ts`);
+  'launchpadHolderProofOutcome', 'fullStackCurrentReleaseChainState', 'committedPaths', 'committedWorker'].map(name => `tests/${name}.test.ts`);
 
 async function consumers() {
   const lines: string[] = [];
@@ -554,7 +579,7 @@ async function consumers() {
   };
   const queue = [...CONSUMERS.filter(t => existsSync(join(SCRIPTS, t))).map(t => () => one(t, tsx(t, ...(CONSUMER_ARGS[t]?.() ?? [])), INDEXER)),
     ...PLATFORM.map(t => () => one(`platform/${t}`, [join(INDEXER, 'services/platform/node_modules/.bin/vitest'), 'run', t], join(INDEXER, 'services/platform'))),
-    ...WEB.map(t => () => one(`web/${t}`, ['node', 'node_modules/vitest/vitest.mjs', 'run', t, '--maxWorkers=1'], web))];
+    ...WEB.map(t => () => one(`web/${t}`, ['node', ...WEB_VITEST, 'run', t, '--maxWorkers=1'], web))];
   await Promise.all(Array.from({ length: jobs }, async () => { for (let next = queue.shift(); next; next = queue.shift()) await next(); }));
   lines.sort((a, b) => a.split(' ')[1].localeCompare(b.split(' ')[1]));
   writeFileSync(join(root, 'tests.txt'), lines.join('\n') + '\n');

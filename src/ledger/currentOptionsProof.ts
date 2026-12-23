@@ -368,7 +368,8 @@ export function inspectNativeOptionEvidence(p: NativeOptionEvidenceRequest, b: N
                 const vb = vaultState(t, b, false).book.writers.get(seriesId), va = vaultState(t, b).book.writers.get(seriesId);
                 check(vb?.pending && va && !va.pending && vb.owner.equals(before.owner) && vb.pending.queryId === BigInt(p.queryId) && vb.pending.backing === backing && vb.pending.premium === premium && va.released === before.released + backing, 'consumed pending withdrawal');
                 const ack = input(t, p.factory).body.beginParse();
-                check(ack.loadUint(32) === 0x4f57414b && ack.loadUintBig(64) === seriesId && ack.loadCoins() === va.released, 'factory release acknowledgement');
+                // The factory names the payer of the request it answers: the writer, who sent this withdrawal.
+                check(ack.loadUint(32) === 0x4f57414b && ack.loadUintBig(64) === seriesId && ack.loadCoins() === va.released && raw(ack.loadAddress()) === p.owner, 'factory release acknowledgement');
                 ack.endParse();
                 const factory = one(txs.filter(f => f.account === p.factory && f.succeeded && verifyCurrentT3MessageLink(first, f) && verifyCurrentT3MessageLink(f, t)));
                 check(factory, 'release causal graph');

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve, isAbsolute } from 'node:path';
+import { recordedPath } from './support/recordedPath';
 import { createHash } from 'node:crypto';
 import { Address, Cell, Dictionary, beginCell, contractAddress, loadMessage, storeShardAccount, storeTransaction, type Message, type TupleItem } from '@ton/core';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
@@ -253,7 +254,7 @@ async function main() {
     if (output) {
       assert(isAbsolute(output)); writeFileSync(output, JSON.stringify({ schema: 'tonswap-t3-collector-test-v1',
         scope: `Original ${caseFile} native bytes; synthetic consensus/getter adapter and all-stablecoin reserve configuration. Selected operation graphs do not cross sandbox treasury top-ups; full physical histories across those top-ups are rejected. No live deployment or release qualification.`,
-        capture: root, case: caseFile, originalPrefixBeforeLt: beforeLt ?? null, producerReceiptSha256: createHash('sha256').update(bytes('producer-receipt.json')).digest('hex'), cases: exported }, null, 2) + '\n', { flag: 'wx' });
+        capture: recordedPath(root), case: caseFile, originalPrefixBeforeLt: beforeLt ?? null, producerReceiptSha256: createHash('sha256').update(bytes('producer-receipt.json')).digest('hex'), cases: exported }, null, 2) + '\n', { flag: 'wx' });
     }
     console.log('Original native T3 mint/redeem collection, wallet record burns, immutable physical facts, current reads and sandbox balance-discontinuity refusal passed.');
   } finally { Date.now = originalNow; }

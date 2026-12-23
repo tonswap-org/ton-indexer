@@ -49,11 +49,13 @@ import { readLaunchpadHolderRecoveryRequest } from '../runtime/launchpadHolderRe
 import { readLaunchpadHolderProofSessionRequest } from '../runtime/launchpadHolderProofSession';
 import { readLaunchpadSalesRequest } from '../runtime/launchpadSalesEvidence';
 import { readPerpsOperationRequest } from '../runtime/perpsOperationEvidence';
+import { PERPS_EVENTS_PATH, PERPS_MARKETS_PATH, PERPS_PENDING_PATH, registerPerpsRoutes } from './perpsRoutes';
 import { readWalletTransferEvidenceRequest } from '../runtime/walletTransferEvidence';
 import { readLaunchpadTokenRequest } from '../runtime/launchpadTokenEvidence';
 import { readLaunchpadOperationRequest } from '../runtime/launchpadOperationEvidence';
 import { readOptionsOperationRequest } from '../runtime/optionsOperationEvidence';
 import { readFaucetProofSessionRequest } from '../runtime/t3ProofSession';
+import { readT3ProofMaterialRequest } from '../runtime/t3ProofMaterial';
 import { readFaucetRecoveryRequest } from '../runtime/faucetRecoveryEvidence';
 import { readFaucetOperationRequest } from '../runtime/faucetOperationEvidence';
 import { ProductEvidenceError } from '../runtime/productEvidence';
@@ -67,6 +69,14 @@ import { registerServerTiming, serverTiming } from './serverTiming';
 const BALANCE_STREAM_MAX_ADDRESSES = 8;
 const GET_METHOD_MAX_STACK_ITEMS = 16;
 const FRESH_READ_MAX_CALLS = 32;
+const digestHex = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) && !/^0+$/.test(value);
+/** `{ seqno, rootHashHex, fileHashHex }` of a masterchain block, exactly: the block id, or null for anything else. */
+const freshReadBlock = (value: unknown): TonBlockIdExt | null => {
+  const block = asRecord(value);
+  if (!block || Object.keys(block).sort().join(',') !== 'fileHashHex,rootHashHex,seqno' || !Number.isSafeInteger(block.seqno)
+    || Number(block.seqno) < 1 || Number(block.seqno) > 0xffffffff || !digestHex(block.rootHashHex) || !digestHex(block.fileHashHex)) return null;
+  return { workchain: -1, shard: '-9223372036854775808', seqno: Number(block.seqno), rootHashHex: block.rootHashHex, fileHashHex: block.fileHashHex };
+};
 
 type ToncenterStackEntry = [string, unknown];
 type ToncenterRpcCompatResponse<T> = { ok: true; result: T } | { ok: false; error: string; code?: number };
@@ -316,7 +326,7 @@ export const registerRoutes = (
   rateLimiter?: RateLimiter,
   contracts?: Record<string, string>,
   registryMetadata?: RegistryMetadata,
-  runtime: { source?: ChainSource; orders?: Pick<CurrentOrdersRuntime, 'page'> & Partial<Pick<CurrentOrdersRuntime, 'operationEvidence' | 'walletClaimEvidence' | 'orderWalletClaimEvidence' | 'spotOperationEvidence' | 'optionsOperationEvidence' | 'faucetOperationEvidence' | 'faucetRecoveryEvidence' | 'faucetProofSession' | 'launchpadOperationEvidence' | 'owedEvidence' | 'owedOperationEvidence' | 'owedJournal' | 'launchpadHolderRecoveryEvidence' | 'launchpadHolderProofSession' | 'launchpadSales' | 'perpsExecutionEvidence' | 'perpsOperationEvidence' | 'walletTransferEvidence' | 'launchpadTokenEvidence' | 'poolExecutionEvidence' | 'poolOperationEvidence'>>; balances?: Pick<BalanceService, 'read'>; streams?: Pick<BalanceStreamHub, 'subscribe'>; metrics?: RuntimeMetrics; logger?: Logger } = {}
+  runtime: { source?: ChainSource; orders?: Pick<CurrentOrdersRuntime, 'page'> & Partial<Pick<CurrentOrdersRuntime, 'operationEvidence' | 'walletClaimEvidence' | 'orderWalletClaimEvidence' | 'spotOperationEvidence' | 'optionsOperationEvidence' | 'faucetOperationEvidence' | 'faucetRecoveryEvidence' | 'faucetProofSession' | 't3ProofMaterial' | 'launchpadOperationEvidence' | 'owedEvidence' | 'owedOperationEvidence' | 'owedJournal' | 'launchpadHolderRecoveryEvidence' | 'launchpadHolderProofSession' | 'launchpadSales' | 'perpsExecutionEvidence' | 'perpsOperationEvidence' | 'perpsPending' | 'perpsMarkets' | 'perpsEvents' | 'walletTransferEvidence' | 'launchpadTokenEvidence' | 'poolExecutionEvidence' | 'poolOperationEvidence'>>; balances?: Pick<BalanceService, 'read'>; streams?: Pick<BalanceStreamHub, 'subscribe'>; metrics?: RuntimeMetrics; logger?: Logger } = {}
 ) => {
   installErrorHandlers(app);
   installReleaseIdentity(app, config.network, registryMetadata);
@@ -426,6 +436,9 @@ export const registerRoutes = (
       ...(freshReads && runtime.orders?.launchpadTokenEvidence ? { launchpadTokenEvidence: '/api/indexer/v1/launchpad/token-evidence' } : {}),
       ...(freshReads && runtime.orders?.perpsExecutionEvidence ? { perpsExecutionEvidence: '/api/indexer/v1/perps/execution-evidence' } : {}),
       ...(freshReads && runtime.orders?.perpsOperationEvidence ? { perpsOperationEvidence: '/api/indexer/v1/perps/operation-evidence' } : {}),
+      ...(freshReads && runtime.orders?.perpsPending ? { perpsPending: PERPS_PENDING_PATH } : {}),
+      ...(freshReads && runtime.orders?.perpsMarkets ? { perpsMarkets: PERPS_MARKETS_PATH } : {}),
+      ...(freshReads && runtime.orders?.perpsEvents ? { perpsEvents: PERPS_EVENTS_PATH } : {}),
       ...(freshReads && runtime.orders?.walletTransferEvidence ? { walletTransferEvidence: '/api/indexer/v1/wallet/transfers/evidence' } : {}),
       ...(freshReads && runtime.orders?.owedEvidence ? { owedEvidence: '/api/indexer/v1/owed/evidence' } : {}),
       ...(freshReads && runtime.orders?.owedOperationEvidence ? { owedOperationEvidence: '/api/indexer/v1/owed/operation-evidence' } : {}),
@@ -435,6 +448,7 @@ export const registerRoutes = (
       ...(freshReads && runtime.orders?.launchpadSales ? { launchpadSales: '/api/indexer/v1/launchpad/sales' } : {}),
       ...(freshReads && runtime.orders?.launchpadOperationEvidence ? { launchpadOperationEvidence: '/api/indexer/v1/launchpad/operation-evidence' } : {}),
       ...(freshReads && runtime.orders?.optionsOperationEvidence ? { optionsOperationEvidence: '/api/indexer/v1/options/operation-evidence' } : {}),
+      ...(freshReads && runtime.orders?.t3ProofMaterial ? { t3ProofMaterial: '/api/indexer/v1/t3/proof-material' } : {}),
       ...(faucetRoutes && freshReads && runtime.orders?.faucetProofSession ? { faucetProofSession: '/api/indexer/v1/t3/faucet-proof-session' } : {}),
       ...(faucetRoutes && freshReads && runtime.orders?.faucetRecoveryEvidence ? { faucetRecoveryEvidence: '/api/indexer/v1/faucet/recovery-evidence' } : {}),
       ...(faucetRoutes && freshReads && runtime.orders?.faucetOperationEvidence ? { faucetOperationEvidence: '/api/indexer/v1/faucet/operation-evidence' } : {}),
@@ -467,7 +481,8 @@ export const registerRoutes = (
 
   app.get('/api/indexer/v1/health', async (_request, reply) => {
     const health = service.getHealth();
-    if (!health.chain.peersReady || health.disk === 'critical') reply.status(503);
+    // No proven head yet (a first start proves the key-block chain for several minutes first): nothing can be read.
+    if (!health.chain.peersReady || health.chain.headSeqno === null || health.disk === 'critical') reply.status(503);
     return {
       ...health,
       ...serviceIdentity
@@ -525,12 +540,17 @@ export const registerRoutes = (
       return sendError(reply, 503, 'upstream_unavailable', 'Current Launchpad discovery is unavailable.');
     }
   });
+  const perpsPending = runtime.orders?.perpsPending, perpsMarkets = runtime.orders?.perpsMarkets, perpsEvents = runtime.orders?.perpsEvents;
+  registerPerpsRoutes(app, { pending: nativeRuntime && perpsPending ? (owner, page, signal, client) => perpsPending(owner, page, signal, client) : undefined,
+    markets: nativeRuntime && perpsMarkets ? (signal, client) => perpsMarkets(signal, client) : undefined, events: nativeRuntime && perpsEvents ? (page, signal, client) => perpsEvents(page, signal, client) : undefined,
+    visitor, sendError, sendBusy: sendEvidenceBusy, warn: (message, error) => runtime.logger?.warn(message, { error: errorDiagnostic(error) }) });
   app.post('/api/indexer/v1/perps/execution-evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {
     reply.header('cache-control', 'no-store');
     if (!nativeRuntime || !runtime.orders?.perpsExecutionEvidence) return sendError(reply, 503, 'upstream_unavailable', 'Current Perps execution evidence is unavailable.');
     try {
       if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The evidence endpoint has no query parameters.');
       const parsed = readPerpsOperationRequest(request.body, nativeRuntime);
+      if (parsed.request.kind !== 'close') return sendError(reply, 400, 'bad_request', 'Only a close has direct execution evidence. Use operation evidence for orders.');
       return await runtime.orders.perpsExecutionEvidence(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
     } catch (error) {
       if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);
@@ -738,6 +758,21 @@ export const registerRoutes = (
       }
     });
   }
+  app.post('/api/indexer/v1/t3/proof-material', { bodyLimit: 16 * 1024 }, async (request, reply) => {
+    reply.header('cache-control', 'no-store');
+    if (!nativeRuntime || !runtime.orders?.t3ProofMaterial) return sendError(reply, 503, 'upstream_unavailable', 'T3 recovery proof material is unavailable.');
+    try {
+      if (Object.keys(asRecord(request.query) ?? {}).length) return sendError(reply, 400, 'bad_request', 'The proof material endpoint has no query parameters.');
+      const parsed = readT3ProofMaterialRequest(request.body, nativeRuntime);
+      return await runtime.orders.t3ProofMaterial(parsed, requestDeadline(request, ROUTE_DEADLINE_MS.fresh), visitor(request));
+    } catch (error) {
+      if (error instanceof EvidenceBusyError) return sendEvidenceBusy(reply, error);
+      if (error instanceof ProductEvidenceError) return sendError(reply, error.status, error.code, error.message);
+      runtime.logger?.warn('T3 recovery proof material unavailable', { error: errorDiagnostic(error) });
+      if (error instanceof ChainReadError) return sendFailure(reply, error, { code: 'upstream_unavailable', message: 'T3 recovery proof material is unavailable.' });
+      return sendError(reply, 503, 'upstream_unavailable', 'T3 recovery proof material is unavailable.');
+    }
+  });
   app.post('/api/indexer/v1/t3/operation-evidence', { bodyLimit: 192 * 1024 }, async (request, reply) => {
     reply.header('cache-control', 'no-store');
     if (!nativeRuntime || !runtime.orders?.operationEvidence) return sendError(reply, 503, 'upstream_unavailable', 'Current T3 evidence is unavailable.');
@@ -985,10 +1020,13 @@ export const registerRoutes = (
     reply.header('cache-control', 'no-store');
     const body = asRecord(request.body);
     const rawCalls = body?.calls;
-    if (!body || Object.keys(body).some(key => key !== 'calls' && key !== 'includeFundingPrices')
+    if (!body || Object.keys(body).some(key => key !== 'calls' && key !== 'includeFundingPrices' && key !== 'at')
       || ('includeFundingPrices' in body && body.includeFundingPrices !== true) || !Array.isArray(rawCalls)
       || rawCalls.length < 1 || rawCalls.length > FRESH_READ_MAX_CALLS)
       return sendError(reply, 400, 'invalid_fresh_read', 'Use 1 to 32 current chain read calls.');
+    // A read larger than one request names the block its first request was answered at, and continues there.
+    const at = 'at' in body ? freshReadBlock(body.at) : undefined;
+    if (at === null) return sendError(reply, 400, 'invalid_fresh_read', 'Name the masterchain block of an earlier current read.');
     const calls: FreshReadCall[] = [];
     for (const raw of rawCalls) {
       const call = asRecord(raw);
@@ -1016,7 +1054,7 @@ export const registerRoutes = (
     try {
       const signal = requestDeadline(request, ROUTE_DEADLINE_MS.fresh);
       const readStarted = performance.now();
-      const response = await service.readFresh(calls, { signal });
+      const response = await service.readFresh(calls, { signal, ...(at ? { at } : {}) });
       serverTiming(reply, 'read', performance.now() - readStarted);
       const release = { releaseId: manifest.releaseId, manifestHash: manifest.manifestHash };
       if (body.includeFundingPrices === true) {

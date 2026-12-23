@@ -18,7 +18,29 @@ const capabilityRoutes = {
   'market-candles': ['GET', '/api/indexer/v1/markets/:market/candles'],
 } as const;
 
+/** Health is 200 only when a chain head can be served: while a first start proves the key-block chain, peers are
+ * connected but no head is proven, and every read fails. */
+async function healthStatus() {
+  const metadata = runtimeMetadataFixture('testnet');
+  for (const [chain, disk, expected] of [
+    [{ peersConfigured: 8, peersReady: 7, headSeqno: 123, headAgeSec: 1 }, 'ok', 200],
+    [{ peersConfigured: 8, peersReady: 7, headSeqno: null, headAgeSec: null }, 'ok', 503],
+    [{ peersConfigured: 8, peersReady: 0, headSeqno: 123, headAgeSec: 1 }, 'ok', 503],
+    [{ peersConfigured: 8, peersReady: 7, headSeqno: 123, headAgeSec: 1 }, 'critical', 503],
+  ] as const) {
+    const app = Fastify();
+    registerRoutes(app, { network: 'testnet', enableWriteRpc: false }, { getHealth: () => ({ chain, ledger: 'connecting', disk }) } as unknown as IndexerService,
+      undefined, undefined, undefined, undefined, {}, metadata);
+    try {
+      const response = await app.inject('/api/indexer/v1/health');
+      assert.equal(response.statusCode, expected, JSON.stringify({ chain, disk }));
+      assert.deepEqual(response.json().chain, chain);
+    } finally { await app.close(); }
+  }
+}
+
 async function main() {
+  await healthStatus();
   for (const network of ['mainnet', 'testnet', 'localnet'] as Network[]) {
     const metadata = runtimeMetadataFixture(network), runtime = metadata.runtime!, app = Fastify();
     registerRoutes(app, { network, enableWriteRpc: false }, service, undefined, undefined, undefined, undefined,

@@ -302,6 +302,10 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
     let attempts = 0;
     let hedged = false;
     let timedOut = false;
+    // Whether the query stopped because its budget was spent with a peer still to ask. It is decided where the
+    // query stops, never by reading the clock afterwards: an answer that arrived in time but was read while the
+    // process was busy (load, a long synchronous task, GC) is that peer's answer, not a timeout.
+    let outOfTime = false;
     // Submission is a side effect. Never hedge or automatically resend a BOC
     // whose first transport attempt may already have reached the network.
     const send = (req as { kind?: string }).kind === 'liteServer.sendMessage';
@@ -363,9 +367,12 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
           // Another peer answered first. That is no fault, but this peer's small-answer time is at least
           // what it has taken so far. Without raising its latency a peer that stopped answering in time
           // (overloaded, or a half-open connection) stayed first, and every later query waited a hedge
-          // delay for it. A bound below the current estimate says nothing and is not sampled.
+          // delay for it. A bound below the current estimate says nothing and is not sampled. A bound above it
+          // is the estimate: averaging it into older fast samples left the loser below the winner whenever the
+          // host's load stretched the winner's own sample, and the slow peer stayed first. The bound runs from
+          // an earlier start to after the winner's answer, so it always exceeds the winner's sample.
           const floor = performance.now() - start;
-          if (!sized && floor > (state.latencyMs ?? 500)) state.latencyMs = state.latencyMs === null ? floor : state.latencyMs * 0.75 + floor * 0.25;
+          if (!sized && floor > (state.latencyMs ?? 500)) state.latencyMs = floor;
         } else if (!signal.aborted) {
           if (!targeted) {
             state.failures++;
@@ -385,7 +392,7 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
       }
     };
     try {
-      while (!signal.aborted && attempts < maxAttempts && Math.floor(deadline - performance.now()) >= 1) {
+      while (!signal.aborted && attempts < maxAttempts) {
         const scannedAt = performance.now();
         let available = this.candidates(used, archive, args.peer, route?.preferred);
         if (!available.length && used.size) {
@@ -393,8 +400,10 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
           available = this.candidates(used, archive, args.peer, route?.preferred);
         }
         const first = available.find(index => this.peers[index].active < MAX_ACTIVE_PER_PEER);
+        if (first === undefined && !available.length && (answered.size || attempts || performance.now() - started >= 250)) break;
+        // Only a query that still has a peer to ask can run out of time.
+        if (Math.floor(deadline - performance.now()) < 1) { outOfTime = true; break; }
         if (first === undefined) {
-          if (!available.length && (answered.size || attempts || performance.now() - started >= 250)) break;
           waitedForCapacity ||= available.length > 0;
           if (this.waiting.size >= MAX_WAITING_PER_ENGINE) break;
           await this.waitForPeer(signal, !available.length, scannedAt);
@@ -432,11 +441,13 @@ export class BoundedLiteEngine extends EventEmitter implements LiteEngine {
     // A census can expire in our queue before this peer ever sees its probe.
     // Carry that fact even when the enclosing census supplied the deadline.
     if (targeted && attempts === 0 && waitedForCapacity) {
-      throw new BoundedLiteQueryError([], signal.aborted || deadline - performance.now() < 1, true);
+      throw new BoundedLiteQueryError([], signal.aborted || outOfTime, true);
     }
     if (args.signal?.aborted) throw args.signal.reason ?? cancelled();
-    throw new BoundedLiteQueryError(failures, timedOut || (attempts > 0 || waitedForCapacity)
-      && (deadlineController.signal.aborted || deadline - performance.now() < 1));
+    // A query that ran out of time with a peer to ask timed out, even when a host stall spent the whole budget before
+    // its first request: it is no evidence that no peer can serve.
+    throw new BoundedLiteQueryError(failures, timedOut || outOfTime || (attempts > 0 || waitedForCapacity)
+      && deadlineController.signal.aborted);
   }
   close(): void {
     if (this.closed) return;

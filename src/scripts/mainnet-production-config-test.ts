@@ -52,9 +52,18 @@ function configRefusals() {
   assert.equal(loaded.liteserverPool, mainnetEnv.LITESERVER_POOL_MAINNET);
   assert.deepEqual(loaded.corsAllowOrigins, ['https://app.mainnet.example']);
   assert.equal(loaded.corsAllowOrigin, '', 'mainnet never falls back to a wildcard or single configured origin');
-  // The mainnet database is on another host: the connection is encrypted and verified unless the operator says otherwise.
+  // The mainnet database is on another host: the connection is encrypted and verified, and nothing weaker starts.
   assert.equal(loaded.databaseUrl, `${mainnetEnv.INDEXER_DATABASE_URL}?sslmode=verify-full`);
-  assert.equal(withEnv({ ...mainnetEnv, INDEXER_DATABASE_TLS: 'off' }, loadConfig).databaseUrl, mainnetEnv.INDEXER_DATABASE_URL);
+  const clear = /^Error: INDEXER_DATABASE_TLS=off, or a database URL whose sslmode is not verify-full, is refused when TON_NETWORK=mainnet and the database is on another host: use INDEXER_DATABASE_TLS=verify \(the default there\)\.$/;
+  refuses({ ...mainnetEnv, INDEXER_DATABASE_TLS: 'off' }, clear, 'remote database in clear');
+  for (const sslmode of ['disable', 'prefer', 'require', 'verify-ca'])
+    refuses({ ...mainnetEnv, INDEXER_DATABASE_URL: `${mainnetEnv.INDEXER_DATABASE_URL}?sslmode=${sslmode}` }, clear, `remote database at sslmode=${sslmode}`);
+  refuses({ ...mainnetEnv, INDEXER_DATABASE_URL: `${mainnetEnv.INDEXER_DATABASE_URL}?ssl=true` }, clear, 'remote database with TLS but no verification mode');
+  assert.equal(withEnv({ ...mainnetEnv, INDEXER_DATABASE_URL: `${mainnetEnv.INDEXER_DATABASE_URL}?sslmode=verify-full` }, loadConfig).databaseUrl,
+    `${mainnetEnv.INDEXER_DATABASE_URL}?sslmode=verify-full`);
+  // A database on this host (loopback or a Unix socket) never crosses a network, so it may connect in clear.
+  for (const local of ['postgresql://indexer@127.0.0.1/tonswap', 'postgresql://indexer@localhost/tonswap', 'postgresql:///tonswap?host=%2Fvar%2Frun%2Fpostgresql'])
+    assert.equal(withEnv({ ...mainnetEnv, INDEXER_DATABASE_URL: local, INDEXER_DATABASE_TLS: 'off' }, loadConfig).databaseUrl, local);
 
   const mode = /^Error: INDEXER_MODE must be set to production when TON_NETWORK=mainnet\.$/;
   refuses({ ...mainnetEnv, INDEXER_MODE: undefined }, mode, 'mode unset');
@@ -135,12 +144,13 @@ function manifestRefusals() {
   const services = { indexer: 'https://indexer.mainnet.example/api/indexer', tonRpc: 'https://rpc.mainnet.example/jsonRPC',
     platform: 'https://indexer.mainnet.example/api/platform' };
   const base = runtimeManifestFixture();
-  const { TestnetFaucet: _faucet, ...contracts } = base.contracts;
   const mainnet = (overrides: Record<string, unknown> = {}) => runtimeManifestFixture({ network: 'ton:mainnet', globalId: -239,
-    releaseId: `mainnet-unit-${'b'.repeat(12)}`, services, contracts, ...overrides });
+    releaseId: `mainnet-unit-${'b'.repeat(12)}`, services, ...overrides });
   assert.equal(parseRuntimeReleaseManifest(mainnet(), 'mainnet').network, 'ton:mainnet');
-  assert.throws(() => parseRuntimeReleaseManifest(mainnet({ contracts: base.contracts }), 'mainnet'),
+  assert.throws(() => parseRuntimeReleaseManifest(mainnet({ contracts: { ...mainnet().contracts, TestnetFaucet: base.contracts.TestnetFaucet } }), 'mainnet'),
     /^Error: Release manifest for ton:mainnet must not name a TestnetFaucet contract\.$/);
+  assert.throws(() => parseRuntimeReleaseManifest(mainnet({ contracts: { ...mainnet().contracts, WrappedGram: base.contracts.WrappedGram } }), 'mainnet'),
+    /contracts\.WrappedGram is not a mainnet role/);
   // Plain http on a public host is already invalid on every network; on mainnet loopback http and test hosts are too.
   assert.throws(() => parseRuntimeReleaseManifest(mainnet({ services: { ...services, indexer: 'http://indexer.mainnet.example/api/indexer' } }), 'mainnet'),
     /^Error: Release manifest is invalid: services/);

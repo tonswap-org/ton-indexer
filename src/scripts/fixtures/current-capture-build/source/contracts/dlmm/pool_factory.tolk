@@ -13,6 +13,7 @@ import "./pool_state_init";
 import "./pool_storage";
 import "./pool_codec";
 import "./pool_funding";
+import "../shared/dex/pool_check";
 
 const ERR_POOL_FACTORY = 3100;
 
@@ -21,10 +22,13 @@ fun factory_id_public(id: PoolId): bool {
         && id.walletGasX == POOL_PUBLIC_WALLET_GAS_X && id.walletGramX == POOL_PUBLIC_WALLET_GRAM_X
         && id.walletBudgetX.hash() == jetton_standard_budget(POOL_PUBLIC_WALLET_GAS_X).hash();
 }
+// Inlined, as factory_pool: as calls their method-dictionary lookups cost a pool creation about 1,400 gas.
+@inline
 fun factory_identity_valid(s: PoolFactoryStorage, id: PoolId): bool {
     return id.xMaster != s.t3Master && id.xMaster != contract.getAddress()
         && (s.blockedX == null || id.xMaster != s.blockedX);
 }
+@inline
 fun factory_pool(s: PoolFactoryStorage, id: PoolId): AutoDeployAddress {
     val cfg = s.cfg.load();
     var lockSeed = false;
@@ -83,6 +87,21 @@ fun onInternalMessage(in: InMessage) {
             .send(SEND_MODE_CARRY_ALL_REMAINING_MESSAGE_VALUE);
         return;
     }
+    if (op == OP_FACTORY_POOL_CHECK) {
+        // Anyone: whether `pool` is this factory's public-tier pool for `xMaster`. Every public parameter but the
+        // jetton and its decimals is the tier's own, so those two name the pool.
+        val req = FactoryPoolCheck.fromSlice(in.body);
+        assert (in.valueCoins >= pool_check_value() && req.echo.depth() == 0) throw ERR_POOL_FACTORY;
+        val publicId = PoolId { xMaster: req.xMaster, binSpacing: POOL_PUBLIC_BIN_SPACING, feePips: POOL_PUBLIC_FEE_PIPS, xDecimals: req.xDecimals,
+            walletGasX: POOL_PUBLIC_WALLET_GAS_X, walletGramX: POOL_PUBLIC_WALLET_GRAM_X, walletBudgetX: jetton_standard_budget(POOL_PUBLIC_WALLET_GAS_X) };
+        val isPublic = req.xDecimals <= 18 && req.xMaster.getWorkchain() == BASECHAIN && factory_identity_valid(s, publicId)
+            && factory_pool(s, publicId).calculateAddress() == req.pool;
+        reserveGramsOnBalance(base, RESERVE_MODE_AT_MOST);
+        createMessage({ bounce: BounceMode.NoBounce, dest: in.senderAddress, value: 0,
+            body: FactoryPoolChecked { queryId: req.queryId, pool: req.pool, xMaster: req.xMaster, isPublic, echo: req.echo } })
+            .send(SEND_MODE_CARRY_ALL_BALANCE);
+        return;
+    }
     if (op == OP_FACTORY_PAUSE) {
         val req = FactoryPause.fromSlice(in.body);
         assert (in.senderAddress == cfg.governance && req.pool.getWorkchain() == BASECHAIN) throw ERR_POOL_FACTORY;
@@ -114,6 +133,7 @@ get fun get_create_min_value_for(id: cell): coins {
     return pool_factory_create_value(s, parsed!.walletGramX, contract.getOriginalBalance());
 }
 get fun get_relay_min_value(): coins { return pool_factory_relay_value(); }
+get fun get_pool_check_value(): coins { return pool_check_value(); }
 get fun get_public_tier(): (int, int, int, int) {
     return (POOL_PUBLIC_BIN_SPACING, POOL_PUBLIC_FEE_PIPS, POOL_PUBLIC_WALLET_GAS_X, POOL_PUBLIC_WALLET_GRAM_X);
 }

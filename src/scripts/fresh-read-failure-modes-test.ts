@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
-import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
-import { serializeTuple } from '@ton/core';
+import { Address } from '@ton/core';
 import { loadConfig } from '../config';
 import { ChainReadError } from '../data/dataSource';
 import type { FreshReadCall } from '../data/freshRead';
@@ -9,25 +8,32 @@ import { createLiteChainSource } from '../data/liteClientSource';
 import { IndexerService } from '../indexerService';
 import { MemoryStore } from '../store/memoryStore';
 import { loadOpcodes } from '../utils/opcodes';
-import { FakeLiteEngine, masterAnswer, proofBlock, proofMasterchain } from './support/fakeLiteEngine';
+import { FakeLiteEngine } from './support/fakeLiteEngine';
+import { constantGetterCode, getterWorld } from './support/getterWorld';
 import { TEST_TRUST } from './support/signedChain';
+import { holdWallClock } from './support/testClock';
 
 /** How a current user read (readFresh) behaves when lite peers are down, slow, hung, flapping or answer
  * large: it completes from the healthy peers inside its budget, it never blames a peer for a large answer,
  * a slow peer is moved behind faster ones instead of being paid for on every query, and concurrent
- * identical reads share one set of lite queries. Stale tips are covered by fresh-head-test. */
+ * identical reads share one set of lite queries. Stale tips are covered by fresh-head-test.
+ *
+ * The verdicts follow the order of events, not the host's speed: the wall clock that decides head reuse and
+ * freshness is held and moved by the test, peers that answer do so without a timer (a timed answer could be read
+ * after an expired attempt timer on a loaded host), and nothing is judged by elapsed time. */
 const logger = { info() {}, debug() {}, error() {}, warn() {} };
-const now = Math.floor(Date.now() / 1_000);
+const clock = holdWallClock();
+const now = Math.floor(clock.now() / 1_000);
+/** The source reuses its last head for one second of wall time; this makes the next read ask for a new one. */
+const headDue = () => clock.advance(1_100);
 const address = `0:${'1'.repeat(64)}`;
 const calls: FreshReadCall[] = [{ kind: 'account', address }, { kind: 'getter', address, method: 'get_pool_info', args: [] }];
-const shard = proofBlock(80, now), master = proofMasterchain(101, now, shard);
+const world = getterWorld({ accounts: [{ address: Address.parse(address), code: constantGetterCode([{ type: 'int', value: 7n }]), balance: 0n }],
+  seqno: 101, utime: now, shardSeqno: 80, shardUtime: now });
 const answer = (request: any) => {
-  if (request.kind === 'liteServer.getMasterchainInfoExt') return masterAnswer(master);
-  if (request.kind === 'liteServer.getAccountState')
-    return { id: request.id, shardblk: shard.id, state: Buffer.alloc(0), proof: shard.proof, shardProof: master.proof };
-  if (request.kind === 'liteServer.runSmcMethod')
-    return { id: request.id, shardblk: shard.id, exitCode: 0, result: serializeTuple([{ type: 'int', value: 7n }]).toBoc() };
-  throw Error(`unexpected wire request ${request.kind}`);
+  const honest = world.answer(request);
+  if (honest === undefined) throw Error(`unexpected wire request ${request.kind}`);
+  return honest;
 };
 const peer = (wait: (request: any) => Promise<void> = async () => {}) => new FakeLiteEngine(async request => { await wait(request); return answer(request); });
 const sourceFor = (...peers: FakeLiteEngine[]) => createLiteChainSource({ network: 'testnet', trust: TEST_TRUST, logger,
@@ -55,9 +61,11 @@ async function peerDown() {
   for (const engine of gone) engine.ready = false;
   const none = sourceFor(...gone);
   try {
-    const started = performance.now();
-    await assert.rejects(read(none), (error: unknown) => error instanceof ChainReadError, 'no connected peer is a typed refusal');
-    assert.ok(performance.now() - started < 4_000, 'a read with no connected peer is refused promptly, not at its deadline');
+    // A caller deadline shorter than the chain walk's retry backoff (2.5 s of waits alone): only a refusal that does
+    // not wait for a peer to come back ends as unavailable rather than at the deadline, however slow the host.
+    await assert.rejects(none.read(calls, { lane: 'fresh', signal: AbortSignal.timeout(2_000) }),
+      (error: unknown) => error instanceof ChainReadError && error.code === 'upstream_unavailable',
+      'a read with no connected peer is refused at once as unavailable, not at its deadline');
     assert.equal(gone.reduce((total, engine) => total + sent(engine), 0), 0);
   } finally { await none.close(); }
 }
@@ -66,13 +74,13 @@ async function peerDown() {
  * the same bounded query, and the failed peer is asked only after healthy ones from then on. (Circuit
  * opening and the single half-open probe are covered by lite-engine-test.) */
 async function peerFailsMidSession() {
-  const flapping = peer(), steady = peer(async () => { await delay(5); });
+  const flapping = peer(), steady = peer();
   const source = sourceFor(flapping, steady);
   try {
     valid(await read(source));
-    assert.equal(sent(steady), 0, 'the faster peer serves while healthy');
+    assert.equal(sent(steady), 0, 'the preferred peer serves while healthy');
     flapping.handler = async () => { throw new Error('connection reset'); };
-    await delay(1_100); // a new head is due, so the next read starts with a query to the preferred peer
+    headDue(); // so the next read starts with a query to the preferred peer
     const before = sent(flapping);
     valid(await read(source));
     assert.equal(sent(flapping), before + 1, 'the failed head query was answered by the other peer inside the same read');
@@ -89,20 +97,20 @@ async function slowPeerMovesBehind() {
   for (const [label, wait] of [['slow', () => delay(1_000)], ['hung', () => new Promise<void>(() => {})]] as const) {
     let degraded = false;
     const preferred = peer(async () => { if (degraded) await wait(); });
-    const backup = peer(async () => { await delay(10); });
+    const backup = peer();
     const source = sourceFor(preferred, backup);
     try {
       for (let round = 0; round < 3; round++) valid(await read(source));
-      assert.ok(sent(backup) === 0, `${label}: the faster peer is preferred while it is healthy`);
+      assert.ok(sent(backup) === 0, `${label}: the preferred peer serves while it is healthy`);
       degraded = true;
-      await delay(1_100);
+      headDue();
       valid(await read(source));
+      assert.ok(sent(backup) > 0, `${label}: the hedge answered the read`);
       const afterFirst = sent(preferred);
-      const started = performance.now();
       for (let round = 0; round < 5; round++) valid(await read(source));
-      const elapsed = performance.now() - started;
-      assert.equal(sent(preferred), afterFirst, `${label}: once it lost a hedge race, the slow peer is no longer asked first`);
-      assert.ok(elapsed < 5 * 150, `${label}: later reads pay no hedge delay (${elapsed.toFixed(0)} ms for 5 reads)`);
+      // With two peers a hedge from the backup goes to the slow peer, so no new request to it also means that no
+      // later read waited out a hedge delay.
+      assert.equal(sent(preferred), afterFirst, `${label}: once it lost a hedge race, the slow peer is no longer asked, first or as a hedge`);
       assert.deepEqual(freshHealth(source), [[0, false], [0, false]], `${label}: a slower peer is not a failed peer`);
     } finally { await source.close(); }
   }
@@ -112,21 +120,25 @@ async function slowPeerMovesBehind() {
  * neither timed out at that latency nor resent nor blamed on the peer. */
 async function largeAnswerBlamesNoPeer() {
   let large = false;
-  const only = peer(async request => { await delay(request.kind === 'liteServer.getAccountState' && large ? 600 : 2); });
+  const only = peer(async request => { if (request.kind === 'liteServer.getAccountState' && large) await delay(600); });
   const source = sourceFor(only);
   try {
     for (let round = 0; round < 2; round++) valid(await read(source));
-    assert.ok(source.health().peers[0].latencyMs! < 100, 'the peer latency is learned from small answers');
+    const learned = source.health().peers[0].latencyMs;
+    assert.ok(learned !== null, 'the peer latency is learned from small answers');
     large = true;
     const accounts = sent(only, 'liteServer.getAccountState');
     valid(await read(source));
     assert.equal(sent(only, 'liteServer.getAccountState'), accounts + 1, 'the large answer was waited for, not resent');
+    const account = only.requests.filter(row => row.request.kind === 'liteServer.getAccountState').at(-1)!;
+    assert.equal(account.options.timeout, 1_500, 'an account answer gets the whole attempt budget, not three small-answer latencies');
+    assert.equal(source.health().peers[0].latencyMs, learned, 'a large answer does not stretch the small-answer latency');
     assert.deepEqual(freshHealth(source), [[0, false]], 'a slow large answer blames no peer');
   } finally { await source.close(); }
 }
 
-/** Twenty users opening the same screen at once: one head query and one query per distinct call, through
- * the public service path, all answered from the same block. */
+/** Twenty users opening the same screen at once: one head query and one account answer per distinct account,
+ * through the public service path, all answered from the same block. */
 async function concurrentReadsShareLiteWork() {
   let gate!: () => void;
   const opened = new Promise<void>(resolve => { gate = resolve; });
@@ -139,13 +151,16 @@ async function concurrentReadsShareLiteWork() {
     await delay(20); gate();
     const results = await Promise.all(reads);
     assert.ok(results.every(result => result.readContext.head.seqno === 101));
-    assert.deepEqual([sent(only, 'liteServer.getMasterchainInfoExt'), sent(only, 'liteServer.getAccountState'), sent(only, 'liteServer.runSmcMethod')],
-      [1, 1, 1], 'concurrent identical reads share one head, one account and one getter query');
+    assert.ok(results.every(result => result.readContext.source === 'proven'), 'the answer says its get-methods ran here on proven state');
+    assert.deepEqual(['getMasterchainInfoExt', 'getAccountState', 'getConfigAll', 'runSmcMethod'].map(kind => sent(only, `liteServer.${kind}`)),
+      [1, 1, 1, 0], 'concurrent identical reads share one head, one account answer (for the account and its getter) and one configuration proof');
   } finally { await source.close(); }
 }
 
 async function main() {
-  await peerDown(); await peerFailsMidSession(); await slowPeerMovesBehind(); await largeAnswerBlamesNoPeer(); await concurrentReadsShareLiteWork();
+  try {
+    await peerDown(); await peerFailsMidSession(); await slowPeerMovesBehind(); await largeAnswerBlamesNoPeer(); await concurrentReadsShareLiteWork();
+  } finally { clock.release(); }
   console.log('fresh read failure modes: down, failing, slow and hung peers, large answers and concurrent identical reads passed');
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });

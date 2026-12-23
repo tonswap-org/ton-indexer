@@ -4,18 +4,18 @@
   "suite": "tests/system/ReleaseGovernance.spec.ts",
   "tolkVersion": "1.5.0",
   "sandboxVersion": "0.45.0",
-  "manifestSha256": "cb6658a2e65dcf45588d52a5ea922c6c267ea51e3cec0c81664491b6d196d939",
-  "buildHash": "0d90cbcab6ff39266373e5fcf9810fb304ebf7ed8602a4efcb5e48c1b52c07fb",
+  "manifestSha256": "d99230fd36a9c3b1b2aabd7eb1c83327d28e64a54b2b56e61806144b2a926cc3",
+  "buildHash": "d497ce234367db2c2eb2de9d85bdf0cdb3feceb4baf56ff8f0dfa4e6f2370ec2",
   "targets": {
     "Governance": {
       "source": "contracts/governance/governance.tolk",
-      "codeHash": "e3912cd21af362e4253646fe2c177c21965741bef174d42ab147d9d8429033a7",
+      "codeHash": "20bc13c0a740fec2f7b17063dcaf27930e998691a9197e36f960c4d4a4d4ced2",
       "artifact": "build/Governance.boc",
-      "artifactSha256": "73bae04faf408bf7d4a20dd4157dd9600a69d1496b51f7f904bc7e78f8fb33ff",
+      "artifactSha256": "4d8a265bd99237425a116ccc04d1663b6f6f726c15a4a68940add59af9f3bc65",
       "inputs": {
         "contracts/generated/op/automation.tolk": "950ba922363905158558f6a8759800e55e5beab0becd7bc0366b64f54dacdc4d",
-        "contracts/generated/op/dlmm.tolk": "71916c529f3b300b3936acaa6227dfdc54690cb73a236f5c6232b28052a58709",
-        "contracts/generated/op/governance.tolk": "d5daca68e07d72a328aa4b214a477ebff252d1c1c0e90167a74ef99de4640fff",
+        "contracts/generated/op/dlmm.tolk": "64ddbb8bdd4230175c2b326855da4a0be58a280b1d360bb35a385a5189cf8af6",
+        "contracts/generated/op/governance.tolk": "69ef7c51ef915a4428b23cde0b98d0df884384fd533aed0b4f9b566730c0404c",
         "contracts/generated/op/jetton.tolk": "56ee62889e9265b30494423ea2d7e68857214620a3ee9ee75ec9f7bfca18564d",
         "contracts/generated/op/restricted_owed_claim_receipt.tolk": "8c433430184767520aa04e22aea3632fd7af17163e4b945d05accc9cf6217447",
         "contracts/generated/op/t3.tolk": "97c5954dae4a25c8ae236ba71ca8a7432cfd5ec974cc8e236bd7ab1bb16aa497",
@@ -24,10 +24,10 @@
         "contracts/governance/genesis_types.tolk": "c4ededdb4db60e6ec19c64cb96f0cc5863c4b07e329499e25d534325916e1af8",
         "contracts/governance/governance_activity.tolk": "4621399f3c3d39bd8cd4243c0f4071f33c754a148eb220f1298b98488dcd8cfa",
         "contracts/governance/governance_book.tolk": "b0e2d41f5ed6f17fbaac0e1a40c9fbf98e494c22a577203cabc3279b4fb05e46",
-        "contracts/governance/governance_policy.tolk": "9f170ff37b29cb5b32d5988a0df1e7f944e2451a1b190a0bfca8ffda0044b608",
+        "contracts/governance/governance_policy.tolk": "c231ac83c313305977f4fd8c545a21b7f1be28da2bc1f8a52fc274a4082c2457",
         "contracts/governance/governance_proposals.tolk": "7090af6dcbbc8751722b57addaac553bb909d894cc8851fdd58066397f0a4da2",
-        "contracts/governance/governance_types.tolk": "e936a947f70c69ba28a193ac7c2741c60dfdc1ce1e46148abfd17a6a574fbb64",
-        "contracts/governance/governance.tolk": "27bb395badae3d82c464cffc7c730fc9b6b613ff3e72fc736f9788c3744e7505",
+        "contracts/governance/governance_types.tolk": "d24302306f6381ac31923dfe942698f9d5ec9e50b145bc462f889195075241f4",
+        "contracts/governance/governance.tolk": "4ecc5c820012d39a90252ef65a2557d8fbe459d956021846682fd10194f3533f",
         "contracts/shared/governance/policy_types.tolk": "83ec6198840b96eb533727466fc11019fbca703eb2eb3d537a8c08056f0d6d84",
         "contracts/shared/jetton/jetton_quotes.tolk": "1d9441bb1341f1e81dd057405bf403a75628a6123007e3e7f677bf7272f56778",
         "contracts/shared/jetton/jetton_slots.tolk": "02d0b5bedc9725a24ce82115197e2d0b8e729dd11956d4a15d59248923e2e41d",
@@ -40,7 +40,7 @@
         "contracts/shared/utils/error_codes.tolk": "41e97c1b13af73d7d21259d21700617a528a3811c5ecb3b4b82558a456006aec",
         "contracts/shared/utils/rich_bounce.tolk": "9a335a6e60b06384a7b39d716472438d5846e06affcdf5f07bb74159ae07cfd8"
       },
-      "inputsSha256": "fcd577ee54e4c3e9f2750209efb35b572744ea0149e1d308da33df0c7beb1f66"
+      "inputsSha256": "54cbab30b6317871003b66dce60a181358d8e079db7bfaf79a88026f10befe30"
     }
   },
   "captures": {

@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { Cell } from '@ton/core';
 import { poolStrings, sha256, writeGzipJson } from './pool';
-import { packWebChainDegraded, packWebGovernance, packWebOptions, packWebPerps, packWebPerpsTransport, packWebPoolEvidence, packWebPrices, packWebTaxMarket, packWebRelease, packWebRoute, packWebSpot, packWebSpotSignedV5, packWebSpotWires, packWebT3BurnRecord, packWebWalletTransfer } from './packWebNative';
+import { recordedPath, resolveRecorded } from '../support/recordedPath';
+import { packWebChainDegraded, packWebGovernance, packWebOptions, packWebPerps, packWebPoolEvidence, packWebPrices, packWebTaxMarket, packWebRelease, packWebRoute, packWebSpot, packWebSpotSignedV5, packWebSpotWires, packWebT3BurnRecord, packWebWalletTransfer } from './packWebNative';
 import { packWebFaucet } from './packWebFaucet';
 
 /**
@@ -30,7 +31,7 @@ const op = (boc: string) => { const s = Cell.fromBase64(boc).beginParse(); retur
  * transactions; plus the code of the capture's reserve jetton wallet (the build target `reserveWalletCodeHash` names), as
  * one of its transactions ran it. Nothing is re-serialized.
  */
-export function capturedHub(cases: string[], hubCodeHash: string, reserveWalletCodeHash: string) {
+export function capturedHub(cases: string[], hubCodeHash: string, reserveWalletCodeHash: string, name: (path: string) => string = recordedPath) {
   const reserve = new Set<string>();
   const out = cases.map(source => {
     const bytes = readFileSync(source), c = JSON.parse(bytes.toString('utf8'));
@@ -40,7 +41,7 @@ export function capturedHub(cases: string[], hubCodeHash: string, reserveWalletC
     rows.filter(t => code(t) === reserveWalletCodeHash).forEach(t => reserve.add(t.codeBoc));
     const bodies = hub.flatMap(t => [...(t.incoming ? [['in', t.incoming]] : []), ...t.outgoing.map((m: any) => ['out', m])]
       .map(([direction, m]: any) => ({ direction, txHash: t.hash, op: op(m.bodyBoc), boc: m.bodyBoc, hash: m.bodyHash })));
-    return { source, sourceSha256: sha256(bytes), testName: c.testName, address: hub[0].account, codeBoc: hub[0].codeBoc, state: hub.at(-1).afterDataBoc, bodies };
+    return { source: name(source), sourceSha256: sha256(bytes), testName: c.testName, address: hub[0].account, codeBoc: hub[0].codeBoc, state: hub.at(-1).afterDataBoc, bodies };
   });
   assert.equal(reserve.size, 1, 'the captures ran exactly one reserve wallet code');
   return { description: 'Reduced offline wire/state fixtures from preserved sandbox captures; not live-chain proof or qualification.', cases: out, reserveWalletCodeBoc: [...reserve][0] };
@@ -78,7 +79,7 @@ export function packWebLaunchpadOperations(o: WebPack) {
   const exported = (name: string, schema: string) => {
     const path = join(o.root, 'collectors', name), bytes = readFileSync(path), data = JSON.parse(bytes.toString('utf8'));
     assert.equal(data.schema, schema, name);
-    return { data, source: { path, sha256: sha256(bytes) } };
+    return { data, source: { path: recordedPath(path), sha256: sha256(bytes) } };
   };
   const operations = exported('launchpad-operations.json', 'tonswap-native-launchpad-collector-test-v1');
   const recovery = exported('launchpad-wallet-recovery.json', 'tonswap-native-launchpad-wallet-recovery-collector-test-v1');
@@ -87,10 +88,10 @@ export function packWebLaunchpadOperations(o: WebPack) {
     if (digest) assert.equal(sha256(bytes), digest, `${path}: unchanged original capture`);
     return { capture: JSON.parse(bytes.toString('utf8')), sha256: sha256(bytes) };
   };
-  const complete: string = operations.data.completeDir, sales = readdirSync(complete).filter(file => file.endsWith('-complete.json')).sort();
+  const complete = resolveRecorded(operations.data.completeDir), sales = readdirSync(complete).filter(file => file.endsWith('-complete.json')).sort();
   const worlds: unknown[] = sales.map(file => {
     const { capture: c, sha256: digest } = capture(join(complete, file));
-    return { file, source: join(complete, file), sourceSha256: digest, head: c.head, bindings: c.bindings, calls: c.calls, results: c.results };
+    return { file, source: `${operations.data.completeDir}/${file}`, sourceSha256: digest, head: c.head, bindings: c.bindings, calls: c.calls, results: c.results };
   });
   const cases: unknown[] = operations.data.cases.map((x: { file: string; request: unknown; manifest: unknown; response: unknown }) => {
     const world = sales.findIndex(file => x.file.startsWith(file.replace('-complete.json', '-')));
@@ -98,7 +99,7 @@ export function packWebLaunchpadOperations(o: WebPack) {
     return { file: x.file, world, request: x.request, manifest: x.manifest, operation: x.response };
   });
   for (const { response, ...x } of recovery.data.cases) {
-    const { capture: c } = capture(x.capturePath, x.sourceSha256);
+    const { capture: c } = capture(resolveRecorded(x.capturePath), x.sourceSha256);
     const world = worlds.push({ file: x.file, source: x.capturePath, sourceSha256: x.sourceSha256, head: c.head, bindings: c.bindings,
       calls: c.calls, results: c.results, readSnapshots: c.readSnapshots, poolBinding: c.poolProof ?? null }) - 1;
     cases.push({ ...x, world, operation: response });
@@ -107,7 +108,7 @@ export function packWebLaunchpadOperations(o: WebPack) {
   const digest = writeGzipJson(w('wallet-claims-collector.json.gz'), { schema: 'tonswap-native-launchpad-operations-pooled-v1',
     qualification: operations.data.qualification, sources: [operations.source, recovery.source], strings, worlds: pooled.worlds, cases: pooled.cases });
   const { packLaunchpadSettlementReviews } = require(join(o.web, 'tests/helpers/packLaunchpadSettlementReviews.cjs'));
-  packLaunchpadSettlementReviews(w('settlement-reviews.json'), operations.data.requestDir, recovery.data.input);
+  packLaunchpadSettlementReviews(w('settlement-reviews.json'), resolveRecorded(operations.data.requestDir), resolveRecorded(recovery.data.input));
   return { cases: cases.length, worlds: worlds.length, sha256: digest };
 }
 
@@ -139,7 +140,7 @@ export function packWebLaunchpadCaptures(o: WebPack) {
     execFileSync(process.execPath, ['--require', require.resolve('tsx/cjs'), join(__dirname, '../current-launchpad-holder-native-test.ts'),
       '--verify-export', c(collector)], { stdio: ['ignore', 'ignore', 'inherit'] });
     const worlds = data.cases.map((one: { completePath: string; completeSha256: string }) =>
-      pool(verifiedJson(one.completePath, one.completeSha256)));
+      pool(verifiedJson(resolveRecorded(one.completePath), one.completeSha256)));
     return { cases: cases.length, sha256: write(w(output), { schema: data.schema, qualification: data.qualification, cases, worlds, strings }) };
   };
   const out: Record<string, unknown> = { holderRecovery: holder('holder-collector.json', 'holder-recovery-collector.json.gz'), holderEmpty: holder('holder-empty-collector.json', 'holder-empty-collector.json.gz') };
@@ -258,8 +259,9 @@ export async function packWeb(o: WebPack) {
   out.route = packWebRoute(o);
   out.walletTransfer = packWebWalletTransfer(o);
   out.options = packWebOptions(o);
-  out.perps = packWebPerps(o, o.producerCommit('perps'));
-  out.perpsTransport = packWebPerpsTransport(o);
+  const perps = packWebPerps(o);
+  out.perps = perps.native;
+  out.perpsTransport = { files: perps.transport };
   out.t3BurnRecord = packWebT3BurnRecord(o);
   out.governance = packWebGovernance(o, target => o.manifest.targets[target].codeHash);
   out.spotWires = packWebSpotWires(o, o.manifest.buildHash);
@@ -279,7 +281,7 @@ export async function packWeb(o: WebPack) {
 if (require.main === module) {
   // Self-check against a retained capture: tsx packWeb.ts <case-01.json> <case-02.json> <hub code hash> <reserve wallet code hash> <expected captured-hub.json>
   const [a, b, hash, reserveHash, expected] = process.argv.slice(2);
-  const produced = capturedHub([a, b], hash, reserveHash), retained = JSON.parse(readFileSync(expected, 'utf8'));
+  const produced = capturedHub([a, b], hash, reserveHash, () => ''), retained = JSON.parse(readFileSync(expected, 'utf8'));
   produced.cases.forEach((c, i) => { c.source = retained.cases[i].source; });
   assert.equal(JSON.stringify(produced, null, 2) + '\n', readFileSync(expected, 'utf8'));
   console.log('captured-hub reduction reproduces', expected);

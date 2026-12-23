@@ -4,7 +4,7 @@ import type { Config } from '../src/config.js';
 import type { Fetcher } from '../src/http.js';
 import { parseDexReleaseManifest } from '../src/dexPrices.js';
 import { config } from './helpers.js';
-import { nativeLocalnetManifestText } from '../../../src/scripts/fixtures/runtimeManifest.js';
+import { mainnetProducts, nativeLocalnetManifestText } from '../../../src/scripts/fixtures/runtimeManifest.js';
 
 export const NOW = new Date('2026-10-09T07:00:00.000Z');
 export const T3 = `0:${'1'.repeat(64)}`;
@@ -23,6 +23,11 @@ export function currentNativeDexManifest(): Record<string, any> {
   const manifest = JSON.parse(nativeLocalnetManifestText);
   return signDexManifest({ ...manifest, network: 'ton:testnet', releaseId: `testnet-schema-${manifest.source.build.slice(0, 12)}`,
     services: { indexer: 'https://indexer.example.test/api/indexer', tonRpc: 'https://rpc.example.test', platform: 'https://platform.example.test' } });
+}
+export function mainnetDexManifest(services: Record<string, string>) {
+  const native = JSON.parse(nativeLocalnetManifestText);
+  return signDexManifest({ ...native, ...mainnetProducts(native), network: 'ton:mainnet', globalId: -239,
+    releaseId: `mainnet-schema-${native.source.build.slice(0, 12)}`, services });
 }
 /** Synthetic two-token DEX responses, retaining all current native manifest fields. */
 export function dexManifest(): Record<string, any> {
@@ -47,9 +52,9 @@ const addr = (value: string) => ['slice', { bytes: beginCell().storeAddress(Addr
 export interface FixtureCall { kind: string; address: string; code?: string; method?: string; stack?: unknown[] }
 export function oracleFixture(overrides: Record<string, number | bigint> = {}): string {
   const t = BigInt(Math.floor(NOW.getTime() / 1000) - 1);
-  const v = { servedAt: t, at: t, flags: 15, spot: 1_000_000_000n, short: 1_000_000_000n, medium: 1_000_000_000n, long: 1_000_000_000n, ...overrides };
+  const v = { servedAt: t, at: t, flags: 15, spot: 1_000_000_000n, short: 1_000_000_000n, medium: 1_000_000_000n, long: 1_000_000_000n, depthDown: 5_000_000_000n, depthUp: 5_000_000_000n, ...overrides };
   return beginCell().storeUint(v.servedAt!,64).storeUint(v.at!,64).storeUint(v.flags!,8).storeUint(v.spot!,128)
-    .storeUint(v.short!,128).storeUint(v.medium!,128).storeUint(v.long!,128).endCell().toBoc().toString('base64');
+    .storeUint(v.short!,128).storeUint(v.medium!,128).storeUint(v.long!,128).storeUint(v.depthDown!,128).storeUint(v.depthUp!,128).endCell().toBoc().toString('base64');
 }
 export function poolIdFixture(overrides: Record<string, any> = {}): string {
   const market = dexManifest().spotMarkets[0], v = { ...market, xMaster: ASSET, ...overrides }, budget = beginCell();

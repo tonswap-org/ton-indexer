@@ -28,7 +28,8 @@ export function createApiRuntime(deps: RuntimeDeps & { ledger: LedgerRuntime; or
   const poolTracker = new PoolTracker(registry), store = new MemoryStore(config);
   if (config.snapshotPath) {
     try {
-      const snapshot = loadSnapshotFile(config.snapshotPath);
+      const snapshot = loadSnapshotFile(config.snapshotPath,
+        reason => logger.warn('snapshot ignored', { path: config.snapshotPath, reason }));
       if (snapshot) { store.importSnapshot(snapshot); logger.info('snapshot loaded', { path: config.snapshotPath, entries: snapshot.entries.length }); }
     } catch (error) { logger.warn('snapshot load failed', { error: (error as Error).message }); }
   }

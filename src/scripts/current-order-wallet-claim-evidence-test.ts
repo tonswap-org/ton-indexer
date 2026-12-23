@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { recordedPath } from './support/recordedPath';
 import { currentOrderRecoveryOriginals } from './support/currentDlmmOrderRecoveryFixture';
 import { Cell } from '@ton/core';
 import { hashReleaseManifest } from '../config/runtimeManifest';
@@ -128,7 +129,7 @@ async function main() {
     assert(tested > 0);
     if (output) { assert(isAbsolute(output)); writeFileSync(output, JSON.stringify({ schema: 'tonswap-order-wallet-claim-collector-test-v1',
       scope: 'Original native account/transaction facts, synthetic current-head and getter adapter. No live release qualification.',
-      capturePath: path, captureSha256: sha(bytes), tested, selectedClaims, cases: exported }, null, 2) + '\n', { flag: 'wx' }); }
+      capturePath: recordedPath(path), captureSha256: sha(bytes), tested, selectedClaims, cases: exported }, null, 2) + '\n', { flag: 'wx' }); }
     console.log(`Order wallet claims: ${tested} original funded T3 cases, ${selectedClaims} selected current failed claims, release/head/current reads and missing-history/funding refusal passed.`);
   } finally { Date.now = originalNow; }
 }

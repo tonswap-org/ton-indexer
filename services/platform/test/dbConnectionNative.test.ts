@@ -1,11 +1,16 @@
 import pg from 'pg';
 import { afterEach, expect, it, vi } from 'vitest';
 import { postgres } from '../src/db.js';
+import { workTimeout } from '../vitest.config.js';
 
 afterEach(() => vi.restoreAllMocks());
 
 const url = process.env.PLATFORM_TEST_DATABASE_URL;
 const sessionPid = 'SELECT pg_backend_pid() AS pid';
+// A case spends at most about 0.3 s, a new pooled session and its backend included (measured 2026-12-20: 18-279 ms).
+const caseTimeout = workTimeout(500);
+// A statement held in flight sleeps as long as the case may run, so it is still running when it is terminated.
+const inFlight = `SELECT pg_sleep(${caseTimeout / 1000})`;
 
 it.skipIf(!url).each(['idle', 'BEGIN', 'statement', 'between statements'])(
   'survives a terminated PostgreSQL backend while %s and uses a new connection', async stage => {
@@ -35,7 +40,7 @@ it.skipIf(!url).each(['idle', 'BEGIN', 'statement', 'between statements'])(
         const query = client.query.bind(client);
         vi.spyOn(client, 'query').mockImplementationOnce((text: string) => {
           expect(text).toBe('BEGIN');
-          return query('BEGIN; SELECT pg_sleep(20)');
+          return query(`BEGIN; ${inFlight}`);
         });
       }
       if (stage !== 'idle') {
@@ -43,14 +48,15 @@ it.skipIf(!url).each(['idle', 'BEGIN', 'statement', 'between statements'])(
         work = db.transaction(async sql => {
           entered.resolve();
           if (stage === 'between statements') await resume.promise;
-          return sql.query(stage === 'statement' ? 'SELECT pg_sleep(20)' : 'SELECT 1');
+          return sql.query(stage === 'statement' ? inFlight : 'SELECT 1');
         }).then(() => undefined, error => error);
         if (stage === 'between statements') await entered.promise;
         else {
+          // Sending the statement and one poll of the activity view take about 10 ms (measured 2026-12-20, 5-11 ms).
           await vi.waitFor(async () => {
             const activity = await admin.query('SELECT wait_event FROM pg_stat_activity WHERE pid=$1', [pid]);
             expect(activity.rows[0]?.wait_event).toBe('PgSleep');
-          }, { timeout: 5_000, interval: 25 });
+          }, { timeout: workTimeout(100), interval: 25 });
         }
       }
       expect((await admin.query('SELECT pg_terminate_backend($1) AS killed', [pid])).rows[0].killed).toBe(true);
@@ -64,5 +70,5 @@ it.skipIf(!url).each(['idle', 'BEGIN', 'statement', 'between statements'])(
       await work;
       await Promise.all([db.close(), admin.end()]);
     }
-  }, 30_000,
+  }, caseTimeout,
 );

@@ -29,6 +29,7 @@ struct (0x47424f54) GovBootstrap { queryId: uint64; actions: cell }
 struct (0x47504f4c) GovPolicy { queryId: uint64; items: Cell<PolicyItem>?; removes: Cell<PolicyRef>? }
 struct (0x47544f4b) GovToken { queryId: uint64; master: address; merkleClaim: address; genesisTotal: uint120; supplyBase: uint120; treasury: Cell<GovernanceTreasury> }
 struct (0x4753454c) GovSeal { queryId: uint64; policyRoot: uint256; policyCount: uint16; master: address; merkleClaim: address }
+struct (0x47484c54) GovHalt { queryId: uint64; actions: cell }
 struct (0x47484e44) GovHandoff { queryId: uint64; policyRoot: uint256; policyCount: uint16; master: address; merkleClaim: address }
 struct (0x474c5854) GovLockExtend { queryId: uint64; duration: uint32 }
 struct (0x47554e4c) GovUnlock { queryId: uint64 }
@@ -283,12 +284,11 @@ fun governance_advance(mutate st: GovernanceStorage, sender: address, value: coi
     if (!remove && now > eta + params.grace) { remove = true; refund = true; kind = 5; }
     if (!remove && now >= eta) {
         val actions = action_list_decode(proposal.actions);
-        val (status, _, policy, count, sweeps) = st.checkActions(proposal.class, actions);
+        val (status, _, policy, count, assets) = st.checkActions(proposal.class, actions);
         remove = true;
         if (status != 0) { refund = true; kind = 6; }
         else {
-            kind = 3; st.policy = policy; st.policyCount = count;
-            var assets = st.assets.load(); assets.sweeps = sweeps.toCell(); st.assets = assets.toCell();
+            kind = 3; st.policy = policy; st.policyCount = count; st.assets = assets.toCell();
             val checked = actions!; var i = 0;
             while (i < checked.size()) {
                 val action = checked.get(i);
@@ -440,6 +440,21 @@ fun onInternalMessage(in: InMessage) {
             && msg.policyRoot == policy_root(st.policy) && msg.policyCount == st.policyCount
             && msg.master == st.ledger().slots.mustGet(0).master && msg.merkleClaim == st.ts!.merkleClaim) throw ERR_GOVERNANCE_CONFIG;
         st.phase = 2; st.save();
+    } else if (op == OP_GOV_HALT) {
+        // What a passed EMERGENCY proposal may send, without the vote; Governance itself does not change.
+        val msg = GovHalt.fromSlice(in.body); val guardian = st.assets.load().guardian;
+        assert (guardian != null && in.senderAddress == guardian) throw ERR_GOVERNANCE_UNAUTHORIZED;
+        val actions = action_list_decode(msg.actions);
+        val (status, total, _, _, _) = st.checkActions(GOV_CLASS_EMERGENCY, actions);
+        assert (status == 0) throw ERR_GOVERNANCE_CONFIG;
+        assert (in.valueCoins >= total + governance_actions_value()) throw ERR_JETTON_VALUE;
+        val checked = actions!; var i = 0;
+        while (i < checked.size()) {
+            val action = checked.get(i);
+            createMessage({ bounce: BounceMode.Only256BitsOfBody, dest: action.target, value: action.value, body: action.body })
+                .send(SEND_MODE_PAY_FEES_SEPARATELY | SEND_MODE_BOUNCE_ON_ACTION_FAIL);
+            i += 1;
+        }
     } else if (op == OP_GOV_HANDOFF) {
         val msg = GovHandoff.fromSlice(in.body);
         assert (st.phase != 1 && st.ts != null && st.ledger().coreReady() && st.policyCount > 0) throw ERR_GOVERNANCE_CONFIG;
@@ -535,6 +550,7 @@ get fun get_owed_claim_value(debt: cell): coins {
 get fun get_sweep(slot: uint8): SweepSlot { return GovernanceStorage.load().assets.load().sweeps.load().get(slot); }
 get fun get_min_sweep(slot: uint8): coins { return GovernanceStorage.load().ledger().jetton_min_sweep(slot, GOV_BOUNCE_GAS); }
 get fun get_treasury(): address? { return GovernanceStorage.load().assets.load().treasury; }
+get fun get_guardian(): (address?, coins) { return (GovernanceStorage.load().assets.load().guardian, governance_actions_value()); }
 
 
 get fun get_activity_relay():address?{return governance_relay(GovernanceStorage.load().assets.load().activity);}

@@ -79,23 +79,25 @@ const currentDlmmEconomics = strict(
     } },
   "Current DLMM economics from the owner's original dispatch, each pool's notification, SWE3 log and committed reserves, and the physical wallet credits. Cash entries annotate the same LedgerMovement values and must never be added to them. Missing evidence remains unresolved.");
 const perpsPosition = { type: ["object", "null"], additionalProperties: false,
-  required: ["generation", "sizeRaw", "marginRaw", "entryNotionalRaw", "lastFundingIndexRaw", "reservedRaw", "pendingFundingRaw", "collectedLossRaw", "remainingEntitlementRaw"],
-  properties: { generation: rawAmount, sizeRaw: signedAmount, marginRaw: rawAmount, entryNotionalRaw: rawAmount, lastFundingIndexRaw: signedAmount,
+  required: ["generation", "leverageBps", "sizeRaw", "marginRaw", "entryNotionalRaw", "lastFundingIndexRaw", "reservedRaw", "pendingFundingRaw", "collectedLossRaw", "remainingEntitlementRaw"],
+  properties: { generation: rawAmount, leverageBps: { type: "integer", enum: [10000, 20000, 30000, 50000, 100000] }, sizeRaw: signedAmount, marginRaw: rawAmount, entryNotionalRaw: rawAmount, lastFundingIndexRaw: signedAmount,
     reservedRaw: rawAmount, pendingFundingRaw: rawAmount, collectedLossRaw: rawAmount, remainingEntitlementRaw: rawAmount } };
 const currentPerpsEconomics = strict(
-  [...productCommonRequired, "kind", "outcome", "engine", "riskVault", "marketId", "generation", "positionBefore", "positionAfter", "depositRaw", "feeRaw",
+  [...productCommonRequired, "kind", "outcome", "engine", "riskVault", "marketId", "generation", "positionBefore", "positionAfter", "depositRaw", "feeRaw", "fundFeeRaw", "orderRefundRaw", "fill",
     "fundingAccruedRaw", "fundingCollectedRaw", "fundingCancelledRaw", "unpaidLossRaw", "realizedLossRaw", "fillPriceRaw", "entryNotionalDeltaRaw",
     "lpPayoutRaw", "localPayoutRaw", "paidInRaw", "paidOutRaw", "pendingOutRaw", "cash"],
   { ...productCommon,
     kind: { type: "string", enum: ["open", "increase", "close", "addMargin", "removeMargin", "funding"] },
     outcome: { type: "string", enum: ["unresolved", "accepted", "confirmed", "refunded", "rejected"] },
-    engine: productAddress, riskVault: productAddress, marketId: { type: "integer", minimum: 1, maximum: 4 }, generation: nullableRaw,
-    positionBefore: perpsPosition, positionAfter: perpsPosition, depositRaw: rawAmount, feeRaw: rawAmount, fundingAccruedRaw: signedAmount,
+    engine: productAddress, riskVault: productAddress, marketId: { type: "integer", minimum: 1, maximum: 4294967294 }, generation: nullableRaw,
+    positionBefore: perpsPosition, positionAfter: perpsPosition, depositRaw: rawAmount, feeRaw: rawAmount, fundFeeRaw: rawAmount, orderRefundRaw: nullableRaw,
+    fill: { type: ["object", "null"], additionalProperties: false, required: ["fillAt", "servedAt", "priceRaw", "retried"],
+      properties: { fillAt: { type: "integer", minimum: 1 }, servedAt: rawAmount, priceRaw: rawAmount, retried: { type: "boolean" } } }, fundingAccruedRaw: signedAmount,
     fundingCollectedRaw: rawAmount, fundingCancelledRaw: rawAmount, unpaidLossRaw: rawAmount, realizedLossRaw: rawAmount, fillPriceRaw: rawAmount,
     entryNotionalDeltaRaw: signedAmount, lpPayoutRaw: rawAmount, localPayoutRaw: rawAmount, paidInRaw: rawAmount, paidOutRaw: rawAmount, pendingOutRaw: rawAmount,
     cash: { type: "array", maxItems: 1000, items: strict([...cashLegRequired, "aggregateOwed"], { ...cashLegProperties, aggregateOwed: { type: "boolean" } }) },
     issue: { type: "string", maxLength: 2048 } },
-  "Current native Perps economics from the owner's original dispatch, the engine and RiskVault boundaries and the physical T3 payments. Position fields are the engine's committed state before and after. Cash entries annotate the same LedgerMovement values and must never be added to them.");
+  "Current native Perps economics from the owner's original dispatch, the engine and RiskVault boundaries and the physical T3 payments. Position fields are the engine's committed state before and after, at one ladder level. orderRefundRaw is, for a refused open or increase, the order's own deposit less its charge: it is less than localPayoutRaw only when a liquidation overtook the order and closed the position, which pays the refund and the position's remainder as one transfer; null otherwise. feeRaw is the trading fee, or what a refused order's refund is short of its deposit by; fundFeeRaw is the insurance fund's part of it. fill is the historical pool evidence an open or increase was filled on. Cash entries annotate the same LedgerMovement values and must never be added to them.");
 const tokenAmounts = { type: "object", maxProperties: 32, additionalProperties: rawAmount, description: "Atomic amounts keyed by token root." };
 const currentLaunchpadEconomics = strict(
   [...productCommonRequired, "kind", "outcome", "factory", "child", "creator", "nonce", "model", "role", "projectRoot", "contributionRaw",
@@ -408,7 +410,8 @@ export const ledgerSchemas = {
         items: strict(["schema", "role", "source", "name", "opcode", "fields", "bodyHash", "codeHash", "transaction", "evidence"], {
           schema: { type: "string", const: "tonswap-contract-observation-v1" },
           role: { type: "string", description: "The release contract role (or DlmmPool) whose pinned code produced the observation." },
-          source: { type: "string", enum: ["external-log", "successful-call"] },
+          source: { type: "string", enum: ["external-log", "successful-call", "proposal-action"],
+            description: "external-log: an event the contract logged; successful-call: a message body the contract accepted (guardian-pause is a GHLT the guardian sent Governance, with its pausing actions); proposal-action: a self-action of the Governance proposal this transaction executed, shown in the after state (governance-guardian is a GGRD change of the pause guardian)." },
           name: { type: "string" }, opcode: { type: "string", pattern: "^0x[0-9a-f]{8}$" },
           fields: { type: "object", additionalProperties: { type: ["string", "number", "boolean", "null"] } },
           bodyHash: hash256, codeHash: hash256, transaction: evidenceRef, evidence: { type: "array", items: evidenceRef } }),

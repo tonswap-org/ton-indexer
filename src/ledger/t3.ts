@@ -8,6 +8,39 @@ import type { LedgerT3RedemptionBinding } from './bindings';
 import { currentT3WalletAddress } from './currentT3State';
 import * as w from './currentT3Wire';
 import { currentT3HubBoundary, currentT3RecordRetry, currentT3ReserveDelta, currentT3WalletDelta } from './currentT3Proof';
+
+/**
+ * The hub's record openings by deposit slot and key. One deposit is one credit: the opening that counted it (from its
+ * notification or a credit certificate) is `node`; reopenings after a certified failure of an earlier send (counted
+ * false, T3FC kind 2) carry the same credit and are kept as evidence only, so a reopened deposit is never counted twice
+ * and a reopening alone never registers one. Openings that disagree on the credit, or two that both counted, leave the
+ * slot and key out.
+ */
+export function t3RecordOpenings(hubNodes: readonly Node[]) {
+    const openings = new Map<string, { node: Node | null; credit: Cell; reopened: Node[] } | null>();
+    for (const n of hubNodes)
+        for (const m of n.raw.outMessages) {
+            const body = bodyCell(m), open = body ? w.t3RecordOpening(body) : null;
+            // The hub dates each opening with its own transaction's time.
+            if (!open || open.sentAt !== n.raw.utime)
+                continue;
+            const id = `${open.slot}:${open.key}`, prior = openings.get(id);
+            if (prior === null)
+                continue;
+            if (prior && (!prior.credit.equals(open.credit) || (open.counted && prior.node))) {
+                openings.set(id, null);
+                continue;
+            }
+            const entry = prior ?? { node: null, credit: open.credit, reopened: [] };
+            if (open.counted)
+                entry.node = n;
+            else
+                entry.reopened.push(n);
+            openings.set(id, entry);
+        }
+    return new Map([...openings].flatMap(([id, entry]) => entry ? [[id, entry] as const] : []));
+}
+
 export type LedgerT3Hub = {
     address: string;
     root: string;
@@ -194,22 +227,7 @@ export async function decodeT3(input: ProjectionInput, nodes: Node[], flows: Flo
             }
         }
         // Pending credits the hub opened in their own records, by deposit slot and key.
-        const opened = new Map<string, { node: Node; credit: Cell }>();
-        for (const n of hubNodes)
-            for (const m of n.raw.outMessages) {
-                try {
-                    const body = bodyCell(m);
-                    if (!body || body.isExotic)
-                        continue;
-                    const s = body.beginParse();
-                    if (s.loadUint(32) !== w.T3_HUB_RECORD_OPEN)
-                        continue;
-                    const slot = s.loadUint(2), key = s.loadUintBig(64), credit = s.loadRef();
-                    s.endParse();
-                    opened.set(`${slot}:${key}`, { node: n, credit });
-                }
-                catch { /* not an opening */ }
-            }
+        const opened = t3RecordOpenings(hubNodes);
         const executions = new Map<string, Node>();
         for (const n of hubNodes) {
             const r = requests.get(n.id)!;
@@ -327,8 +345,9 @@ export async function decodeT3(input: ProjectionInput, nodes: Node[], flows: Flo
                 const deposit: Deposit = { slot: route.slot, key, flow: f, owner, queryId: BigInt(f.wire.queryId), amount: BigInt(f.wire.amountRaw), intent: depositIntent(f.wire.forward), registration: registration && ok(registration) && await authentic(registration) ? registration : null, proved: false };
                 const credit = beginCell().storeAddress(Address.parse(owner)).storeUint(deposit.queryId, 64).storeCoins(deposit.amount).storeRef(deposit.intent).endCell();
                 const open = opened.get(`${route.slot}:${key}`);
-                // Registered: executed or opened by its own notification, or opened from a credit certificate.
-                if ((!deposit.registration && !(open && await authentic(open.node))) || (open && !open.credit.equals(credit)))
+                // Registered: executed or opened by its own notification, or opened from a credit certificate. Only the
+                // opening that counted the deposit registers it; a reopening never does.
+                if ((!deposit.registration && !(open?.node && await authentic(open.node))) || (open && !open.credit.equals(credit)))
                     continue;
                 deposit.proved = !!await currentT3ReserveDelta(input, f.source, route, owner, -deposit.amount) && !!await currentT3ReserveDelta(input, f.recipient, route, hub.address, deposit.amount);
                 deposits.set(`${route.slot}:${key}`, deposit);
@@ -365,7 +384,7 @@ export async function decodeT3(input: ProjectionInput, nodes: Node[], flows: Flo
                 ns.push(c.flow.source, c.flow.recipient, ...(c.registration ? [c.registration] : []));
                 const open = opened.get(`${c.slot}:${c.key}`);
                 if (open)
-                    ns.push(open.node);
+                    ns.push(...(open.node ? [open.node] : []), ...open.reopened);
                 if (c.proved) {
                     usedFlows.add(c.flow.id);
                     for (const movement of c.flow.source.event?.movements ?? [])

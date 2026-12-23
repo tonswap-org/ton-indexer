@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { recordedPath } from './support/recordedPath';
 import { Cell } from '@ton/core';
 import { boundaryState } from '../runtime/physicalEvidence';
 import { activeOrderAccount, orderShard, verifyOrderTransaction, type OrderTransactionEvidence } from '../orders/evidence';
-import { decodeNativePerpsRiskState, type NativePerpsProofBinding } from '../ledger/currentPerpsProof';
+import { currentPerpsBindingFromManifest, inspectNativePerpsEvidence, decodeNativePerpsRiskState, type NativePerpsProofBinding } from '../ledger/currentPerpsProof';
 import { runtimeManifestFixture } from './fixtures/runtimeManifest';
-import { readCurrentPerpsEngine, readCurrentPerpsRiskVault } from '../runtime/perpsEvidenceState';
-import { collectPerpsExecutionEvidence, collectPerpsOperationEvidence, readPerpsOperationRequest } from '../runtime/perpsOperationEvidence';
+import { collectPerpsExecutionEvidence, collectPerpsOperationEvidence, readCurrentPerpsEngine, readCurrentPerpsRiskVault, readPerpsOperationRequest } from '../runtime/perpsOperationEvidence';
 import { originalProductCaptureAdapter } from './current-launchpad-native-evidence-test';
 
 export function perpsNativeManifest(c: any) {
@@ -78,9 +78,16 @@ async function main() {
       if (mode !== '--state-only') {
         const a = c.head ? originalProductCaptureAdapter(c) : perpsOriginalAdapter(c); Date.now = () => a.head.utime * 1000;
         const operation = await collectPerpsOperationEvidence(manifest, a.source, a.store, parsed).catch(error => { console.error(file, a.control, a.refusedAccounts); throw error; }); assert(operation.coverage.complete, JSON.stringify(operation.coverage)); response = operation;
-        if (c.request.kind === 'open' || c.request.kind === 'close') {
+        if (/^profit-plain-open-/.test(file)) {
+          // The signing wallet's transaction admits the order. Its separate fill must be linked and confirmed.
+          assert(operation.completion?.start && operation.completion.sender, file);
+          const proof = inspectNativePerpsEvidence(parsed.request, currentPerpsBindingFromManifest(manifest), operation.transactions);
+          assert.equal(proof.status, 'confirmed', file);
+          assert('transactionHash' in proof && proof.transactionHash === operation.completion.end.hash, file);
+        }
+        if (c.request.kind === 'close') {
           const positive = await collectPerpsExecutionEvidence(manifest, a.source, a.store, parsed);
-          if (/^profit-plain-(open|close)-/.test(file)) assert(positive.coverage.complete, JSON.stringify(positive.coverage));
+          if (/^profit-plain-close-/.test(file)) assert(positive.coverage.complete, JSON.stringify(positive.coverage));
           if (positive.coverage.complete) {
             assert.equal(positive.schema, 'tonswap-perps-execution-evidence-v1');
             assert(positive.transactions.every(row => verifyOrderTransaction(row).tx.lt >= BigInt(c.request.dispatch.lt)));
@@ -107,7 +114,7 @@ async function main() {
     }
     if (output) { assert(isAbsolute(output)); writeFileSync(output, JSON.stringify({ schema: 'tonswap-native-perps-collector-test-v1',
       qualification: 'Original native cells with explicitly synthetic sandbox release/head binding. State-only mode does not qualify operation collection. No deployment/consensus authority.',
-      scope: mode === '--state-only' ? 'original-product-state-only' : 'operation', directory, cases }, null, 2) + '\n', { flag: 'wx' }); }
+      scope: mode === '--state-only' ? 'original-product-state-only' : 'operation', directory: recordedPath(directory), cases }, null, 2) + '\n', { flag: 'wx' }); }
   } finally { Date.now = now; }
 }
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

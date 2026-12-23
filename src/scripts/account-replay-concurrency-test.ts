@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { Cell, loadShardAccount } from '@ton/core';
 import type { ChainHead, ChainSource } from '../data/dataSource';
 import { ACCOUNT_REPLAY_LIMITS, ACCOUNT_REPLAY_VERSION, createAccountReplayIndex } from '../runtime/accountReplayIndex';
 import { MemoryReplayStore, type ReplayStore } from '../runtime/replayStore';
 import { OrderFactoryReplay } from '../runtime/orderChain';
 import { boundaryState, createPhysicalEvidenceReader, type PhysicalEvidenceStore } from '../runtime/physicalEvidence';
+import { verifyOrderTransaction } from '../orders/evidence';
 import { factoryHistory, memoryStore } from './support/orderFactoryHistory';
 import { replayBackendFromEnv } from './support/replayStoreBackends';
 
@@ -12,10 +13,16 @@ function latch() {
   let release!: () => void;
   return { promise: new Promise<void>(resolve => { release = resolve; }), release };
 }
+/** Every store the replay runs on: in memory, embedded PostgreSQL, and native PostgreSQL when a loopback instance is
+ * named. ACCOUNT_REPLAY_STORE pins one. */
 async function main() {
-  const backend = await replayBackendFromEnv();
-  try { await scenarios(backend); } finally { await backend?.close(); }
-  console.log('replay store', backend?.mode ?? 'memory');
+  const pinned = process.env.ACCOUNT_REPLAY_STORE, native = !!process.env.INDEXER_TEST_DATABASE_URL;
+  for (const mode of pinned ? [pinned] : ['memory', 'embedded', ...(native ? ['native'] : [])]) {
+    const backend = await replayBackendFromEnv(mode);
+    try { await scenarios(backend); } finally { await backend?.close(); }
+    console.log('replay store', mode);
+  }
+  if (!pinned && !native) console.log('Native PostgreSQL skipped (INDEXER_TEST_DATABASE_URL absent).');
 }
 async function scenarios(backend: Awaited<ReturnType<typeof replayBackendFromEnv>>) {
   const durable = () => backend ? backend.store() : new MemoryReplayStore();
@@ -26,9 +33,6 @@ async function scenarios(backend: Awaited<ReturnType<typeof replayBackendFromEnv
     return [createPhysicalEvidenceReader(source, physical, head, { newTransactions: 0, signal }), boundaryState(f.factory, row.evidence.afterShardAccountBoc, row.seqno)] as const;
   };
   const key = 'test/' + f.factory, make = () => new OrderFactoryReplay(f.release);
-  // The factory's recorded order creations (all original; the synthetic suffix creates none), the same between
-  // these two authenticated heads.
-  const expected = '2a5856ae96246a11b5b44276b5a0c7422bddd1ca5b88d71980c253c3f0aff0fb';
   const early = rows.length - 17, latest = rows.length - 1;
   const run = async (db: ReplayStore, i: number, pause?: () => Promise<void>,
     source?: { physical?: PhysicalEvidenceStore; signal?: AbortSignal }) => {
@@ -38,9 +42,34 @@ async function scenarios(backend: Awaited<ReturnType<typeof replayBackendFromEnv
       if (pause) await pause();
       const { recorded, overflow, fromLt } = await replay.selection(32);
       assert(recorded.length > 0);
-      return createHash('sha256').update(JSON.stringify({ recorded, overflow, fromLt })).digest('hex');
+      return JSON.stringify({ recorded, overflow, fromLt });
     }, source?.signal);
   };
+  // The factory's recorded order creations (all original; the synthetic suffix creates none), the same between
+  // these two authenticated heads. The reference is one uncontended replay on a fresh in-memory store; every
+  // overlapping, interrupted and restarted run below, on every store, must select exactly it. Its content is checked
+  // against the capture itself, so a re-recorded corpus needs no pinned digest: the orders the capture deployed,
+  // all its wallet's, the last its recorded order, each created after the factory's first transaction.
+  const expected = (await createAccountReplayIndex(new MemoryReplayStore()).at(key, f.factory, make, ...at(early), async replay => {
+    const { recorded, overflow, fromLt } = await replay.selection(32);
+    return JSON.stringify({ recorded, overflow, fromLt });
+  })).replay!;
+  {
+    const selected = JSON.parse(expected) as { recorded: Array<{ address: string; owner: string; nonce: string; mixedIdentity: boolean; position: string; after: string; last: string }>; overflow: boolean; fromLt: string };
+    const original = f.capture.original, factoryRows = f.rows.filter(row => row.account === f.factory);
+    const deployed = new Set(f.rows.filter(row => {
+      const checked = verifyOrderTransaction(row), after = loadShardAccount(Cell.fromBase64(row.afterShardAccountBoc).beginParse()).account?.storage.state;
+      return checked.tx.prevTransactionLt === 0n && after?.type === 'active' && after.state.code?.hash().toString('hex') === f.release.orderCodeHash;
+    }).map(row => row.account));
+    assert(deployed.size > 0, 'the capture deploys orders');
+    assert.deepEqual(new Set(selected.recorded.map(child => child.address)), deployed, 'the orders the capture deployed');
+    assert.equal(selected.recorded.length, deployed.size, 'one record per order');
+    assert(selected.recorded.every(child => child.owner === original.wallet && !child.mixedIdentity), 'every order is the capture wallet\'s');
+    assert.deepEqual([selected.recorded.at(-1)!.address, selected.recorded.at(-1)!.nonce], [original.order, original.nonce], 'the capture\'s recorded order is the last');
+    assert(selected.recorded.every((child, i) => child.after < child.position && child.position <= child.last && (i === 0 || selected.recorded[i - 1].position < child.position)));
+    assert.equal(selected.overflow, false);
+    assert.equal(selected.fromLt, verifyOrderTransaction(factoryRows[0]).tx.lt.toString(), 'the factory history starts at its first transaction');
+  }
   const db = durable(), cold = await Promise.all([run(db, early), run(db, early)]);
   assert.deepEqual(cold.map(v => v.replay), [expected, expected]);
   const entered = latch(), resume = latch();

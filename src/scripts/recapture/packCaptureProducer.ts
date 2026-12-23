@@ -22,7 +22,8 @@ export function captureProducerReceipt(run: string, name: string, manifestSha256
   const tests = Number(/^\s+Tests\s+(\d+) passed \(\d+\)$/m.exec(r.log.toString())?.[1]);
   assert(suites.length > 0 && tests > 0, 'producer suites and passed test count');
   const artifacts: Record<string, string> = { 'producer.log': sha256(r.log), 'source-inventory.json': sha256(inventory) };
-  for (const f of r.lock.files) artifacts[f.snapshot] = f.sha256;
+  // Every retained copy (the pinned worker executable is locked by identity only, without a copy).
+  for (const f of r.lock.files) if (f.snapshot) artifacts[f.snapshot] = f.sha256;
   for (const o of captures) artifacts[o.path] = o.sha256;
   const receipt = Buffer.from(json({ schema: `tonswap-current-${name}-capture-producer-v1`, completed: r.receipt.exitCode === 0, exitCode: r.receipt.exitCode,
     suites, tests, sourcePrePostEqual: r.receipt.changedSources.length === 0, manifestSha256, captureCount: captures.length, qualification,
