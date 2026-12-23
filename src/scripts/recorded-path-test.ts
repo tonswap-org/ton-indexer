@@ -1,11 +1,12 @@
 /**
  * Records name files relative to a named root, never by the recording machine's absolute path: the indexer's
  * recordedPath/resolveRecorded and the producer runner's naming (src/scripts/recapture/producer-runner.py) agree, the
- * deepest root wins, and a path under no root, or a recorded path that climbs out of its root, is refused.
+ * deepest root wins, and a path under no root, or a recorded path that climbs out of its root, is refused. The runner
+ * records the build's own files and nothing another tool left beside them.
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { RECAPTURE_RUN_ENV, recordedPath, resolveRecorded } from './support/recordedPath';
@@ -57,6 +58,22 @@ except AssertionError:
 print(json.dumps(out))`, runner, scratch, INDEXER]).toString());
   assert.deepEqual(named, { web: '<web>/tests/wire/a.test.ts', webRoot: '<web>', run: '<run>/runs/market/captures/x.json',
     indexer: '<indexer>/package.json', log: ' RUN  v5.0.5 <web>\n', home: '/opt/home-like/x ~/.nvm/node', outside: 'refused' });
+
+  // Of the contracts build directory the runner records the manifest and each target's artifact, and refuses a build that lacks one.
+  const build = join(scratch, 'build'); mkdirSync(build);
+  for (const [file, text] of [['manifest.json', '{"targets":{"A":{},"B":{}}}'], ['A.boc', 'a'], ['B.boc', 'b'], ['coverage-reads.json', '[]'], ['Old.boc', 'c']])
+    writeFileSync(join(build, file), text);
+  const buildFiles = () => JSON.parse(execFileSync('python3', ['-c', `
+import importlib.util, json, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location('runner', sys.argv[1]); runner = importlib.util.module_from_spec(spec); spec.loader.exec_module(runner)
+try:
+    print(json.dumps([p.name for p in runner.build_files(Path(sys.argv[2]))]))
+except AssertionError as error:
+    print(json.dumps(str(error)))`, runner, build]).toString());
+  assert.deepEqual(buildFiles(), ['manifest.json', 'A.boc', 'B.boc']);
+  rmSync(join(build, 'B.boc'));
+  assert.equal(buildFiles(), "the contracts build lacks ['B.boc']");
 
   // The re-capture runs the committed-path guards of both repositories over the files it rewrote, so a packer that
   // records a machine directory fails the run instead of reaching a commit.
