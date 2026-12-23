@@ -1,7 +1,7 @@
 {
   "schema": "launchpad-ledger-native-run-v1",
   "command": [
-    "/opt/homebrew/Cellar/node@22/22.24.0/bin/node",
+    "~/.tonswap/toolchains/node-v22.24.0-darwin-arm64/bin/node",
     "./node_modules/vitest/vitest.mjs",
     "--configLoader",
     "runner",
@@ -13,54 +13,54 @@
     "--hookTimeout=3600000"
   ],
   "cwd": "<web>",
-  "startedAt": "2026-12-21T12:05:17.434153+00:00",
-  "completedAt": "2026-12-21T12:05:53.790350+00:00",
+  "startedAt": "2026-12-23T14:52:27.764632+00:00",
+  "completedAt": "2026-12-23T14:53:22.258514+00:00",
   "exitCode": 0,
-  "sourceLockSha256": "836ef346be40e5bb163e593e124e99d2a9f6d4fc572cc943e169af7b55c13e40",
+  "sourceLockSha256": "4bb7dca0f2f2cd4e1f3e9695f1f6c44a684b9da679bc8653558f3d71c776c56f",
   "changedSources": [],
   "outputs": [
     {
       "path": "captures/lost-bounce-default/0-default-complete.json",
-      "bytes": 11779277,
-      "sha256": "3d5f9e2d889d36e87ecf8ebf4a9effd3a426718850807028663eb94b61c7e910"
+      "bytes": 11779233,
+      "sha256": "cbd7752aab8897071a99bca89bae0b452b431697a59ebe0339ec7fe6903f406d"
     },
     {
       "path": "captures/lost-bounce-default/original.json",
       "bytes": 1882357,
-      "sha256": "1e6f8eac7baa7978eb14cd2a531c3ec9af21114d8550c83b0171c5947d8fef90"
+      "sha256": "07fad796ed19c104e3bbe595e62a668d22c779d1e5e3acfebb10536e3a0a5ea3"
     },
     {
       "path": "captures/lost-bounce-x6/0-x6-complete.json",
-      "bytes": 11780651,
-      "sha256": "2b3c3996245383b2936296c8690dd6be4546b16da88f6792ccb14aad60887cd4"
+      "bytes": 11780607,
+      "sha256": "eea2276fd9c58810cd8184406a1ea50a6d0f64bbef228a1b370dfd15104c8fcb"
     },
     {
       "path": "captures/lost-bounce-x6/original.json",
       "bytes": 1883035,
-      "sha256": "c9255e4ff52d4ebb1b1bb1f1b9959aee232597a69692f85774999d316e4e5b39"
+      "sha256": "a000932db9bd29a6cfc6b4ffcb8c293b88c7fcbd24a4084485883419b2946292"
     },
     {
       "path": "captures/notification-default/0-default-complete.json",
-      "bytes": 9821772,
-      "sha256": "9a31d902f32499a75bc647ab71befc14b470e59c9ab0b411b6d882b8e2a6dfd6"
+      "bytes": 9821728,
+      "sha256": "2859a08aa7a9fb27179db6d7f7668e97ac3be709f3d6a11c7c5b621c01072406"
     },
     {
       "path": "captures/notification-default/original.json",
       "bytes": 144085,
-      "sha256": "ea34d2dd05c81f7c1c098fd9fe3af27204b0784145df5d4724115d9044bdc8aa"
+      "sha256": "4bbf13d67c28887f6982dc4108a112a06f2017fb6006bce491108ea677f198b6"
     },
     {
       "path": "captures/notification-x6/0-x6-complete.json",
-      "bytes": 9822698,
-      "sha256": "502dcc4aab4e53edd8428105881c3089055073b5136ab00cc8ca7394b23dec8a"
+      "bytes": 9822654,
+      "sha256": "752cb8bbb7ebaae8473dcfe4cf4cdda36ff7694f64318a085f25467e93a1ae79"
     },
     {
       "path": "captures/notification-x6/original.json",
       "bytes": 144091,
-      "sha256": "5d9f3a82cd964fb38a885e34554d547f507020159443f53f686a13ce5601bb20"
+      "sha256": "1d1e73c9fd0150e3f69df49f10b93f2ff1f5003270d1d8aa4cb02aaa3dadf611"
     }
   ],
-  "logSha256": "de225cf949aabbb6e3a84bc910c1836f026d3ae6275fb9f6fe78c6ab55a12033",
+  "logSha256": "f0120196e3632b227dc30c744768af86fc4500a9c07d957a0e3b3ca9fcdf3c1b",
   "patches": [],
   "timeoutScale": 10
 }

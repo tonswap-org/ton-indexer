@@ -2,15 +2,15 @@ The `runner` config loader is deprecated and will be removed in Vite 9. Use `bun
 
  RUN  v5.0.5 <web>
 
- ✓ tests/wire/launchpadHolderProof.native.test.ts (4 tests) 12424ms
+ ✓ tests/wire/launchpadHolderProof.native.test.ts (4 tests) 19203ms
    ✓ native Launchpad holder proof sessions on unchanged originals (4)
-     ✓ verifies both source and target, funds certificate and consumes receipt (0) 3547ms
-     ✓ verifies both source and target, funds certificate and consumes receipt (1) 3044ms
-     ✓ verifies both source and target, funds certificate and consumes receipt (2) 2884ms
-     ✓ verifies both source and target, funds certificate and consumes receipt (3) 2947ms
+     ✓ verifies both source and target, funds certificate and consumes receipt (0) 4976ms
+     ✓ verifies both source and target, funds certificate and consumes receipt (1) 4249ms
+     ✓ verifies both source and target, funds certificate and consumes receipt (2) 5168ms
+     ✓ verifies both source and target, funds certificate and consumes receipt (3) 4808ms
 
  Test Files  1 passed (1)
       Tests  4 passed (4)
-   Start at  21:07:54
-   Duration  14.33s (tests 88%, transform 9%, import 2%, setup 1%)
+   Start at  00:08:58
+   Duration  22.26s (tests 87%, transform 10%, import 2%, setup 1%)
 

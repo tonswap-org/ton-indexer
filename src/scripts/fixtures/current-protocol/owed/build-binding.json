@@ -4,8 +4,8 @@
   "suite": "tests/system/ReleaseUserSmoke.spec.ts",
   "tolkVersion": "1.5.0",
   "sandboxVersion": "0.45.0",
-  "manifestSha256": "c5351d84c6a9f1b7651c96bd6ac90b486846226e5ab540ab255f8c9fee798b58",
-  "buildHash": "81ad3044d9b5828403746deae195902912957ea332f40366532a402af40a830d",
+  "manifestSha256": "d99230fd36a9c3b1b2aabd7eb1c83327d28e64a54b2b56e61806144b2a926cc3",
+  "buildHash": "d497ce234367db2c2eb2de9d85bdf0cdb3feceb4baf56ff8f0dfa4e6f2370ec2",
   "targets": {
     "DlmmPool": {
       "source": "contracts/dlmm/pool.tolk",

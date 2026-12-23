@@ -9,12 +9,12 @@
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "714b7d348632bcba917352eefe139acdb132c3d65d7c35c85c6a463ec7f6f973",
+  "logSha256": "cf30631197a7cbba8bb26baa1faae990ff4c29c8aced4cd38f5ed3a004fe0a69",
   "build": {
     "file": "build-binding.json",
-    "sha256": "b90e8058ee9c3832f70dc70f046f07fd6825b5cac2ce2dd925f71f285a7c0bf8",
-    "manifestSha256": "c5351d84c6a9f1b7651c96bd6ac90b486846226e5ab540ab255f8c9fee798b58",
-    "buildHash": "81ad3044d9b5828403746deae195902912957ea332f40366532a402af40a830d"
+    "sha256": "3e69f17a98ebc7103f72393fe3b02eff89291167bb544c2cb423a1d1e0857af7",
+    "manifestSha256": "d99230fd36a9c3b1b2aabd7eb1c83327d28e64a54b2b56e61806144b2a926cc3",
+    "buildHash": "d497ce234367db2c2eb2de9d85bdf0cdb3feceb4baf56ff8f0dfa4e6f2370ec2"
   },
   "compiled": {
     "T3Hub": {
@@ -33,10 +33,10 @@
     },
     "T3RecoveryProof": {
       "file": "current-compiled/T3RecoveryProof.json",
-      "sha256": "cbe2c8aa6d7d0a691d3e4ff217708bb96fe8395853a4f26c0ddf6de7df82058d",
-      "codeHash": "8f377f68d9e0684afc9df0671fce5a777e898cd80a2019a81f4624311091a2e8",
+      "sha256": "6af53c0eec5c8aa1db0b59e50bee286e7db624dfb541fe892f76a168cd7a06f5",
+      "codeHash": "c3b559a1acc4bf831780290405d99963f04825813f73a7c74a5a37506ff0e072",
       "boc": "compiler/T3RecoveryProof.boc",
-      "bocSha256": "6d05e87eaa5462d54673b6e8a438deb0101515f2e82000cd1f41f02fd88f428f"
+      "bocSha256": "6f0cfcd1313e6b13e3a21567f9c32a03c9bfe4f5d0fb60bcf959adc991a10f8f"
     },
     "T3Wallet": {
       "file": "current-compiled/T3Wallet.json",
@@ -54,21 +54,21 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "b90e8058ee9c3832f70dc70f046f07fd6825b5cac2ce2dd925f71f285a7c0bf8",
-    "case-01.json": "b40b4b303df422012f0a2223af85620c94e3c348bb9d5a806cd4902a2ebd6d8c",
-    "case-02.json": "24bf4b9f47f08a614f8228a2a8385af1a9f234f2d8e4d29e28b5b3abcbc5dc5f",
-    "case-03.json": "47cf6cb6e6348df0284e676362bd6a3b81f420e2dce40a97af63ab5fb3d6b664",
-    "case-04.json": "2d91aa7d6ed4b0eae5bd4b7b3ba4b5b315c98cb7969e50b1174a6a0977429d7e",
-    "case-05.json": "bffa6057fbbcdd791ed9988d4f6f44e32b4ceaebdcc266099061d84ed179d870",
-    "case-06.json": "ddcc24911a8720b1cb9f8443ac1bf6ebc7231f9f217a5b0e2d8f42498d92fac7",
+    "build-binding.json": "3e69f17a98ebc7103f72393fe3b02eff89291167bb544c2cb423a1d1e0857af7",
+    "case-01.json": "edd5f67793024cc4cfee57a8ca0d48d6c3cd1ba4d79129bb29af63193911d89b",
+    "case-02.json": "0a302ec456734fd81e44fbf104ddfabca947f4faefd2caf34ba77c1936cceda5",
+    "case-03.json": "f1dc1752764a840749bbe5c4e9dcb5498e549a82681ec74468065dc668bbcaad",
+    "case-04.json": "bcff6b7c572c0e9c4c0a760463d8562ecf4d99f3997f6c6ca795a69597e9a4e6",
+    "case-05.json": "db69c3e747e67cf360efda2d69557584b3ec2b960d17078e7cad9349b326d8b1",
+    "case-06.json": "434fc35c2e8bde84d63c8ba4c6a5bc0ae5d9057d736346fd87534a0a5fc6b061",
     "compiler/T3Hub.boc": "a9197a383b1cd38d009fc68d3c494bc7ce66c4446dc544c0a82c5d7ee87eedeb",
     "compiler/T3HubRecord.boc": "894231bd41cf9eef9bdbddca1c00df9cc93dda0d9ea922ac97c0f986eaa02f89",
-    "compiler/T3RecoveryProof.boc": "6d05e87eaa5462d54673b6e8a438deb0101515f2e82000cd1f41f02fd88f428f",
+    "compiler/T3RecoveryProof.boc": "6f0cfcd1313e6b13e3a21567f9c32a03c9bfe4f5d0fb60bcf959adc991a10f8f",
     "compiler/T3Wallet.boc": "319bc74cad854cb6637b3d52c33a41eb1e1b68a0088e0179b749d6fd37104e00",
     "compiler/T3WalletRecord.boc": "1b4a5af3e2a993635d1e8147633f2ff2e70f292bef19e90633bb11806c31578d",
     "current-compiled/T3Hub.json": "4893fd466d2e40394fb292e4715858fc1cdf6b85b486f85f0f7bd2d07343ce7e",
     "current-compiled/T3HubRecord.json": "3858bc4cadd3e88e173c6b6fd82a328edef9d5290aa785be0b47c472309afd65",
-    "current-compiled/T3RecoveryProof.json": "cbe2c8aa6d7d0a691d3e4ff217708bb96fe8395853a4f26c0ddf6de7df82058d",
+    "current-compiled/T3RecoveryProof.json": "6af53c0eec5c8aa1db0b59e50bee286e7db624dfb541fe892f76a168cd7a06f5",
     "current-compiled/T3Wallet.json": "fad9c6eb7d6be9c56a192c22b5ecab78c4d53409affc2d1113787b0b1b09b2df",
     "current-compiled/T3WalletRecord.json": "3b983946678acb303fdaf2509bc7d713c89bf14ae5f2be5046f83fdb303501c8"
   }

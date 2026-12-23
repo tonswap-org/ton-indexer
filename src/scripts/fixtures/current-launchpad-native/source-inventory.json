@@ -1,7 +1,7 @@
 {
   "schema": "launchpad-ledger-source-lock-v1",
-  "startedAt": "2026-12-21T12:04:55.996937+00:00",
-  "scope": "Relative import closure, package locks, the contracts build directory and its exact compiler inputs, and the pinned native worker. Installed npm dependency bytes are not reconstructed from package locks. Native sandbox evidence, not deployment qualification.",
+  "startedAt": "2026-12-23T14:50:44.286035+00:00",
+  "scope": "Relative import closure, package locks, the contracts build and its exact compiler inputs, and the pinned native worker. Installed npm dependency bytes are not reconstructed from package locks. Native sandbox evidence, not deployment qualification.",
   "files": [
     {
       "path": "<contracts>/build/BounceWallet.boc",
@@ -318,8 +318,8 @@
     {
       "path": "<contracts>/build/T3RecoveryProof.boc",
       "snapshot": "source/contracts/build/T3RecoveryProof.boc",
-      "bytes": 6468,
-      "sha256": "6d05e87eaa5462d54673b6e8a438deb0101515f2e82000cd1f41f02fd88f428f"
+      "bytes": 6276,
+      "sha256": "6f0cfcd1313e6b13e3a21567f9c32a03c9bfe4f5d0fb60bcf959adc991a10f8f"
     },
     {
       "path": "<contracts>/build/T3Wallet.boc",
@@ -379,7 +379,7 @@
       "path": "<contracts>/build/manifest.json",
       "snapshot": "source/contracts/build/manifest.json",
       "bytes": 134665,
-      "sha256": "c5351d84c6a9f1b7651c96bd6ac90b486846226e5ab540ab255f8c9fee798b58"
+      "sha256": "d99230fd36a9c3b1b2aabd7eb1c83327d28e64a54b2b56e61806144b2a926cc3"
     },
     {
       "path": "<contracts>/config/opcodes.json",
@@ -1062,8 +1062,8 @@
     {
       "path": "<contracts>/contracts/t3/recovery_proof.tolk",
       "snapshot": "source/contracts/contracts/t3/recovery_proof.tolk",
-      "bytes": 36615,
-      "sha256": "e7383f85676980807aef28388e4cf78e7cd9313d753d721591891f9b73e45a81"
+      "bytes": 36804,
+      "sha256": "1b89e855146d4d2ac0b6e48168e5380f6d7afa2ea6d503fdab79f6d3aa2836d6"
     },
     {
       "path": "<contracts>/contracts/t3/recovery_types.tolk",
@@ -1324,6 +1324,24 @@
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
+      "path": "<contracts>/contracts/vendor/sccp-bridge/JettonWallet.code.boc",
+      "snapshot": "source/contracts/contracts/vendor/sccp-bridge/JettonWallet.code.boc",
+      "bytes": 1679,
+      "sha256": "715ba0c16095c5e800685a5d4b34b5deab2c9ac76496be3180cfb9a85e68b091"
+    },
+    {
+      "path": "<contracts>/contracts/vendor/sccp-bridge/LICENSE",
+      "snapshot": "source/contracts/contracts/vendor/sccp-bridge/LICENSE",
+      "bytes": 11343,
+      "sha256": "7c0558c365d644b7588d481e22f26421cd3ba23492d2c0ce0fd382466aad2c13"
+    },
+    {
+      "path": "<contracts>/contracts/vendor/sccp-bridge/PROVENANCE.json",
+      "snapshot": "source/contracts/contracts/vendor/sccp-bridge/PROVENANCE.json",
+      "bytes": 1342,
+      "sha256": "67a52f9131458bd2c0ba79076b3303de85083ce6112852607684a44102049bf0"
+    },
+    {
       "path": "<contracts>/contracts/vendor/stablecoin/JettonMinter.code.boc",
       "snapshot": "source/contracts/contracts/vendor/stablecoin/JettonMinter.code.boc",
       "bytes": 1483,
@@ -1356,8 +1374,8 @@
     {
       "path": "<contracts>/package.json",
       "snapshot": "source/contracts/package.json",
-      "bytes": 4953,
-      "sha256": "4b4e1261a6d9814a684177d9b01cf3eeae3e7464c3f731f95bb44e31ef0889ee"
+      "bytes": 5233,
+      "sha256": "cfc44c369735dd0d41099d3dbdeb137d8dd835b90a597773083db051de0367a9"
     },
     {
       "path": "<contracts>/scripts/build/build.ts",
@@ -1380,8 +1398,8 @@
     {
       "path": "<contracts>/scripts/build/vendor.ts",
       "snapshot": "source/contracts/scripts/build/vendor.ts",
-      "bytes": 6343,
-      "sha256": "8890741ef82903ec28f6f423ab4c469306733e92462499b8081e980ac30580b2"
+      "bytes": 7129,
+      "sha256": "a1e602d7061d7f31e2c4143c79a18b884a783930c2e389769d673f1967754cf6"
     },
     {
       "path": "<contracts>/scripts/build/walletGeometry.ts",
@@ -1416,8 +1434,20 @@
     {
       "path": "<contracts>/simulations/t3/harness.ts",
       "snapshot": "source/contracts/simulations/t3/harness.ts",
-      "bytes": 7261,
-      "sha256": "ebb85bd2ef3c7492b4b3d9d5235981c9ceeba933523efb5a755ce924b4fdb593"
+      "bytes": 8240,
+      "sha256": "0aa2a4515d0af43a9dc97a26d146492ce08d1d0d9c97a104fa94aa371411ef1a"
+    },
+    {
+      "path": "<contracts>/tests/fixtures/bridgeKusd.ts",
+      "snapshot": "source/contracts/tests/fixtures/bridgeKusd.ts",
+      "bytes": 2666,
+      "sha256": "4ea4236934b62f8e4d52ad522ba5538466b167f3a72f328913af4e1615eff8ed"
+    },
+    {
+      "path": "<contracts>/tests/fixtures/bridgeKusdMinter.json",
+      "snapshot": "source/contracts/tests/fixtures/bridgeKusdMinter.json",
+      "bytes": 23811,
+      "sha256": "e91525c4f540d24f3ef1a3b670597f41dc69af16a8456a0944298107a54743ed"
     },
     {
       "path": "<contracts>/tests/fixtures/feeConfigs.ts",
@@ -1445,8 +1475,8 @@
     {
       "path": "<contracts>/tests/fixtures/native/transaction-worker-build.json",
       "snapshot": "source/contracts/tests/fixtures/native/transaction-worker-build.json",
-      "bytes": 12259,
-      "sha256": "4ccdfb657153502eac3d89bfa47ca4e9301aa90aedbfcf645279d3af3791a700"
+      "bytes": 12253,
+      "sha256": "9c05385cf98d368e48924f833bdc41a506a1f9d6b3ef82fe95e2304fbc980876"
     },
     {
       "path": "<contracts>/tests/fixtures/native/transaction-worker.cpp",
@@ -1505,8 +1535,8 @@
     {
       "path": "<contracts>/wrappers/Jetton.ts",
       "snapshot": "source/contracts/wrappers/Jetton.ts",
-      "bytes": 10361,
-      "sha256": "5b5aef2cd40ac450d1c3c18d70a8447d79203f9bc3678721af7f35a7a9021f9a"
+      "bytes": 11143,
+      "sha256": "e9c464f135ef3eaa5e0d6681aafe457d55a75535d8251a2ae6dbfea437608763"
     },
     {
       "path": "<contracts>/wrappers/LpVault.ts",
@@ -1571,8 +1601,8 @@
     {
       "path": "<contracts>/wrappers/jettonWalletBudget.ts",
       "snapshot": "source/contracts/wrappers/jettonWalletBudget.ts",
-      "bytes": 5754,
-      "sha256": "9fd04fb6278637db50e8c5766fde9e608deaad21925c1726be010411202e878d"
+      "bytes": 6274,
+      "sha256": "5cd60e0fa736f92d1d73d504ec5e04c38d031625e10a1e4e2e63a70307f8679d"
     },
     {
       "path": "<contracts>/wrappers/utils/launchpadInit.ts",
@@ -1655,8 +1685,8 @@
     {
       "path": "<web>/package.json",
       "snapshot": "source/web/package.json",
-      "bytes": 3712,
-      "sha256": "991fcce0949fe05f71eedb54a49c796b3897b88c752121bd81527a1d55ae0b75"
+      "bytes": 3765,
+      "sha256": "8041af0ebb60a7b83e7ac378c1498ed98d86a743fa21a5c4ffd1f12dd6f06af5"
     },
     {
       "path": "<web>/releaseManifest.ts",
@@ -1697,8 +1727,8 @@
     {
       "path": "<web>/services/artifacts/t3RecoveryProof.json",
       "snapshot": "source/web/services/artifacts/t3RecoveryProof.json",
-      "bytes": 8717,
-      "sha256": "64c2577151f79c94085d1aadfa0bf63ca2afa19b187c79a62e98a36429d28187"
+      "bytes": 8461,
+      "sha256": "3320795b3a9ba556a0da29d576d6dddd091dd9d927f59086649cbe33dfdb4ac5"
     },
     {
       "path": "<web>/services/assetValuations.ts",
@@ -1967,8 +1997,8 @@
     {
       "path": "<web>/services/liquidityJournal.ts",
       "snapshot": "source/web/services/liquidityJournal.ts",
-      "bytes": 20665,
-      "sha256": "a4ea5485c2c763413ade83ea823b542c04e269c86037daeece8feea2926aac33"
+      "bytes": 20763,
+      "sha256": "6f682aefd580a8f4079cdff4cf6987ed7bfc3f96c99092c212230e15d0aff157"
     },
     {
       "path": "<web>/services/liquiditySettlement.ts",
@@ -2268,7 +2298,7 @@
       "path": "<web>/tests/fixtures/release-manifest.localnet.json",
       "snapshot": "source/web/tests/fixtures/release-manifest.localnet.json",
       "bytes": 15387,
-      "sha256": "19583f41f7c96dc219ae3a663571341bb26df309a48b215a75d43c88fda04047"
+      "sha256": "48ae9e3926729d2d4b07d208b8214f7579d7d0b34fa79ec26416c11095b570b2"
     },
     {
       "path": "<web>/tests/helpers/captureTimeLimit.ts",
@@ -2483,7 +2513,7 @@
       "virtual": false
     },
     "contracts/t3/recovery_proof.tolk": {
-      "sha256": "e7383f85676980807aef28388e4cf78e7cd9313d753d721591891f9b73e45a81",
+      "sha256": "1b89e855146d4d2ac0b6e48168e5380f6d7afa2ea6d503fdab79f6d3aa2836d6",
       "virtual": false
     },
     "contracts/shared/jetton/owed_account.tolk": {

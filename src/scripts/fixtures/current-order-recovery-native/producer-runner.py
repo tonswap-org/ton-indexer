@@ -28,8 +28,8 @@ this machine: <web>, <contracts> and <indexer> (the checkouts the suite ran in; 
 Steps, as in the producers that made the committed corpora:
 1. Walks the relative import closure of the suite (TypeScript/JavaScript/Vue, both repositories), adds both
    package locks, the pinned native transaction worker (its build manifest and transport source; the executable by
-   identity only: path, size and digest, its bytes being the contracts checkout's), every file of the contracts build directory
-   (<contracts>/build, which is also TONSWAP_CONTRACT_BUILD_DIR), the vendored jetton sources, the opcode
+   identity only: path, size and digest, its bytes being the contracts checkout's), the contracts build's manifest and every
+   target's artifact (<contracts>/build, which is also TONSWAP_CONTRACT_BUILD_DIR), the vendored jetton sources, the opcode
    registries and every compiler input of the build (virtual inputs rendered by the build's own knownSources).
 2. Copies each file (but the worker executable) to <out>/source/{web,contracts,indexer}/<path> and each virtual input
    to <out>/virtual/<input>, and writes <out>/source-lock.json with the sha256 of each.
@@ -57,6 +57,15 @@ SUFFIXES = ['.ts', '.tsx', '.js', '.mjs', '.cjs', '.json', '.vue']
 def sha(path_or_bytes):
     data = path_or_bytes if isinstance(path_or_bytes, bytes) else Path(path_or_bytes).read_bytes()
     return hashlib.sha256(data).hexdigest()
+
+
+def build_files(build):
+    """The build's own files: its manifest and one artifact a target. Other tools leave their output in the same
+    directory (a proof coverage cache of tens of megabytes), which no suite reads and no record may carry."""
+    files = [build / 'manifest.json', *(build / f'{target}.boc' for target in json.loads((build / 'manifest.json').read_text())['targets'])]
+    missing = [p.name for p in files if not p.is_file()]
+    assert not missing, f'the contracts build lacks {missing}'
+    return files
 
 
 def named_roots(run, checkouts):
@@ -137,7 +146,7 @@ def main():
     worker_manifest = json.loads(worker.read_text())
     worker_binary = (worker.parent / worker_manifest['binary']['path']).resolve()
     seen.update([worker_binary, worker.parent / worker_manifest['source']['path']])
-    seen.update(p for p in build.iterdir() if p.is_file())
+    seen.update(build_files(build))
     seen.update(p for p in (contracts / 'contracts/vendor').rglob('*') if p.is_file() and not p.name.startswith('.'))
     seen.update(p for p in [contracts / 'config/opcodes.json', contracts / 'config/opcodes.retired.json',
                             contracts / 'contracts/targets.ts', contracts / 'scripts/build/compiler.json'] if p.is_file())
@@ -192,7 +201,7 @@ def main():
         files.append({'path': named(p, recorded), 'snapshot': str(target.relative_to(out)), 'bytes': p.stat().st_size, 'sha256': sha(p)})
     started = datetime.datetime.now(datetime.timezone.utc).isoformat()
     lock = {'schema': spec['lockSchema'], 'startedAt': started,
-            'scope': 'Relative import closure, package locks, the contracts build directory and its exact compiler inputs, and the pinned '
+            'scope': 'Relative import closure, package locks, the contracts build and its exact compiler inputs, and the pinned '
                      'native worker. Installed npm dependency bytes are not reconstructed from package locks. Native sandbox evidence, not '
                      'deployment qualification.',
             'files': files, 'compilerInputs': compiler_inputs, 'virtualFiles': virtual_files, 'patches': patches}

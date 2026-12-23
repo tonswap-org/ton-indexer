@@ -2,13 +2,13 @@ The `runner` config loader is deprecated and will be removed in Vite 9. Use `bun
 
  RUN  v5.0.5 <web>
 
- ✓ tests/wire/parity.liquidity.test.ts (14 tests | 12 skipped) 16891ms
+ ✓ tests/wire/parity.liquidity.test.ts (14 tests | 12 skipped) 40577ms
    ✓ current native liquidity and farming (14)
-     ✓ executes a canonical public pool for an outside-manifest V21 token (default) 8153ms
-     ✓ executes a canonical public pool for an outside-manifest V21 token (x6) 8736ms
+     ✓ executes a canonical public pool for an outside-manifest V21 token (default) 20836ms
+     ✓ executes a canonical public pool for an outside-manifest V21 token (x6) 19739ms
 
  Test Files  1 passed (1)
       Tests  2 passed | 12 skipped (14)
-   Start at  21:06:57
-   Duration  18.79s (tests 90%, transform 8%, import 1%, setup 1%)
+   Start at  00:03:23
+   Duration  45.02s (tests 90%, transform 9%)
 

@@ -9,12 +9,12 @@
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "0b1e9fd95371e93c86600ecf9b83ce8a939670160ab24606849451a6aa1a688b",
+  "logSha256": "d141f0e103a145c5682969234c0a93f94102b4adccfbdee782db5517eedc45e8",
   "build": {
     "file": "build-binding.json",
-    "sha256": "450944ceba2208ac11593fb63ddd546fd9f0238c9e037860d345bc3b394163b9",
-    "manifestSha256": "c5351d84c6a9f1b7651c96bd6ac90b486846226e5ab540ab255f8c9fee798b58",
-    "buildHash": "81ad3044d9b5828403746deae195902912957ea332f40366532a402af40a830d"
+    "sha256": "8667c1f63841fd3a5d71460901bb7a7c4fa4e0b9cad710a2f79aa70bb45c59bc",
+    "manifestSha256": "d99230fd36a9c3b1b2aabd7eb1c83327d28e64a54b2b56e61806144b2a926cc3",
+    "buildHash": "d497ce234367db2c2eb2de9d85bdf0cdb3feceb4baf56ff8f0dfa4e6f2370ec2"
   },
   "compiled": {
     "FeeRouter": {
@@ -33,9 +33,9 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "450944ceba2208ac11593fb63ddd546fd9f0238c9e037860d345bc3b394163b9",
-    "case-01.json": "67355e01cec98d110651494b99fdba4f397b6f681079324da48406df318eb4d2",
-    "case-02.json": "29738e7438fe507f2e0283b3c7b76ce5545108366442f6d764c5be57d21f6ae0",
+    "build-binding.json": "8667c1f63841fd3a5d71460901bb7a7c4fa4e0b9cad710a2f79aa70bb45c59bc",
+    "case-01.json": "61af1285323c31949598d2bc1cfa752f36168f1798863f88076f3fa4e3961c8e",
+    "case-02.json": "62adbbb95e2755677a3d8b7dee9f646fcca4e2d6684dc200a7e20b394d80e07e",
     "compiler/FeeRouter.boc": "7e98c79cb11a266d1b159d1948aee98ec45cf9d54eaf626c08b25d7a32e4c065",
     "compiler/GasVault.boc": "ef28eb9d7ce2236af73380a5dc1910fc9e9bd910a7f7da2577ad8c571a661a07",
     "current-compiled/FeeRouter.json": "61eda9ddf4a560ba5e52c31b03ba9c67852140e41098ec9feb4c561002251c90",

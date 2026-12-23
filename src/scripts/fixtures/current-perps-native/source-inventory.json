@@ -317,8 +317,8 @@
     {
       "path": "<contracts>/build/T3RecoveryProof.boc",
       "retained": "source/contracts/build/T3RecoveryProof.boc",
-      "sha256": "6d05e87eaa5462d54673b6e8a438deb0101515f2e82000cd1f41f02fd88f428f",
-      "bytes": 6468
+      "sha256": "6f0cfcd1313e6b13e3a21567f9c32a03c9bfe4f5d0fb60bcf959adc991a10f8f",
+      "bytes": 6276
     },
     {
       "path": "<contracts>/build/T3Wallet.boc",
@@ -377,7 +377,7 @@
     {
       "path": "<contracts>/build/manifest.json",
       "retained": "source/contracts/build/manifest.json",
-      "sha256": "c5351d84c6a9f1b7651c96bd6ac90b486846226e5ab540ab255f8c9fee798b58",
+      "sha256": "d99230fd36a9c3b1b2aabd7eb1c83327d28e64a54b2b56e61806144b2a926cc3",
       "bytes": 134665
     },
     {
@@ -1061,8 +1061,8 @@
     {
       "path": "<contracts>/contracts/t3/recovery_proof.tolk",
       "retained": "source/contracts/contracts/t3/recovery_proof.tolk",
-      "sha256": "e7383f85676980807aef28388e4cf78e7cd9313d753d721591891f9b73e45a81",
-      "bytes": 36615
+      "sha256": "1b89e855146d4d2ac0b6e48168e5380f6d7afa2ea6d503fdab79f6d3aa2836d6",
+      "bytes": 36804
     },
     {
       "path": "<contracts>/contracts/t3/recovery_types.tolk",
@@ -1323,6 +1323,24 @@
       "bytes": 0
     },
     {
+      "path": "<contracts>/contracts/vendor/sccp-bridge/JettonWallet.code.boc",
+      "retained": "source/contracts/contracts/vendor/sccp-bridge/JettonWallet.code.boc",
+      "sha256": "715ba0c16095c5e800685a5d4b34b5deab2c9ac76496be3180cfb9a85e68b091",
+      "bytes": 1679
+    },
+    {
+      "path": "<contracts>/contracts/vendor/sccp-bridge/LICENSE",
+      "retained": "source/contracts/contracts/vendor/sccp-bridge/LICENSE",
+      "sha256": "7c0558c365d644b7588d481e22f26421cd3ba23492d2c0ce0fd382466aad2c13",
+      "bytes": 11343
+    },
+    {
+      "path": "<contracts>/contracts/vendor/sccp-bridge/PROVENANCE.json",
+      "retained": "source/contracts/contracts/vendor/sccp-bridge/PROVENANCE.json",
+      "sha256": "67a52f9131458bd2c0ba79076b3303de85083ce6112852607684a44102049bf0",
+      "bytes": 1342
+    },
+    {
       "path": "<contracts>/contracts/vendor/stablecoin/JettonMinter.code.boc",
       "retained": "source/contracts/contracts/vendor/stablecoin/JettonMinter.code.boc",
       "sha256": "107d8c83ec97394964b1413cb8a4c0afe2a8a69639017150ca1077b2a0c78fcb",
@@ -1355,8 +1373,8 @@
     {
       "path": "<contracts>/package.json",
       "retained": "source/contracts/package.json",
-      "sha256": "4b4e1261a6d9814a684177d9b01cf3eeae3e7464c3f731f95bb44e31ef0889ee",
-      "bytes": 4953
+      "sha256": "cfc44c369735dd0d41099d3dbdeb137d8dd835b90a597773083db051de0367a9",
+      "bytes": 5233
     },
     {
       "path": "<contracts>/scripts/build/build.ts",
@@ -1379,8 +1397,8 @@
     {
       "path": "<contracts>/scripts/build/vendor.ts",
       "retained": "source/contracts/scripts/build/vendor.ts",
-      "sha256": "8890741ef82903ec28f6f423ab4c469306733e92462499b8081e980ac30580b2",
-      "bytes": 6343
+      "sha256": "a1e602d7061d7f31e2c4143c79a18b884a783930c2e389769d673f1967754cf6",
+      "bytes": 7129
     },
     {
       "path": "<contracts>/scripts/build/walletGeometry.ts",
@@ -1415,8 +1433,20 @@
     {
       "path": "<contracts>/simulations/t3/harness.ts",
       "retained": "source/contracts/simulations/t3/harness.ts",
-      "sha256": "ebb85bd2ef3c7492b4b3d9d5235981c9ceeba933523efb5a755ce924b4fdb593",
-      "bytes": 7261
+      "sha256": "0aa2a4515d0af43a9dc97a26d146492ce08d1d0d9c97a104fa94aa371411ef1a",
+      "bytes": 8240
+    },
+    {
+      "path": "<contracts>/tests/fixtures/bridgeKusd.ts",
+      "retained": "source/contracts/tests/fixtures/bridgeKusd.ts",
+      "sha256": "4ea4236934b62f8e4d52ad522ba5538466b167f3a72f328913af4e1615eff8ed",
+      "bytes": 2666
+    },
+    {
+      "path": "<contracts>/tests/fixtures/bridgeKusdMinter.json",
+      "retained": "source/contracts/tests/fixtures/bridgeKusdMinter.json",
+      "sha256": "e91525c4f540d24f3ef1a3b670597f41dc69af16a8456a0944298107a54743ed",
+      "bytes": 23811
     },
     {
       "path": "<contracts>/tests/fixtures/feeConfigs.ts",
@@ -1438,8 +1468,8 @@
     {
       "path": "<contracts>/tests/fixtures/native/transaction-worker-build.json",
       "retained": "source/contracts/tests/fixtures/native/transaction-worker-build.json",
-      "sha256": "4ccdfb657153502eac3d89bfa47ca4e9301aa90aedbfcf645279d3af3791a700",
-      "bytes": 12259
+      "sha256": "9c05385cf98d368e48924f833bdc41a506a1f9d6b3ef82fe95e2304fbc980876",
+      "bytes": 12253
     },
     {
       "path": "<contracts>/tests/fixtures/native/transaction-worker.cpp",
@@ -1534,8 +1564,8 @@
     {
       "path": "<contracts>/wrappers/Jetton.ts",
       "retained": "source/contracts/wrappers/Jetton.ts",
-      "sha256": "5b5aef2cd40ac450d1c3c18d70a8447d79203f9bc3678721af7f35a7a9021f9a",
-      "bytes": 10361
+      "sha256": "e9c464f135ef3eaa5e0d6681aafe457d55a75535d8251a2ae6dbfea437608763",
+      "bytes": 11143
     },
     {
       "path": "<contracts>/wrappers/PerpsEngine.ts",
@@ -1600,8 +1630,8 @@
     {
       "path": "<contracts>/wrappers/jettonWalletBudget.ts",
       "retained": "source/contracts/wrappers/jettonWalletBudget.ts",
-      "sha256": "9fd04fb6278637db50e8c5766fde9e608deaad21925c1726be010411202e878d",
-      "bytes": 5754
+      "sha256": "5cd60e0fa736f92d1d73d504ec5e04c38d031625e10a1e4e2e63a70307f8679d",
+      "bytes": 6274
     },
     {
       "path": "<contracts>/wrappers/utils/oracleEvidence.ts",
@@ -1684,8 +1714,8 @@
     {
       "path": "<web>/package.json",
       "retained": "source/web/package.json",
-      "sha256": "991fcce0949fe05f71eedb54a49c796b3897b88c752121bd81527a1d55ae0b75",
-      "bytes": 3712
+      "sha256": "8041af0ebb60a7b83e7ac378c1498ed98d86a743fa21a5c4ffd1f12dd6f06af5",
+      "bytes": 3765
     },
     {
       "path": "<web>/releaseManifest.ts",
@@ -1894,8 +1924,8 @@
     {
       "path": "<web>/services/perpsCurrentEvidence.ts",
       "retained": "source/web/services/perpsCurrentEvidence.ts",
-      "sha256": "43c5c49a9f8e1abc9fa13e72648243134c327d8ecf2d5d106e9fdf74a3cc9dd8",
-      "bytes": 41764
+      "sha256": "260336f2d489fa72eb50d7ae35de4b7d68c604eb9886114ccd9ebc11ae20f18d",
+      "bytes": 41747
     },
     {
       "path": "<web>/services/perpsEngineCodec.ts",
@@ -1912,8 +1942,8 @@
     {
       "path": "<web>/services/perpsMarketDirectory.ts",
       "retained": "source/web/services/perpsMarketDirectory.ts",
-      "sha256": "e16e49337335b740a7208afcdd34873cb1eb03589c42e885ba13b53d80c50000",
-      "bytes": 12205
+      "sha256": "1e7626350834797c26455fe63d16157a209158e255627d98fd96a8a9cef5e868",
+      "bytes": 13745
     },
     {
       "path": "<web>/services/perpsOracleEvidence.ts",
@@ -2110,13 +2140,13 @@
     {
       "path": "<web>/tests/fixtures/fresh-perps/build.json",
       "retained": "source/web/tests/fixtures/fresh-perps/build.json",
-      "sha256": "a3f64fe2b283e08f712f48df07978a3eea08a9ea96ee81c2a966e37b3efe410c",
+      "sha256": "1163fbd956ba9f590176457b2005b5437ea54e61538ad313e898664c0a55a4e6",
       "bytes": 688
     },
     {
       "path": "<web>/tests/fixtures/release-manifest.localnet.json",
       "retained": "source/web/tests/fixtures/release-manifest.localnet.json",
-      "sha256": "19583f41f7c96dc219ae3a663571341bb26df309a48b215a75d43c88fda04047",
+      "sha256": "48ae9e3926729d2d4b07d208b8214f7579d7d0b34fa79ec26416c11095b570b2",
       "bytes": 15387
     },
     {

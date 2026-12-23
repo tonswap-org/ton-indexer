@@ -1,8 +1,146 @@
 {
   "schema": "launchpad-ledger-source-lock-v1",
-  "startedAt": "2026-12-21T12:07:53.482566+00:00",
-  "scope": "Relative import closure, package locks, the contracts build directory and its exact compiler inputs, and the pinned native worker. Installed npm dependency bytes are not reconstructed from package locks. Native sandbox evidence, not deployment qualification.",
+  "startedAt": "2026-12-23T15:08:57.580473+00:00",
+  "scope": "Relative import closure, package locks, the contracts build and its exact compiler inputs, and the pinned native worker. Installed npm dependency bytes are not reconstructed from package locks. Native sandbox evidence, not deployment qualification.",
   "files": [
+    {
+      "path": "<indexer>/package-lock.json",
+      "snapshot": "source/indexer/package-lock.json",
+      "bytes": 68261,
+      "sha256": "118b8a976968ad76cbdaf222c024d99210983125797b397df019eb482e2443e9"
+    },
+    {
+      "path": "<indexer>/package.json",
+      "snapshot": "source/indexer/package.json",
+      "bytes": 21404,
+      "sha256": "3f6afbc65d3b83e582ea5d3586f2844f017471f7e0d743b84798b564aaac33f0"
+    },
+    {
+      "path": "<indexer>/src/api/rpcNetwork.ts",
+      "snapshot": "source/indexer/src/api/rpcNetwork.ts",
+      "bytes": 1236,
+      "sha256": "3a89cd0738d221b28502f93708742a75e81cb6cadbb9a46a3f9722a795d7caac"
+    },
+    {
+      "path": "<indexer>/src/config/database.ts",
+      "snapshot": "source/indexer/src/config/database.ts",
+      "bytes": 3533,
+      "sha256": "dab289fcf3272b7559581a93a494605da9308b92cfcfdcbeddaafd9af0a6f8cd"
+    },
+    {
+      "path": "<indexer>/src/config/index.ts",
+      "snapshot": "source/indexer/src/config/index.ts",
+      "bytes": 18266,
+      "sha256": "531b4252e38e836f46d85697df0cbbb0d4d298db407b32f97dfa9cb63b22e1a8"
+    },
+    {
+      "path": "<indexer>/src/config/mainnetValues.ts",
+      "snapshot": "source/indexer/src/config/mainnetValues.ts",
+      "bytes": 2636,
+      "sha256": "4cbf4ce2ec5d7d90a4db14743b6df6cd68c9c9d65448d456835f71d62ca95017"
+    },
+    {
+      "path": "<indexer>/src/config/secrets.ts",
+      "snapshot": "source/indexer/src/config/secrets.ts",
+      "bytes": 2686,
+      "sha256": "c092714d9fbf257106de0a1d64cac201d631f04159501ee7f37ff8812462cc46"
+    },
+    {
+      "path": "<indexer>/src/data/accountAnchor.ts",
+      "snapshot": "source/indexer/src/data/accountAnchor.ts",
+      "bytes": 6116,
+      "sha256": "72943f63b460463231605e155019738b7399a5b37bd48d1ea06bf64ffca838c2"
+    },
+    {
+      "path": "<indexer>/src/data/accountState.ts",
+      "snapshot": "source/indexer/src/data/accountState.ts",
+      "bytes": 2502,
+      "sha256": "a5c157351f08e8750ef8a08889c94d6df464fe86473ba87bb34d9de32bea29d1"
+    },
+    {
+      "path": "<indexer>/src/data/boundedLiteEngine.ts",
+      "snapshot": "source/indexer/src/data/boundedLiteEngine.ts",
+      "bytes": 27065,
+      "sha256": "d641a8fed2592dafef47afe7b6e4d98c2bfafbc55bb5c6b4a4acf5a2cf434976"
+    },
+    {
+      "path": "<indexer>/src/data/chainProof.ts",
+      "snapshot": "source/indexer/src/data/chainProof.ts",
+      "bytes": 30741,
+      "sha256": "6d1bc0132527fd22ccf83e7ed7ed1f37d338a610fe490056afaf8a0d5b310cb0"
+    },
+    {
+      "path": "<indexer>/src/data/chainTrust.ts",
+      "snapshot": "source/indexer/src/data/chainTrust.ts",
+      "bytes": 8450,
+      "sha256": "744168dc674da63d271c12a2e9cf22175611e4004070538f8ec21ed6daea3cee"
+    },
+    {
+      "path": "<indexer>/src/data/configPrices.ts",
+      "snapshot": "source/indexer/src/data/configPrices.ts",
+      "bytes": 4446,
+      "sha256": "1b9bff6d9133e6cc97b307a56b128e050229b835f2412bdf808c5a7c16c0e614"
+    },
+    {
+      "path": "<indexer>/src/data/dataSource.ts",
+      "snapshot": "source/indexer/src/data/dataSource.ts",
+      "bytes": 11530,
+      "sha256": "860428b98e54806612198abb57d90d573dd99dd342fe432666a1b2e6284d3b63"
+    },
+    {
+      "path": "<indexer>/src/data/freshBocValidation.ts",
+      "snapshot": "source/indexer/src/data/freshBocValidation.ts",
+      "bytes": 2744,
+      "sha256": "eeabd13b5f5e988205fb8884b529ac55fce22700f402ed79f8f74b0f39983e1e"
+    },
+    {
+      "path": "<indexer>/src/data/freshRead.ts",
+      "snapshot": "source/indexer/src/data/freshRead.ts",
+      "bytes": 6246,
+      "sha256": "8bc2394eae3bff53ae4297176b8f1a48de441eb88442fef5022a734699a20844"
+    },
+    {
+      "path": "<indexer>/src/data/liteProof.ts",
+      "snapshot": "source/indexer/src/data/liteProof.ts",
+      "bytes": 10612,
+      "sha256": "54e4b3218eeac533232c70ba75d56f79661483e8471c902c2183239f24cb17f9"
+    },
+    {
+      "path": "<indexer>/src/ledger/t3ReceiptTree.ts",
+      "snapshot": "source/indexer/src/ledger/t3ReceiptTree.ts",
+      "bytes": 2133,
+      "sha256": "1762c507a504c99bf3095e2041b05820fc4c7868edfa5ff8f1ce59309e08a465"
+    },
+    {
+      "path": "<indexer>/src/models.ts",
+      "snapshot": "source/indexer/src/models.ts",
+      "bytes": 4485,
+      "sha256": "3f251f0e3cf6ead3943eaefdf317da964b91969cd2ab8786740855c95210ccd2"
+    },
+    {
+      "path": "<indexer>/src/runtime/replayPage.ts",
+      "snapshot": "source/indexer/src/runtime/replayPage.ts",
+      "bytes": 3768,
+      "sha256": "4eb90149fb6ef483b4bfaa916eed9d7779a4cbd81ecf2c41a3e35599f0695aa8"
+    },
+    {
+      "path": "<indexer>/src/runtime/replayStore.ts",
+      "snapshot": "source/indexer/src/runtime/replayStore.ts",
+      "bytes": 5573,
+      "sha256": "ac15fdb692ccfd6e183c5e1e46421a2e16699cc3f5206a09ed1fe36bcbb2df44"
+    },
+    {
+      "path": "<indexer>/src/scripts/support/fakeLiteEngine.ts",
+      "snapshot": "source/indexer/src/scripts/support/fakeLiteEngine.ts",
+      "bytes": 13642,
+      "sha256": "6d2c5c5c474d91770346515e6d7cf9ee7759a0ad0e4bc5f63a031e6befc8f04e"
+    },
+    {
+      "path": "<indexer>/src/scripts/support/signedChain.ts",
+      "snapshot": "source/indexer/src/scripts/support/signedChain.ts",
+      "bytes": 15874,
+      "sha256": "41e6b4af56d5c74f264b945ecd9ed05ffd535734417dfe79ae6ef6d075dfdee4"
+    },
     {
       "path": "<contracts>/build/BounceWallet.boc",
       "snapshot": "source/contracts/build/BounceWallet.boc",
@@ -318,8 +456,8 @@
     {
       "path": "<contracts>/build/T3RecoveryProof.boc",
       "snapshot": "source/contracts/build/T3RecoveryProof.boc",
-      "bytes": 6468,
-      "sha256": "6d05e87eaa5462d54673b6e8a438deb0101515f2e82000cd1f41f02fd88f428f"
+      "bytes": 6276,
+      "sha256": "6f0cfcd1313e6b13e3a21567f9c32a03c9bfe4f5d0fb60bcf959adc991a10f8f"
     },
     {
       "path": "<contracts>/build/T3Wallet.boc",
@@ -379,7 +517,7 @@
       "path": "<contracts>/build/manifest.json",
       "snapshot": "source/contracts/build/manifest.json",
       "bytes": 134665,
-      "sha256": "c5351d84c6a9f1b7651c96bd6ac90b486846226e5ab540ab255f8c9fee798b58"
+      "sha256": "d99230fd36a9c3b1b2aabd7eb1c83327d28e64a54b2b56e61806144b2a926cc3"
     },
     {
       "path": "<contracts>/config/opcodes.json",
@@ -1062,8 +1200,8 @@
     {
       "path": "<contracts>/contracts/t3/recovery_proof.tolk",
       "snapshot": "source/contracts/contracts/t3/recovery_proof.tolk",
-      "bytes": 36615,
-      "sha256": "e7383f85676980807aef28388e4cf78e7cd9313d753d721591891f9b73e45a81"
+      "bytes": 36804,
+      "sha256": "1b89e855146d4d2ac0b6e48168e5380f6d7afa2ea6d503fdab79f6d3aa2836d6"
     },
     {
       "path": "<contracts>/contracts/t3/recovery_types.tolk",
@@ -1324,6 +1462,24 @@
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
+      "path": "<contracts>/contracts/vendor/sccp-bridge/JettonWallet.code.boc",
+      "snapshot": "source/contracts/contracts/vendor/sccp-bridge/JettonWallet.code.boc",
+      "bytes": 1679,
+      "sha256": "715ba0c16095c5e800685a5d4b34b5deab2c9ac76496be3180cfb9a85e68b091"
+    },
+    {
+      "path": "<contracts>/contracts/vendor/sccp-bridge/LICENSE",
+      "snapshot": "source/contracts/contracts/vendor/sccp-bridge/LICENSE",
+      "bytes": 11343,
+      "sha256": "7c0558c365d644b7588d481e22f26421cd3ba23492d2c0ce0fd382466aad2c13"
+    },
+    {
+      "path": "<contracts>/contracts/vendor/sccp-bridge/PROVENANCE.json",
+      "snapshot": "source/contracts/contracts/vendor/sccp-bridge/PROVENANCE.json",
+      "bytes": 1342,
+      "sha256": "67a52f9131458bd2c0ba79076b3303de85083ce6112852607684a44102049bf0"
+    },
+    {
       "path": "<contracts>/contracts/vendor/stablecoin/JettonMinter.code.boc",
       "snapshot": "source/contracts/contracts/vendor/stablecoin/JettonMinter.code.boc",
       "bytes": 1483,
@@ -1356,8 +1512,8 @@
     {
       "path": "<contracts>/package.json",
       "snapshot": "source/contracts/package.json",
-      "bytes": 4953,
-      "sha256": "4b4e1261a6d9814a684177d9b01cf3eeae3e7464c3f731f95bb44e31ef0889ee"
+      "bytes": 5233,
+      "sha256": "cfc44c369735dd0d41099d3dbdeb137d8dd835b90a597773083db051de0367a9"
     },
     {
       "path": "<contracts>/scripts/build/compiler.json",
@@ -1379,8 +1535,8 @@
     {
       "path": "<contracts>/tests/fixtures/native/transaction-worker-build.json",
       "snapshot": "source/contracts/tests/fixtures/native/transaction-worker-build.json",
-      "bytes": 12259,
-      "sha256": "4ccdfb657153502eac3d89bfa47ca4e9301aa90aedbfcf645279d3af3791a700"
+      "bytes": 12253,
+      "sha256": "9c05385cf98d368e48924f833bdc41a506a1f9d6b3ef82fe95e2304fbc980876"
     },
     {
       "path": "<contracts>/tests/fixtures/native/transaction-worker.cpp",
@@ -1469,8 +1625,8 @@
     {
       "path": "<web>/package.json",
       "snapshot": "source/web/package.json",
-      "bytes": 3712,
-      "sha256": "991fcce0949fe05f71eedb54a49c796b3897b88c752121bd81527a1d55ae0b75"
+      "bytes": 3765,
+      "sha256": "8041af0ebb60a7b83e7ac378c1498ed98d86a743fa21a5c4ffd1f12dd6f06af5"
     },
     {
       "path": "<web>/releaseManifest.ts",
@@ -1511,8 +1667,8 @@
     {
       "path": "<web>/services/artifacts/t3RecoveryProof.json",
       "snapshot": "source/web/services/artifacts/t3RecoveryProof.json",
-      "bytes": 8717,
-      "sha256": "64c2577151f79c94085d1aadfa0bf63ca2afa19b187c79a62e98a36429d28187"
+      "bytes": 8461,
+      "sha256": "3320795b3a9ba556a0da29d576d6dddd091dd9d927f59086649cbe33dfdb4ac5"
     },
     {
       "path": "<web>/services/assetValuations.ts",
@@ -1775,8 +1931,8 @@
     {
       "path": "<web>/services/liquidityJournal.ts",
       "snapshot": "source/web/services/liquidityJournal.ts",
-      "bytes": 20665,
-      "sha256": "a4ea5485c2c763413ade83ea823b542c04e269c86037daeece8feea2926aac33"
+      "bytes": 20763,
+      "sha256": "6f682aefd580a8f4079cdff4cf6987ed7bfc3f96c99092c212230e15d0aff157"
     },
     {
       "path": "<web>/services/liquiditySettlement.ts",
@@ -2076,7 +2232,7 @@
       "path": "<web>/tests/fixtures/release-manifest.localnet.json",
       "snapshot": "source/web/tests/fixtures/release-manifest.localnet.json",
       "bytes": 15387,
-      "sha256": "19583f41f7c96dc219ae3a663571341bb26df309a48b215a75d43c88fda04047"
+      "sha256": "48ae9e3926729d2d4b07d208b8214f7579d7d0b34fa79ec26416c11095b570b2"
     },
     {
       "path": "<web>/tests/helpers/captureTimeLimit.ts",
@@ -2145,148 +2301,10 @@
       "sha256": "57ec98944f509c4538466eee6e95c934935625668ac7b2ac31000bc0b0a5d6ab"
     },
     {
-      "path": "<indexer>/package-lock.json",
-      "snapshot": "source/indexer/package-lock.json",
-      "bytes": 68261,
-      "sha256": "118b8a976968ad76cbdaf222c024d99210983125797b397df019eb482e2443e9"
-    },
-    {
-      "path": "<indexer>/package.json",
-      "snapshot": "source/indexer/package.json",
-      "bytes": 21404,
-      "sha256": "3f6afbc65d3b83e582ea5d3586f2844f017471f7e0d743b84798b564aaac33f0"
-    },
-    {
-      "path": "<indexer>/src/api/rpcNetwork.ts",
-      "snapshot": "source/indexer/src/api/rpcNetwork.ts",
-      "bytes": 1236,
-      "sha256": "3a89cd0738d221b28502f93708742a75e81cb6cadbb9a46a3f9722a795d7caac"
-    },
-    {
-      "path": "<indexer>/src/config/database.ts",
-      "snapshot": "source/indexer/src/config/database.ts",
-      "bytes": 3533,
-      "sha256": "dab289fcf3272b7559581a93a494605da9308b92cfcfdcbeddaafd9af0a6f8cd"
-    },
-    {
-      "path": "<indexer>/src/config/index.ts",
-      "snapshot": "source/indexer/src/config/index.ts",
-      "bytes": 18266,
-      "sha256": "531b4252e38e836f46d85697df0cbbb0d4d298db407b32f97dfa9cb63b22e1a8"
-    },
-    {
-      "path": "<indexer>/src/config/mainnetValues.ts",
-      "snapshot": "source/indexer/src/config/mainnetValues.ts",
-      "bytes": 2636,
-      "sha256": "4cbf4ce2ec5d7d90a4db14743b6df6cd68c9c9d65448d456835f71d62ca95017"
-    },
-    {
-      "path": "<indexer>/src/config/secrets.ts",
-      "snapshot": "source/indexer/src/config/secrets.ts",
-      "bytes": 2686,
-      "sha256": "c092714d9fbf257106de0a1d64cac201d631f04159501ee7f37ff8812462cc46"
-    },
-    {
-      "path": "<indexer>/src/data/accountAnchor.ts",
-      "snapshot": "source/indexer/src/data/accountAnchor.ts",
-      "bytes": 6116,
-      "sha256": "72943f63b460463231605e155019738b7399a5b37bd48d1ea06bf64ffca838c2"
-    },
-    {
-      "path": "<indexer>/src/data/accountState.ts",
-      "snapshot": "source/indexer/src/data/accountState.ts",
-      "bytes": 2502,
-      "sha256": "a5c157351f08e8750ef8a08889c94d6df464fe86473ba87bb34d9de32bea29d1"
-    },
-    {
-      "path": "<indexer>/src/data/boundedLiteEngine.ts",
-      "snapshot": "source/indexer/src/data/boundedLiteEngine.ts",
-      "bytes": 27065,
-      "sha256": "d641a8fed2592dafef47afe7b6e4d98c2bfafbc55bb5c6b4a4acf5a2cf434976"
-    },
-    {
-      "path": "<indexer>/src/data/chainProof.ts",
-      "snapshot": "source/indexer/src/data/chainProof.ts",
-      "bytes": 30741,
-      "sha256": "6d1bc0132527fd22ccf83e7ed7ed1f37d338a610fe490056afaf8a0d5b310cb0"
-    },
-    {
-      "path": "<indexer>/src/data/chainTrust.ts",
-      "snapshot": "source/indexer/src/data/chainTrust.ts",
-      "bytes": 8450,
-      "sha256": "744168dc674da63d271c12a2e9cf22175611e4004070538f8ec21ed6daea3cee"
-    },
-    {
-      "path": "<indexer>/src/data/configPrices.ts",
-      "snapshot": "source/indexer/src/data/configPrices.ts",
-      "bytes": 4446,
-      "sha256": "1b9bff6d9133e6cc97b307a56b128e050229b835f2412bdf808c5a7c16c0e614"
-    },
-    {
-      "path": "<indexer>/src/data/dataSource.ts",
-      "snapshot": "source/indexer/src/data/dataSource.ts",
-      "bytes": 11530,
-      "sha256": "860428b98e54806612198abb57d90d573dd99dd342fe432666a1b2e6284d3b63"
-    },
-    {
-      "path": "<indexer>/src/data/freshBocValidation.ts",
-      "snapshot": "source/indexer/src/data/freshBocValidation.ts",
-      "bytes": 2744,
-      "sha256": "eeabd13b5f5e988205fb8884b529ac55fce22700f402ed79f8f74b0f39983e1e"
-    },
-    {
-      "path": "<indexer>/src/data/freshRead.ts",
-      "snapshot": "source/indexer/src/data/freshRead.ts",
-      "bytes": 6246,
-      "sha256": "8bc2394eae3bff53ae4297176b8f1a48de441eb88442fef5022a734699a20844"
-    },
-    {
-      "path": "<indexer>/src/data/liteProof.ts",
-      "snapshot": "source/indexer/src/data/liteProof.ts",
-      "bytes": 10612,
-      "sha256": "54e4b3218eeac533232c70ba75d56f79661483e8471c902c2183239f24cb17f9"
-    },
-    {
-      "path": "<indexer>/src/ledger/t3ReceiptTree.ts",
-      "snapshot": "source/indexer/src/ledger/t3ReceiptTree.ts",
-      "bytes": 2133,
-      "sha256": "1762c507a504c99bf3095e2041b05820fc4c7868edfa5ff8f1ce59309e08a465"
-    },
-    {
-      "path": "<indexer>/src/models.ts",
-      "snapshot": "source/indexer/src/models.ts",
-      "bytes": 4485,
-      "sha256": "3f251f0e3cf6ead3943eaefdf317da964b91969cd2ab8786740855c95210ccd2"
-    },
-    {
-      "path": "<indexer>/src/runtime/replayPage.ts",
-      "snapshot": "source/indexer/src/runtime/replayPage.ts",
-      "bytes": 3768,
-      "sha256": "4eb90149fb6ef483b4bfaa916eed9d7779a4cbd81ecf2c41a3e35599f0695aa8"
-    },
-    {
-      "path": "<indexer>/src/runtime/replayStore.ts",
-      "snapshot": "source/indexer/src/runtime/replayStore.ts",
-      "bytes": 5573,
-      "sha256": "ac15fdb692ccfd6e183c5e1e46421a2e16699cc3f5206a09ed1fe36bcbb2df44"
-    },
-    {
-      "path": "<indexer>/src/scripts/support/fakeLiteEngine.ts",
-      "snapshot": "source/indexer/src/scripts/support/fakeLiteEngine.ts",
-      "bytes": 13642,
-      "sha256": "6d2c5c5c474d91770346515e6d7cf9ee7759a0ad0e4bc5f63a031e6befc8f04e"
-    },
-    {
-      "path": "<indexer>/src/scripts/support/signedChain.ts",
-      "snapshot": "source/indexer/src/scripts/support/signedChain.ts",
-      "bytes": 15874,
-      "sha256": "41e6b4af56d5c74f264b945ecd9ed05ffd535734417dfe79ae6ef6d075dfdee4"
-    },
-    {
       "path": "<run>/collectors/holder-collector.json",
       "snapshot": "source/inputs/TONSWAP_LAUNCHPAD_HOLDER_COLLECTOR/holder-collector.json",
       "bytes": 486083,
-      "sha256": "b84363a2245522f85f90fffaa2d5da664a11c7af28eb9f22b5ccd405111e5ea9"
+      "sha256": "3dddf1a2733fef4f7c131a4c65cd6439b4e9f9207fe6b0aa0cbd0dc3d3707f8a"
     }
   ],
   "compilerInputs": {
@@ -2423,7 +2441,7 @@
       "virtual": false
     },
     "contracts/t3/recovery_proof.tolk": {
-      "sha256": "e7383f85676980807aef28388e4cf78e7cd9313d753d721591891f9b73e45a81",
+      "sha256": "1b89e855146d4d2ac0b6e48168e5380f6d7afa2ea6d503fdab79f6d3aa2836d6",
       "virtual": false
     },
     "contracts/shared/jetton/owed_account.tolk": {

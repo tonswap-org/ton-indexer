@@ -68,7 +68,7 @@ try {
     native.runtime.spotMarkets.filter(m => ['USDT', 'USDC'].includes(m.symbol)).map(m => m.pool));
   assert.equal(nativeBindings.currentSpotMarkets.length, native.runtime.spotMarkets.length);
   assert.equal(nativeBindings.t3Hub, native.runtime.contracts.T3Hub!.address);
-  assert.equal(native.manifestHash, '57d398977e3814e029efb7e290339d57a99523b35260a03f9d7553ea16383e25');
+  assert.equal(native.manifestHash, 'e0a9a12d8186267038365019e2600779acc803283df95a897a15a7063481445e');
   // A release without code templates is refused.
   const { templates: _templates, manifestHash: _nativeHash, ...untemplated } = JSON.parse(nativeLocalnetManifestText);
   assert.throws(() => parseCanonicalReleaseManifest({ ...untemplated, manifestHash: hashReleaseManifest(untemplated) }, 'localnet'), /templates/);

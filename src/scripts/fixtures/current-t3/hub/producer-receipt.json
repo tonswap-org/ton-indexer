@@ -9,12 +9,12 @@
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "4e74aff378fc01ae96684aa074172a45a3ab4de0f039be7ee8bdfb96af2584a0",
+  "logSha256": "7559694cce78dc4d4f1d64ac6a9b7c1621e32958947a7bca96dc8bab8a657894",
   "build": {
     "file": "build-binding.json",
-    "sha256": "18fb3cb75cb03bca4480c476b2cd7774beb1d8260618a9162da737efd6ba4ef7",
-    "manifestSha256": "c5351d84c6a9f1b7651c96bd6ac90b486846226e5ab540ab255f8c9fee798b58",
-    "buildHash": "81ad3044d9b5828403746deae195902912957ea332f40366532a402af40a830d"
+    "sha256": "ebf3dfbfde4b032ac7d5b54d527ae95336535c57e0b718411ee50011a21dd9f4",
+    "manifestSha256": "d99230fd36a9c3b1b2aabd7eb1c83327d28e64a54b2b56e61806144b2a926cc3",
+    "buildHash": "d497ce234367db2c2eb2de9d85bdf0cdb3feceb4baf56ff8f0dfa4e6f2370ec2"
   },
   "compiled": {
     "CoverVault": {
@@ -187,9 +187,9 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "18fb3cb75cb03bca4480c476b2cd7774beb1d8260618a9162da737efd6ba4ef7",
-    "case-01.json": "48567af6109f070f7a85e2b129b04f93dd3395472efe9c7f0f10bba7492caa28",
-    "case-02.json": "4575cd50f46033753aefc1c2c594faaec144fafaf26a7f6515f3da6f5bdf6d68",
+    "build-binding.json": "ebf3dfbfde4b032ac7d5b54d527ae95336535c57e0b718411ee50011a21dd9f4",
+    "case-01.json": "c97b4e7c17252298cd93286acc94064ec98656867ecda4a46aae35c07c8bb135",
+    "case-02.json": "d815d428b444667b68718e403d48982739b7e78436d5877d6b2457124bbef557",
     "compiler/CoverVault.boc": "3ed95c2614093363724b88ef6ff594b6e9ca4de1aab61e737aee454819207b4f",
     "compiler/DlmmPool.boc": "fcffbc59f7ad2eb6985341cfc608d7a34bc79b97adff508d45a6b2784cc82a7c",
     "compiler/EmissionsSplitter.boc": "ca63d3b553a13512557793d808115a6102e44e68cd252e90fa69dedb9b648759",

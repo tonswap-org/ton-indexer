@@ -9,12 +9,12 @@
     "tolk": "1.5.0",
     "sandbox": "0.45.0"
   },
-  "logSha256": "124803ec26d8866d9426094a14b429495de28e4b4c41889e8d3b05f156d14eb5",
+  "logSha256": "42744f98fa3cff658f943ad23f1801a0aefb5e692f8f17a90d36a4769ec1c9bd",
   "build": {
     "file": "build-binding.json",
-    "sha256": "4aab61194d682c27634850c23dcf7e557068f1bb26ef4a4530352a6971b362f8",
-    "manifestSha256": "c5351d84c6a9f1b7651c96bd6ac90b486846226e5ab540ab255f8c9fee798b58",
-    "buildHash": "81ad3044d9b5828403746deae195902912957ea332f40366532a402af40a830d"
+    "sha256": "231a800e932f1200e22439b477e121024e00bfaa535f558af60576f715bccdc1",
+    "manifestSha256": "d99230fd36a9c3b1b2aabd7eb1c83327d28e64a54b2b56e61806144b2a926cc3",
+    "buildHash": "d497ce234367db2c2eb2de9d85bdf0cdb3feceb4baf56ff8f0dfa4e6f2370ec2"
   },
   "compiled": {
     "T3Hub": {
@@ -40,9 +40,9 @@
     }
   },
   "artifacts": {
-    "build-binding.json": "4aab61194d682c27634850c23dcf7e557068f1bb26ef4a4530352a6971b362f8",
-    "case-01.json": "f80cdf71c2e1f07f0c8fec2b7603f13bb4d5fa25935cfebfc97f40e9a23b5a8b",
-    "case-02.json": "36b0b9cbd8f32ab6104e0f6cc9ff1ee766d52d18f135c9e081335248291dec31",
+    "build-binding.json": "231a800e932f1200e22439b477e121024e00bfaa535f558af60576f715bccdc1",
+    "case-01.json": "e7a149bf3c3f95a433e159a40982633e1e14b62ddfe49a86f1ef07810dd1d69b",
+    "case-02.json": "6f2faa099957f436ad91707712107026d6531e95bfaa37ee3df3f3c4ef965e62",
     "compiler/T3Hub.boc": "a9197a383b1cd38d009fc68d3c494bc7ce66c4446dc544c0a82c5d7ee87eedeb",
     "compiler/T3HubRecord.boc": "894231bd41cf9eef9bdbddca1c00df9cc93dda0d9ea922ac97c0f986eaa02f89",
     "compiler/T3Wallet.boc": "319bc74cad854cb6637b3d52c33a41eb1e1b68a0088e0179b749d6fd37104e00",

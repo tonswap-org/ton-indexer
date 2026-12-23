@@ -2,31 +2,31 @@
   "claims": {
     "suite": "tests/system/ReleaseGovernance.spec.ts",
     "tests": 2,
-    "receiptSha256": "850c072a66e06270d00b6f01e1d4c5b1e580af4a898d1e3a45a684321d50760e",
-    "bindingSha256": "b1b15184ea282688cf255df721fcfa66df28d1dae825290cdc922803decec759"
+    "receiptSha256": "8fa89b919171300cb6b32ff077eac1f252a25a194ec778dae01a052c3c87512e",
+    "bindingSha256": "0e9e2f5ef78fb6aaf2e58dc8964700d0e91e4177c41f7331b884b761aa695a9f"
   },
   "remint": {
     "suite": "tests/system/ReleaseUserSmoke.spec.ts",
     "tests": 2,
-    "receiptSha256": "1b1b8f53225931b525973403f533512c67296be36f81f0d736868b544b5548e6",
-    "bindingSha256": "9042b4f059bab9e205220e7ec55f6800662075fe41ebb879280a8cb0b30047b9"
+    "receiptSha256": "9e0f923514e0cb450ec0859ad542a80b18980a043534bfd16d816412e6b4ea5b",
+    "bindingSha256": "4e017b8a1b3e696347fab5568d3977f62db22bda8faa8adad9a7ce85cc035ee9"
   },
   "route": {
     "suite": "tests/dex/FreshT3Route.spec.ts",
     "tests": 8,
-    "receiptSha256": "c8dfae3dbe7944be1daee64d1ed839608e076f45c15ef9560cbc7d5e4f99c0ad",
-    "bindingSha256": "41369cdb30a06ce8106421ba2584b6a0c08fb7439a0049c9cd048a52a8eddd64"
+    "receiptSha256": "994fc1d3dd850f8604bdee95651650a51990c8659db2233675685a0243769f1c",
+    "bindingSha256": "f21309bf2221fa25ae65dbdbd33520091a70ca771f0cc51f954baa19f979e820"
   },
   "gasVault": {
     "suite": "tests/system/ReleaseUserSmoke.spec.ts",
     "tests": 2,
-    "receiptSha256": "69ca5710da38ef14827112737a8fe9bfb8f82c298c268a745b49830d952ae592",
-    "bindingSha256": "450944ceba2208ac11593fb63ddd546fd9f0238c9e037860d345bc3b394163b9"
+    "receiptSha256": "16b9fc8bb12e190e99ec6f40365e31e5f9fa2b97a65485995947cebdccf1deb6",
+    "bindingSha256": "8667c1f63841fd3a5d71460901bb7a7c4fa4e0b9cad710a2f79aa70bb45c59bc"
   },
   "owed": {
     "suite": "tests/system/ReleaseUserSmoke.spec.ts",
     "tests": 2,
-    "receiptSha256": "4bbc1e82162bb3b03cfc11a5489069787d6f668da753d71327d3867b82deb9be",
-    "bindingSha256": "d85da35de57461eaae895a7669031f4ce4a8838f224773a1875120d3b3c860b4"
+    "receiptSha256": "b901b2fd6bc36d636399a830334ccace99252430ecd3ba40ff23563282905393",
+    "bindingSha256": "fd30d8042401398901238fc5f52ed814cbeb7bc447bfc2b07d36e2094f208e98"
   }
 }

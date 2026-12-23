@@ -2,9 +2,13 @@ The `runner` config loader is deprecated and will be removed in Vite 9. Use `bun
 
  RUN  v5.0.5 <web>
 
+ ✓ tests/wire/currentOrderLedgerRecovery.native.test.ts (2 tests) 78084ms
+   ✓ current production Hub Order recovery ledger boundaries (2)
+     ✓ retains unfunded closure and exact failed T3 delivery recovery (default) 42051ms
+     ✓ retains unfunded closure and exact failed T3 delivery recovery (x6) 36030ms
 
  Test Files  1 passed (1)
       Tests  2 passed (2)
-   Start at  21:08:57
-   Duration  81.07s (tests 98%, transform 2%)
+   Start at  23:49:21
+   Duration  83.27s (tests 94%, transform 6%)
 

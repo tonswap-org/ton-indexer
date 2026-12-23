@@ -1,8 +1,8 @@
 {
   "schema": "tonswap-current-t3-source-closure-v1",
-  "originalManifestSha256": "c5351d84c6a9f1b7651c96bd6ac90b486846226e5ab540ab255f8c9fee798b58",
-  "originalBuildHash": "81ad3044d9b5828403746deae195902912957ea332f40366532a402af40a830d",
-  "contractsCommit": "609e14f302bf1479c5471c40c9e9f5f3f86ea676",
+  "originalManifestSha256": "d99230fd36a9c3b1b2aabd7eb1c83327d28e64a54b2b56e61806144b2a926cc3",
+  "originalBuildHash": "d497ce234367db2c2eb2de9d85bdf0cdb3feceb4baf56ff8f0dfa4e6f2370ec2",
+  "contractsCommit": "205157b12415add79b94245f45c37542cc1d6ae5",
   "targets": [
     "CoverVault",
     "DlmmPool",
@@ -161,8 +161,8 @@
     },
     {
       "file": "artifacts/T3RecoveryProof.boc",
-      "sha256": "6d05e87eaa5462d54673b6e8a438deb0101515f2e82000cd1f41f02fd88f428f",
-      "bytes": 6468,
+      "sha256": "6f0cfcd1313e6b13e3a21567f9c32a03c9bfe4f5d0fb60bcf959adc991a10f8f",
+      "bytes": 6276,
       "originalPath": "<contracts>/build/T3RecoveryProof.boc"
     },
     {
@@ -197,7 +197,7 @@
     },
     {
       "file": "manifest.json",
-      "sha256": "c5351d84c6a9f1b7651c96bd6ac90b486846226e5ab540ab255f8c9fee798b58",
+      "sha256": "d99230fd36a9c3b1b2aabd7eb1c83327d28e64a54b2b56e61806144b2a926cc3",
       "bytes": 134665,
       "originalPath": "<contracts>/build/manifest.json"
     },
@@ -761,8 +761,8 @@
     },
     {
       "file": "source/contracts/t3/recovery_proof.tolk",
-      "sha256": "e7383f85676980807aef28388e4cf78e7cd9313d753d721591891f9b73e45a81",
-      "bytes": 36615,
+      "sha256": "1b89e855146d4d2ac0b6e48168e5380f6d7afa2ea6d503fdab79f6d3aa2836d6",
+      "bytes": 36804,
       "originalPath": "<contracts>/contracts/t3/recovery_proof.tolk"
     },
     {
@@ -890,6 +890,24 @@
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "bytes": 0,
       "originalPath": "<contracts>/contracts/vendor/jetton-v2.1/types.tolk"
+    },
+    {
+      "file": "source/contracts/vendor/sccp-bridge/JettonWallet.code.boc",
+      "sha256": "715ba0c16095c5e800685a5d4b34b5deab2c9ac76496be3180cfb9a85e68b091",
+      "bytes": 1679,
+      "originalPath": "<contracts>/contracts/vendor/sccp-bridge/JettonWallet.code.boc"
+    },
+    {
+      "file": "source/contracts/vendor/sccp-bridge/LICENSE",
+      "sha256": "7c0558c365d644b7588d481e22f26421cd3ba23492d2c0ce0fd382466aad2c13",
+      "bytes": 11343,
+      "originalPath": "<contracts>/contracts/vendor/sccp-bridge/LICENSE"
+    },
+    {
+      "file": "source/contracts/vendor/sccp-bridge/PROVENANCE.json",
+      "sha256": "67a52f9131458bd2c0ba79076b3303de85083ce6112852607684a44102049bf0",
+      "bytes": 1342,
+      "originalPath": "<contracts>/contracts/vendor/sccp-bridge/PROVENANCE.json"
     },
     {
       "file": "source/contracts/vendor/stablecoin/JettonMinter.code.boc",

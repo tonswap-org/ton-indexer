@@ -4,8 +4,8 @@
   "suite": "tests/system/T3RecoveryCapture.spec.ts",
   "tolkVersion": "1.5.0",
   "sandboxVersion": "0.45.0",
-  "manifestSha256": "c5351d84c6a9f1b7651c96bd6ac90b486846226e5ab540ab255f8c9fee798b58",
-  "buildHash": "81ad3044d9b5828403746deae195902912957ea332f40366532a402af40a830d",
+  "manifestSha256": "d99230fd36a9c3b1b2aabd7eb1c83327d28e64a54b2b56e61806144b2a926cc3",
+  "buildHash": "d497ce234367db2c2eb2de9d85bdf0cdb3feceb4baf56ff8f0dfa4e6f2370ec2",
   "targets": {
     "T3Hub": {
       "source": "contracts/t3/hub.tolk",
@@ -60,21 +60,21 @@
     },
     "T3RecoveryProof": {
       "source": "contracts/t3/recovery_proof.tolk",
-      "codeHash": "8f377f68d9e0684afc9df0671fce5a777e898cd80a2019a81f4624311091a2e8",
+      "codeHash": "c3b559a1acc4bf831780290405d99963f04825813f73a7c74a5a37506ff0e072",
       "artifact": "build/T3RecoveryProof.boc",
-      "artifactSha256": "6d05e87eaa5462d54673b6e8a438deb0101515f2e82000cd1f41f02fd88f428f",
+      "artifactSha256": "6f0cfcd1313e6b13e3a21567f9c32a03c9bfe4f5d0fb60bcf959adc991a10f8f",
       "inputs": {
         "contracts/generated/op/t3.tolk": "97c5954dae4a25c8ae236ba71ca8a7432cfd5ec974cc8e236bd7ab1bb16aa497",
         "contracts/generated/op/tep.tolk": "711f959aa6dd9f308b6e72ce02fc1712080c715d07c826163b6c5aa7fbeeeeea",
         "contracts/shared/jetton/tep74_codec.tolk": "aa5bb6af5d7374fbf269d564d41408b79ebe350a998188ff12f1b54854be2148",
         "contracts/shared/utils/rich_bounce.tolk": "9a335a6e60b06384a7b39d716472438d5846e06affcdf5f07bb74159ae07cfd8",
         "contracts/t3/deposit_intent.tolk": "bafe92aff0d92e030207a8cec80551edc7f775cc5be85d9d5dae03e0b9724c74",
-        "contracts/t3/recovery_proof.tolk": "e7383f85676980807aef28388e4cf78e7cd9313d753d721591891f9b73e45a81",
+        "contracts/t3/recovery_proof.tolk": "1b89e855146d4d2ac0b6e48168e5380f6d7afa2ea6d503fdab79f6d3aa2836d6",
         "contracts/t3/recovery_types.tolk": "8985e0572cfefb4f43fa2c40b3eea71331b80a44c615d2cb560db94a81a96b2d",
         "contracts/t3/wallet_budget.tolk": "91fc3d648d9aef1b79af897318c17322e9b15cca545a3706949bdbf98f25a8a2",
         "contracts/t3/wallet_types.tolk": "00ad2bfc9b97147bdd9ae90ecd50d4f47ddc55e035a8dde1a183eff43d8f3f04"
       },
-      "inputsSha256": "f86b6675e91dadecce687c604395e46d9fcb344228264f40db0be5a73706e826"
+      "inputsSha256": "138c099aa184df7bd511f5c2ed07f9057c025e46fe4ca224ada7735a10872492"
     },
     "T3Wallet": {
       "source": "contracts/t3/wallet.tolk",
