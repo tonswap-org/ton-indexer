@@ -156,21 +156,29 @@ theorem com_before (h : s.exec Φ sch c t old now ps = some (T, rows)) {n : Stri
   cases ha : (now n)[i]? with
   | some a => obtain ⟨b', hb', h1⟩ := com_after h ha; rw [hb] at hb'; cases hb'; exact ⟨a, rfl, h1 ▸ hr⟩
   | none => have := ((exec_moves h n).2.new i b hb ha).1; simp_all
-/-- The transaction's own rows after its statement: held before and untouched, reached now, or new. -/
+/-- Only the statement's own table gets a new row. -/
+theorem adds_table (h : s.exec Φ sch c t old now ps = some (T, rows)) {n : String} {i : Nat} {b : Slot} (hb : (T n)[i]? = some b) (ha : (now n)[i]? = none) : s.table = some n := by
+  obtain ⟨hsame, hm⟩ := exec_moves h n
+  have hadd := (hm.new i b hb ha).2.2.2
+  apply Classical.byContradiction; intro hn
+  cases s with
+  | ins s => rw [hsame hn fun _ h => h, ha] at hb; cases hb
+  | _ => exact hadd.elim
+/-- The transaction's own rows after its statement: held before and untouched, reached now, new, or deleted with a row they refer to. -/
 theorem own_after (h : s.exec Φ sch c t old now ps = some (T, rows)) {n : String} {i : Nat} {b : Slot} (hb : (T n)[i]? = some b) (ho : b.own = some t) :
     (now n)[i]? = some b ∨ (∃ a r, (now n)[i]? = some a ∧ s.table = some n ∧ a.free t = true ∧ a.cur = some r ∧ b.com = a.com ∧ s.change Φ c ps r b.cur) ∨
-    ((now n)[i]? = none ∧ s.table = some n ∧ b.com = none ∧ b.cur = some b.init ∧ s.adds Φ c ps b.init) := by
+    ((now n)[i]? = none ∧ s.table = some n ∧ b.com = none ∧ b.cur = some b.init ∧ s.adds Φ c ps b.init) ∨
+    (∃ a r, (now n)[i]? = some a ∧ a.free t = true ∧ a.cur = some r ∧ b.com = a.com ∧ b.cur = none ∧ s.drags Φ c ps sch n r) := by
   obtain ⟨hsame, hm⟩ := exec_moves h n
-  by_cases hn : s.table = some n
-  · cases ha : (now n)[i]? with
-    | some a =>
-      obtain ⟨b', hb', h1⟩ := hm.old i a ha
-      rw [hb] at hb'; cases hb'
-      rcases h1 with rfl | ⟨h1, ⟨r, h2, h3⟩, _, h4, _⟩
-      · exact .inl rfl
-      · exact .inr (.inl ⟨a, r, rfl, hn, h1, h2, h4, h3⟩)
-    | none => obtain ⟨h1, _, h2, h3⟩ := hm.new i b hb ha; exact .inr (.inr ⟨rfl, hn, h1, h2, h3⟩)
-  · rw [hsame hn] at hb; exact .inl hb
+  cases ha : (now n)[i]? with
+  | some a =>
+    obtain ⟨b', hb', h1⟩ := hm.old i a ha
+    rw [hb] at hb'; cases hb'
+    rcases h1 with rfl | ⟨h1, ⟨r, h2, ⟨hn, h3⟩ | ⟨h5, h3⟩⟩, _, h4, _⟩
+    · exact .inl rfl
+    · exact .inr (.inl ⟨a, r, rfl, hn, h1, h2, h4, h3⟩)
+    · exact .inr (.inr (.inr ⟨a, r, rfl, h1, h2, h4, h3, h5⟩))
+  | none => obtain ⟨h1, _, h2, h3⟩ := hm.new i b hb ha; exact .inr (.inr (.inl ⟨rfl, adds_table h hb ha, h1, h2, h3⟩))
 end
 /-- A row free for the transaction has one version, or is already its own. -/
 theorem free_cases {l : List Slot} (hd : Settled l) {i : Nat} {a : Slot} (ha : l[i]? = some a) {t : Nat} (hf : a.free t = true) : (a.own = none ∧ a.com = a.cur) ∨ a.own = some t := by

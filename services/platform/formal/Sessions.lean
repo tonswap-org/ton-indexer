@@ -156,8 +156,6 @@ theorem effect_still (h : s.exec Φ sch c t old d.tabs ps = some (T, rows)) {u :
 /-- A version after the statement comes from the version before, or is a new row. -/
 theorem versions (h : s.exec Φ sch c t old d.tabs ps = some (T, rows)) {n : String} {i : Nat} {b : Slot} {r : V} (hb : (T n)[i]? = some b) (hr : b.com = some r ∨ b.cur = some r) :
     (∃ a r₀, At d n i a ∧ a.init = b.init ∧ (a.com = some r₀ ∨ a.cur = some r₀) ∧ (r = r₀ ∨ s.table = some n ∧ s.change Φ c ps r₀ (some r))) ∨ (d.tabs n)[i]? = none ∧ r = b.init ∧ s.table = some n ∧ s.adds Φ c ps r := by
-  by_cases hn : s.table = some n
-  rotate_left; · rw [(exec_moves h n).1 hn] at hb; exact .inl ⟨b, r, hb, rfl, hr, .inl rfl⟩
   cases ha : (d.tabs n)[i]? with
   | some a =>
     obtain ⟨b', hb', h1⟩ := (exec_moves h n).2.old i a ha
@@ -167,12 +165,14 @@ theorem versions (h : s.exec Φ sch c t old d.tabs ps = some (T, rows)) {n : Str
     · exact ⟨r, ha, rfl, hr, .inl rfl⟩
     · rcases hr with hr | hr
       · exact ⟨r, ha, h5.symm, .inl (h4 ▸ hr), .inl rfl⟩
-      · exact ⟨r₀, ha, h5.symm, .inr h2, .inr ⟨hn, hr ▸ h3⟩⟩
+      · rcases h3 with h3 | ⟨_, h3⟩
+        · exact ⟨r₀, ha, h5.symm, .inr h2, .inr (hr ▸ h3)⟩
+        · rw [h3] at hr; cases hr
   | none =>
     obtain ⟨h1, _, h2, h3⟩ := (exec_moves h n).2.new i b hb ha
     rcases hr with hr | hr
     · rw [h1] at hr; cases hr
-    · rw [h2] at hr; cases hr; exact .inr ⟨rfl, rfl, hn, h3⟩
+    · rw [h2] at hr; cases hr; exact .inr ⟨rfl, rfl, adds_table h hb ha, h3⟩
 theorem agree_exec {l : List String} {n : String} (hs : s.table = some n → avoids l s.sets = true) (h : s.exec Φ sch c t old d.tabs ps = some (T, rows))
     (ha : ∀ i b r, At d n i b → b.com = some r ∨ b.cur = some r → Agree l r b.init) : ∀ (i : Nat) (b : Slot) (r : V), (T n)[i]? = some b → b.com = some r ∨ b.cur = some r → Agree l r b.init := by
   intro i b r hb hr
@@ -207,7 +207,10 @@ theorem new_last (h : s.exec Φ sch c t old d.tabs ps = some (T, rows)) {n : Str
     simp only [Option.some.injEq, Prod.mk.injEq] at h; rw [← h.1]; exact hw _ _ (by rw [ht]; omega)
   | del s =>
     simp only [Stmt.exec] at h; split at h; · cases h
-    simp only [Option.some.injEq, Prod.mk.injEq] at h; rw [← h.1]; exact hw _ _ (by rw [ht]; omega)
+    simp only [Option.some.injEq, Prod.mk.injEq] at h; rw [← h.1]
+    dsimp only; split
+    · rw [ht]; omega
+    · simp [drop]
   | ins s =>
     refine (ins_cases h).elim (fun h => by rw [h.1]; omega) (fun h => ?_)
     simp only [Ins.write] at h; split at h; · cases h
@@ -221,9 +224,9 @@ theorem new_last (h : s.exec Φ sch c t old d.tabs ps = some (T, rows)) {n : Str
 theorem adds_before (hd : ∀ n, Settled (d.tabs n)) (h : s.exec Φ sch c t old d.tabs ps = some (T, rows)) {i : Nat} {b : Slot} (hb : Adds t T i b) :
     (∃ a, Adds t d.tabs i a ∧ a.init = b.init) ∨ i = (d.tabs SES).length ∧ s.table = some SES ∧ s.adds Φ c ps b.init := by
   obtain ⟨h1, h2, h3⟩ := hb
-  rcases own_after h h1 h2 with h4 | ⟨a, r, h4, _, h5, h6, h7, _⟩ | ⟨h4, h5, _, _, h6⟩
-  · exact .inl ⟨b, ⟨h4, h2, h3⟩, rfl⟩
-  · refine .inl ⟨a, ⟨h4, ?_, h7.symm.trans h3⟩, ?_⟩
+  have was : ∀ {a r}, (d.tabs SES)[i]? = some a → a.free t = true → a.cur = some r → b.com = a.com → ∃ a, Adds t d.tabs i a ∧ a.init = b.init := by
+    intro a r h4 h5 h6 h7
+    refine ⟨a, ⟨h4, ?_, h7.symm.trans h3⟩, ?_⟩
     · rcases free_cases (hd SES) h4 h5 with ⟨_, h8⟩ | h8
       · rw [h7, h8, h6] at h3; cases h3
       · exact h8
@@ -231,7 +234,11 @@ theorem adds_before (hd : ∀ n, Settled (d.tabs n)) (h : s.exec Φ sch c t old 
       rcases h9 with rfl | ⟨_, _, _, _, h9⟩
       · rfl
       · exact h9.symm
+  rcases own_after h h1 h2 with h4 | ⟨a, r, h4, _, h5, h6, h7, _⟩ | ⟨h4, h5, _, _, h6⟩ | ⟨a, r, h4, h5, h6, h7, _⟩
+  · exact .inl ⟨b, ⟨h4, h2, h3⟩, rfl⟩
+  · exact .inl (was h4 h5 h6 h7)
   · exact .inr ⟨new_last h h1 h4, h5, h6⟩
+  · exact .inl (was h4 h5 h6 h7)
 theorem adds_after (h : s.exec Φ sch c t old d.tabs ps = some (T, rows)) {i : Nat} {a : Slot} (ha : Adds t d.tabs i a) : ∃ b, Adds t T i b ∧ b.init = a.init := by
   obtain ⟨h1, h2, h3⟩ := ha
   obtain ⟨b, h4, h5⟩ := (exec_moves h SES).2.old i a h1
@@ -242,17 +249,14 @@ theorem adds_after (h : s.exec Φ sch c t old d.tabs ps = some (T, rows)) {i : N
 theorem used_after (hs : s.table = some CH → avoids ["used_at"] s.sets = true) (h : s.exec Φ sch c t old d.tabs ps = some (T, rows)) {us : List V} (hu : Used Φ d t us) : Used Φ (d.effect T locks t) t us := by
   obtain ⟨j, b, x, ⟨b', x', h1, h2, h3, h4, h5⟩, h6, h7, h8⟩ := hu
   cases at_uniq h6 h1; rw [h7] at h3; cases h3
-  by_cases ht : s.table = some CH
-  rotate_left
-  · have := (exec_moves h CH).1 ht
-    have h9 : (T CH)[j]? = some b := by rw [this]; exact h6
-    exact ⟨j, b, x, ⟨b, x, h9, h2, h7, h4, h5⟩, h9, h7, h8⟩
   obtain ⟨b', h9, h10⟩ := (exec_moves h CH).2.old j b h6
   rcases h10 with rfl | ⟨_, ⟨r, h10, h11⟩, h12, h13, _⟩
   · exact ⟨j, _, x, ⟨_, x, h9, h2, h7, h4, h5⟩, h9, h7, h8⟩
   · refine ⟨j, b', x, ⟨b', x, h9, h12, h13.trans h7, h4, fun c' hc => ?_⟩, h9, h13.trans h7, h8⟩
     rw [hc] at h11
-    rw [change_col h11 "used_at" (not_mem_of_avoids (hs ht) (by simp))]; exact h5 r h10
+    rcases h11 with ⟨ht, h11⟩ | ⟨_, h11⟩
+    · rw [change_col h11 "used_at" (not_mem_of_avoids (hs ht) (by simp))]; exact h5 r h10
+    · cases h11
 /-- The UPDATE that uses a challenge, when it finds one. -/
 theorem uses_effect (hd : ∀ n, Settled (d.tabs n)) (hs : uses s = true) (h : s.exec Φ sch c t old d.tabs ps = some (T, rows)) (hf : ∀ n i a, At d n i a → a.own ≠ some t) (hc : c.now = d.start t) (hr : rows ≠ []) :
     Used Φ (d.effect T locks t) t ps := by
@@ -491,8 +495,7 @@ def protocol (Φ : Lib) (sch : List Table) : Protocol Φ sch (NewChallenge Φ) w
           · rfl
           · exact h2.symm
         | none =>
-          refine .inr ⟨rfl, ?_, ((exec_moves hx CH).2.new a x ha h).2.2.2⟩
-          apply Classical.byContradiction; intro hn; simp only [At, d, Db.effect, (exec_moves hx CH).1 hn, h] at ha; cases ha
+          exact .inr ⟨rfl, adds_table hx ha h, ((exec_moves hx CH).2.new a x ha h).2.2.2⟩
       rcases ini ha with ⟨x', h1, h2⟩ | ⟨h1, h2, h3⟩ <;> rcases ini hb' with ⟨y', h4, h5⟩ | ⟨h4, h5, h6⟩
       · exact hg.hashes a b x' y' h1 h4 (by rw [h2, h5]; exact he)
       · exact absurd (h2 ▸ he) (hnew _ _ h5 h6 a x' h1)

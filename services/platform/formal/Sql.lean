@@ -110,6 +110,17 @@ def reachedRows (me : Nat) (p : V → Bool) : List Slot → List Slot → List V
   | o :: os, s :: ss => (if reached me p o s then s.cur.toList else []) ++ reachedRows me p os ss
   | _, _ => []
 
+/-- The columns of table `n` whose rows are deleted with a row of `tbl`, each with the column of `tbl` it refers to. -/
+def links (sch : List Table) (n tbl : String) : List (String × String) :=
+  (((sch.find? (·.name = n)).map (·.follows)).getD []).filterMap fun f => if f.1 = tbl then some f.2 else none
+/-- The row refers to one of the rows that are `gone`. -/
+def refers (ls : List (String × String)) (gone : List V) (r : V) : Bool :=
+  gone.any fun x => ls.any fun l => r.col l.1 ≠ .null && r.col l.1 = x.col l.2
+/-- Another transaction holds a row that matches in its committed or its newest version. -/
+def held (me : Nat) (q : V → Bool) (l : List Slot) : Bool := l.any fun x => !x.free me && (x.com.any q || x.cur.any q)
+def drop (me : Nat) (q : V → Bool) (l : List Slot) : List Slot :=
+  l.map fun x => if x.cur.any q then { x with cur := none, own := some me } else x
+
 def joined (tabs : String → List V) (test : Scope → Q → Bool) : List Join → List Scope → List Scope
   | [], ss => ss
   | j :: js, ss => joined tabs test js (ss.flatMap fun sc =>
@@ -183,8 +194,10 @@ def Stmt.exec (sch : List Table) (c : Ctx) (me : Nat) (old now : Tabs) (ps : Lis
       (reachedRows me p (old s.tbl) (now s.tbl)).map fun r => outputs Φ c ps noGroup (scope0.with "" (f r)) s.ret)
   | .del s =>
     let p := fun r => s.cond.holds Φ c ps (scope0.with "" r)
-    if waits me p (old s.tbl) (now s.tbl) then none
-    else some (now.with s.tbl (touch me p (fun _ => none) (old s.tbl) (now s.tbl)), [])
+    -- The rows that refer to a deleted one go with it, and the statement waits for those as well.
+    let q := fun n => refers (links sch n s.tbl) (reachedRows me p (old s.tbl) (now s.tbl))
+    if waits me p (old s.tbl) (now s.tbl) || sch.any (fun t => t.name ≠ s.tbl && held me (q t.name) (now t.name)) then none
+    else some (fun n => if s.tbl = n then touch me p (fun _ => none) (old n) (now n) else drop me (q n) (now n), [])
   | .ins s => if s.skips Φ c ps (now s.tbl) then some (now, []) else s.write Φ sch c me now ps
 /-- The advisory locks a statement takes. They are held to the end of the transaction. -/
 def Stmt.locks (c : Ctx) (ps : List V) : Stmt → List V

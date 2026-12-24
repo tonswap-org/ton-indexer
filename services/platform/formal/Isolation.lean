@@ -163,20 +163,44 @@ theorem own_read {ew en : E} {ρ : Env} {s : Sel} {a : List E} (h : own ew en (.
     · exact same j sc h1
   · rw [apart _ ht]; congr 1
     exact joined_same (al := s.alias) (Q' := fun _ => True) (fun j h => (hj j h).1) (fun j h sc _ => same j sc (hj j h).2) _ fun _ _ => trivial
-/-- Rows a statement of the route holds or changes, before and after, and rows it adds, are of its wallet and network. -/
-def Confined (Φ : Lib) (w n : V) (t : Nat) (now T : Tabs) : Prop := ∀ tbl, userTables.contains tbl = true →
-  Moves t (fun r r' => Mine w n r ∧ ∀ x, r' = some x → Mine w n x) (Mine w n) (now tbl) (T tbl)
+/-- The row refers to a row of wallet `w` on network `n`, with which the database deletes it. -/
+def OfMine (sch : List Table) (tbl : String) (w n r : V) : Prop :=
+  ∃ own ∈ walletTables, ∃ x, Mine w n x ∧ ∃ l ∈ links sch tbl own, r.col l.1 = x.col l.2
+/-- Rows a statement of the route holds or changes, before and after, and rows it adds, are of its wallet and network;
+any other row it ends is one that goes with a deleted row of that wallet. -/
+def Confined (Φ : Lib) (sch : List Table) (w n : V) (t : Nat) (now T : Tabs) : Prop := ∀ tbl, userTables.contains tbl = true →
+  Moves t (fun r r' => (Mine w n r ∧ ∀ x, r' = some x → Mine w n x) ∨ OfMine sch tbl w n r ∧ r' = none) (Mine w n) (now tbl) (T tbl)
 theorem own_write {ew en : E} {ρ : Env} {s : Stmt} {a : List E} (h : own ew en s a = true) {sch : List Table} {t : Nat} {old now T : Tabs} {rows : List V}
-    (hx : s.exec Φ sch c t old now (a.map (·.eval Φ ρ)) = some (T, rows)) : Confined Φ (asText Φ (ew.eval Φ ρ)) (asText Φ (en.eval Φ ρ)) t now T := by
+    (hx : s.exec Φ sch c t old now (a.map (·.eval Φ ρ)) = some (T, rows)) : Confined Φ sch (asText Φ (ew.eval Φ ρ)) (asText Φ (en.eval Φ ρ)) t now T := by
   intro tbl hu
   obtain ⟨hsame, hm⟩ := exec_moves hx tbl
   by_cases ht : s.table = some tbl
+  rotate_left
+  · -- Another table: only rows that go with a deleted row of the wallet.
+    refine ⟨fun i b hb => ?_, fun i b hb hn => absurd (adds_table hx hb hn) ht⟩
+    obtain ⟨b', hb', h1⟩ := hm.old i b hb
+    refine ⟨b', hb', h1.imp id ?_⟩
+    rintro ⟨hf, ⟨r, hr, ⟨h2, _⟩ | ⟨hd, hnone⟩⟩, hrest⟩
+    · exact absurd h2 ht
+    · refine ⟨hf, ⟨r, hr, .inr ⟨?_, hnone⟩⟩, hrest⟩
+      cases s with
+      | del s =>
+        obtain ⟨_, x, hc, l, hl, he⟩ := hd
+        simp only [own, Bool.and_eq_true, List.contains_iff_mem] at h
+        have e1 := pins_spec h.1.2 hc; have e2 := pins_spec h.2 hc
+        simp only [Scope.with, ite_true] at e1 e2
+        exact ⟨s.tbl, h.1.1, x, ⟨e1, e2⟩, l, hl, he⟩
+      | _ => exact hd.elim
   · have avoid : ∀ {l}, Devices.avoids ["wallet_address", "network"] l = true → ∀ f ∈ ["wallet_address", "network"], ∀ p ∈ l, p.1 ≠ f := fun h f hf => Devices.not_mem_of_avoids h hf
     refine ⟨fun i b hb => ?_, fun i b hb hn => ?_⟩
     · obtain ⟨b', hb', h1⟩ := hm.old i b hb
       refine ⟨b', hb', h1.imp id ?_⟩
-      rintro ⟨hf, ⟨r, hr, hch⟩, hrest⟩
-      refine ⟨hf, ⟨r, hr, ?_⟩, hrest⟩
+      rintro ⟨hf, ⟨r, hr, ⟨_, hch⟩ | hd⟩, hrest⟩
+      rotate_left
+      · cases s with
+        | del s => exact absurd (Option.some.inj ht) hd.1.1
+        | _ => exact hd.1.elim
+      refine ⟨hf, ⟨r, hr, .inl ?_⟩, hrest⟩
       have after : ∀ {f}, (∀ p ∈ s.sets, p.1 ≠ f) → ∀ x, b'.cur = some x → x.col f = r.col f := fun hf x hx => change_col (hx ▸ hch) _ hf
       cases s with
       | bare => cases ht
@@ -219,7 +243,6 @@ theorem own_write {ew en : E} {ρ : Env} {s : Stmt} {a : List E} (h : own ew en 
         rw [show b.init = _ from h4]
         exact ⟨writes_spec h.1.1.1.2, writes_spec h.1.1.2⟩
       | _ => exact h4.elim
-  · rw [hsame ht]; exact .same ..
 /-- What a locking read of the route gives comes from rows of its wallet. -/
 theorem own_lock {ew en : E} {ρ : Env} {s : Sel} {a : List E} (h : own ew en (.sel s) a = true) (hu : userTables.contains s.tbl = true) (hl : s.lock = true) (hj : s.joins = []) (ha : s.agg = false)
     {sch : List Table} {t : Nat} {old now T : Tabs} {rows : List V} (hx : (Stmt.sel s).exec Φ sch c t old now (a.map (·.eval Φ ρ)) = some (T, rows)) {x : V} (hr : x ∈ rows) :

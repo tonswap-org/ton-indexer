@@ -28,7 +28,7 @@ type X = { k: 'col'; alias: string; name: string } | { k: 'row'; alias: string }
   | { k: 'lit'; lean: string } | { k: 'node'; op: string; of: X[] } | { k: 'fn'; name: string; of: X[] } | { k: 'agg'; name: string; of: X };
 type Typed = { x: X; type: string | null };
 type Column = { name: string; type: string; fallback: X | null };
-export interface Table { name: string; columns: Column[]; keys: string[][]; follows: string[] }
+export interface Table { name: string; columns: Column[]; keys: string[][]; follows: [table: string, column: string, key: string][] }
 export type Schema = Map<string, Table>;
 /** `qualified` rows are found only by their name: the table's own name and EXCLUDED in ON CONFLICT DO UPDATE. */
 type Scope = { alias: string; table: Table; qualified?: string }[];
@@ -380,7 +380,12 @@ export function parseSchema(sql: string): Schema {
         if (parser.take('primary', 'key') || parser.take('unique')) table.keys.push([name]);
         else if (parser.take('not', 'null')) continue;
         else if (parser.take('default')) fallback = parser.as(parser.expression([]), type);
-        else if (parser.take('references')) { const to = parser.table(); parser.names(); if (parser.take('on')) { parser.need('delete', 'cascade'); table.follows.push(to.name); } }
+        else if (parser.take('references')) {
+          const to = parser.table(), key = parser.names(); if (!parser.take('on')) continue; parser.need('delete', 'cascade');
+          // The model deletes the rows that follow a deleted one, and not what would follow those in turn.
+          if (key.length !== 1 || to.follows.length || to.name === table.name) refuse(`Unmodelled cascade ${raw.trim()}`);
+          table.follows.push([to.name, name, key[0]!]);
+        }
         else refuse(`Unmodelled column definition ${raw.trim()}`);
       }
       table.columns.push({ name, type, fallback });
@@ -391,4 +396,4 @@ export function parseSchema(sql: string): Schema {
   return schema;
 }
 export const schemaLean = (schema: Schema): string => list([...schema.values()].map(table =>
-  `\n  { name := ${text(table.name)}, cols := ${list(table.columns.map(column => pair(column.name, text(column.type))))}, keys := ${list(table.keys.map(key => list(key.map(text))))}, follows := ${list(table.follows.map(text))} }`));
+  `\n  { name := ${text(table.name)}, cols := ${list(table.columns.map(column => pair(column.name, text(column.type))))}, keys := ${list(table.keys.map(key => list(key.map(text))))}, follows := ${list(table.follows.map(([to, column, key]) => `(${text(to)}, ${text(column)}, ${text(key)})`))} }`));

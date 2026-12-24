@@ -135,8 +135,9 @@ structure Table where
   name : String
   cols : List (String × String)
   keys : List (List String)
-  /-- The tables whose rows take the rows here with them when they are deleted. -/
-  follows : List String
+  /-- ON DELETE CASCADE: a table, the column here that refers to it, and the column there. A row deleted there takes
+  the rows here that refer to it with it. -/
+  follows : List (String × String × String)
 /-- A statement with the file and method that send it. -/
 structure Sent where
   file : String

@@ -81,11 +81,6 @@ export function object(value: Value): unknown {
   if (value === null || typeof value !== 'object') return value;
   return 'o' in value ? Object.fromEntries(value.o.map(([key, item]) => [key, object(item)])) : 'l' in value ? value.l.map(object) : 't' in value ? { t: value.t } : undefined;
 }
-/** The tables of the model without the monitoring of deleted rules: the database removes it with the rule, and in the model nothing can reach it. */
-export function kept(tables: Tables): Tables {
-  const rules = new Set(tables.platform_price_rules!.map(row => (object(row) as { id: string }).id));
-  return { ...tables, platform_price_rule_monitoring: tables.platform_price_rule_monitoring!.filter(row => rules.has((object(row) as { rule_id: string }).rule_id)) };
-}
 export async function moment(sql: Sql): Promise<{ now: number; clock: number }> {
   const { rows } = await sql.query<{ now: string; clock: string }>("SELECT (now() AT TIME ZONE 'UTC')::text||'Z' AS now, (clock_timestamp() AT TIME ZONE 'UTC')::text||'Z' AS clock"); return { now: micros(rows[0]!.now), clock: micros(rows[0]!.clock) };
 }

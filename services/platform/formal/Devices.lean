@@ -129,7 +129,7 @@ theorem own_plain (hd : ∀ n, Settled (d.tabs n)) (h : s.exec Φ sch c t old d.
   obtain ⟨⟨h1, h2⟩, h3⟩ := hp
   constructor
   · intro i b r' hb hbo hbc
-    rcases own_after h hb hbo with ha | ⟨a, r, ha, htab, hf, hac, hcom, hch⟩ | ⟨_, htab, _, hnew, hadd⟩
+    rcases own_after h hb hbo with ha | ⟨a, r, ha, htab, hf, hac, hcom, hch⟩ | ⟨_, htab, _, hnew, hadd⟩ | ⟨_, _, _, _, _, _, hnone, _⟩
     · exact ho.ses i b r' ha hbo hbc
     · rw [hbc] at hch
       have h2 : avoids ["id", "revoked_at"] s.sets = true := by simpa [htab] using h2
@@ -148,8 +148,9 @@ theorem own_plain (hd : ∀ n, Settled (d.tabs n)) (h : s.exec Φ sch c t old d.
           simp only [htab, bne_self_eq_false, Bool.false_or, Bool.and_eq_true] at h1; exact h1.2
         left; rw [show b.init = _ from hadd, outputs_only h1]; rfl
       | _ => exact hadd.elim
+    · rw [hnone] at hbc; cases hbc
   · intro i b r' x hb hbo hbc hl
-    rcases own_after h hb hbo with ha | ⟨a, r, ha, htab, hf, hac, hcom, hch⟩ | ⟨_, htab, _, hnew, hadd⟩
+    rcases own_after h hb hbo with ha | ⟨a, r, ha, htab, hf, hac, hcom, hch⟩ | ⟨_, htab, _, hnew, hadd⟩ | ⟨_, _, _, _, _, _, hnone, _⟩
     · exact ho.dev i b r' x ha hbo hbc hl
     · rw [hbc] at hch
       simp only [htab, bne_self_eq_false, Bool.false_or, Bool.and_eq_true] at h3
@@ -173,6 +174,7 @@ theorem own_plain (hd : ∀ n, Settled (d.tabs n)) (h : s.exec Φ sch c t old d.
         simp only [Stmt.table, Option.some.injEq] at htab
         simp [htab] at h1
       | _ => exact hadd.elim
+    · rw [hnone] at hbc; cases hbc
 /-- The transaction keeps the locks it has. -/
 theorem lock_keeps (h : s.exec Φ sch c t old d.tabs ps = some (T, rows)) {n : String} {i : Nat} {a : Slot} (ha : At d n i a) (ho : a.own = some t) :
     ∃ b, (T n)[i]? = some b ∧ b.own = some t ∧ b.com = a.com := by
@@ -183,7 +185,7 @@ theorem lock_keeps (h : s.exec Φ sch c t old d.tabs ps = some (T, rows)) {n : S
 theorem rev_plain (hd : ∀ n, Settled (d.tabs n)) (h : s.exec Φ sch c t old d.tabs ps = some (T, rows)) (hp : s.table = some SES → avoids ["revoked_at"] s.sets = true) {x : V}
     (hr : Rev (d.effect T locks t) t x) : Rev d t x := by
   obtain ⟨hx, i, b, r, r', hb, hbo, hcom, hcur, hid, hne⟩ := hr
-  rcases own_after h hb hbo with ha | ⟨a, q, ha, htab, hf, hac, hcom', hch⟩ | ⟨_, _, hn, _⟩
+  rcases own_after h hb hbo with ha | ⟨a, q, ha, htab, hf, hac, hcom', hch⟩ | ⟨_, _, hn, _⟩ | ⟨_, _, _, _, _, _, hnone, _⟩
   · exact ⟨hx, i, b, r, r', ha, hbo, hcom, hcur, hid, hne⟩
   · rw [hcur] at hch
     have e := change_col hch "revoked_at" (not_mem_of_avoids (hp htab) (by simp))
@@ -191,6 +193,7 @@ theorem rev_plain (hd : ∀ n, Settled (d.tabs n)) (h : s.exec Φ sch c t old d.
     · rw [← hcom', hcom, hac] at hs; cases hs; exact absurd e hne
     · exact ⟨hx, i, a, r, q, ha, hown, hcom' ▸ hcom, hac, hid, fun h => hne (e.trans h)⟩
   · rw [hn] at hcom; cases hcom
+  · rw [hnone] at hcur; cases hcur
 end
 
 /-! ### Steps of other transactions -/
@@ -313,7 +316,7 @@ theorem revoke_own (hd : ∀ n, Settled (d.tabs n)) (hs : revokes s = true) (h :
     obtain ⟨⟨h1, h2⟩, h3⟩ := hs
     constructor
     · intro i b r' hb hbo hbc
-      rcases own_after h hb hbo with ha | ⟨a, r, ha, htab, hfr, hac, hcom, hch⟩ | ⟨_, _, _, _, hadd⟩
+      rcases own_after h hb hbo with ha | ⟨a, r, ha, htab, hfr, hac, hcom, hch⟩ | ⟨_, _, _, _, hadd⟩ | ⟨_, _, _, _, _, _, hnone, _⟩
       · exact absurd hbo (hf SES i b ha)
       · rw [hbc] at hch
         have e1 := change_col hch "id" (not_mem_of_avoids (names := ["id"]) (l := s.sets) h3 (by simp))
@@ -323,11 +326,13 @@ theorem revoke_own (hd : ∀ n, Settled (d.tabs n)) (hs : revokes s = true) (h :
         · exact .inr ⟨r, by rw [hcom, he, hac], e1, .inr ⟨e2.1, fun h => e2.2 (e2.1.trans h)⟩⟩
         · exact absurd ho (hf SES i a ha)
       · exact hadd.elim
+      · rw [hnone] at hbc; cases hbc
     · intro i b r' x hb hbo hbc hl
-      rcases own_after h hb hbo with ha | ⟨a, r, ha, htab, _⟩ | ⟨_, _, _, _, hadd⟩
+      rcases own_after h hb hbo with ha | ⟨a, r, ha, htab, _⟩ | ⟨_, _, _, _, hadd⟩ | ⟨_, _, _, _, _, _, hnone, _⟩
       · exact absurd hbo (hf DEV i b ha)
       · simp [Stmt.table, h1, SES, DEV] at htab
       · exact hadd.elim
+      · rw [hnone] at hbc; cases hbc
   | _ => simp [revokes] at hs
 theorem retire_own (hs : retires s = true) (h : s.exec Φ sch c t old d.tabs ps = some (T, rows)) {X} (ho : Own d t X none2) : Own (d.effect T adv t) t X none2 := by
   cases s with
@@ -336,16 +341,18 @@ theorem retire_own (hs : retires s = true) (h : s.exec Φ sch c t old d.tabs ps 
     obtain ⟨⟨h1, h2⟩, h3⟩ := hs
     constructor
     · intro i b r' hb hbo hbc
-      rcases own_after h hb hbo with ha | ⟨a, r, ha, htab, _⟩ | ⟨_, _, _, _, hadd⟩
+      rcases own_after h hb hbo with ha | ⟨a, r, ha, htab, _⟩ | ⟨_, _, _, _, hadd⟩ | ⟨_, _, _, _, _, _, hnone, _⟩
       · exact ho.ses i b r' ha hbo hbc
       · simp [Stmt.table, h1, SES, DEV] at htab
       · exact hadd.elim
+      · rw [hnone] at hbc; cases hbc
     · intro i b r' x hb hbo hbc hl
-      rcases own_after h hb hbo with ha | ⟨a, r, ha, htab, hfr, hac, hcom, hch⟩ | ⟨_, _, _, _, hadd⟩
+      rcases own_after h hb hbo with ha | ⟨a, r, ha, htab, hfr, hac, hcom, hch⟩ | ⟨_, _, _, _, hadd⟩ | ⟨_, _, _, _, _, _, hnone, _⟩
       · exact ho.dev i b r' x ha hbo hbc hl
       · rw [hbc] at hch
         have := hl.1; rw [Option.some.inj hch.2, assign_only h3] at this; cases this
       · exact hadd.elim
+      · rw [hnone] at hbc; cases hbc
   | _ => simp [retires] at hs
 theorem retire_done (hd : ∀ n, Settled (d.tabs n)) (hs : retires s = true) (h : s.exec Φ sch c t old d.tabs ps = some (T, rows))
     (hp : Rev d t (id_ Φ (arg ps 0)) → ∀ i a r, At d DEV i a → a.com = some r → live r (id_ Φ (arg ps 0)) →
@@ -374,10 +381,11 @@ theorem retire_done (hd : ∀ n, Settled (d.tabs n)) (hs : retires s = true) (h 
       obtain ⟨b', hb', hbo, _⟩ := lock_keeps h ha h4
       cases at_uniq (d := d.effect T adv t) hb hb'
       refine ⟨hbo, fun r' hr' => ?_⟩
-      rcases own_after h hb hbo with ha' | ⟨a', q, ha', _, _, _, _, hch⟩ | ⟨hn, _⟩
+      rcases own_after h hb hbo with ha' | ⟨a', q, ha', _, _, _, _, hch⟩ | ⟨hn, _⟩ | ⟨_, _, _, _, _, _, hnone, _⟩
       · cases at_uniq ha ha'; exact h5 r' hr'
       · rw [hr'] at hch; rw [Option.some.inj hch.2]; exact dead q
       · exact absurd (ha.symm.trans hn) (by simp)
+      · rw [hnone] at hr'; cases hr'
     rcases hp hr i a r ha hac hl with h4 | ⟨o, r₀, ho, hv, hl₀⟩
     · exact keep h4
     · by_cases hdone : Done t (id_ Φ (arg ps 0)) a
@@ -412,12 +420,13 @@ theorem register_own (hs : registers s = true) (h : s.exec Φ sch c t old d.tabs
       intro g sc; exact ⟨by rw [outputs_only a1]; exact nn_eq _ hx, by rw [outputs_only b1]; exact nn_eq _ hw, by rw [outputs_only c1]; exact nn_eq _ hn⟩
     constructor
     · intro i b r' hb hbo hbc
-      rcases own_after h hb hbo with ha | ⟨a, r, ha, htab, _⟩ | ⟨_, htab, _⟩
+      rcases own_after h hb hbo with ha | ⟨a, r, ha, htab, _⟩ | ⟨_, htab, _⟩ | ⟨_, _, _, _, _, _, hnone, _⟩
       · exact ho.ses i b r' ha hbo hbc
       · simp [Stmt.table, h1, SES, DEV] at htab
       · simp [Stmt.table, h1, SES, DEV] at htab
+      · rw [hnone] at hbc; cases hbc
     · intro i b r' x hb hbo hbc hl
-      rcases own_after h hb hbo with ha | ⟨a, r, ha, htab, hfr, hac, hcom, hch⟩ | ⟨_, _, _, hnew, hadd⟩
+      rcases own_after h hb hbo with ha | ⟨a, r, ha, htab, hfr, hac, hcom, hch⟩ | ⟨_, _, _, hnew, hadd⟩ | ⟨_, _, _, _, _, _, hnone, _⟩
       · exact ho.dev i b r' x ha hbo hbc hl
       · rw [hbc] at hch
         obtain ⟨_, sets, hsets, he⟩ := hch
@@ -433,6 +442,7 @@ theorem register_own (hs : registers s = true) (h : s.exec Φ sch c t old d.tabs
         rw [show b.init = _ from hadd] at hl ⊢
         obtain ⟨r1, r2, r3⟩ := row noGroup scope0
         exact .inr ⟨by rw [← hl.2, r1], r2, r3⟩
+      · rw [hnone] at hbc; cases hbc
   | _ => simp [registers] at hs
 end
 
@@ -447,7 +457,7 @@ theorem done_plain {Φ : Lib} {sch c t old ps s rows T adv} {d : Db} (h : Stmt.e
   obtain ⟨b', hb', hbo, _⟩ := lock_keeps h ha h1
   cases at_uniq (d := d.effect T adv t) hb hb'
   refine ⟨hbo, fun r' hr' hl => ?_⟩
-  rcases own_after h hb hbo with ha' | ⟨a', q, ha', htab, _, hac, _, hch⟩ | ⟨hn, _⟩
+  rcases own_after h hb hbo with ha' | ⟨a', q, ha', htab, _, hac, _, hch⟩ | ⟨hn, _⟩ | ⟨_, _, _, _, _, _, hnone, _⟩
   · cases at_uniq ha ha'; exact h2 r' hr' hl
   · cases at_uniq ha ha'
     rw [hr'] at hch
@@ -461,6 +471,7 @@ theorem done_plain {Φ : Lib} {sch c t old ps s rows T adv} {d : Db} (h : Stmt.e
       simp only [hpf, bne_self_eq_false, Bool.false_or, beq_iff_eq] at this
       rw [this] at e; have := hl.1; rw [e] at this; cases this
   · exact absurd (ha.symm.trans hn) (by simp)
+  · rw [hnone] at hr'; cases hr'
 theorem lock_effect_keeps {Φ : Lib} {sch c t old ps s rows T adv} {d : Db} {x w n} (h : Stmt.exec Φ sch c t old d.tabs ps s = some (T, rows)) (hl : Lock d t x w n) : Lock (d.effect T adv t) t x w n := by
   obtain ⟨hx, i, a, r, ha, ho, hc, hr⟩ := hl
   obtain ⟨b, hb, hbo, hbc⟩ := lock_keeps h ha ho

@@ -93,7 +93,7 @@ inductive Reach (Φ : Lib) (sch : List Table) (Start : Proc → Prop) (New : Tab
 /-! ### What a statement can change -/
 section
 variable (Φ : Lib) (c : Ctx) (ps : List V)
-/-- The one table a statement writes or locks. -/
+/-- The one table a statement writes or locks, but for the rows that are deleted with a row of it. -/
 def Stmt.table : Stmt → Option String
   | .sel s => if s.lock then some s.tbl else none
   | .ins s => some s.tbl
@@ -108,6 +108,13 @@ def Stmt.change : Stmt → V → Option V → Prop
   | .ins s, r, r' => (∃ k ∈ s.keys, sameKey k (outputs Φ c ps noGroup scope0 s.row) r = true) ∧
       ∃ sets, s.sets = some sets ∧ r' = some (assign Φ c ps ((scope0.with "" r).with "excluded" (outputs Φ c ps noGroup scope0 s.row)) sets r)
   | .bare .., _, _ => False
+/-- A row of table `n` that refers to a row of another table that the statement deletes. -/
+def Stmt.drags (sch : List Table) (n : String) : Stmt → V → Prop
+  | .del s, r => s.tbl ≠ n ∧ ∃ x, s.cond.holds Φ c ps (scope0.with "" x) = true ∧ ∃ l ∈ links sch n s.tbl, r.col l.1 = x.col l.2
+  | _, _ => False
+/-- What it makes of a row of table `n`: the change of a row it reaches, or the end of one that refers to a deleted row. -/
+def Stmt.moves (sch : List Table) (n : String) (s : Stmt) (r : V) (r' : Option V) : Prop :=
+  s.table = some n ∧ s.change Φ c ps r r' ∨ s.drags Φ c ps sch n r ∧ r' = none
 /-- The row it adds. -/
 def Stmt.adds : Stmt → V → Prop
   | .ins s, r => r = outputs Φ c ps noGroup scope0 s.row
@@ -162,6 +169,36 @@ theorem touch_moves {t : Nat} {p : V → Bool} {f : V → Option V} {R N} {old n
   · intro i s' h h'
     simp [touch_get, h'] at h
 
+theorem reachedRows_holds {t : Nat} {p : V → Bool} {old now : List Slot} {r : V} (h : r ∈ reachedRows t p old now) : p r = true := by
+  induction old generalizing now with
+  | nil => cases now <;> simp [reachedRows] at h
+  | cons o os ih => cases now with
+    | nil => simp [reachedRows] at h
+    | cons a as =>
+      simp only [reachedRows, List.mem_append] at h
+      rcases h with h | h
+      · split at h
+        · next hr =>
+          simp only [reached, Bool.and_eq_true] at hr
+          rw [show a.cur = some r by simpa using h] at hr; exact hr.2
+        · cases h
+      · exact ih h
+/-- Rows refer to another table only as the schema says. -/
+theorem links_table {sch : List Table} {n tbl : String} {gone : List V} {r : V} (h : refers (links sch n tbl) gone r = true) : ∃ m ∈ sch, m.name = n := by
+  cases hf : sch.find? (·.name = n) with
+  | some m => exact ⟨m, List.mem_of_find?_eq_some hf, by simpa using List.find?_some hf⟩
+  | none => simp [refers, links, hf] at h
+theorem drop_moves {t : Nat} {q : V → Bool} {R N} {l : List Slot} (hf : ∀ x ∈ l, x.cur.any q = true → x.free t = true) (hR : ∀ r, q r = true → R r none) :
+    Moves t R N l (drop t q l) := by
+  constructor
+  · intro i x hx
+    by_cases hr : x.cur.any q = true
+    · obtain ⟨r, h1, h2⟩ := opt_any.mp hr
+      exact ⟨{ x with cur := none, own := some t }, by simp [drop, List.getElem?_map, hx, hr], .inr ⟨hf x (List.mem_of_getElem? hx) hr, ⟨r, h1, hR r h2⟩, rfl, rfl, rfl⟩⟩
+    · exact ⟨x, by simp [drop, List.getElem?_map, hx, hr], .inl rfl⟩
+  · intro i x hx hx'
+    simp [drop, hx'] at hx
+
 theorem sameKey_symm (k : List String) (a b : V) : sameKey k a b = sameKey k b a := by
   have : ∀ l : List String, (l.all fun k => (a.col k ≠ .null && a.col k = b.col k : Bool)) = l.all fun k => (b.col k ≠ .null && b.col k = a.col k : Bool) := by
     intro l; induction l with
@@ -176,9 +213,9 @@ theorem ins_cases {Φ : Lib} {sch c t old now ps T rows} {s : Ins} (h : Stmt.exe
   · simp only [Option.some.injEq, Prod.mk.injEq] at h; exact .inl ⟨h.1.symm, h.2.symm⟩
   · exact .inr h
 theorem exec_moves {Φ : Lib} {sch c t old now ps s T rows} (h : Stmt.exec Φ sch c t old now ps s = some (T, rows)) (n : String) :
-    (s.table ≠ some n → T n = now n) ∧ Moves t (s.change Φ c ps) (s.adds Φ c ps) (now n) (T n) := by
+    (s.table ≠ some n → (∀ r, ¬ s.drags Φ c ps sch n r) → T n = now n) ∧ Moves t (s.moves Φ c ps sch n) (s.adds Φ c ps) (now n) (T n) := by
   cases s with
-  | bare cols locks => simp only [Stmt.exec, Option.some.injEq, Prod.mk.injEq] at h; rw [← h.1]; exact ⟨fun _ => rfl, .same ..⟩
+  | bare cols locks => simp only [Stmt.exec, Option.some.injEq, Prod.mk.injEq] at h; rw [← h.1]; exact ⟨fun _ _ => rfl, .same ..⟩
   | sel s =>
     simp only [Stmt.exec] at h
     split at h
@@ -189,7 +226,7 @@ theorem exec_moves {Φ : Lib} {sch c t old now ps s T rows} (h : Stmt.exec Φ sc
       next hw' =>
       simp only [Option.some.injEq, Prod.mk.injEq] at h
       rw [← h.1]
-      refine ⟨fun hn => by simp [Stmt.table, hl] at hn; rw [Tabs.with_other]; simpa using hn, ?_⟩
+      refine ⟨fun hn _ => by simp [Stmt.table, hl] at hn; rw [Tabs.with_other]; simpa using hn, ?_⟩
       by_cases hn : s.tbl = n
       · subst hn
         simp only [Tabs.with_same]
@@ -205,31 +242,52 @@ theorem exec_moves {Φ : Lib} {sch c t old now ps s T rows} (h : Stmt.exec Φ sc
             simp only [hs] at hr
             cases hf : x.free t <;> simp_all
         · simp only [Bool.and_eq_true] at hr
-          exact ⟨hr.1, rfl⟩
+          exact .inl ⟨by simp [Stmt.table, hl], hr.1, rfl⟩
       · rw [Tabs.with_other _ _ _ _ hn]; exact .same ..
-    next => simp only [Option.some.injEq, Prod.mk.injEq] at h; rw [← h.1]; exact ⟨fun _ => rfl, .same ..⟩
+    next => simp only [Option.some.injEq, Prod.mk.injEq] at h; rw [← h.1]; exact ⟨fun _ _ => rfl, .same ..⟩
   | upd s =>
     simp only [Stmt.exec] at h
     split at h; · cases h
     next hw =>
     simp only [Option.some.injEq, Prod.mk.injEq] at h; rw [← h.1]
-    refine ⟨fun hn => by simp [Stmt.table] at hn; rw [Tabs.with_other]; simpa using hn, ?_⟩
+    refine ⟨fun hn _ => by simp [Stmt.table] at hn; rw [Tabs.with_other]; simpa using hn, ?_⟩
     by_cases hn : s.tbl = n
     · subst hn; simp only [Tabs.with_same]
-      exact touch_moves (fun i o x ho hx hr => waits_get (by simpa using hw) i o x ho hx (by simp only [reached, Bool.and_eq_true] at hr; exact hr.1)) fun r hr => ⟨hr, rfl⟩
+      exact touch_moves (fun i o x ho hx hr => waits_get (by simpa using hw) i o x ho hx (by simp only [reached, Bool.and_eq_true] at hr; exact hr.1)) fun r hr => .inl ⟨rfl, hr, rfl⟩
     · rw [Tabs.with_other _ _ _ _ hn]; exact .same ..
   | del s =>
     simp only [Stmt.exec] at h
     split at h; · cases h
     next hw =>
+    simp only [Bool.or_eq_true, not_or, Bool.not_eq_true, List.any_eq_false, Bool.and_eq_true, decide_eq_true_eq, not_and] at hw
     simp only [Option.some.injEq, Prod.mk.injEq] at h; rw [← h.1]
-    refine ⟨fun hn => by simp [Stmt.table] at hn; rw [Tabs.with_other]; simpa using hn, ?_⟩
     by_cases hn : s.tbl = n
-    · subst hn; simp only [Tabs.with_same]
-      exact touch_moves (fun i o x ho hx hr => waits_get (by simpa using hw) i o x ho hx (by simp only [reached, Bool.and_eq_true] at hr; exact hr.1)) fun r hr => ⟨hr, rfl⟩
-    · rw [Tabs.with_other _ _ _ _ hn]; exact .same ..
+    · subst hn; simp only [ite_true]
+      refine ⟨fun hn => absurd rfl hn, ?_⟩
+      exact touch_moves (fun i o x ho hx hr => waits_get hw.1 i o x ho hx (by simp only [reached, Bool.and_eq_true] at hr; exact hr.1)) fun r hr => .inl ⟨rfl, hr, rfl⟩
+    · simp only [hn, ite_false]
+      -- A row that refers to a deleted one is dragged along, and is free.
+      have hq : ∀ r, refers (links sch n s.tbl) (reachedRows t (fun r => s.cond.holds Φ c ps (scope0.with "" r)) (old s.tbl) (now s.tbl)) r = true →
+          (Stmt.del s).drags Φ c ps sch n r := by
+        intro r hr
+        simp only [refers, List.any_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hr
+        obtain ⟨x, hx, l, hl, _, he⟩ := hr
+        exact ⟨hn, x, reachedRows_holds hx, l, hl, he⟩
+      refine ⟨fun _ hd => ?_, drop_moves (fun x hx hr => ?_) fun r hr => .inr ⟨hq r hr, rfl⟩⟩
+      · refine List.map_id'' (fun x => ?_) _
+        split
+        · next hr => obtain ⟨r, _, hr⟩ := opt_any.mp hr; exact absurd (hq r hr) (hd r)
+        · rfl
+      · obtain ⟨r, _, h1⟩ := opt_any.mp hr
+        obtain ⟨m, hm, hmn⟩ := links_table h1
+        have := hw.2 m hm (by rw [hmn]; exact fun h => hn h.symm)
+        rw [hmn] at this
+        simp only [held, List.any_eq_false, Bool.and_eq_true, Bool.not_eq_true', Bool.or_eq_true, not_and, not_or] at this
+        cases hf : x.free t with
+        | true => rfl
+        | false => exact absurd hr (this x hx hf).2
   | ins s =>
-    refine (ins_cases h).elim (fun h => by rw [h.1]; exact ⟨fun _ => rfl, .same ..⟩) (fun h => ?_)
+    refine (ins_cases h).elim (fun h => by rw [h.1]; exact ⟨fun _ _ => rfl, .same ..⟩) (fun h => ?_)
     simp only [Ins.write] at h
     split at h; · cases h
     next hb =>
@@ -237,10 +295,10 @@ theorem exec_moves {Φ : Lib} {sch c t old now ps s T rows} (h : Stmt.exec Φ sc
     split at h
     next hc =>
       split at h
-      next => simp only [Option.some.injEq, Prod.mk.injEq] at h; rw [← h.1]; exact ⟨fun _ => rfl, .same ..⟩
+      next => simp only [Option.some.injEq, Prod.mk.injEq] at h; rw [← h.1]; exact ⟨fun _ _ => rfl, .same ..⟩
       next sets hsets =>
         simp only [Option.some.injEq, Prod.mk.injEq] at h; rw [← h.1]
-        refine ⟨fun hn => by simp [Stmt.table] at hn; rw [Tabs.with_other]; simpa using hn, ?_⟩
+        refine ⟨fun hn _ => by simp [Stmt.table] at hn; rw [Tabs.with_other]; simpa using hn, ?_⟩
         by_cases hn : s.tbl = n
         · subst hn; simp only [Tabs.with_same]
           constructor
@@ -257,7 +315,7 @@ theorem exec_moves {Φ : Lib} {sch c t old now ps s T rows} (h : Stmt.exec Φ sc
                   simp [hr, hs] at this
               · obtain ⟨r, hr, hk⟩ := opt_any.mp hp
                 obtain ⟨k, hk, hs⟩ := List.any_eq_true.mp hk
-                exact ⟨r, hr, ⟨k, hk, hs⟩, sets, hsets, by simp [hr]⟩
+                exact ⟨r, hr, .inl ⟨rfl, ⟨k, hk, hs⟩, sets, hsets, by simp [hr]⟩⟩
             · exact ⟨x, by simp [List.getElem?_map, hx, hp], .inl rfl⟩
           · intro i x hx hx'
             simp [hx'] at hx
@@ -266,7 +324,7 @@ theorem exec_moves {Φ : Lib} {sch c t old now ps s T rows} (h : Stmt.exec Φ sc
       split at h; · cases h
       next hd =>
       simp only [Option.some.injEq, Prod.mk.injEq] at h; rw [← h.1]
-      refine ⟨fun hn => by simp [Stmt.table] at hn; rw [Tabs.with_other]; simpa using hn, ?_⟩
+      refine ⟨fun hn _ => by simp [Stmt.table] at hn; rw [Tabs.with_other]; simpa using hn, ?_⟩
       by_cases hn : s.tbl = n
       · subst hn; simp only [Tabs.with_same]
         constructor
@@ -313,7 +371,7 @@ theorem exec_new {Φ : Lib} {sch c t old now ps s T rows} (h : Stmt.exec Φ sch 
         · intro hf r hr
           have := hb y hy hf key (by simp [hk])
           simp [hr] at this; exact this.1
-    · exact absurd (by rw [(exec_moves h n).1 (by simpa [Stmt.table] using hn)] at hx; exact hx) (by simp [hi])
+    · exact absurd (by rw [(exec_moves h n).1 (by simpa [Stmt.table] using hn) fun _ h => h] at hx; exact hx) (by simp [hi])
   | _ => exact hm.2.2.2.elim
 
 /-! ### Unique keys -/
@@ -363,10 +421,8 @@ theorem sameKey_congr {key : List String} {a a' b : V} (h : ∀ c ∈ key, a'.co
 theorem exec_unique {Φ : Lib} {sch c t old now ps s T rows} (h : Stmt.exec Φ sch c t old now ps s = some (T, rows)) (n : String)
     (hs : s.keepsKeys sch = true) (key : List String) (hk : key ∈ keysOf sch n) (hu : Unique key (now n)) (hd : Settled (now n)) : Unique key (T n) := by
   obtain ⟨hsame, hm⟩ := exec_moves h n
-  by_cases hn : s.table = some n
-  rotate_left; · rw [hsame hn]; exact hu
-  have hcol : ∀ c ∈ key, ∀ p ∈ s.sets, p.1 ≠ c := by
-    simp only [Stmt.keepsKeys, hn, List.all_eq_true] at hs
+  have hcol : s.table = some n → ∀ c ∈ key, ∀ p ∈ s.sets, p.1 ≠ c := by
+    intro hn; simp only [Stmt.keepsKeys, hn, List.all_eq_true] at hs
     intro c hc p hp; simpa using hs key hk c hc p hp
   -- The newest version of a row that was there has the key it had.
   have hcur : ∀ (i : Nat) (a a' : Slot), (now n)[i]? = some a → (T n)[i]? = some a' → ∀ y, a'.cur = some y → ∃ x, a.cur = some x ∧ ∀ c ∈ key, y.col c = x.col c := by
@@ -375,7 +431,10 @@ theorem exec_unique {Φ : Lib} {sch c t old now ps s T rows} (h : Stmt.exec Φ s
     rw [ha'] at hb; cases hb
     rcases h1 with rfl | ⟨_, ⟨r, h2, h3⟩, _⟩
     · exact ⟨y, hy, fun _ _ => rfl⟩
-    · rw [hy] at h3; exact ⟨r, h2, fun c hc => change_col h3 c (hcol c hc)⟩
+    · rw [hy] at h3
+      rcases h3 with ⟨hn, h3⟩ | ⟨_, h3⟩
+      · exact ⟨r, h2, fun c hc => change_col h3 c (hcol hn c hc)⟩
+      · cases h3
   intro i j a' b' hij ha' hb'
   cases ha : (now n)[i]? with
   | some a =>
@@ -443,7 +502,10 @@ theorem exec_unique {Φ : Lib} {sch c t old now ps s T rows} (h : Stmt.exec Φ s
       exfalso
       cases s with
       | ins s =>
-        simp only [Stmt.table, Option.some.injEq] at hn; subst hn
+        have hn : s.tbl = n := by
+          apply Classical.byContradiction; intro hn
+          rw [hsame (by simpa [Stmt.table] using hn) fun _ h => h, ha] at ha'; cases ha'
+        subst hn
         have h1 := List.getElem?_eq_none_iff.mp ha
         have h2 := List.getElem?_eq_none_iff.mp hb
         have h3 := (List.getElem?_eq_some_iff.mp ha').1

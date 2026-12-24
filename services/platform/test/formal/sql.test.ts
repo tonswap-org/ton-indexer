@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import { workTimeout } from '../../vitest.config.js';
 import type { Database } from '../../src/db.js';
 import { database } from '../helpers.js';
-import { kept, moment, object, open, random, sent, shown, World } from './cases.js';
+import { moment, object, open, random, sent, shown, World } from './cases.js';
 import { Replay, type Tables } from './replay.js';
 
 let replay: Replay, db: Database;
@@ -32,7 +32,7 @@ it('does with every statement what PostgreSQL does', async () => {
     const list = (items: string[]) => ordered ? items : items.sort();
     // Without RETURNING PostgreSQL gives no rows; scripts/formal/program.ts refuses a program that looks at them.
     expect(parsed.rows ? list(model!.rows.map(row => steady(shown(object(row), true)))) : [], about()).toEqual(list(rows.map(row => steady(shown(row, true)))));
-    const left = kept(model!.tables);
+    const left = model!.tables;
     for (const name of Object.keys(now)) {
       const same = (items: unknown[]) => items.map(item => exact(clock ? object(item as never) : item)).sort();
       expect(same(left[name]!), `${about()} ${name}`).toEqual(same(now[name]!));
