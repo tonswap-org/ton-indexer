@@ -4,12 +4,14 @@ Indexer for faster/more reliable data from TON.
 This repo now contains a minimal TypeScript service that follows the design in `roadmap.md` and exposes the v1 API.
 
 ## Requirements
-- Node.js 18+
+- Node.js 24 (matches the build and runtime images)
 
 ## Setup
 ```bash
-npm install
+npm ci
 ```
+
+Run `npm test` locally. The HTTP client test checks the TON SDK with the pinned Zod override against valid and invalid block and transaction responses using an in-memory adapter.
 
 ## Run (dev)
 Default dev now runs on testnet with the lite client enabled.

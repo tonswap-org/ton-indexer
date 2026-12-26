@@ -37,9 +37,9 @@ export function validateDeploymentManifest(root = process.cwd()) {
   const releaseChecklist = readText(root, RELEASE_CHECKLIST);
   const ciWorkflow = readText(root, CI_WORKFLOW);
 
-  assert.match(dockerfile, /FROM\s+node:20[^\n]*\s+AS\s+deps/i, 'Dockerfile must pin a Node 20 dependency stage.');
+  assert.match(dockerfile, /FROM\s+node:24[^\n]*\s+AS\s+deps/i, 'Dockerfile must pin a Node 24 dependency stage.');
   assert.match(dockerfile, /FROM\s+deps\s+AS\s+build/i, 'Dockerfile must build from the dependency stage.');
-  assert.match(dockerfile, /FROM\s+node:20[^\n]*\s+AS\s+runtime/i, 'Dockerfile must use a slim Node 20 runtime stage.');
+  assert.match(dockerfile, /FROM\s+node:24[^\n]*\s+AS\s+runtime/i, 'Dockerfile must use a slim Node 24 runtime stage.');
   assert.match(dockerfile, /\bRUN\s+npm\s+ci\b/i, 'Dockerfile must install from package-lock.json with npm ci.');
   assert.match(dockerfile, /\bRUN\s+npm\s+run\s+build\b/i, 'Dockerfile must compile TypeScript during image build.');
   assert.match(dockerfile, /\bRUN\s+npm\s+prune\s+--omit=dev\b/i, 'Dockerfile must prune dev dependencies from runtime node_modules.');
