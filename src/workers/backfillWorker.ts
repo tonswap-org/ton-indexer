@@ -1,6 +1,6 @@
 import { Config } from '../config';
 import { MemoryStore } from '../store/memoryStore';
-import { TonDataSource } from '../data/dataSource';
+import { TonDataSource, reachesFirstTransaction } from '../data/dataSource';
 import { classifyTransaction } from '../utils/txClassifier';
 import { OpcodeSets } from '../utils/opcodes';
 import { Logger } from '../utils/logger';
@@ -112,8 +112,11 @@ export class BackfillWorker {
     const newOldest = updated.txs[updated.txs.length - 1];
     this.store.setLastBackfillLt(address, newOldest?.lt);
 
-    if (rawTxs.length < limit || updated.stats.txCount === beforeCount) {
+    if (reachesFirstTransaction(rawTxs, limit)) {
       this.store.markHistoryComplete(address);
+    } else if (updated.stats.txCount === beforeCount) {
+      // Without `prevLt` a repeated page is the only sign of the end; with it, older transactions do exist.
+      if (rawTxs[rawTxs.length - 1]?.prevLt === undefined) this.store.markHistoryComplete(address);
     } else {
       return true;
     }

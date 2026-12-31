@@ -244,21 +244,24 @@ export const buildOpenApi = (config: Config) => {
                   balance: { type: 'string' },
                   decimals: { type: 'integer' },
                   symbol: { type: 'string' },
+                  name: { type: 'string' },
                 },
                 required: ['master', 'wallet', 'balance'],
               },
             },
+            jettons_complete: { type: 'boolean', description: 'True only when every jetton the account holds is listed.' },
             confirmed: { type: 'boolean' },
             updated_at: { type: 'integer' },
             network: { type: 'string' },
           },
-          required: ['ton', 'jettons', 'confirmed', 'updated_at', 'network'],
+          required: ['ton', 'jettons', 'jettons_complete', 'confirmed', 'updated_at', 'network'],
         },
         AssetBalanceResponse: {
           type: 'object',
           properties: {
             kind: { type: 'string', enum: ['native', 'jetton'] },
             symbol: { type: ['string', 'null'] },
+            name: { type: 'string' },
             address: { type: ['string', 'null'] },
             wallet: { type: ['string', 'null'] },
             balance_raw: { type: 'string' },
@@ -274,11 +277,12 @@ export const buildOpenApi = (config: Config) => {
             ton_raw: { type: 'string' },
             ton: { type: 'string' },
             assets: { type: 'array', items: { $ref: '#/components/schemas/AssetBalanceResponse' } },
+            jettons_complete: { type: 'boolean', description: 'True only when every jetton the account holds is listed.' },
             confirmed: { type: 'boolean' },
             updated_at: { type: 'integer' },
             network: { type: 'string' },
           },
-          required: ['address', 'ton_raw', 'ton', 'assets', 'confirmed', 'updated_at', 'network'],
+          required: ['address', 'ton_raw', 'ton', 'assets', 'jettons_complete', 'confirmed', 'updated_at', 'network'],
         },
         JettonTransferPayloadResponse: {
           type: 'object',
@@ -299,6 +303,7 @@ export const buildOpenApi = (config: Config) => {
             inSource: { type: 'string' },
             inValue: { type: 'string' },
             outCount: { type: 'integer' },
+            fee: { type: 'string', description: 'Total fees in nanotons.' },
             detail: {
               type: 'object',
               properties: {
@@ -316,7 +321,12 @@ export const buildOpenApi = (config: Config) => {
               },
             },
             kind: { type: 'string' },
-            actions: { type: 'array', items: { type: 'object' } },
+            actions: {
+              type: 'array',
+              description:
+                'A transfer has amount, from, to, an optional comment, and asset: {kind: "ton"} or {kind: "jetton", master, wallet, symbol, name, decimals}.',
+              items: { type: 'object' },
+            },
             lt: { type: 'string' },
             hash: { type: 'string' },
             inMessage: {

@@ -21,25 +21,29 @@ import { DebugService } from './debugService';
 import { RateLimiter } from './api/rateLimit';
 import { PoolTracker } from './poolTracker';
 import { validateMainnetRegistry } from './config/mainnetRegistry';
+import { ToncenterIndex } from './data/accountIndex';
 
 const start = async () => {
   const config = loadConfig();
   const logger = createLogger(config.logLevel);
 
+  // The wallet profile has nothing to do with TONSWAP's contracts, so it neither reads nor needs their addresses.
   let registry: Record<string, string> = {};
-  try {
-    registry = readRegistryFile(config.registryPath);
-  } catch (error) {
-    if (config.mode === 'production') {
-      throw error;
+  if (config.profile === 'full') {
+    try {
+      registry = readRegistryFile(config.registryPath);
+    } catch (error) {
+      if (config.mode === 'production') {
+        throw error;
+      }
+      logger.warn('registry load failed', { error: (error as Error).message });
     }
-    logger.warn('registry load failed', { error: (error as Error).message });
   }
 
   if (config.snapshotAutosaveEnabled && !config.snapshotPath) {
     throw new Error('SNAPSHOT_PATH is required when SNAPSHOT_AUTOSAVE_ENABLED=true.');
   }
-  if (config.mode === 'production' && config.network === 'mainnet') {
+  if (config.profile === 'full' && config.mode === 'production' && config.network === 'mainnet') {
     validateMainnetRegistry(registry);
   }
 
@@ -88,11 +92,25 @@ const start = async () => {
             return primary;
           }
         })();
-  const service = new IndexerService(config, store, source, opcodes, jettonRoots, metricsCollector, poolTracker);
+  const accountIndex = config.accountIndexUrl
+    ? new ToncenterIndex(config.accountIndexUrl, config.accountIndexApiKey)
+    : undefined;
+  const service = new IndexerService(
+    config,
+    store,
+    source,
+    opcodes,
+    jettonRoots,
+    metricsCollector,
+    poolTracker,
+    accountIndex
+  );
 
   const backfillWorker = new BackfillWorker(config, store, source, opcodes, logger, metricsCollector, poolTracker);
   const blockFollower = new BlockFollower(config, store, source, opcodes, logger, service, poolTracker);
-  service.setBackfillEnqueue((address) => backfillWorker.enqueue(address));
+  // A wallet reads the newest pages, which are loaded when it asks; filling the rest would only burden the lite servers.
+  if (config.profile === 'full') service.setBackfillEnqueue((address) => backfillWorker.enqueue(address));
+  service.setCatchUpHistory((address) => blockFollower.refreshAddress(address));
 
   const app = fastify({ logger: false, trustProxy: config.trustProxy });
   await app.register(helmet, {
@@ -146,7 +164,7 @@ const start = async () => {
   blockFollower.start();
 
   const address = await app.listen({ port, host: config.host });
-  logger.info('server started', { address, network: config.network, registryLoaded: Object.keys(registry).length > 0 });
+  logger.info('server started', { address, network: config.network, profile: config.profile, registryLoaded: Object.keys(registry).length > 0 });
 
   const shutdown = async () => {
     try {

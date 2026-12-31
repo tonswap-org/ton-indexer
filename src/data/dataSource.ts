@@ -21,6 +21,19 @@ export type RawTransaction = {
   reason?: string;
   inMessage?: RawMessage;
   outMessages: RawMessage[];
+  /** Total fees in nanotons. */
+  fee?: string;
+  /** Logical time of the account's transaction before this one; '0' for its first. */
+  prevLt?: string;
+};
+
+/**
+ * Whether `page` (newest first) reaches the account's first transaction. A short page alone does not prove it: lite
+ * servers send at most 16 transactions and stop where their own stored history ends.
+ */
+export const reachesFirstTransaction = (page: RawTransaction[], limit: number): boolean => {
+  const prevLt = page[page.length - 1]?.prevLt;
+  return prevLt === undefined ? page.length < limit : prevLt === '0';
 };
 
 export type AccountStateResponse = {

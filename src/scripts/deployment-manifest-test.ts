@@ -87,7 +87,7 @@ export function validateDeploymentManifest(root = process.cwd()) {
 
   for (const [pattern, message] of [
     [/image:\s*"\$\{TON_INDEXER_IMAGE_REPOSITORY:\?[^\n]*@sha256:\$\{TON_INDEXER_IMAGE_DIGEST:\?/, 'Production Compose must require an immutable TON image reference.'],
-    [/"127\.0\.0\.1:8787:8787"/, 'Production Compose must publish TON only on host loopback.'],
+    [/"127\.0\.0\.1:\$\{TON_INDEXER_PORT:-8787\}:8787"/, 'Production Compose must publish TON only on host loopback.'],
     [/read_only:\s*true/, 'Production Compose must use a read-only root filesystem.'],
     [/cap_drop:\s*\n\s*- ALL/, 'Production Compose must drop all Linux capabilities.'],
     [/no-new-privileges:true/, 'Production Compose must prevent privilege escalation.'],
@@ -95,6 +95,8 @@ export function validateDeploymentManifest(root = process.cwd()) {
     [/\/tmp:rw,noexec,nosuid,nodev,size=16m/, 'Production Compose must use a bounded no-exec tmpfs.'],
     [/LITESERVER_POOL_MAINNET:\s*"\$\{TON_LITESERVER_POOL_MAINNET:\?/, 'Production Compose must require external lite-server configuration.'],
     [/TRUSTED_PROXY_CIDRS:\s*"\$\{TON_TRUSTED_PROXY_CIDRS:\?/, 'Production Compose must require explicit trusted proxy CIDRs.'],
+    [/INDEXER_PROFILE:\s*"\$\{TON_INDEXER_PROFILE:\?/, 'Production Compose must require an explicit service profile.'],
+    [/WALLET_LEGACY_CLIENTS:\s*"\$\{TON_WALLET_LEGACY_CLIENTS:-false\}"/, 'Production Compose must leave released wallets with their other provider by default.'],
     [/INDEXER_ENABLE_WRITE_RPC:\s*"false"/, 'Production Compose must keep write RPC disabled.'],
     [/RATE_LIMIT_GLOBAL_MAX:\s*"50000"/, 'Production Compose must configure the global rate bucket.'],
   ] as Array<[RegExp, string]>) {
@@ -251,7 +253,7 @@ const main = () => {
   assertRejectsFixture(
     {
       ...actualFiles,
-      [PRODUCTION_COMPOSE]: actualFiles[PRODUCTION_COMPOSE].replace('127.0.0.1:8787:8787', '0.0.0.0:8787:8787'),
+      [PRODUCTION_COMPOSE]: actualFiles[PRODUCTION_COMPOSE].replace('127.0.0.1:${TON_INDEXER_PORT:-8787}:8787', '0.0.0.0:${TON_INDEXER_PORT:-8787}:8787'),
     },
     /must publish TON only on host loopback/,
   );

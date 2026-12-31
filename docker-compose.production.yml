@@ -13,13 +13,16 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=16m
     ports:
-      - "127.0.0.1:8787:8787"
+      - "127.0.0.1:${TON_INDEXER_PORT:-8787}:8787"
     environment:
       NODE_ENV: production
       INDEXER_MODE: production
+      INDEXER_PROFILE: "${TON_INDEXER_PROFILE:?Set wallet for ti.soramitsu.io, or full for a TONSWAP mainnet release}"
       TON_NETWORK: mainnet
       TON_DATASOURCE: lite
       LITESERVER_POOL_MAINNET: "${TON_LITESERVER_POOL_MAINNET:?Set the reviewed mainnet lite-server configuration URL}"
+      ACCOUNT_INDEX_API_KEY: "${TON_ACCOUNT_INDEX_API_KEY:-}"
+      WALLET_LEGACY_CLIENTS: "${TON_WALLET_LEGACY_CLIENTS:-false}"
       HOST: 0.0.0.0
       PORT: "8787"
       TRUST_PROXY: "false"

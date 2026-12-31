@@ -6,8 +6,9 @@ const KEY_FIELDS = ['name', 'description', 'image', 'symbol', 'decimals', 'uri']
 
 const keyHash = (key: string) => createHash('sha256').update(key).digest();
 
+// A value starts with a zero byte that says the text follows; some jettons leave that byte out.
 const readSnakeString = (cell: { beginParse: () => any }): string => {
-  return cell.beginParse().loadStringTail();
+  return cell.beginParse().loadStringTail().replace(/^\0/, '');
 };
 
 export const parseJettonMetadata = (content: { beginParse: () => any }): JettonMetadata => {

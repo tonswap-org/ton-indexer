@@ -60,6 +60,8 @@ export type TxAction =
       from?: string;
       to?: string;
       source?: 'in' | 'out';
+      /** The text the sender attached, if any. */
+      comment?: string;
     }
   | {
       kind: 'contract_call';
@@ -110,6 +112,8 @@ export type UiTx = {
   detail: UiDetail;
   kind: TxKind;
   actions: TxAction[];
+  /** Total fees in nanotons. */
+  fee?: string;
 };
 
 export type IndexedTx = {
@@ -137,7 +141,10 @@ export type AccountBalance = {
     balance: string;
     decimals?: number;
     symbol?: string;
+    name?: string;
   }>;
+  /** True only when every jetton the account holds is listed. */
+  jettons_complete: boolean;
   confirmed: boolean;
   updated_at: number;
   network: Network;
@@ -146,6 +153,7 @@ export type AccountBalance = {
 export type AccountAssetBalance = {
   kind: 'native' | 'jetton';
   symbol?: string;
+  name?: string;
   address?: string;
   wallet?: string;
   balance_raw: string;
@@ -158,6 +166,8 @@ export type AccountBalances = {
   ton_raw: string;
   ton: string;
   assets: AccountAssetBalance[];
+  /** True only when every jetton the account holds is listed. */
+  jettons_complete: boolean;
   confirmed: boolean;
   updated_at: number;
   network: Network;

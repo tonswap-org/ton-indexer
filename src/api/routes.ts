@@ -50,6 +50,8 @@ type ToncenterRpcCompatRequest = {
 };
 
 type RoutesConfig = {
+  profile?: 'full' | 'wallet';
+  walletLegacyClients?: boolean;
   adminToken?: string;
   network?: string;
   pageSize?: number;
@@ -369,6 +371,15 @@ const classifyRateLimitBucket = (url: string) => {
   return 'default' as const;
 };
 
+// What a service without TONSWAP's contracts can answer.
+const WALLET_ROUTES = [
+  /^\/$/,
+  /^\/(?:api\/v2\/)?jsonRPC$/,
+  /^\/api\/indexer\/v1\/(?:health|service-info|openapi\.json|docs|metrics(?:\/prometheus)?|runGetMethods?)$/,
+  /^\/api\/indexer\/v1\/accounts\/[^/]+\/(?:balance|balances|assets|state|txs)$/,
+  /^\/api\/indexer\/v1\/jettons\/[^/]+\/transfer\/[^/]+\/payload$/
+];
+
 export const registerRoutes = (
   app: FastifyInstance,
   config: RoutesConfig,
@@ -405,21 +416,38 @@ export const registerRoutes = (
     chainId: network === 'mainnet' ? 'ton:mainnet' : 'ton:testnet',
     network
   } as const;
+  const isWalletProfile = config.profile === 'wallet';
   const serviceInfo = {
     schemaVersion: 1,
     ...serviceIdentity,
     serviceName: 'TON Indexer',
     publicBaseUrl: 'https://ti.soramitsu.io',
     readOnly: !config.enableWriteRpc,
-    capabilities: [
-      'account-balance',
-      'account-balances',
-      'account-assets',
-      'account-transactions',
-      'account-state',
-      'run-get-method',
-      'run-get-methods'
-    ],
+    capabilities: isWalletProfile
+      ? [
+          'account-balance',
+          'account-balances',
+          'account-assets',
+          'account-state',
+          'run-get-method',
+          'run-get-methods',
+          // Every jetton the account holds, read from the chain (`jettons_complete`).
+          'account-jettons',
+          // Transactions whose actions name the real parties, jetton, decimals, comment and fee.
+          'account-history',
+          // Wallets released before these two read only the older fields, which cannot describe a mainnet jetton.
+          // They ask for this name, and stay with their other provider while it is absent.
+          ...(config.walletLegacyClients ? ['account-transactions'] : [])
+        ]
+      : [
+          'account-balance',
+          'account-balances',
+          'account-assets',
+          'account-transactions',
+          'account-state',
+          'run-get-method',
+          'run-get-methods'
+        ],
     endpoints: {
       health: '/api/indexer/v1/health',
       openapi: '/api/indexer/v1/openapi.json',
@@ -446,6 +474,15 @@ export const registerRoutes = (
       reply.header('x-ratelimit-reset', result.resetAt);
       if (!result.allowed) {
         return sendError(reply, 429, 'rate_limited', 'rate limit exceeded');
+      }
+    });
+  }
+
+  if (isWalletProfile) {
+    app.addHook('onRequest', async (request, reply) => {
+      const path = (request.url ?? '').split('?')[0];
+      if (!WALLET_ROUTES.some((route) => route.test(path))) {
+        return sendError(reply, 404, 'not_available', 'not available from this service');
       }
     });
   }
@@ -853,10 +890,9 @@ export const registerRoutes = (
           typeof state.last_confirmed_seqno === 'number' && Number.isFinite(state.last_confirmed_seqno)
             ? Math.max(0, Math.trunc(state.last_confirmed_seqno))
             : 0;
-        const syncUtime =
-          typeof state.last_seen_utime === 'number' && Number.isFinite(state.last_seen_utime)
-            ? Math.max(0, Math.trunc(state.last_seen_utime))
-            : Math.floor(Date.now() / 1000);
+        // The time the answer is for. Wallets date a payment's expiry from it, so it must be the chain's present time
+        // and not that of the account's last transaction.
+        const syncUtime = service.getChainTime?.() ?? Math.floor(Date.now() / 1000);
         return sendToncenterCompat(
           reply,
           {

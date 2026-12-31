@@ -21,6 +21,9 @@ import {
 } from './models';
 import { classifyTransaction } from './utils/txClassifier';
 import { JettonMetadata } from './models';
+import { JettonHoldings } from './jettonHoldings';
+import { AccountIndex, TransactionId } from './data/accountIndex';
+import { RawTransaction, reachesFirstTransaction } from './data/dataSource';
 import { MetricsCollector } from './metricsCollector';
 import { PoolTracker } from './poolTracker';
 import { SoraTonCheckpointResolver } from './soraCheckpoint';
@@ -365,8 +368,10 @@ const GET_METHOD_CACHE_ENTRY_MIN_TTL_MS = 60_000;
 // Some getters are used as liveness/confirmation signals (e.g. Jetton wallet `wallet_data`).
 // Caching these for 30s makes UI/automation flows flaky because balance changes are invisible
 // during the cache window. Keep these on the base (short) TTL even when they take no args.
-const GET_METHOD_CACHE_NO_ARGS_FAST_METHODS = new Set(['wallet_data']);
+// `seqno` decides whether the next payment is accepted, so an old one must not be served either.
+const GET_METHOD_CACHE_NO_ARGS_FAST_METHODS = new Set(['wallet_data', 'get_wallet_data', 'seqno']);
 
+const JETTON_METADATA_RETRY_MS = 60_000;
 const DEFI_SNAPSHOT_CACHE_TTL_MS = 5_000;
 const DLMM_POOLS_SNAPSHOT_CACHE_TTL_MS = 5_000;
 
@@ -901,6 +906,10 @@ export class IndexerService {
   private lastMasterSeqno?: number;
   private lastMasterTimestamp?: number;
   private enqueueBackfill?: (address: string) => void;
+  private catchUpHistory?: (address: string) => Promise<void>;
+  private accountRefreshes = new Map<string, Promise<void>>();
+  private jettonHoldings: JettonHoldings;
+  private accountIndex?: AccountIndex;
   private jettonRoots: Array<{ master: string; symbol?: string }>;
   private jettonMetaCache = new Map<string, { meta: JettonMetadata | null; updatedAt: number }>();
   private metrics?: MetricsCollector;
@@ -936,7 +945,8 @@ export class IndexerService {
     opcodes: OpcodeSets,
     jettonRoots: Array<{ master: string; symbol?: string }>,
     metrics?: MetricsCollector,
-    poolTracker?: PoolTracker
+    poolTracker?: PoolTracker,
+    accountIndex?: AccountIndex
   ) {
     this.config = config;
     this.store = store;
@@ -944,6 +954,11 @@ export class IndexerService {
     this.opcodes = opcodes;
     this.network = config.network;
     this.jettonRoots = jettonRoots;
+    this.accountIndex = accountIndex;
+    this.jettonHoldings = new JettonHoldings(source, (master) => this.getJettonMetadata(master), accountIndex, {
+      listTtlMs: config.accountIndexCacheMs,
+      readTtlMs: config.accountMaxAgeMs,
+    });
     this.metrics = metrics;
     this.poolTracker = poolTracker;
     this.soraTonCheckpointResolver = new SoraTonCheckpointResolver(config);
@@ -1018,6 +1033,32 @@ export class IndexerService {
     this.enqueueBackfill = fn;
   }
 
+  /** Loads an account's newer transactions; the block follower provides it. */
+  setCatchUpHistory(fn: (address: string) => Promise<void>) {
+    this.catchUpHistory = fn;
+  }
+
+  /** The time of the newest masterchain block seen. */
+  getChainTime(): number | undefined {
+    return this.lastMasterTimestamp;
+  }
+
+  /** Reads the account again unless that happened recently. A failed read throws instead of serving an old amount. */
+  private async ensureFreshAccount(address: string, options: { lite?: boolean } = {}) {
+    const isFresh = () => {
+      const readAt = this.store.get(address)?.balance?.updatedAt;
+      return readAt !== undefined && Date.now() - readAt < this.config.accountMaxAgeMs;
+    };
+    if (isFresh()) return;
+    const key = `${options.lite ? 'lite' : 'whole'}:${address}`;
+    let refresh = this.accountRefreshes.get(key);
+    if (!refresh) {
+      refresh = this.refreshAccountState(address, options).finally(() => this.accountRefreshes.delete(key));
+      this.accountRefreshes.set(key, refresh);
+    }
+    await refresh;
+  }
+
   setMasterchainInfo(seqno: number, timestamp?: number) {
     this.lastMasterSeqno = seqno;
     this.lastMasterTimestamp = timestamp;
@@ -1067,8 +1108,34 @@ export class IndexerService {
       }
     }
 
-    const refreshStatePromise = cached ? Promise.resolve() : this.refreshAccountState(address, { lite: true });
-    const jettonPromise = Promise.all(
+    const refreshStatePromise = this.ensureFreshAccount(address, { lite: true });
+    const [jettons] = await Promise.all([
+      this.jettonHoldings.canList ? this.jettonHoldings.list(address) : this.getRegistryJettons(address),
+      refreshStatePromise,
+    ]);
+    const updated = this.store.get(address)?.balance;
+    if (!updated) throw new Error('account state is unavailable');
+
+    const response = {
+      ton: {
+        balance: updated.balance,
+        last_tx_lt: updated.lastTxLt,
+        last_tx_hash: updated.lastTxHash,
+      },
+      jettons,
+      jettons_complete: this.jettonHoldings.canList,
+      confirmed: true,
+      updated_at: Math.floor(updated.updatedAt / 1000),
+      network: this.network,
+    };
+    const signature = this.getAccountSignature(this.store.get(address));
+    this.setCached(this.balanceCache, address, response, signature, this.config.balanceCacheTtlMs);
+    return response;
+  }
+
+  /** Balances of the TONSWAP jettons only, for a service without an account index. */
+  private async getRegistryJettons(address: string): Promise<AccountBalance['jettons']> {
+    const jettons = await Promise.all(
       this.jettonRoots.map(async (root) => {
         const balance = await this.withTimeoutOrNull(
           this.source.getJettonBalance(address, root.master),
@@ -1090,30 +1157,18 @@ export class IndexerService {
         };
       })
     );
-    const [jettons] = await Promise.all([jettonPromise, refreshStatePromise]);
-    const updated = this.store.get(address)?.balance;
-    const now = Math.floor(Date.now() / 1000);
-
-    const response = {
-      ton: {
-        balance: updated?.balance ?? '0',
-        last_tx_lt: updated?.lastTxLt,
-        last_tx_hash: updated?.lastTxHash,
-      },
-      jettons: jettons.filter(Boolean) as AccountBalance['jettons'],
-      confirmed: true,
-      updated_at: now,
-      network: this.network,
-    };
-    const signature = this.getAccountSignature(this.store.get(address));
-    this.setCached(this.balanceCache, address, response, signature, this.config.balanceCacheTtlMs);
-    return response;
+    return jettons.filter(Boolean) as AccountBalance['jettons'];
   }
 
   async getBalances(address: string): Promise<AccountBalances> {
     const snapshot = await this.getBalance(address);
     const tonRaw = snapshot.ton.balance ?? '0';
     const ton = this.formatRawAmount(tonRaw, 9);
+    // An amount whose decimals are unknown cannot be written out truthfully, so it is left out and the list says so.
+    const listed = this.jettonHoldings.canList
+      ? snapshot.jettons.filter((jetton) => jetton.decimals !== undefined)
+      : snapshot.jettons;
+    const omitted = snapshot.jettons.some((jetton) => !listed.includes(jetton) && jetton.balance !== '0');
     const assets = [
       {
         kind: 'native' as const,
@@ -1124,13 +1179,14 @@ export class IndexerService {
         balance: ton,
         decimals: 9,
       },
-      ...snapshot.jettons.map((jetton) => {
+      ...listed.map((jetton) => {
         const decimals = typeof jetton.decimals === 'number' && Number.isFinite(jetton.decimals)
           ? Math.max(0, Math.trunc(jetton.decimals))
           : this.fallbackJettonDecimals(jetton.symbol) ?? 9;
         return {
           kind: 'jetton' as const,
           symbol: jetton.symbol,
+          name: jetton.name,
           address: jetton.master,
           wallet: jetton.wallet,
           balance_raw: jetton.balance,
@@ -1145,6 +1201,7 @@ export class IndexerService {
       ton_raw: tonRaw,
       ton,
       assets,
+      jettons_complete: snapshot.jettons_complete && !omitted,
       confirmed: snapshot.confirmed,
       updated_at: snapshot.updated_at,
       network: snapshot.network,
@@ -1190,7 +1247,8 @@ export class IndexerService {
   private async getJettonMetadata(master: string): Promise<JettonMetadata | null> {
     const cached = this.jettonMetaCache.get(master);
     const now = Date.now();
-    if (cached && now - cached.updatedAt < this.config.jettonMetadataTtlMs) {
+    // A failed read is asked for again soon; it says nothing about the jetton.
+    if (cached && now - cached.updatedAt < (cached.meta ? this.config.jettonMetadataTtlMs : JETTON_METADATA_RETRY_MS)) {
       return cached.meta;
     }
 
@@ -1313,11 +1371,8 @@ export class IndexerService {
 
   async getState(address: string) {
     this.store.touch(address);
-    let entry = this.store.get(address);
-    if (!entry?.balance) {
-      await this.refreshAccountState(address);
-      entry = this.store.get(address);
-    }
+    await this.ensureFreshAccount(address);
+    const entry = this.store.get(address);
     const latest = entry?.txs?.[0];
     const signature = this.getAccountSignature(entry);
     if (this.config.responseCacheEnabled && signature) {
@@ -1343,11 +1398,8 @@ export class IndexerService {
 
   async getNativeState(address: string) {
     this.store.touch(address);
-    let entry = this.store.get(address);
-    if (!entry?.balance) {
-      await this.refreshAccountState(address, { lite: true });
-      entry = this.store.get(address);
-    }
+    await this.ensureFreshAccount(address, { lite: true });
+    const entry = this.store.get(address);
     const latest = entry?.txs?.[0];
     return {
       address,
@@ -3325,23 +3377,7 @@ export class IndexerService {
 
   async getTransactions(address: string, page: number) {
     this.store.touch(address);
-    try {
-      await this.ensureInitialTransactions(address);
-    } catch (_error) {
-      const fallback = this.store.getPage(address, page);
-      if (!fallback) {
-        return {
-          page,
-          page_size: this.config.pageSize,
-          total_txs: 0,
-          total_pages: null,
-          total_pages_min: 0,
-          history_complete: false,
-          txs: [],
-          network: this.network,
-        };
-      }
-    }
+    await this.ensureHistory(address, page);
 
     const entry = this.store.get(address);
     const signature = this.getTxPageSignature(entry, page);
@@ -3373,7 +3409,7 @@ export class IndexerService {
       }
     }
 
-    const txs = result.txs.map(this.toApiTx);
+    const txs = await this.nameJettons(address, result.txs.map(this.toApiTx));
 
     const response = {
       page: result.page,
@@ -3391,23 +3427,7 @@ export class IndexerService {
 
   async getTransactionsByCursor(address: string, lt: string, hash: string) {
     this.store.touch(address);
-    try {
-      await this.ensureInitialTransactions(address);
-    } catch (_error) {
-      const fallback = this.store.getPageByCursor(address, { lt, hash });
-      if (!fallback) {
-        return {
-          page: 1,
-          page_size: this.config.pageSize,
-          total_txs: 0,
-          total_pages: null,
-          total_pages_min: 0,
-          history_complete: false,
-          txs: [],
-          network: this.network,
-        };
-      }
-    }
+    await this.ensureHistory(address, 1);
 
     const entry = this.store.get(address);
     const signature = this.getTxCursorSignature(entry, lt, hash);
@@ -3432,7 +3452,7 @@ export class IndexerService {
       };
     }
 
-    const txs = result.txs.map(this.toApiTx);
+    const txs = await this.nameJettons(address, result.txs.map(this.toApiTx));
     const response = {
       page: result.page,
       page_size: result.pageSize,
@@ -3676,12 +3696,97 @@ export class IndexerService {
     }
   }
 
+  /** Makes sure the newest transactions and everything up to `page` are stored, or throws. */
+  private async ensureHistory(address: string, page: number) {
+    await Promise.all([this.ensureFreshAccount(address), this.ensureInitialTransactions(address)]);
+    const entry = this.store.get(address);
+    const lastLt = entry?.balance?.lastTxLt;
+    if (this.catchUpHistory && lastLt && BigInt(lastLt) > BigInt(entry?.txs[0]?.lt ?? 0)) {
+      await this.catchUpHistory(address);
+    }
+    await this.loadOlderTransactions(address, Math.min(page, this.config.backfillMaxPagesPerAddress));
+  }
+
+  /**
+   * Transactions from `from` (or the newest) back. The chain removes an account whose Toncoin runs out, and when it is
+   * used again its first transaction links to nothing: only an index knows that there were others before.
+   */
+  private async readHistory(address: string, limit: number, from?: TransactionId): Promise<{ raw: RawTransaction[]; complete: boolean }> {
+    const raw = [...(await this.source.getTransactions(address, limit, from?.lt, from?.hash))];
+    if (!this.accountIndex) return { raw, complete: reachesFirstTransaction(raw, limit) };
+    let known: TransactionId[] | undefined;
+    while (raw.length === 0 || reachesFirstTransaction(raw, limit)) {
+      const oldestLt = raw[raw.length - 1]?.lt;
+      known ??= await this.accountIndex.listTransactions(address, limit, oldestLt);
+      const earlier = known.find(({ lt }) => oldestLt === undefined || BigInt(lt) < BigInt(oldestLt));
+      if (!earlier) return { raw, complete: known.length < limit };
+      // One page is enough for an answer; the next page goes on from here.
+      if (raw.length >= this.config.pageSize) break;
+      const more = await this.source.getTransactions(address, limit, earlier.lt, earlier.hash);
+      if (more.length === 0) throw new Error('earlier transactions are unavailable');
+      raw.push(...more);
+    }
+    return { raw, complete: false };
+  }
+
+  private async loadOlderTransactions(address: string, pages: number) {
+    const limit = this.config.pageSize * this.config.backfillPageBatch;
+    for (;;) {
+      const entry = this.store.get(address);
+      const oldest = entry?.txs[entry.txs.length - 1];
+      if (!entry || !oldest || entry.stats.historyComplete || entry.txs.length >= pages * this.config.pageSize) return;
+      const { raw, complete } = await this.readHistory(address, limit, oldest);
+      const before = entry.txs.length;
+      this.poolTracker?.observeTransactions(raw);
+      this.store.addTransactions(address, this.classify(address, raw));
+      if (complete) this.store.markHistoryComplete(address);
+      else if ((this.store.get(address)?.txs.length ?? 0) <= before) throw new Error('older transactions are unavailable');
+    }
+  }
+
+  /**
+   * Names the jetton of every jetton transfer, for wallets. Anybody can send an account a message that looks like a
+   * jetton arriving, so one that does not come from the account's real jetton wallet is shown as a plain call.
+   */
+  private async nameJettons<T extends ReturnType<IndexerService['toApiTx']>>(address: string, txs: T[]): Promise<T[]> {
+    if (this.config.profile !== 'wallet') return txs;
+    return Promise.all(
+      txs.map(async (tx) => {
+        const wallets = new Set(
+          tx.actions.flatMap((action) =>
+            action.kind === 'transfer' && action.asset.kind === 'jetton' && action.asset.wallet ? [action.asset.wallet as string] : []
+          )
+        );
+        if (wallets.size === 0) return tx;
+        const known = new Map(
+          await Promise.all(
+            [...wallets].map(async (wallet) => [wallet, await this.jettonHoldings.identify(address, wallet)] as const)
+          )
+        );
+        const actions = tx.actions.map((action) => {
+          if (action.kind !== 'transfer' || action.asset.kind !== 'jetton') return action;
+          const jetton = action.asset.wallet && known.get(action.asset.wallet);
+          return jetton
+            ? { ...action, asset: { kind: 'jetton' as const, ...jetton } }
+            : { kind: 'contract_call' as const, contract: action.asset.wallet };
+        });
+        const main = actions.find((action) => action.kind === 'transfer' && action.asset.kind === 'jetton') ?? actions[0];
+        const detail =
+          main.kind === 'transfer'
+            ? { kind: 'transfer' as const, asset: main.asset.kind === 'jetton' ? main.asset.master : 'ton', amount: main.amount }
+            : { kind: 'unknown' as const };
+        const name = main.kind === 'transfer' ? {} : { kind: main.kind, txType: 'Contract Call' };
+        return { ...tx, ...name, actions, detail };
+      })
+    );
+  }
+
   async ensureInitialTransactions(address: string) {
     const entry = this.store.get(address);
     if (entry && entry.txs.length > 0) return;
 
     const limit = this.config.pageSize * this.config.backfillPageBatch;
-    const raw = await this.source.getTransactions(address, limit);
+    const { raw, complete } = await this.readHistory(address, limit);
     this.poolTracker?.observeTransactions(raw);
     const indexed = raw.map((tx) => classifyTransaction(address, tx, this.opcodes));
     this.store.addTransactions(address, indexed);
@@ -3691,7 +3796,7 @@ export class IndexerService {
     const oldest = updated.txs[updated.txs.length - 1];
     this.store.setLastBackfillLt(address, oldest?.lt);
 
-    if (raw.length < limit) {
+    if (complete) {
       this.store.markHistoryComplete(address);
     } else if (this.enqueueBackfill) {
       this.enqueueBackfill(address);

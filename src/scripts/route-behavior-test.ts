@@ -99,7 +99,7 @@ test('Toncenter compatibility deduplicates overlapping cursors and preserves tra
   ];
   const cursors: string[] = [];
   const app = appFor(t, { getTransactionsByCursor: async (_who: string, lt: string) => { cursors.push(lt); return { page_size: 2, txs: lt === '9' ? rows.slice(0, 2) : rows.slice(1) }; },
-    getState: async () => ({ account_state: 'active', last_tx_lt: '9', last_tx_hash: hash, last_confirmed_seqno: 4, last_seen_utime: 123, code_boc: 'code', data_boc: 'data' }),
+    getState: async () => ({ account_state: 'active', last_tx_lt: '9', last_tx_hash: hash, last_confirmed_seqno: 4, last_seen_utime: 7, code_boc: 'code', data_boc: 'data' }), getChainTime: () => 123,
     getBalances: async () => ({ ton_raw: '9007199254740993' }) });
   const rpc = (method: string, params: object) => app.inject({ method: 'POST', url: '/jsonRPC', payload: { id: 'client-id', jsonrpc: '2.0', method, params } });
   const response = (await rpc('getTransactions', { address, limit: 3, lt: '9', hash })).json();

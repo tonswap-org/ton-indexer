@@ -12,6 +12,7 @@ export type ErrorCode =
   | 'metrics_disabled'
   | 'snapshot_disabled'
   | 'debug_disabled'
+  | 'not_available'
   | 'bad_request';
 
 export const sendError = (reply: FastifyReply, status: number, code: ErrorCode, message: string) => {

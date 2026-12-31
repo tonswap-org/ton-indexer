@@ -609,11 +609,23 @@ export class LiteClientDataSource implements TonDataSource {
       cursorHash = bigintToBuffer(lastTx.hash).toString('base64');
     }
 
-    const txs = await this.call((client) =>
-      client.getAccountTransactions(parsed, cursorLt, Buffer.from(cursorHash, 'base64'), limit)
-    );
-
-    const parsedTxs = decodeTransactions(txs.transactions);
+    // One answer holds at most 16 transactions, and fewer when that server keeps no older ones: ask on from the last.
+    const parsedTxs: any[] = [];
+    let nextLt = cursorLt;
+    let nextHash = Buffer.from(cursorHash, 'base64');
+    while (parsedTxs.length < limit) {
+      const page = await this.call(async (client) => {
+        const answer = await client.getAccountTransactions(parsed, nextLt, nextHash, Math.min(16, limit - parsedTxs.length));
+        const decoded = decodeTransactions(answer.transactions);
+        if (decoded.length === 0) throw new Error('lite server sent no transactions');
+        return decoded;
+      });
+      parsedTxs.push(...page);
+      const last = page[page.length - 1];
+      if (last.prevTransactionLt === 0n) break;
+      nextLt = last.prevTransactionLt.toString();
+      nextHash = bigintToBuffer(last.prevTransactionHash);
+    }
 
     return parsedTxs.map((tx) => {
       const statusInfo = evaluateStatus(tx);
@@ -626,6 +638,8 @@ export class LiteClientDataSource implements TonDataSource {
         reason: statusInfo.reason,
         inMessage: mapMessage(tx.inMessage ? tx.inMessage : undefined),
         outMessages: Array.from(tx.outMessages.values()).map(mapMessage).filter(Boolean) as RawMessage[],
+        fee: tx.totalFees?.coins?.toString(),
+        prevLt: tx.prevTransactionLt.toString(),
       };
     });
   }

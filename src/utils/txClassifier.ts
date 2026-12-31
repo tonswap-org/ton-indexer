@@ -1,6 +1,6 @@
 import { OpcodeSets } from './opcodes';
 import { IndexedTx, MessageSummary, SwapExecutionType, TxAction, TxKind, UiDetail, UiTx } from '../models';
-import { Address, Cell } from '@ton/core';
+import { Address, Cell, Slice } from '@ton/core';
 import { RawTransaction } from '../data/dataSource';
 
 const buildTxType = (kind: TxKind): string => {
@@ -27,11 +27,6 @@ const opMatches = (message: MessageSummary | undefined, set: Set<number>) => {
 
 const pickPool = (message?: MessageSummary): string | undefined => {
   return message?.destination ?? message?.source;
-};
-
-const parseAmount = (value?: string): string | undefined => {
-  if (!value) return undefined;
-  return value;
 };
 
 const toFriendlyAddress = (addr?: unknown): string | undefined => {
@@ -439,6 +434,82 @@ const decodeLpWithdraw = (body?: string): DecodedLpWithdraw | null => {
   }
 };
 
+const isSameAddress = (left?: string, right?: string): boolean => {
+  if (!left || !right) return false;
+  try {
+    return Address.parse(left).equals(Address.parse(right));
+  } catch {
+    return left === right;
+  }
+};
+
+// A plain text comment: 32 zero bits, then UTF-8 text.
+const readText = (slice: Slice): string | undefined => {
+  try {
+    if (slice.remainingBits < 32 || slice.loadUint(32) !== 0) return undefined;
+    return slice.loadStringTail() || undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const readComment = (body?: string): string | undefined => {
+  try {
+    return body ? readText(Cell.fromBase64(body).beginParse()) : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+// The comment inside a standard (TEP-74) jetton transfer or transfer notification.
+const readJettonComment = (body?: string): string | undefined => {
+  try {
+    if (!body) return undefined;
+    const slice = Cell.fromBase64(body).beginParse();
+    const op = slice.loadUint(32);
+    slice.loadUintBig(64);
+    slice.loadCoins();
+    slice.loadAddressAny();
+    if (op === 0x0f8a7ea5) {
+      slice.loadAddressAny();
+      slice.loadMaybeRef();
+      slice.loadCoins();
+    }
+    return readText(slice.loadBit() ? slice.loadRef().beginParse() : slice);
+  } catch {
+    return undefined;
+  }
+};
+
+/** One action for the payment that came in and one for every payment that went out, each with its real parties. */
+const transfersOf = (address: string, inMsg: MessageSummary | undefined, outMsgs: MessageSummary[]): TxAction[] => {
+  const describe = (message: MessageSummary): TxAction[] => {
+    // A message from outside (a signed order to a wallet) or to outside (a log) moves nothing.
+    if (!message.source || !message.destination) return [];
+    const transfer = decodeJettonTransfer(message.body);
+    const notice = transfer ? null : decodeJettonNotification(message.body);
+    const from = notice ? notice.sender : message.source;
+    const to = transfer ? transfer.destination : message.destination;
+    const amount = transfer?.amount ?? notice?.amount ?? message.value;
+    if (amount === undefined) return [];
+    // A transfer order goes to the sender's jetton wallet; a notice comes from the receiver's.
+    const wallet = transfer ? message.destination : notice ? message.source : undefined;
+    const comment = wallet ? readJettonComment(message.body) : readComment(message.body);
+    return [
+      {
+        kind: 'transfer',
+        asset: wallet ? { kind: 'jetton', master: 'unknown', wallet } : { kind: 'ton' },
+        amount,
+        from,
+        to,
+        source: isSameAddress(to, address) ? 'in' : 'out',
+        ...(comment ? { comment } : {}),
+      },
+    ];
+  };
+  return [inMsg, ...outMsgs].flatMap((message) => (message ? describe(message) : []));
+};
+
 export const classifyTransaction = (
   address: string,
   tx: RawTransaction,
@@ -660,35 +731,9 @@ export const classifyTransaction = (
     });
     detail = { kind: 'lp', amountA: lp?.amountA, amountB: lp?.amountB };
   } else if (kind === 'transfer') {
-    const jettonMsg = [inMsg, ...outMsgs].find(
-      (msg) =>
-        msg &&
-        (opMatches(msg, opcodes.jettonTransfer) || opMatches(msg, opcodes.jettonNotify))
-    );
-    const jettonTransfer = decodeJettonTransfer(jettonMsg?.body);
-    const jettonNotify = decodeJettonNotification(jettonMsg?.body);
-    const amount =
-      jettonTransfer?.amount ??
-      jettonNotify?.amount ??
-      parseAmount(inMsg?.value ?? outMsgs[0]?.value);
-    const isJetton =
-      opMatches(inMsg, opcodes.jettonTransfer) ||
-      opMatches(inMsg, opcodes.jettonNotify) ||
-      outMsgs.some((m) => opMatches(m, opcodes.jettonTransfer) || opMatches(m, opcodes.jettonNotify));
-    const asset = isJetton
-      ? ({ kind: 'jetton', master: 'unknown' } as const)
-      : ({ kind: 'ton' } as const);
-    const toAddress = jettonTransfer?.destination ?? inMsg?.destination ?? outMsgs[0]?.destination;
-    const fromAddress = jettonNotify?.sender ?? inMsg?.source ?? outMsgs[0]?.source;
-    actions.push({
-      kind: 'transfer',
-      asset,
-      amount: amount ?? '0',
-      from: fromAddress,
-      to: toAddress,
-      source: toAddress === address ? 'in' : 'out',
-    });
-    detail = { kind: 'transfer', asset: isJetton ? 'jetton' : 'ton', amount };
+    actions.push(...transfersOf(address, inMsg, outMsgs));
+    const main = actions.find((action) => action.kind === 'transfer' && action.asset.kind === 'jetton') ?? actions[0];
+    if (main?.kind === 'transfer') detail = { kind: 'transfer', asset: main.asset.kind, amount: main.amount };
   } else if (kind === 'contract_call') {
     actions.push({ kind: 'contract_call', contract: inMsg?.destination ?? outMsgs[0]?.destination, op: inMsg?.op });
     detail = { kind: 'unknown' };
@@ -709,6 +754,7 @@ export const classifyTransaction = (
     detail,
     kind,
     actions,
+    fee: tx.fee,
   };
 
   return {

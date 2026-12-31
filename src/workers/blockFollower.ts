@@ -58,6 +58,12 @@ export class BlockFollower {
       this.lastSeqno = master.seqno;
       this.service.setMasterchainInfo(master.seqno, master.timestamp);
 
+      // The wallet profile serves many accounts for a short look each: they are read when asked for, not every block.
+      if (this.config.profile === 'wallet') {
+        this.store.purgeStale();
+        return;
+      }
+
       const watchlist = this.store.listWatchlist();
       if (watchlist.length === 0) return;
 
@@ -84,7 +90,8 @@ export class BlockFollower {
     }
   }
 
-  private async refreshAddress(address: string, seqno: number) {
+  /** Reads an account and any transactions it has made since the newest one stored. */
+  async refreshAddress(address: string, seqno = this.lastSeqno ?? 0) {
     const previousEntry = this.store.get(address);
     const previousLatest = previousEntry?.txs[0];
     await this.service.refreshAccountState(address);

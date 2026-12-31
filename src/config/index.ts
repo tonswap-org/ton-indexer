@@ -8,7 +8,18 @@ export type RateLimitBucketName = 'accounts' | 'stream' | 'snapshot' | 'rpc' | '
 export type RateLimitBucketConfig = { windowMs: number; max: number };
 export type RateLimitBuckets = Record<RateLimitBucketName, RateLimitBucketConfig>;
 
+/** `wallet` serves only the public wallet API and needs no TONSWAP contracts; `full` is the TONSWAP indexer. */
+export type IndexerProfile = 'full' | 'wallet';
+
 export type Config = {
+  profile: IndexerProfile;
+  /** Lets wallets released before the `account-history` capability use the wallet profile. */
+  walletLegacyClients: boolean;
+  /** An account read longer ago than this is read again before it is served. */
+  accountMaxAgeMs: number;
+  accountIndexUrl?: string;
+  accountIndexApiKey?: string;
+  accountIndexCacheMs: number;
   port: number;
   host: string;
   trustProxy: boolean | string[];
@@ -293,6 +304,12 @@ const dataSourceFromEnv = (mode: IndexerMode): 'http' | 'lite' => {
   throw new Error('TON_DATASOURCE must be http or lite.');
 };
 
+const profileFromEnv = (): IndexerProfile => {
+  const value = (process.env.INDEXER_PROFILE ?? 'full').trim().toLowerCase();
+  if (value !== 'full' && value !== 'wallet') throw new Error('INDEXER_PROFILE must be full or wallet.');
+  return value;
+};
+
 export const loadConfig = (): Config => {
   const adminToken = stringFromEnv('INDEXER_ADMIN_TOKEN');
   if (adminToken && !/^[A-Za-z0-9_-]{32,256}$/.test(adminToken)) {
@@ -300,6 +317,17 @@ export const loadConfig = (): Config => {
   }
   const mode = modeFromEnv();
   const network = networkFromEnv(mode);
+  const profile = profileFromEnv();
+  const accountIndexUrl =
+    stringFromEnv('ACCOUNT_INDEX_URL') ??
+    (profile === 'wallet'
+      ? network === 'mainnet'
+        ? 'https://toncenter.com/api/v3'
+        : 'https://testnet.toncenter.com/api/v3'
+      : undefined);
+  if (accountIndexUrl && !/^https:\/\/[^\s?#@]+$/.test(accountIndexUrl)) {
+    throw new Error('ACCOUNT_INDEX_URL must be an https URL without credentials, a query or a fragment.');
+  }
   const registryPath = resolve(process.cwd(), 'registry', `${network}.json`);
   const opcodesPath = stringFromEnv(
     'OPCODES_PATH',
@@ -415,6 +443,15 @@ export const loadConfig = (): Config => {
   }
 
   return {
+    profile,
+    walletLegacyClients: booleanFromEnv('WALLET_LEGACY_CLIENTS', false),
+    accountMaxAgeMs: numberFromEnv('ACCOUNT_MAX_AGE_MS', profile === 'wallet' ? 5_000 : 15_000, {
+      min: 1,
+      integer: true
+    }),
+    accountIndexUrl,
+    accountIndexApiKey: stringFromEnv('ACCOUNT_INDEX_API_KEY'),
+    accountIndexCacheMs: numberFromEnv('ACCOUNT_INDEX_CACHE_MS', 60_000, { min: 0, integer: true }),
     port,
     host: stringFromEnv('HOST', '127.0.0.1')!,
     trustProxy: trustProxyFromEnv(mode),

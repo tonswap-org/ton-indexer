@@ -492,7 +492,7 @@ test('balance subscriptions normalize addresses, emit only changes and release l
   assert.equal(events.length, 2);
 });
 
-test('transaction cursor pages preserve order, invalidate on insertion and tolerate unavailable history', async () => {
+test('transaction cursor pages preserve order, invalidate on insertion and report unavailable history', async () => {
   const { service, source } = fixture(async () => null, true, [], { pageSize: 2, backfillPageBatch: 2 });
   let historyCalls = 0;
   source.getTransactions = async () => {
@@ -514,9 +514,7 @@ test('transaction cursor pages preserve order, invalidate on insertion and toler
   assert.deepEqual(missing.txs, []);
   const unavailable = fixture(async () => null);
   unavailable.source.getTransactions = async () => { throw new Error('source offline'); };
-  const empty = await unavailable.service.getTransactionsByCursor(other, '1', 'hash');
-  assert.deepEqual(empty.txs, []);
-  assert.equal(empty.history_complete, false);
+  await assert.rejects(unavailable.service.getTransactionsByCursor(other, '1', 'hash'), /source offline/);
 });
 
 test('SCCP material uses explicit checkpoints or trusted configuration and normalizes jetton addresses', async () => {

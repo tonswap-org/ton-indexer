@@ -18,7 +18,42 @@ This service is the TON indexer backing `https://ti.soramitsu.io`.
   - `/api/indexer/v1/runGetMethods`
 - Public write RPC must stay disabled unless an explicit release decision enables it.
 
+## Wallet Profile
+
+`INDEXER_PROFILE=wallet` serves only what a wallet needs: service identity,
+balances with every jetton, account state, history, and get methods. It uses no
+TONSWAP contract, so the mainnet gate below does not apply to it. Every other
+route answers 404 `not_available`. It keeps accounts in memory, reads them when
+they are asked for, and needs no database or chain sync.
+
+A lite server cannot list the jettons of an account, or find the transactions
+from before the chain removed an unused account. For these two questions the
+service asks an account index (Toncenter v3 by default). The index only points
+at contracts and transactions. Amounts, owners, jettons, decimals and
+transactions are read from the chain, and each jetton contract must confirm the
+jetton wallet. An answer that cannot be completed fails, so the wallet uses its
+other provider instead of showing a missing or zero amount.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `INDEXER_PROFILE` | `full` | `wallet` or `full` |
+| `ACCOUNT_INDEX_URL` | Toncenter v3 for the network | https base URL of the index |
+| `ACCOUNT_INDEX_API_KEY` | none | Sent as `x-api-key`; without one Toncenter allows about one request a second |
+| `ACCOUNT_INDEX_CACHE_MS` | `60000` | How long an account's list of jetton wallets is reused |
+| `ACCOUNT_MAX_AGE_MS` | `5000` (`15000` in `full`) | How long an account read is reused |
+| `WALLET_LEGACY_CLIENTS` | `false` | See below |
+
+`service-info` lists `account-jettons` (`jettons_complete` says whether the list
+is whole) and `account-history` (actions name the real parties, jetton,
+decimals, comment and fee). Wallets released before these names ask for
+`account-transactions` instead. They read only the older fields, so on mainnet
+they would lose jetton prices and show jetton amounts without decimals. The
+profile leaves that name out, and those wallets stay with their other provider.
+Set `WALLET_LEGACY_CLIENTS=true` only to accept that.
+
 ## Mainnet Gate
+
+This gate applies to `INDEXER_PROFILE=full`.
 
 `TON_NETWORK=mainnet` in `INDEXER_MODE=production` is intentionally blocked until
 `registry/mainnet.json` contains real deployed TON contract addresses.
@@ -75,6 +110,7 @@ publishes only to host loopback and applies a read-only filesystem, dropped
 capabilities, `no-new-privileges`, PID limits, and a no-exec temporary filesystem:
 
 ```sh
+export TON_INDEXER_PROFILE=wallet
 export TON_INDEXER_IMAGE_REPOSITORY=registry.example/ton-indexer
 export TON_INDEXER_IMAGE_DIGEST=<reviewed-64-hex-digest>
 export TON_LITESERVER_POOL_MAINNET=https://ton.org/global.config.json
@@ -92,6 +128,7 @@ docker run --rm --read-only --init --user node --cap-drop ALL \
   --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m \
   -p 127.0.0.1:8787:8787 \
   -e INDEXER_MODE=production \
+  -e INDEXER_PROFILE=wallet \
   -e TON_NETWORK=mainnet \
   -e TON_DATASOURCE=lite \
   -e LITESERVER_POOL_MAINNET=https://ton.org/global.config.json \
@@ -103,9 +140,12 @@ docker run --rm --read-only --init --user node --cap-drop ALL \
 
 Never set `TRUST_PROXY=true` in production: blanket proxy trust lets a remote
 client choose the rate-limit identity through forwarding headers. The checked-in
-`Dockerfile` defaults to fail-safe proxy trust. It is expected
-to fail startup while `registry/mainnet.json` still contains placeholders; that
-failure is the release guard, not a container failure.
+`Dockerfile` defaults to fail-safe proxy trust. Without `INDEXER_PROFILE=wallet`
+it is expected to fail startup while `registry/mainnet.json` still contains
+placeholders; that failure is the release guard, not a container failure.
+
+To run beside another service on the same host, set `TON_INDEXER_PORT` to a free
+loopback port and give Compose its own project name with `-p`.
 
 ## Preflight
 
@@ -119,8 +159,8 @@ INDEXER_MODE=production TON_NETWORK=mainnet npm test
 ```
 
 The final command does not start the server; it ensures the mainnet registry
-guard remains part of the test suite. Actual startup with `TON_NETWORK=mainnet`
-will fail until `registry/mainnet.json` is populated.
+guard remains part of the test suite. Actual startup of the full profile with
+`TON_NETWORK=mainnet` will fail until `registry/mainnet.json` is populated.
 
 ## Smoke Checks
 
@@ -131,8 +171,10 @@ TON_INDEXER_BASE_URL=https://ti.soramitsu.io npm run smoke:production
 curl -fsS https://ti.soramitsu.io/api/indexer/v1/health
 curl -fsS https://ti.soramitsu.io/api/indexer/v1/service-info
 curl -fsS https://ti.soramitsu.io/api/indexer/v1/openapi.json
-curl -fsS https://ti.soramitsu.io/api/indexer/v1/contracts
 ```
+
+`/api/indexer/v1/contracts` belongs to the full profile; the wallet profile
+answers 404 `not_available` there.
 
 The smoke command validates service identity, OpenAPI shape, required wallet
 routes, and a positive, fresh masterchain checkpoint (`indexerLagSec <= 300` by
